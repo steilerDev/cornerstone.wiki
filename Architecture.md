@@ -48,13 +48,13 @@ Cornerstone is a full-stack TypeScript web application deployed as a single Dock
 | Routing (client) | React Router | 7.x |
 | Database | SQLite via better-sqlite3 | -- |
 | ORM | Drizzle ORM | 0.38.x |
-| Bundler (client) | Vite | 6.x |
-| Styling | Tailwind CSS | 4.x |
-| Testing (unit/integration) | Vitest | 3.x |
+| Bundler (client) | Webpack | 5.x |
+| Styling | CSS Modules | -- |
+| Testing (unit/integration) | Jest (ts-jest) | 30.x |
 | Testing (E2E) | Playwright | (TBD) |
-| Language | TypeScript | 5.7.x |
-| Runtime | Node.js | 20 LTS |
-| Container | Docker (Alpine) | -- |
+| Language | TypeScript | ~5.9 |
+| Runtime | Node.js | 24 LTS |
+| Container | Docker (DHI Alpine) | -- |
 
 See individual ADRs for detailed rationale: [ADR Index](ADR-Index)
 
@@ -98,10 +98,23 @@ See [ADR-007: Project Structure](ADR-007-Project-Structure) for the full directo
 
 ### Database
 
-- SQLite stored at `/app/data/cornerstone.db` inside the container
+- SQLite stored at `/app/data/cornerstone.db` inside the container (configurable via `DATABASE_URL`)
 - Volume-mounted for persistence across container restarts
-- Schema managed via Drizzle ORM migrations
+- WAL (Write-Ahead Logging) mode enabled at startup for better concurrent read performance
+- Schema managed via hand-written SQL migrations (see `server/src/db/migrations/`)
+- Drizzle ORM provides typed query building on top of better-sqlite3
 - snake_case column naming convention
+
+#### Fastify Database Plugin
+
+The database connection lifecycle is managed by a Fastify plugin (`server/src/plugins/db.ts`):
+
+1. **Startup**: Opens a better-sqlite3 connection, enables WAL mode, runs pending migrations, creates a Drizzle ORM instance
+2. **Request handling**: All routes access the database via `fastify.db` (Drizzle ORM instance with full schema type inference)
+3. **Raw access**: The underlying better-sqlite3 connection is available via `fastify.db.$client` when needed for pragmas or raw SQL
+4. **Shutdown**: The `onClose` hook closes the connection, flushing WAL to the main database file
+
+The plugin is registered first in the Fastify app to guarantee the database is available before any route handler executes. If migrations fail, the plugin throws and the server does not start.
 
 ### Paperless-ngx Integration
 
@@ -112,9 +125,9 @@ See [ADR-007: Project Structure](ADR-007-Project-Structure) for the full directo
 
 ### Static Asset Serving
 
-- In production, Fastify serves the Vite-built client from `client/dist/`
+- In production, Fastify serves the Webpack-built client from `client/dist/`
 - SPA fallback: any non-`/api/` route serves `index.html`
-- In development, Vite dev server (port 5173) proxies `/api/*` to Fastify (port 3000)
+- In development, Webpack dev server (port 5173) proxies `/api/*` to Fastify (port 3000)
 
 ## Configuration
 
@@ -133,7 +146,7 @@ Additional environment variables for OIDC, Paperless-ngx, and session configurat
 ## Deployment
 
 - Single Docker container built from a multi-stage Dockerfile
-- Production image uses `node:20-alpine` with a non-root user
+- Production image uses DHI (Docker Hardened Images) Alpine with a non-root user
 - SQLite data persisted via a Docker volume at `/app/data/`
 - HTTPS handled by an upstream reverse proxy (nginx, Traefik, Caddy, etc.)
 - Health check endpoint: `GET /api/health`
