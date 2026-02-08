@@ -90,11 +90,47 @@ See [ADR-007: Project Structure](ADR-007-Project-Structure) for the full directo
 
 ### Authentication
 
-- OIDC (OpenID Connect) as primary authentication
-- Optional local admin authentication for initial setup
-- Session-based with cookies
-- Automatic user provisioning on first OIDC login
-- Roles: Admin, Member
+See [ADR-010: Authentication Architecture](ADR-010-Authentication-Architecture) for detailed rationale.
+
+**Two authentication flows:**
+
+1. **Local authentication**: Email/password login for the initial admin account (setup flow) and as a fallback. Passwords hashed with argon2id (OWASP-recommended).
+2. **OIDC authentication**: OpenID Connect via `openid-client` v6 as the primary mechanism. Supports any standard provider (Keycloak, Auth0, Okta, Google, Azure AD, Authentik). Automatic user provisioning on first login.
+
+**Session management:**
+
+- Server-side sessions stored in the `sessions` SQLite table
+- Session token: 256-bit `crypto.randomBytes` hex string, delivered as an HttpOnly cookie (`cornerstone_session`)
+- Cookie flags: `HttpOnly=true`, `SameSite=Strict`, `Secure=true` (configurable for dev)
+- 7-day lifetime (configurable via `SESSION_DURATION` env var)
+- Lazy cleanup of expired sessions (hourly interval)
+- Instant invalidation on user deactivation (all sessions deleted)
+
+**Route protection (Fastify hooks):**
+
+- **Authentication hook** (`authenticate`): Global `preHandler` on all `/api/*` routes. Reads session cookie, validates session, loads user. Exempts public routes (health, auth/me, setup, login, OIDC endpoints).
+- **Authorization decorator** (`requireRole('admin')`): Route-level `preHandler` that checks `user.role`. Returns 403 for insufficient permissions.
+
+**Roles:**
+
+| Role | Permissions |
+|------|-------------|
+| Admin | Full access: create, edit, delete everything + manage users |
+| Member | Create and edit work items, budget entries, comments |
+
+**Frontend auth:**
+
+- `AuthContext` React context with `useAuth()` hook
+- App initialization: calls `GET /api/auth/me` to determine state (setup required / login / authenticated)
+- Components use `useAuth()` for user info, login/logout/setup actions
+
+#### Plugin Registration Order (Updated)
+
+```
+config -> errorHandler -> compress -> db -> auth -> routes -> static
+```
+
+The `auth` plugin registers after `db` (needs database access for session lookups) and before routes (to protect all route handlers by default).
 
 ### Database
 
@@ -170,6 +206,8 @@ The error handler registers after config (to access `NODE_ENV` for production mo
 
 All configuration is via environment variables:
 
+### Core
+
 | Variable | Default | Description |
 |----------|---------|-------------|
 | `PORT` | `3000` | Server port |
@@ -178,7 +216,18 @@ All configuration is via environment variables:
 | `LOG_LEVEL` | `info` | Pino log level |
 | `NODE_ENV` | `production` | Environment (production/development) |
 
-Additional environment variables for OIDC, Paperless-ngx, and session configuration will be defined as those features are implemented.
+### Authentication & Sessions
+
+| Variable | Default | Description |
+|----------|---------|-------------|
+| `SESSION_DURATION` | `604800` | Session lifetime in seconds (default: 7 days) |
+| `SECURE_COOKIES` | `true` | Set `Secure` flag on cookies; set to `false` for local dev without TLS |
+| `OIDC_ISSUER` | (none) | OIDC provider issuer URL |
+| `OIDC_CLIENT_ID` | (none) | OIDC client ID |
+| `OIDC_CLIENT_SECRET` | (none) | OIDC client secret |
+| `OIDC_REDIRECT_URI` | (none) | OIDC callback URL (e.g., `https://cornerstone.example.com/api/auth/oidc/callback`) |
+
+OIDC is enabled when all four OIDC variables are set. Additional variables for Paperless-ngx will be defined as that feature is implemented.
 
 ## Deployment
 
