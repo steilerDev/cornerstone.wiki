@@ -12,3 +12,4 @@ Architectural Decision Records for the Cornerstone project. Each ADR documents a
 | [ADR-006](ADR-006-Styling-Approach) | Styling Approach: Tailwind CSS v4 | Accepted |
 | [ADR-007](ADR-007-Project-Structure) | Project Structure: npm Workspaces Monorepo | Accepted |
 | [ADR-008](ADR-008-CI-CD-Pipeline) | CI/CD Pipeline: GitHub Actions + Semantic Release | Accepted |
+| [ADR-009](ADR-009-API-Error-Handling-Strategy) | API Error Handling Strategy: Typed Error Classes + Fastify Plugin | Accepted |

@@ -116,6 +116,43 @@ The database connection lifecycle is managed by a Fastify plugin (`server/src/pl
 
 The plugin is registered first in the Fastify app to guarantee the database is available before any route handler executes. If migrations fail, the plugin throws and the server does not start.
 
+### Error Handling
+
+All API errors are handled by a centralized Fastify error handler plugin ([ADR-009](ADR-009-API-Error-Handling-Strategy)). The pattern works as follows:
+
+1. **Route handlers and services throw `AppError` subclasses** -- e.g., `throw new NotFoundError('User not found')`. They never construct `ApiErrorResponse` objects directly.
+2. **The `errorHandler` plugin catches all errors** and formats them into the standard `ApiErrorResponse` shape (`{ error: { code, message, details? } }`).
+3. **AJV schema validation errors are handled automatically** -- Fastify's built-in JSON schema validation produces validation errors that the plugin normalizes into `VALIDATION_ERROR` responses with field-level details.
+4. **Unknown errors are sanitized in production** -- Any error that is not an `AppError` or AJV validation error is returned as `INTERNAL_ERROR` (500). In production mode, the message is replaced with a generic string to prevent information leakage.
+
+#### Error Class Hierarchy
+
+```
+Error
+  +-- AppError (base: code, statusCode, message, details?)
+        +-- NotFoundError       (NOT_FOUND, 404)
+        +-- ValidationError     (VALIDATION_ERROR, 400)
+        +-- UnauthorizedError   (UNAUTHORIZED, 401)
+        +-- ForbiddenError      (FORBIDDEN, 403)
+        +-- ConflictError       (CONFLICT, 409)
+```
+
+Error classes are defined in `server/src/errors/AppError.ts`. The `ErrorCode` type union is defined in `@cornerstone/shared` for cross-package type safety.
+
+#### Logging
+
+- 4xx errors are logged at `warn` level (client mistakes, not server failures)
+- 5xx errors are logged at `error` level (genuine server failures for alerting)
+- All logging uses Fastify's `request.log` for request-scoped context
+
+#### Plugin Registration Order
+
+```
+config -> errorHandler -> db -> routes
+```
+
+The error handler registers after config (to access `NODE_ENV` for production mode detection) but before routes (to catch errors from all route handlers).
+
 ### Paperless-ngx Integration
 
 - API proxy pattern: client requests go through Fastify, which proxies to Paperless-ngx
