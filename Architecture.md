@@ -272,6 +272,63 @@ OIDC is enabled when all four OIDC variables are set. Additional variables for P
 - HTTPS handled by an upstream reverse proxy (nginx, Traefik, Caddy, etc.)
 - Health check endpoint: `GET /api/health`
 
+## Development Environment Constraints
+
+### Sandbox Memory Limitation (4 GB RAM)
+
+The development sandbox environment has only **4 GB of total RAM**. This is insufficient to run the full Jest test suite (34+ test files across 3 workspaces) with default parallelism settings. Each jsdom worker loads React, react-dom, react-router, and testing-library, consuming approximately **200--300 MB per worker**. With Jest's default worker count (number of CPU cores minus one), the suite exhausts memory and the Node.js process is killed by the OOM reaper.
+
+### Mitigations Applied
+
+The following flags have been applied to all three test scripts (`test`, `test:watch`, `test:coverage`) in the **root `package.json`**:
+
+| Flag | Value | Purpose |
+|------|-------|---------|
+| `--max-old-space-size` | `2048` | Caps the V8 heap at 2 GB (Node.js flag), preventing a single process from consuming all available memory |
+| `--maxWorkers` | `2` | Limits Jest to 2 parallel workers instead of auto-detecting CPU cores |
+| `--workerIdleMemoryLimit` | `300MB` | Recycles any Jest worker whose memory exceeds 300 MB, preventing unbounded heap growth from jsdom leaks |
+
+Example of the current `test` script:
+
+```
+node --max-old-space-size=2048 --experimental-vm-modules node_modules/.bin/jest --maxWorkers=2 --workerIdleMemoryLimit=300MB
+```
+
+**These flags do not affect production** -- they only apply to the development test runner. The `--experimental-vm-modules` flag is required for ESM support in Jest and is unrelated to the memory constraint.
+
+### Impact
+
+- **Slower test runs**: With only 2 workers, the full suite runs sequentially across fewer processes. Wall-clock time is roughly 2-3x longer than it would be with `--maxWorkers=auto` on a machine with 4+ cores.
+- **Worker recycling overhead**: The `--workerIdleMemoryLimit` flag causes Jest to terminate and respawn workers mid-run, adding per-recycle overhead (approximately 1-2 seconds each time).
+- **No functional impact**: All tests produce the same results regardless of worker count or memory limits. Coverage numbers are unaffected.
+
+### Reversal Plan
+
+When the sandbox memory increases (8 GB or more), revert the memory-constrained test scripts in the **root `package.json`** to their ideal configuration:
+
+**Current (constrained):**
+
+```json
+"test": "node --max-old-space-size=2048 --experimental-vm-modules node_modules/.bin/jest --maxWorkers=2 --workerIdleMemoryLimit=300MB",
+"test:watch": "node --max-old-space-size=2048 --experimental-vm-modules node_modules/.bin/jest --watch --maxWorkers=2 --workerIdleMemoryLimit=300MB",
+"test:coverage": "node --max-old-space-size=2048 --experimental-vm-modules node_modules/.bin/jest --coverage --maxWorkers=2 --workerIdleMemoryLimit=300MB"
+```
+
+**Target (unconstrained):**
+
+```json
+"test": "node --experimental-vm-modules node_modules/.bin/jest",
+"test:watch": "node --experimental-vm-modules node_modules/.bin/jest --watch",
+"test:coverage": "node --experimental-vm-modules node_modules/.bin/jest --coverage"
+```
+
+Changes to make:
+
+1. **Remove** `--max-old-space-size=2048` from all three scripts (let V8 use its default heap limit)
+2. **Remove** `--maxWorkers=2` from all three scripts (let Jest auto-detect the optimal worker count)
+3. **Remove** `--workerIdleMemoryLimit=300MB` from all three scripts (or raise to `512MB` if jsdom memory leaks are still a concern)
+4. **Keep** `--experimental-vm-modules` -- this is required for ESM support and is unrelated to memory
+
 ## Schema & API Contract
 
 The database schema and API contract evolve incrementally as each epic is implemented. See:
