@@ -14,3 +14,4 @@ Architectural Decision Records for the Cornerstone project. Each ADR documents a
 | [ADR-008](ADR-008-CI-CD-Pipeline) | CI/CD Pipeline: GitHub Actions + Semantic Release | Accepted |
 | [ADR-009](ADR-009-API-Error-Handling-Strategy) | API Error Handling Strategy: Typed Error Classes + Fastify Plugin | Accepted |
 | [ADR-010](ADR-010-Authentication-Architecture) | Authentication Architecture: Sessions + OIDC + Argon2 | Accepted |
+| [ADR-011](ADR-011-E2E-Test-Architecture) | E2E Test Architecture: Playwright + Testcontainers | Accepted |
