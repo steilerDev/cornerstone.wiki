@@ -124,6 +124,41 @@ See [ADR-010: Authentication Architecture](ADR-010-Authentication-Architecture) 
 - App initialization: calls `GET /api/auth/me` to determine state (setup required / login / authenticated)
 - Components use `useAuth()` for user info, login/logout/setup actions
 
+#### Initial Setup Flow
+
+On first launch with an empty database, the application requires initial admin setup before any users can authenticate. The setup flow ensures the first user account is created securely.
+
+**Client-side flow:**
+
+1. **App initialization** calls `GET /api/auth/me` to determine the current state
+2. If `setupRequired: true` is returned (no users exist), the `AuthGuard` automatically redirects to `/setup`
+3. The user fills out the setup form (email, display name, password)
+4. On submission, the client calls `POST /api/auth/setup` with the account details
+5. After successful setup, the user is redirected to `/login` to sign in with the new credentials
+
+**Server-side protection:**
+
+- The `POST /api/auth/setup` endpoint is only accessible when no users exist in the database
+- If users already exist, it returns `403 FORBIDDEN` with error code `SETUP_COMPLETE`
+- The endpoint validates password strength (minimum 12 characters)
+- After creating the admin account, it returns `201 Created` with the user object (no session created)
+
+**State detection via `/api/auth/me`:**
+
+```json
+{
+  "user": null,
+  "setupRequired": true,
+  "oidcEnabled": false
+}
+```
+
+- `setupRequired: true` → client redirects to `/setup`
+- `user: null` (and `setupRequired: false`) → client redirects to `/login`
+- `user: {...}` → client renders the authenticated app
+
+The setup page is only accessible when `setupRequired` is true. After setup completes, the endpoint returns 403 and the client-side setup route redirects to login.
+
 #### Plugin Registration Order (Updated)
 
 ```
