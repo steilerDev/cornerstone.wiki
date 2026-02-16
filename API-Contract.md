@@ -548,6 +548,1013 @@ Admin-only routes additionally check `user.role === 'admin'` via a `requireRole(
 
 ---
 
+## EPIC-03: Work Items Core CRUD & Properties
+
+Work items are the central entity of the application. All endpoints in this section require authentication. Both admin and member roles can perform all work item operations (no role restriction).
+
+### Work Item Response Shapes
+
+**Work item summary** (used in list responses):
+
+```typescript
+interface WorkItemSummary {
+  id: string;
+  title: string;
+  status: WorkItemStatus;
+  startDate: string | null;
+  endDate: string | null;
+  durationDays: number | null;
+  assignedUser: UserSummary | null;
+  tags: TagResponse[];
+  createdAt: string;
+  updatedAt: string;
+}
+```
+
+**Work item detail** (used in single-item responses):
+
+```typescript
+interface WorkItemDetail {
+  id: string;
+  title: string;
+  description: string | null;
+  status: WorkItemStatus;
+  startDate: string | null;
+  endDate: string | null;
+  durationDays: number | null;
+  startAfter: string | null;
+  startBefore: string | null;
+  assignedUser: UserSummary | null;
+  createdBy: UserSummary | null;
+  tags: TagResponse[];
+  subtasks: SubtaskResponse[];
+  dependencies: {
+    predecessors: DependencyResponse[];
+    successors: DependencyResponse[];
+  };
+  createdAt: string;
+  updatedAt: string;
+}
+```
+
+**Supporting types:**
+
+```typescript
+type WorkItemStatus = 'not_started' | 'in_progress' | 'completed' | 'blocked';
+type DependencyType = 'finish_to_start' | 'start_to_start' | 'finish_to_finish' | 'start_to_finish';
+
+interface UserSummary {
+  id: string;
+  displayName: string;
+  email: string;
+}
+
+interface TagResponse {
+  id: string;
+  name: string;
+  color: string | null;
+}
+
+interface SubtaskResponse {
+  id: string;
+  title: string;
+  isCompleted: boolean;
+  sortOrder: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+interface DependencyResponse {
+  workItem: WorkItemSummary;
+  dependencyType: DependencyType;
+}
+```
+
+**Notes on the detail response:**
+- `tags` are always embedded (not paginated; a work item is unlikely to have more than ~20 tags).
+- `subtasks` are always embedded, sorted by `sortOrder` ascending.
+- `dependencies.predecessors` lists work items that this item depends on. `dependencies.successors` lists work items that depend on this item. Both include a summary of the related work item.
+- Notes are NOT embedded in the detail response. They are fetched separately via `GET /api/work-items/:id/notes` to allow independent pagination if needed in the future.
+
+---
+
+### Work Item Endpoints
+
+#### `GET /api/work-items`
+
+Returns a paginated, filterable, sortable list of work items.
+
+**Auth required**: Yes
+
+**Query parameters:**
+
+| Parameter | Type | Default | Description |
+|-----------|------|---------|-------------|
+| `page` | integer | `1` | Page number (1-indexed) |
+| `pageSize` | integer | `25` | Items per page (max 100) |
+| `status` | string | (none) | Filter by status. One of: `not_started`, `in_progress`, `completed`, `blocked` |
+| `assignedUserId` | string | (none) | Filter by assigned user UUID |
+| `tagId` | string | (none) | Filter by tag UUID (returns work items that have this tag) |
+| `q` | string | (none) | Search title and description (case-insensitive substring match) |
+| `sortBy` | string | `created_at` | Sort field. One of: `title`, `status`, `start_date`, `end_date`, `created_at`, `updated_at` |
+| `sortOrder` | string | `desc` | Sort direction: `asc` or `desc` |
+
+**Response** (200 OK):
+```json
+{
+  "items": [
+    {
+      "id": "a1b2c3d4-e5f6-7890-abcd-ef1234567890",
+      "title": "Foundation Work",
+      "status": "in_progress",
+      "startDate": "2026-03-01",
+      "endDate": "2026-03-15",
+      "durationDays": 14,
+      "assignedUser": {
+        "id": "550e8400-e29b-41d4-a716-446655440000",
+        "displayName": "Admin User",
+        "email": "admin@example.com"
+      },
+      "tags": [
+        { "id": "t1", "name": "Structural", "color": "#FF5733" }
+      ],
+      "createdAt": "2026-02-15T10:00:00.000Z",
+      "updatedAt": "2026-02-15T10:00:00.000Z"
+    }
+  ],
+  "pagination": {
+    "page": 1,
+    "pageSize": 25,
+    "totalItems": 1,
+    "totalPages": 1
+  }
+}
+```
+
+**Error responses:**
+
+| HTTP Status | Error Code | When |
+|-------------|------------|------|
+| 400 | `VALIDATION_ERROR` | Invalid query parameters (e.g., invalid status value, page < 1, pageSize > 100) |
+| 401 | `UNAUTHORIZED` | No valid session |
+
+---
+
+#### `POST /api/work-items`
+
+Creates a new work item.
+
+**Auth required**: Yes
+
+**Request body:**
+```json
+{
+  "title": "Foundation Work",
+  "description": "Excavation and concrete pouring for the foundation",
+  "status": "not_started",
+  "startDate": "2026-03-01",
+  "endDate": "2026-03-15",
+  "durationDays": 14,
+  "startAfter": "2026-02-28",
+  "startBefore": "2026-03-10",
+  "assignedUserId": "550e8400-e29b-41d4-a716-446655440000",
+  "tagIds": ["t1", "t2"]
+}
+```
+
+| Field | Type | Required | Validation |
+|-------|------|----------|------------|
+| `title` | string | Yes | 1-500 characters |
+| `description` | string | No | Max 10000 characters |
+| `status` | string | No | One of: `not_started`, `in_progress`, `completed`, `blocked`. Default: `not_started` |
+| `startDate` | string | No | ISO 8601 date (YYYY-MM-DD) |
+| `endDate` | string | No | ISO 8601 date (YYYY-MM-DD). Must be >= `startDate` if both provided |
+| `durationDays` | integer | No | >= 0 |
+| `startAfter` | string | No | ISO 8601 date (YYYY-MM-DD) |
+| `startBefore` | string | No | ISO 8601 date (YYYY-MM-DD). Must be >= `startAfter` if both provided |
+| `assignedUserId` | string | No | Must be a valid, active user UUID |
+| `tagIds` | string[] | No | Array of existing tag UUIDs |
+
+The `createdBy` field is automatically set to the authenticated user's ID.
+
+**Response** (201 Created):
+
+Returns a `WorkItemDetail` object (same shape as `GET /api/work-items/:id`).
+
+**Error responses:**
+
+| HTTP Status | Error Code | When |
+|-------------|------------|------|
+| 400 | `VALIDATION_ERROR` | Empty title, invalid status, invalid date format, startDate > endDate, startAfter > startBefore, non-existent assignedUserId or tagIds |
+| 401 | `UNAUTHORIZED` | No valid session |
+
+---
+
+#### `GET /api/work-items/:id`
+
+Returns a single work item with full detail including tags, subtasks, and dependencies.
+
+**Auth required**: Yes
+
+**Path parameters:**
+
+| Parameter | Type | Description |
+|-----------|------|-------------|
+| `id` | string | Work item UUID |
+
+**Response** (200 OK):
+```json
+{
+  "id": "a1b2c3d4-e5f6-7890-abcd-ef1234567890",
+  "title": "Foundation Work",
+  "description": "Excavation and concrete pouring for the foundation",
+  "status": "in_progress",
+  "startDate": "2026-03-01",
+  "endDate": "2026-03-15",
+  "durationDays": 14,
+  "startAfter": "2026-02-28",
+  "startBefore": "2026-03-10",
+  "assignedUser": {
+    "id": "550e8400-e29b-41d4-a716-446655440000",
+    "displayName": "Admin User",
+    "email": "admin@example.com"
+  },
+  "createdBy": {
+    "id": "550e8400-e29b-41d4-a716-446655440000",
+    "displayName": "Admin User",
+    "email": "admin@example.com"
+  },
+  "tags": [
+    { "id": "t1", "name": "Structural", "color": "#FF5733" }
+  ],
+  "subtasks": [
+    {
+      "id": "s1",
+      "title": "Excavate site",
+      "isCompleted": true,
+      "sortOrder": 0,
+      "createdAt": "2026-02-15T10:00:00.000Z",
+      "updatedAt": "2026-02-16T08:00:00.000Z"
+    },
+    {
+      "id": "s2",
+      "title": "Pour concrete",
+      "isCompleted": false,
+      "sortOrder": 1,
+      "createdAt": "2026-02-15T10:00:00.000Z",
+      "updatedAt": "2026-02-15T10:00:00.000Z"
+    }
+  ],
+  "dependencies": {
+    "predecessors": [
+      {
+        "workItem": {
+          "id": "prev-item-id",
+          "title": "Site Survey",
+          "status": "completed",
+          "startDate": "2026-02-20",
+          "endDate": "2026-02-22",
+          "durationDays": 2,
+          "assignedUser": null,
+          "tags": [],
+          "createdAt": "2026-02-10T10:00:00.000Z",
+          "updatedAt": "2026-02-22T10:00:00.000Z"
+        },
+        "dependencyType": "finish_to_start"
+      }
+    ],
+    "successors": []
+  },
+  "createdAt": "2026-02-15T10:00:00.000Z",
+  "updatedAt": "2026-02-16T08:00:00.000Z"
+}
+```
+
+**Error responses:**
+
+| HTTP Status | Error Code | When |
+|-------------|------------|------|
+| 401 | `UNAUTHORIZED` | No valid session |
+| 404 | `NOT_FOUND` | Work item ID does not exist |
+
+---
+
+#### `PATCH /api/work-items/:id`
+
+Updates a work item. All fields are optional; only provided fields are updated. The `updatedAt` timestamp is set automatically.
+
+**Auth required**: Yes
+
+**Path parameters:**
+
+| Parameter | Type | Description |
+|-----------|------|-------------|
+| `id` | string | Work item UUID |
+
+**Request body** (all fields optional, at least one required):
+```json
+{
+  "title": "Updated Foundation Work",
+  "description": "Updated description",
+  "status": "completed",
+  "startDate": "2026-03-01",
+  "endDate": "2026-03-20",
+  "durationDays": 19,
+  "startAfter": null,
+  "startBefore": null,
+  "assignedUserId": "550e8400-e29b-41d4-a716-446655440000",
+  "tagIds": ["t1", "t3"]
+}
+```
+
+| Field | Type | Validation |
+|-------|------|------------|
+| `title` | string | 1-500 characters |
+| `description` | string \| null | Max 10000 characters; null clears the description |
+| `status` | string | One of: `not_started`, `in_progress`, `completed`, `blocked` |
+| `startDate` | string \| null | ISO 8601 date or null to clear |
+| `endDate` | string \| null | ISO 8601 date or null to clear. Must be >= `startDate` if both are set |
+| `durationDays` | integer \| null | >= 0 or null to clear |
+| `startAfter` | string \| null | ISO 8601 date or null to clear |
+| `startBefore` | string \| null | ISO 8601 date or null to clear. Must be >= `startAfter` if both are set |
+| `assignedUserId` | string \| null | Valid active user UUID or null to unassign |
+| `tagIds` | string[] | Array of tag UUIDs. Replaces all current tags (set-semantics). Pass `[]` to remove all tags. |
+
+**Notes:**
+- When `tagIds` is provided, it replaces the entire tag set for the work item. Existing tag associations not in the array are removed; new ones are added.
+- Nullable fields can be explicitly set to `null` to clear the value.
+
+**Response** (200 OK):
+
+Returns the updated `WorkItemDetail` object.
+
+**Error responses:**
+
+| HTTP Status | Error Code | When |
+|-------------|------------|------|
+| 400 | `VALIDATION_ERROR` | Invalid field values, startDate > endDate, startAfter > startBefore, non-existent assignedUserId or tagIds, no fields provided |
+| 401 | `UNAUTHORIZED` | No valid session |
+| 404 | `NOT_FOUND` | Work item ID does not exist |
+
+---
+
+#### `DELETE /api/work-items/:id`
+
+Deletes a work item. Cascades to notes, subtasks, tag associations, and dependencies.
+
+**Auth required**: Yes
+
+**Path parameters:**
+
+| Parameter | Type | Description |
+|-----------|------|-------------|
+| `id` | string | Work item UUID |
+
+**Response** (204 No Content): Empty body.
+
+**Error responses:**
+
+| HTTP Status | Error Code | When |
+|-------------|------------|------|
+| 401 | `UNAUTHORIZED` | No valid session |
+| 404 | `NOT_FOUND` | Work item ID does not exist |
+
+---
+
+### Tag Endpoints
+
+Tags are a shared resource used to organize work items (and later, household items). The tag list is expected to remain small (fewer than ~100 tags) so no pagination is used.
+
+#### `GET /api/tags`
+
+Returns all tags sorted alphabetically by name.
+
+**Auth required**: Yes
+
+**Response** (200 OK):
+```json
+{
+  "tags": [
+    { "id": "t1", "name": "Electrical", "color": "#FFD700" },
+    { "id": "t2", "name": "Plumbing", "color": "#4682B4" },
+    { "id": "t3", "name": "Structural", "color": "#FF5733" }
+  ]
+}
+```
+
+**Error responses:**
+
+| HTTP Status | Error Code | When |
+|-------------|------------|------|
+| 401 | `UNAUTHORIZED` | No valid session |
+
+---
+
+#### `POST /api/tags`
+
+Creates a new tag.
+
+**Auth required**: Yes
+
+**Request body:**
+```json
+{
+  "name": "Electrical",
+  "color": "#FFD700"
+}
+```
+
+| Field | Type | Required | Validation |
+|-------|------|----------|------------|
+| `name` | string | Yes | 1-50 characters. Must be unique (case-insensitive). |
+| `color` | string | No | Hex color code matching `/^#[0-9A-Fa-f]{6}$/`, or null |
+
+**Response** (201 Created):
+```json
+{
+  "id": "t1",
+  "name": "Electrical",
+  "color": "#FFD700",
+  "createdAt": "2026-02-15T10:00:00.000Z"
+}
+```
+
+**Error responses:**
+
+| HTTP Status | Error Code | When |
+|-------------|------------|------|
+| 400 | `VALIDATION_ERROR` | Empty name, name too long, invalid color format |
+| 401 | `UNAUTHORIZED` | No valid session |
+| 409 | `CONFLICT` | A tag with the same name already exists (case-insensitive) |
+
+---
+
+#### `PATCH /api/tags/:id`
+
+Updates a tag's name and/or color.
+
+**Auth required**: Yes
+
+**Path parameters:**
+
+| Parameter | Type | Description |
+|-----------|------|-------------|
+| `id` | string | Tag UUID |
+
+**Request body** (at least one field required):
+```json
+{
+  "name": "Electrical Work",
+  "color": "#FFAA00"
+}
+```
+
+| Field | Type | Validation |
+|-------|------|------------|
+| `name` | string | 1-50 characters. Must be unique (case-insensitive). |
+| `color` | string \| null | Hex color code or null to clear |
+
+**Response** (200 OK):
+```json
+{
+  "id": "t1",
+  "name": "Electrical Work",
+  "color": "#FFAA00",
+  "createdAt": "2026-02-15T10:00:00.000Z"
+}
+```
+
+**Error responses:**
+
+| HTTP Status | Error Code | When |
+|-------------|------------|------|
+| 400 | `VALIDATION_ERROR` | Invalid fields or no fields provided |
+| 401 | `UNAUTHORIZED` | No valid session |
+| 404 | `NOT_FOUND` | Tag ID does not exist |
+| 409 | `CONFLICT` | A tag with the new name already exists (case-insensitive) |
+
+---
+
+#### `DELETE /api/tags/:id`
+
+Deletes a tag. Cascading removes the tag from all work items that reference it.
+
+**Auth required**: Yes
+
+**Path parameters:**
+
+| Parameter | Type | Description |
+|-----------|------|-------------|
+| `id` | string | Tag UUID |
+
+**Response** (204 No Content): Empty body.
+
+**Error responses:**
+
+| HTTP Status | Error Code | When |
+|-------------|------------|------|
+| 401 | `UNAUTHORIZED` | No valid session |
+| 404 | `NOT_FOUND` | Tag ID does not exist |
+
+---
+
+### Note Endpoints
+
+Notes are nested under work items. All note endpoints require the parent work item to exist.
+
+#### `GET /api/work-items/:workItemId/notes`
+
+Returns all notes for a work item, sorted by `created_at` descending (newest first).
+
+**Auth required**: Yes
+
+**Path parameters:**
+
+| Parameter | Type | Description |
+|-----------|------|-------------|
+| `workItemId` | string | Work item UUID |
+
+**Response** (200 OK):
+```json
+{
+  "notes": [
+    {
+      "id": "n1",
+      "content": "Foundation concrete has cured successfully.",
+      "createdBy": {
+        "id": "550e8400-e29b-41d4-a716-446655440000",
+        "displayName": "Admin User"
+      },
+      "createdAt": "2026-02-16T14:00:00.000Z",
+      "updatedAt": "2026-02-16T14:00:00.000Z"
+    }
+  ]
+}
+```
+
+The `createdBy` object contains `id` and `displayName` only (not the full user response). If the creating user has been deleted (SET NULL), `createdBy` is `null`.
+
+**Error responses:**
+
+| HTTP Status | Error Code | When |
+|-------------|------------|------|
+| 401 | `UNAUTHORIZED` | No valid session |
+| 404 | `NOT_FOUND` | Work item ID does not exist |
+
+---
+
+#### `POST /api/work-items/:workItemId/notes`
+
+Adds a note to a work item. The `createdBy` is automatically set to the authenticated user.
+
+**Auth required**: Yes
+
+**Path parameters:**
+
+| Parameter | Type | Description |
+|-----------|------|-------------|
+| `workItemId` | string | Work item UUID |
+
+**Request body:**
+```json
+{
+  "content": "Foundation concrete has cured successfully."
+}
+```
+
+| Field | Type | Required | Validation |
+|-------|------|----------|------------|
+| `content` | string | Yes | 1-10000 characters |
+
+**Response** (201 Created):
+```json
+{
+  "id": "n1",
+  "content": "Foundation concrete has cured successfully.",
+  "createdBy": {
+    "id": "550e8400-e29b-41d4-a716-446655440000",
+    "displayName": "Admin User"
+  },
+  "createdAt": "2026-02-16T14:00:00.000Z",
+  "updatedAt": "2026-02-16T14:00:00.000Z"
+}
+```
+
+**Error responses:**
+
+| HTTP Status | Error Code | When |
+|-------------|------------|------|
+| 400 | `VALIDATION_ERROR` | Empty content |
+| 401 | `UNAUTHORIZED` | No valid session |
+| 404 | `NOT_FOUND` | Work item ID does not exist |
+
+---
+
+#### `PATCH /api/work-items/:workItemId/notes/:noteId`
+
+Updates a note's content. Only the note's author or an admin can edit a note.
+
+**Auth required**: Yes
+
+**Path parameters:**
+
+| Parameter | Type | Description |
+|-----------|------|-------------|
+| `workItemId` | string | Work item UUID |
+| `noteId` | string | Note UUID |
+
+**Request body:**
+```json
+{
+  "content": "Updated note content."
+}
+```
+
+| Field | Type | Required | Validation |
+|-------|------|----------|------------|
+| `content` | string | Yes | 1-10000 characters |
+
+**Response** (200 OK): Returns the updated note object.
+
+**Error responses:**
+
+| HTTP Status | Error Code | When |
+|-------------|------------|------|
+| 400 | `VALIDATION_ERROR` | Empty content |
+| 401 | `UNAUTHORIZED` | No valid session |
+| 403 | `FORBIDDEN` | Non-admin user trying to edit another user's note |
+| 404 | `NOT_FOUND` | Work item or note does not exist |
+
+---
+
+#### `DELETE /api/work-items/:workItemId/notes/:noteId`
+
+Deletes a note. Only the note's author or an admin can delete a note.
+
+**Auth required**: Yes
+
+**Path parameters:**
+
+| Parameter | Type | Description |
+|-----------|------|-------------|
+| `workItemId` | string | Work item UUID |
+| `noteId` | string | Note UUID |
+
+**Response** (204 No Content): Empty body.
+
+**Error responses:**
+
+| HTTP Status | Error Code | When |
+|-------------|------------|------|
+| 401 | `UNAUTHORIZED` | No valid session |
+| 403 | `FORBIDDEN` | Non-admin user trying to delete another user's note |
+| 404 | `NOT_FOUND` | Work item or note does not exist |
+
+---
+
+### Subtask Endpoints
+
+Subtasks are nested under work items. All subtask endpoints require the parent work item to exist.
+
+#### `GET /api/work-items/:workItemId/subtasks`
+
+Returns all subtasks for a work item, sorted by `sort_order` ascending.
+
+**Auth required**: Yes
+
+**Path parameters:**
+
+| Parameter | Type | Description |
+|-----------|------|-------------|
+| `workItemId` | string | Work item UUID |
+
+**Response** (200 OK):
+```json
+{
+  "subtasks": [
+    {
+      "id": "s1",
+      "title": "Excavate site",
+      "isCompleted": true,
+      "sortOrder": 0,
+      "createdAt": "2026-02-15T10:00:00.000Z",
+      "updatedAt": "2026-02-16T08:00:00.000Z"
+    },
+    {
+      "id": "s2",
+      "title": "Pour concrete",
+      "isCompleted": false,
+      "sortOrder": 1,
+      "createdAt": "2026-02-15T10:00:00.000Z",
+      "updatedAt": "2026-02-15T10:00:00.000Z"
+    }
+  ]
+}
+```
+
+**Error responses:**
+
+| HTTP Status | Error Code | When |
+|-------------|------------|------|
+| 401 | `UNAUTHORIZED` | No valid session |
+| 404 | `NOT_FOUND` | Work item ID does not exist |
+
+---
+
+#### `POST /api/work-items/:workItemId/subtasks`
+
+Adds a subtask to a work item. If `sortOrder` is not provided, the subtask is appended to the end (max sort_order + 1).
+
+**Auth required**: Yes
+
+**Path parameters:**
+
+| Parameter | Type | Description |
+|-----------|------|-------------|
+| `workItemId` | string | Work item UUID |
+
+**Request body:**
+```json
+{
+  "title": "Excavate site",
+  "sortOrder": 0
+}
+```
+
+| Field | Type | Required | Validation |
+|-------|------|----------|------------|
+| `title` | string | Yes | 1-500 characters |
+| `sortOrder` | integer | No | >= 0 |
+
+**Response** (201 Created):
+```json
+{
+  "id": "s1",
+  "title": "Excavate site",
+  "isCompleted": false,
+  "sortOrder": 0,
+  "createdAt": "2026-02-15T10:00:00.000Z",
+  "updatedAt": "2026-02-15T10:00:00.000Z"
+}
+```
+
+**Error responses:**
+
+| HTTP Status | Error Code | When |
+|-------------|------------|------|
+| 400 | `VALIDATION_ERROR` | Empty title, non-integer sortOrder |
+| 401 | `UNAUTHORIZED` | No valid session |
+| 404 | `NOT_FOUND` | Work item ID does not exist |
+
+---
+
+#### `PATCH /api/work-items/:workItemId/subtasks/:subtaskId`
+
+Updates a subtask's title, completion status, and/or sort order.
+
+**Auth required**: Yes
+
+**Path parameters:**
+
+| Parameter | Type | Description |
+|-----------|------|-------------|
+| `workItemId` | string | Work item UUID |
+| `subtaskId` | string | Subtask UUID |
+
+**Request body** (at least one field required):
+```json
+{
+  "title": "Updated subtask title",
+  "isCompleted": true,
+  "sortOrder": 2
+}
+```
+
+| Field | Type | Validation |
+|-------|------|------------|
+| `title` | string | 1-500 characters |
+| `isCompleted` | boolean | true or false |
+| `sortOrder` | integer | >= 0 |
+
+**Response** (200 OK): Returns the updated subtask object.
+
+**Error responses:**
+
+| HTTP Status | Error Code | When |
+|-------------|------------|------|
+| 400 | `VALIDATION_ERROR` | Invalid fields or no fields provided |
+| 401 | `UNAUTHORIZED` | No valid session |
+| 404 | `NOT_FOUND` | Work item or subtask does not exist |
+
+---
+
+#### `DELETE /api/work-items/:workItemId/subtasks/:subtaskId`
+
+Deletes a subtask.
+
+**Auth required**: Yes
+
+**Path parameters:**
+
+| Parameter | Type | Description |
+|-----------|------|-------------|
+| `workItemId` | string | Work item UUID |
+| `subtaskId` | string | Subtask UUID |
+
+**Response** (204 No Content): Empty body.
+
+**Error responses:**
+
+| HTTP Status | Error Code | When |
+|-------------|------------|------|
+| 401 | `UNAUTHORIZED` | No valid session |
+| 404 | `NOT_FOUND` | Work item or subtask does not exist |
+
+---
+
+#### `PATCH /api/work-items/:workItemId/subtasks/reorder`
+
+Bulk reorders all subtasks for a work item. Accepts an ordered array of subtask IDs and updates the `sort_order` of each subtask to match the array index.
+
+**Auth required**: Yes
+
+**Path parameters:**
+
+| Parameter | Type | Description |
+|-----------|------|-------------|
+| `workItemId` | string | Work item UUID |
+
+**Request body:**
+```json
+{
+  "subtaskIds": ["s2", "s1", "s3"]
+}
+```
+
+| Field | Type | Required | Validation |
+|-------|------|----------|------------|
+| `subtaskIds` | string[] | Yes | Array of subtask UUIDs. Must contain ALL subtask IDs belonging to this work item (no subset reordering). |
+
+Each subtask's `sort_order` is set to its index in the array (0-indexed). All subtask `updatedAt` timestamps are updated.
+
+**Response** (200 OK):
+```json
+{
+  "subtasks": [
+    { "id": "s2", "title": "Pour concrete", "isCompleted": false, "sortOrder": 0, "createdAt": "...", "updatedAt": "..." },
+    { "id": "s1", "title": "Excavate site", "isCompleted": true, "sortOrder": 1, "createdAt": "...", "updatedAt": "..." },
+    { "id": "s3", "title": "Inspect foundation", "isCompleted": false, "sortOrder": 2, "createdAt": "...", "updatedAt": "..." }
+  ]
+}
+```
+
+**Error responses:**
+
+| HTTP Status | Error Code | When |
+|-------------|------------|------|
+| 400 | `VALIDATION_ERROR` | Empty array, any subtask ID does not belong to this work item, array does not contain all subtask IDs for this work item, duplicate IDs |
+| 401 | `UNAUTHORIZED` | No valid session |
+| 404 | `NOT_FOUND` | Work item ID does not exist |
+
+---
+
+### Dependency Endpoints
+
+Dependencies define predecessor/successor relationships between work items for scheduling.
+
+#### `GET /api/work-items/:id/dependencies`
+
+Returns both predecessors and successors for a work item.
+
+**Auth required**: Yes
+
+**Path parameters:**
+
+| Parameter | Type | Description |
+|-----------|------|-------------|
+| `id` | string | Work item UUID |
+
+**Response** (200 OK):
+```json
+{
+  "predecessors": [
+    {
+      "workItem": {
+        "id": "prev-item-id",
+        "title": "Site Survey",
+        "status": "completed",
+        "startDate": "2026-02-20",
+        "endDate": "2026-02-22",
+        "durationDays": 2,
+        "assignedUser": null,
+        "tags": [],
+        "createdAt": "2026-02-10T10:00:00.000Z",
+        "updatedAt": "2026-02-22T10:00:00.000Z"
+      },
+      "dependencyType": "finish_to_start"
+    }
+  ],
+  "successors": [
+    {
+      "workItem": {
+        "id": "next-item-id",
+        "title": "Framing",
+        "status": "not_started",
+        "startDate": null,
+        "endDate": null,
+        "durationDays": null,
+        "assignedUser": null,
+        "tags": [],
+        "createdAt": "2026-02-10T10:00:00.000Z",
+        "updatedAt": "2026-02-10T10:00:00.000Z"
+      },
+      "dependencyType": "finish_to_start"
+    }
+  ]
+}
+```
+
+**Error responses:**
+
+| HTTP Status | Error Code | When |
+|-------------|------------|------|
+| 401 | `UNAUTHORIZED` | No valid session |
+| 404 | `NOT_FOUND` | Work item ID does not exist |
+
+---
+
+#### `POST /api/work-items/:id/dependencies`
+
+Adds a dependency to a work item. The work item identified by `:id` becomes the **successor** (it depends on `predecessorId`).
+
+**Auth required**: Yes
+
+**Path parameters:**
+
+| Parameter | Type | Description |
+|-----------|------|-------------|
+| `id` | string | Successor work item UUID (the item that depends on the predecessor) |
+
+**Request body:**
+```json
+{
+  "predecessorId": "prev-item-id",
+  "dependencyType": "finish_to_start"
+}
+```
+
+| Field | Type | Required | Validation |
+|-------|------|----------|------------|
+| `predecessorId` | string | Yes | Must be a valid work item UUID, different from `:id` |
+| `dependencyType` | string | No | One of: `finish_to_start`, `start_to_start`, `finish_to_finish`, `start_to_finish`. Default: `finish_to_start` |
+
+**Circular dependency detection:** Before creating the dependency, the server performs a depth-first traversal of the dependency graph starting from the predecessor, following the successor direction. If the traversal reaches the current work item (`:id`), a cycle would be created and the request is rejected.
+
+**Response** (201 Created):
+```json
+{
+  "predecessorId": "prev-item-id",
+  "successorId": "a1b2c3d4-e5f6-7890-abcd-ef1234567890",
+  "dependencyType": "finish_to_start"
+}
+```
+
+**Error responses:**
+
+| HTTP Status | Error Code | When |
+|-------------|------------|------|
+| 400 | `VALIDATION_ERROR` | Missing predecessorId, self-referencing dependency (predecessorId === :id), invalid dependencyType |
+| 401 | `UNAUTHORIZED` | No valid session |
+| 404 | `NOT_FOUND` | Either work item (successor or predecessor) does not exist |
+| 409 | `CIRCULAR_DEPENDENCY` | Adding this dependency would create a cycle. The `details` field includes `cycle` (array of work item IDs in the detected cycle) |
+| 409 | `DUPLICATE_DEPENDENCY` | A dependency between these two work items already exists |
+
+---
+
+#### `DELETE /api/work-items/:id/dependencies/:predecessorId`
+
+Removes a dependency from a work item.
+
+**Auth required**: Yes
+
+**Path parameters:**
+
+| Parameter | Type | Description |
+|-----------|------|-------------|
+| `id` | string | Successor work item UUID |
+| `predecessorId` | string | Predecessor work item UUID |
+
+**Response** (204 No Content): Empty body.
+
+**Error responses:**
+
+| HTTP Status | Error Code | When |
+|-------------|------------|------|
+| 401 | `UNAUTHORIZED` | No valid session |
+| 404 | `NOT_FOUND` | The dependency (this predecessor/successor pair) does not exist |
+
+---
+
 ## Conventions
 
 ### Base URL
@@ -604,6 +1611,8 @@ All error codes are defined as an `ErrorCode` string literal union type in `@cor
 | `OIDC_NOT_CONFIGURED` | 404 | OIDC not available | OIDC env vars not set |
 | `OIDC_ERROR` | 502 | OIDC provider error | OIDC provider returned an error or is unreachable |
 | `EMAIL_CONFLICT` | 409 | Email already in use | OIDC user's email matches a different auth provider's user |
+| `CIRCULAR_DEPENDENCY` | 409 | Circular dependency detected | Adding a work item dependency would create a cycle in the dependency graph |
+| `DUPLICATE_DEPENDENCY` | 409 | Duplicate dependency | A dependency between the same predecessor and successor already exists |
 
 ### Validation Error Details
 
@@ -665,7 +1674,57 @@ All requests and responses use `application/json`, except:
 
 ### Pagination
 
-Pagination conventions will be defined when list endpoints are implemented (EPIC-03). The `GET /api/users` endpoint does not use pagination since the application supports fewer than 5 users.
+Offset-based pagination is used for list endpoints that may return many items. The standard query parameters and response shape are:
+
+**Query parameters:**
+
+| Parameter | Type | Default | Constraints | Description |
+|-----------|------|---------|-------------|-------------|
+| `page` | integer | `1` | >= 1 | Page number (1-indexed) |
+| `pageSize` | integer | `25` | 1-100 | Items per page |
+
+**Response metadata:**
+
+All paginated list responses include a `pagination` object alongside the `items` array:
+
+```json
+{
+  "items": [...],
+  "pagination": {
+    "page": 1,
+    "pageSize": 25,
+    "totalItems": 47,
+    "totalPages": 2
+  }
+}
+```
+
+| Field | Type | Description |
+|-------|------|-------------|
+| `page` | integer | Current page number |
+| `pageSize` | integer | Items per page (as requested, clamped to 1-100) |
+| `totalItems` | integer | Total number of items matching the filter criteria |
+| `totalPages` | integer | Computed: `ceil(totalItems / pageSize)` |
+
+**Notes:**
+- Page numbers are 1-indexed. Requesting page 0 or negative numbers returns a validation error.
+- Requesting a page beyond `totalPages` returns an empty `items` array with valid pagination metadata.
+- The `GET /api/users` endpoint does not use pagination (fewer than 5 users). The `GET /api/tags` endpoint does not use pagination (tags are expected to be a manageable number).
+
+### Filtering & Sorting
+
+List endpoints support filtering and sorting via query parameters:
+
+**Filtering:**
+- Filter parameters use the exact field name (e.g., `status`, `assignedUserId`, `tagId`)
+- Multiple values for the same filter are not supported in a single parameter; use one value per filter
+- Multiple different filters are combined with AND logic
+- Text search uses the `q` parameter for case-insensitive substring matching
+
+**Sorting:**
+- `sortBy` specifies the field to sort by (default varies per endpoint)
+- `sortOrder` specifies direction: `asc` or `desc` (default varies per endpoint)
+- Only one sort field is supported per request
 
 ### User Response Shape
 

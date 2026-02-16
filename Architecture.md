@@ -85,8 +85,10 @@ See [ADR-007: Project Structure](ADR-007-Project-Structure) for the full directo
     }
   }
   ```
-- Pagination, filtering, and sorting conventions (TBD per-epic)
 - Request validation via Fastify's JSON schema (AJV)
+- **Pagination**: Offset-based with `page` (1-indexed, default 1) and `pageSize` (default 25, max 100). Response includes `{ items: [...], pagination: { page, pageSize, totalItems, totalPages } }`. See [API Contract](API-Contract#pagination) for full specification.
+- **Filtering**: Query parameters per field (e.g., `?status=in_progress&assignedUserId=...`). Multiple filters are combined with AND logic. Text search via `q` parameter.
+- **Sorting**: `sortBy` and `sortOrder` (`asc`/`desc`) query parameters. One sort field per request.
 
 ### Authentication
 
