@@ -7,6 +7,7 @@ Welcome to the Cornerstone project wiki -- the documentation hub for the home bu
 - [Architecture](Architecture) -- System design overview, tech stack, conventions
 - [API Contract](API-Contract) -- REST API endpoint specifications (evolves per-epic)
 - [Schema](Schema) -- Database schema documentation (evolves per-epic)
+- [Style Guide](Style-Guide) -- Design system, tokens, color palette, typography, component patterns, dark mode
 
 ## Architectural Decision Records
 
