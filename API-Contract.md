@@ -1555,6 +1555,243 @@ Removes a dependency from a work item.
 
 ---
 
+## EPIC-05: Budget Management
+
+Budget management endpoints for tracking construction costs, vendors, invoices, financing sources, and subsidy programs. All endpoints in this section require authentication. Both admin and member roles can perform all budget operations (no role restriction).
+
+### Budget Category Response Shape
+
+```typescript
+interface BudgetCategoryResponse {
+  id: string;
+  name: string;
+  description: string | null;
+  color: string | null;
+  sortOrder: number;
+  createdAt: string;   // ISO 8601
+  updatedAt: string;   // ISO 8601
+}
+```
+
+---
+
+### Budget Category Endpoints
+
+Budget categories are a small, finite collection (typically 10-20 items). They are NOT paginated.
+
+#### `GET /api/budget-categories`
+
+Returns all budget categories sorted by `sort_order` ascending.
+
+**Auth required**: Yes
+
+**Response** (200 OK):
+```json
+{
+  "categories": [
+    {
+      "id": "bc-materials",
+      "name": "Materials",
+      "description": "Raw materials and building supplies",
+      "color": "#3B82F6",
+      "sortOrder": 0,
+      "createdAt": "2026-02-20T10:00:00.000Z",
+      "updatedAt": "2026-02-20T10:00:00.000Z"
+    },
+    {
+      "id": "bc-labor",
+      "name": "Labor",
+      "description": "Contractor and worker labor costs",
+      "color": "#EF4444",
+      "sortOrder": 1,
+      "createdAt": "2026-02-20T10:00:00.000Z",
+      "updatedAt": "2026-02-20T10:00:00.000Z"
+    }
+  ]
+}
+```
+
+**Error responses:**
+
+| HTTP Status | Error Code | When |
+|-------------|------------|------|
+| 401 | `UNAUTHORIZED` | No valid session |
+
+---
+
+#### `POST /api/budget-categories`
+
+Creates a new budget category.
+
+**Auth required**: Yes
+
+**Request body:**
+```json
+{
+  "name": "Appliances",
+  "description": "Kitchen and household appliances",
+  "color": "#F472B6",
+  "sortOrder": 10
+}
+```
+
+| Field | Type | Required | Validation |
+|-------|------|----------|------------|
+| `name` | string | Yes | 1-100 characters. Must be unique (case-insensitive). |
+| `description` | string | No | Max 500 characters. |
+| `color` | string | No | Hex color code matching `/^#[0-9A-Fa-f]{6}$/`, or null |
+| `sortOrder` | integer | No | >= 0. Default: 0 |
+
+**Response** (201 Created):
+```json
+{
+  "id": "a1b2c3d4-e5f6-7890-abcd-ef1234567890",
+  "name": "Appliances",
+  "description": "Kitchen and household appliances",
+  "color": "#F472B6",
+  "sortOrder": 10,
+  "createdAt": "2026-02-20T14:00:00.000Z",
+  "updatedAt": "2026-02-20T14:00:00.000Z"
+}
+```
+
+**Error responses:**
+
+| HTTP Status | Error Code | When |
+|-------------|------------|------|
+| 400 | `VALIDATION_ERROR` | Empty name, name too long, description too long, invalid color format, negative sortOrder |
+| 401 | `UNAUTHORIZED` | No valid session |
+| 409 | `CONFLICT` | A category with the same name already exists (case-insensitive) |
+
+---
+
+#### `GET /api/budget-categories/:id`
+
+Returns a single budget category.
+
+**Auth required**: Yes
+
+**Path parameters:**
+
+| Parameter | Type | Description |
+|-----------|------|-------------|
+| `id` | string | Budget category UUID |
+
+**Response** (200 OK):
+```json
+{
+  "id": "bc-materials",
+  "name": "Materials",
+  "description": "Raw materials and building supplies",
+  "color": "#3B82F6",
+  "sortOrder": 0,
+  "createdAt": "2026-02-20T10:00:00.000Z",
+  "updatedAt": "2026-02-20T10:00:00.000Z"
+}
+```
+
+**Error responses:**
+
+| HTTP Status | Error Code | When |
+|-------------|------------|------|
+| 401 | `UNAUTHORIZED` | No valid session |
+| 404 | `NOT_FOUND` | Budget category ID does not exist |
+
+---
+
+#### `PATCH /api/budget-categories/:id`
+
+Updates a budget category's name, description, color, and/or sort order.
+
+**Auth required**: Yes
+
+**Path parameters:**
+
+| Parameter | Type | Description |
+|-----------|------|-------------|
+| `id` | string | Budget category UUID |
+
+**Request body** (at least one field required):
+```json
+{
+  "name": "Building Materials",
+  "description": "Updated description",
+  "color": "#2563EB",
+  "sortOrder": 0
+}
+```
+
+| Field | Type | Validation |
+|-------|------|------------|
+| `name` | string | 1-100 characters. Must be unique (case-insensitive). |
+| `description` | string \| null | Max 500 characters; null clears the description |
+| `color` | string \| null | Hex color code or null to clear |
+| `sortOrder` | integer | >= 0 |
+
+**Response** (200 OK):
+```json
+{
+  "id": "bc-materials",
+  "name": "Building Materials",
+  "description": "Updated description",
+  "color": "#2563EB",
+  "sortOrder": 0,
+  "createdAt": "2026-02-20T10:00:00.000Z",
+  "updatedAt": "2026-02-20T15:00:00.000Z"
+}
+```
+
+**Error responses:**
+
+| HTTP Status | Error Code | When |
+|-------------|------------|------|
+| 400 | `VALIDATION_ERROR` | Invalid fields or no fields provided |
+| 401 | `UNAUTHORIZED` | No valid session |
+| 404 | `NOT_FOUND` | Budget category ID does not exist |
+| 409 | `CONFLICT` | A category with the new name already exists (case-insensitive) |
+
+---
+
+#### `DELETE /api/budget-categories/:id`
+
+Deletes a budget category. Fails with 409 Conflict if the category is referenced by work items (via `budget_category_id` on work_items, added in a later story) or by subsidy programs (via `subsidy_program_categories`).
+
+**Auth required**: Yes
+
+**Path parameters:**
+
+| Parameter | Type | Description |
+|-----------|------|-------------|
+| `id` | string | Budget category UUID |
+
+**Response** (204 No Content): Empty body.
+
+**Error responses:**
+
+| HTTP Status | Error Code | When |
+|-------------|------------|------|
+| 401 | `UNAUTHORIZED` | No valid session |
+| 404 | `NOT_FOUND` | Budget category ID does not exist |
+| 409 | `CATEGORY_IN_USE` | Category is referenced by work items or subsidy programs and cannot be deleted |
+
+**Notes:**
+- The `CATEGORY_IN_USE` error response includes a `details` field indicating what references the category:
+  ```json
+  {
+    "error": {
+      "code": "CATEGORY_IN_USE",
+      "message": "Budget category is in use and cannot be deleted",
+      "details": {
+        "subsidyProgramCount": 2,
+        "workItemCount": 0
+      }
+    }
+  }
+  ```
+- Once the work_items table gains a `budget_category_id` FK (later story), the delete check will also verify that no work items reference this category.
+
+---
+
 ## Conventions
 
 ### Base URL
@@ -1613,6 +1850,7 @@ All error codes are defined as an `ErrorCode` string literal union type in `@cor
 | `EMAIL_CONFLICT` | 409 | Email already in use | OIDC user's email matches a different auth provider's user |
 | `CIRCULAR_DEPENDENCY` | 409 | Circular dependency detected | Adding a work item dependency would create a cycle in the dependency graph |
 | `DUPLICATE_DEPENDENCY` | 409 | Duplicate dependency | A dependency between the same predecessor and successor already exists |
+| `CATEGORY_IN_USE` | 409 | Budget category in use | Budget category is referenced by work items or subsidy programs and cannot be deleted |
 
 ### Validation Error Details
 
@@ -1709,7 +1947,7 @@ All paginated list responses include a `pagination` object alongside the `items`
 **Notes:**
 - Page numbers are 1-indexed. Requesting page 0 or negative numbers returns a validation error.
 - Requesting a page beyond `totalPages` returns an empty `items` array with valid pagination metadata.
-- The `GET /api/users` endpoint does not use pagination (fewer than 5 users). The `GET /api/tags` endpoint does not use pagination (tags are expected to be a manageable number).
+- The `GET /api/users` endpoint does not use pagination (fewer than 5 users). The `GET /api/tags` endpoint does not use pagination (tags are expected to be a manageable number). The `GET /api/budget-categories` endpoint does not use pagination (budget categories are a small, finite collection).
 
 ### Filtering & Sorting
 
