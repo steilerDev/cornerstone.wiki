@@ -1792,6 +1792,311 @@ Deletes a budget category. Fails with 409 Conflict if the category is referenced
 
 ---
 
+### Vendor Response Shapes
+
+**Vendor summary** (used in list responses):
+
+```typescript
+interface VendorResponse {
+  id: string;
+  name: string;
+  specialty: string | null;
+  phone: string | null;
+  email: string | null;
+  address: string | null;
+  notes: string | null;
+  createdBy: UserSummary | null;
+  createdAt: string;   // ISO 8601
+  updatedAt: string;   // ISO 8601
+}
+```
+
+**Vendor detail** (used in single-item responses, adds computed fields):
+
+```typescript
+interface VendorDetailResponse extends VendorResponse {
+  invoiceCount: number;
+  outstandingBalance: number;
+}
+```
+
+**Notes on computed fields:**
+- `invoiceCount` is the total number of invoices for this vendor (all statuses).
+- `outstandingBalance` is the sum of `amount` for all invoices with status `pending` or `overdue`. Returns `0` if no outstanding invoices exist.
+
+---
+
+### Vendor Endpoints
+
+Vendors/contractors are a core budget management entity. The vendor list may grow to dozens of entries for a large construction project, so pagination is used. All vendor endpoints require authentication. Both admin and member roles can perform all vendor operations (no role restriction).
+
+#### `GET /api/vendors`
+
+Returns a paginated, searchable list of vendors sorted by name ascending.
+
+**Auth required**: Yes
+
+**Query parameters:**
+
+| Parameter | Type | Default | Description |
+|-----------|------|---------|-------------|
+| `page` | integer | `1` | Page number (1-indexed) |
+| `pageSize` | integer | `25` | Items per page (max 100) |
+| `q` | string | (none) | Search filter matching `name` or `specialty` (case-insensitive substring match) |
+| `sortBy` | string | `name` | Sort field. One of: `name`, `specialty`, `created_at`, `updated_at` |
+| `sortOrder` | string | `asc` | Sort direction: `asc` or `desc` |
+
+**Response** (200 OK):
+```json
+{
+  "items": [
+    {
+      "id": "v1",
+      "name": "ABC Plumbing",
+      "specialty": "Plumbing",
+      "phone": "+1-555-0100",
+      "email": "info@abcplumbing.com",
+      "address": "123 Main St, Springfield",
+      "notes": "Licensed and insured",
+      "createdBy": {
+        "id": "550e8400-e29b-41d4-a716-446655440000",
+        "displayName": "Admin User",
+        "email": "admin@example.com"
+      },
+      "createdAt": "2026-02-20T10:00:00.000Z",
+      "updatedAt": "2026-02-20T10:00:00.000Z"
+    }
+  ],
+  "pagination": {
+    "page": 1,
+    "pageSize": 25,
+    "totalItems": 1,
+    "totalPages": 1
+  }
+}
+```
+
+**Error responses:**
+
+| HTTP Status | Error Code | When |
+|-------------|------------|------|
+| 400 | `VALIDATION_ERROR` | Invalid query parameters (e.g., page < 1, pageSize > 100, invalid sortBy) |
+| 401 | `UNAUTHORIZED` | No valid session |
+
+---
+
+#### `POST /api/vendors`
+
+Creates a new vendor.
+
+**Auth required**: Yes
+
+**Request body:**
+```json
+{
+  "name": "ABC Plumbing",
+  "specialty": "Plumbing",
+  "phone": "+1-555-0100",
+  "email": "info@abcplumbing.com",
+  "address": "123 Main St, Springfield",
+  "notes": "Licensed and insured"
+}
+```
+
+| Field | Type | Required | Validation |
+|-------|------|----------|------------|
+| `name` | string | Yes | 1-200 characters |
+| `specialty` | string | No | Max 200 characters |
+| `phone` | string | No | Max 50 characters |
+| `email` | string | No | Max 200 characters. Valid email format if provided. |
+| `address` | string | No | Max 500 characters |
+| `notes` | string | No | Max 2000 characters |
+
+The `createdBy` field is automatically set to the authenticated user's ID.
+
+**Response** (201 Created):
+```json
+{
+  "vendor": {
+    "id": "v1",
+    "name": "ABC Plumbing",
+    "specialty": "Plumbing",
+    "phone": "+1-555-0100",
+    "email": "info@abcplumbing.com",
+    "address": "123 Main St, Springfield",
+    "notes": "Licensed and insured",
+    "createdBy": {
+      "id": "550e8400-e29b-41d4-a716-446655440000",
+      "displayName": "Admin User",
+      "email": "admin@example.com"
+    },
+    "createdAt": "2026-02-20T14:00:00.000Z",
+    "updatedAt": "2026-02-20T14:00:00.000Z"
+  }
+}
+```
+
+**Error responses:**
+
+| HTTP Status | Error Code | When |
+|-------------|------------|------|
+| 400 | `VALIDATION_ERROR` | Empty name, name too long, invalid email format, other field length violations |
+| 401 | `UNAUTHORIZED` | No valid session |
+
+---
+
+#### `GET /api/vendors/:id`
+
+Returns a single vendor with full details including computed invoice statistics.
+
+**Auth required**: Yes
+
+**Path parameters:**
+
+| Parameter | Type | Description |
+|-----------|------|-------------|
+| `id` | string | Vendor UUID |
+
+**Response** (200 OK):
+```json
+{
+  "vendor": {
+    "id": "v1",
+    "name": "ABC Plumbing",
+    "specialty": "Plumbing",
+    "phone": "+1-555-0100",
+    "email": "info@abcplumbing.com",
+    "address": "123 Main St, Springfield",
+    "notes": "Licensed and insured",
+    "createdBy": {
+      "id": "550e8400-e29b-41d4-a716-446655440000",
+      "displayName": "Admin User",
+      "email": "admin@example.com"
+    },
+    "invoiceCount": 3,
+    "outstandingBalance": 4500.00,
+    "createdAt": "2026-02-20T10:00:00.000Z",
+    "updatedAt": "2026-02-20T10:00:00.000Z"
+  }
+}
+```
+
+**Error responses:**
+
+| HTTP Status | Error Code | When |
+|-------------|------------|------|
+| 401 | `UNAUTHORIZED` | No valid session |
+| 404 | `NOT_FOUND` | Vendor ID does not exist |
+
+---
+
+#### `PATCH /api/vendors/:id`
+
+Updates a vendor's information. All fields are optional; only provided fields are updated. The `updatedAt` timestamp is set automatically.
+
+**Auth required**: Yes
+
+**Path parameters:**
+
+| Parameter | Type | Description |
+|-----------|------|-------------|
+| `id` | string | Vendor UUID |
+
+**Request body** (all fields optional, at least one required):
+```json
+{
+  "name": "ABC Plumbing Co.",
+  "specialty": "Plumbing & HVAC",
+  "phone": "+1-555-0101",
+  "email": "contact@abcplumbing.com",
+  "address": "456 Oak Ave, Springfield",
+  "notes": "Updated notes"
+}
+```
+
+| Field | Type | Validation |
+|-------|------|------------|
+| `name` | string | 1-200 characters |
+| `specialty` | string \| null | Max 200 characters; null clears the field |
+| `phone` | string \| null | Max 50 characters; null clears the field |
+| `email` | string \| null | Max 200 characters. Valid email format if provided. null clears the field. |
+| `address` | string \| null | Max 500 characters; null clears the field |
+| `notes` | string \| null | Max 2000 characters; null clears the field |
+
+**Response** (200 OK):
+```json
+{
+  "vendor": {
+    "id": "v1",
+    "name": "ABC Plumbing Co.",
+    "specialty": "Plumbing & HVAC",
+    "phone": "+1-555-0101",
+    "email": "contact@abcplumbing.com",
+    "address": "456 Oak Ave, Springfield",
+    "notes": "Updated notes",
+    "createdBy": {
+      "id": "550e8400-e29b-41d4-a716-446655440000",
+      "displayName": "Admin User",
+      "email": "admin@example.com"
+    },
+    "invoiceCount": 3,
+    "outstandingBalance": 4500.00,
+    "createdAt": "2026-02-20T10:00:00.000Z",
+    "updatedAt": "2026-02-20T15:00:00.000Z"
+  }
+}
+```
+
+**Error responses:**
+
+| HTTP Status | Error Code | When |
+|-------------|------------|------|
+| 400 | `VALIDATION_ERROR` | Invalid fields or no fields provided |
+| 401 | `UNAUTHORIZED` | No valid session |
+| 404 | `NOT_FOUND` | Vendor ID does not exist |
+
+---
+
+#### `DELETE /api/vendors/:id`
+
+Deletes a vendor. Fails with 409 Conflict if the vendor has invoices or is linked to work items via `work_item_vendors`.
+
+**Auth required**: Yes
+
+**Path parameters:**
+
+| Parameter | Type | Description |
+|-----------|------|-------------|
+| `id` | string | Vendor UUID |
+
+**Response** (204 No Content): Empty body.
+
+**Error responses:**
+
+| HTTP Status | Error Code | When |
+|-------------|------------|------|
+| 401 | `UNAUTHORIZED` | No valid session |
+| 404 | `NOT_FOUND` | Vendor ID does not exist |
+| 409 | `VENDOR_IN_USE` | Vendor has invoices or is linked to work items and cannot be deleted |
+
+**Notes:**
+- The `VENDOR_IN_USE` error response includes a `details` field indicating what references the vendor:
+  ```json
+  {
+    "error": {
+      "code": "VENDOR_IN_USE",
+      "message": "Vendor is in use and cannot be deleted",
+      "details": {
+        "invoiceCount": 3,
+        "workItemCount": 2
+      }
+    }
+  }
+  ```
+- Vendors with no invoices and no work item associations can be freely deleted.
+
+---
+
 ## Conventions
 
 ### Base URL
@@ -1851,6 +2156,7 @@ All error codes are defined as an `ErrorCode` string literal union type in `@cor
 | `CIRCULAR_DEPENDENCY` | 409 | Circular dependency detected | Adding a work item dependency would create a cycle in the dependency graph |
 | `DUPLICATE_DEPENDENCY` | 409 | Duplicate dependency | A dependency between the same predecessor and successor already exists |
 | `CATEGORY_IN_USE` | 409 | Budget category in use | Budget category is referenced by work items or subsidy programs and cannot be deleted |
+| `VENDOR_IN_USE` | 409 | Vendor in use | Vendor has invoices or is linked to work items and cannot be deleted |
 
 ### Validation Error Details
 
