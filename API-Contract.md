@@ -2097,6 +2097,244 @@ Deletes a vendor. Fails with 409 Conflict if the vendor has invoices or is linke
 
 ---
 
+### Invoice Response Shape
+
+```typescript
+type InvoiceStatus = 'pending' | 'paid' | 'overdue';
+
+interface InvoiceResponse {
+  id: string;
+  vendorId: string;
+  invoiceNumber: string | null;
+  amount: number;
+  date: string;        // ISO 8601 date (YYYY-MM-DD)
+  dueDate: string | null;  // ISO 8601 date
+  status: InvoiceStatus;
+  notes: string | null;
+  createdBy: UserSummary | null;
+  createdAt: string;   // ISO 8601
+  updatedAt: string;   // ISO 8601
+}
+```
+
+---
+
+### Invoice Endpoints
+
+Invoices are nested under vendors and track payments for construction work. All invoice endpoints require authentication. Both admin and member roles can perform all invoice operations (no role restriction). All invoice endpoints require the parent vendor to exist.
+
+The invoice list is NOT paginated. A vendor typically has fewer than ~50 invoices; pagination adds complexity without benefit at this scale.
+
+#### `GET /api/vendors/:vendorId/invoices`
+
+Returns all invoices for a vendor, sorted by `date` descending (newest first).
+
+**Auth required**: Yes
+
+**Path parameters:**
+
+| Parameter | Type | Description |
+|-----------|------|-------------|
+| `vendorId` | string | Vendor UUID |
+
+**Response** (200 OK):
+```json
+{
+  "invoices": [
+    {
+      "id": "inv-1",
+      "vendorId": "v1",
+      "invoiceNumber": "INV-2026-001",
+      "amount": 2500.00,
+      "date": "2026-03-15",
+      "dueDate": "2026-04-15",
+      "status": "pending",
+      "notes": "First payment for foundation work",
+      "createdBy": {
+        "id": "550e8400-e29b-41d4-a716-446655440000",
+        "displayName": "Admin User",
+        "email": "admin@example.com"
+      },
+      "createdAt": "2026-03-15T10:00:00.000Z",
+      "updatedAt": "2026-03-15T10:00:00.000Z"
+    }
+  ]
+}
+```
+
+**Error responses:**
+
+| HTTP Status | Error Code | When |
+|-------------|------------|------|
+| 401 | `UNAUTHORIZED` | No valid session |
+| 404 | `NOT_FOUND` | Vendor ID does not exist |
+
+---
+
+#### `POST /api/vendors/:vendorId/invoices`
+
+Creates a new invoice for a vendor. The `createdBy` is automatically set to the authenticated user.
+
+**Auth required**: Yes
+
+**Path parameters:**
+
+| Parameter | Type | Description |
+|-----------|------|-------------|
+| `vendorId` | string | Vendor UUID |
+
+**Request body:**
+```json
+{
+  "invoiceNumber": "INV-2026-001",
+  "amount": 2500.00,
+  "date": "2026-03-15",
+  "dueDate": "2026-04-15",
+  "status": "pending",
+  "notes": "First payment for foundation work"
+}
+```
+
+| Field | Type | Required | Validation |
+|-------|------|----------|------------|
+| `invoiceNumber` | string | No | Max 100 characters |
+| `amount` | number | Yes | Must be > 0 |
+| `date` | string | Yes | ISO 8601 date (YYYY-MM-DD) |
+| `dueDate` | string | No | ISO 8601 date (YYYY-MM-DD). Must be >= `date` if provided. |
+| `status` | string | No | One of: `pending`, `paid`, `overdue`. Default: `pending` |
+| `notes` | string | No | Max 2000 characters |
+
+**Response** (201 Created):
+```json
+{
+  "invoice": {
+    "id": "inv-1",
+    "vendorId": "v1",
+    "invoiceNumber": "INV-2026-001",
+    "amount": 2500.00,
+    "date": "2026-03-15",
+    "dueDate": "2026-04-15",
+    "status": "pending",
+    "notes": "First payment for foundation work",
+    "createdBy": {
+      "id": "550e8400-e29b-41d4-a716-446655440000",
+      "displayName": "Admin User",
+      "email": "admin@example.com"
+    },
+    "createdAt": "2026-03-15T10:00:00.000Z",
+    "updatedAt": "2026-03-15T10:00:00.000Z"
+  }
+}
+```
+
+**Error responses:**
+
+| HTTP Status | Error Code | When |
+|-------------|------------|------|
+| 400 | `VALIDATION_ERROR` | Missing amount or date, amount <= 0, invalid date format, dueDate < date, invalid status, field length violations |
+| 401 | `UNAUTHORIZED` | No valid session |
+| 404 | `NOT_FOUND` | Vendor ID does not exist |
+
+---
+
+#### `PATCH /api/vendors/:vendorId/invoices/:invoiceId`
+
+Updates an invoice. All fields are optional; only provided fields are updated. The `updatedAt` timestamp is set automatically.
+
+**Auth required**: Yes
+
+**Path parameters:**
+
+| Parameter | Type | Description |
+|-----------|------|-------------|
+| `vendorId` | string | Vendor UUID |
+| `invoiceId` | string | Invoice UUID |
+
+**Request body** (all fields optional, at least one required):
+```json
+{
+  "invoiceNumber": "INV-2026-001-REV",
+  "amount": 2750.00,
+  "date": "2026-03-16",
+  "dueDate": "2026-04-16",
+  "status": "paid",
+  "notes": "Updated after revision"
+}
+```
+
+| Field | Type | Validation |
+|-------|------|------------|
+| `invoiceNumber` | string \| null | Max 100 characters; null clears the field |
+| `amount` | number | Must be > 0 |
+| `date` | string | ISO 8601 date (YYYY-MM-DD) |
+| `dueDate` | string \| null | ISO 8601 date (YYYY-MM-DD); null clears the field. Must be >= `date` if both are set (uses existing date if not being updated). |
+| `status` | string | One of: `pending`, `paid`, `overdue` |
+| `notes` | string \| null | Max 2000 characters; null clears the field |
+
+**Response** (200 OK):
+```json
+{
+  "invoice": {
+    "id": "inv-1",
+    "vendorId": "v1",
+    "invoiceNumber": "INV-2026-001-REV",
+    "amount": 2750.00,
+    "date": "2026-03-16",
+    "dueDate": "2026-04-16",
+    "status": "paid",
+    "notes": "Updated after revision",
+    "createdBy": {
+      "id": "550e8400-e29b-41d4-a716-446655440000",
+      "displayName": "Admin User",
+      "email": "admin@example.com"
+    },
+    "createdAt": "2026-03-15T10:00:00.000Z",
+    "updatedAt": "2026-03-20T14:00:00.000Z"
+  }
+}
+```
+
+**Error responses:**
+
+| HTTP Status | Error Code | When |
+|-------------|------------|------|
+| 400 | `VALIDATION_ERROR` | No fields provided, amount <= 0, invalid date format, dueDate < date, invalid status, field length violations |
+| 401 | `UNAUTHORIZED` | No valid session |
+| 404 | `NOT_FOUND` | Vendor ID or invoice ID does not exist, or invoice does not belong to this vendor |
+
+**Notes:**
+- The invoice must belong to the specified vendor. If the invoice exists but belongs to a different vendor, a 404 is returned (not 403) to avoid leaking information about other vendors' invoices.
+
+---
+
+#### `DELETE /api/vendors/:vendorId/invoices/:invoiceId`
+
+Deletes an invoice.
+
+**Auth required**: Yes
+
+**Path parameters:**
+
+| Parameter | Type | Description |
+|-----------|------|-------------|
+| `vendorId` | string | Vendor UUID |
+| `invoiceId` | string | Invoice UUID |
+
+**Response** (204 No Content): Empty body.
+
+**Error responses:**
+
+| HTTP Status | Error Code | When |
+|-------------|------------|------|
+| 401 | `UNAUTHORIZED` | No valid session |
+| 404 | `NOT_FOUND` | Vendor ID or invoice ID does not exist, or invoice does not belong to this vendor |
+
+**Notes:**
+- Deleting an invoice will update the vendor's computed `outstandingBalance` and `invoiceCount` fields (visible in subsequent `GET /api/vendors/:id` responses).
+- The invoice must belong to the specified vendor. If the invoice exists but belongs to a different vendor, a 404 is returned.
+
+---
+
 ## Conventions
 
 ### Base URL
