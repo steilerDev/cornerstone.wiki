@@ -592,6 +592,7 @@ interface WorkItemDetail {
     predecessors: DependencyResponse[];
     successors: DependencyResponse[];
   };
+  budgets: WorkItemBudgetLine[];
   createdAt: string;
   updatedAt: string;
 }
@@ -602,6 +603,7 @@ interface WorkItemDetail {
 ```typescript
 type WorkItemStatus = 'not_started' | 'in_progress' | 'completed' | 'blocked';
 type DependencyType = 'finish_to_start' | 'start_to_start' | 'finish_to_finish' | 'start_to_finish';
+type ConfidenceLevel = 'own_estimate' | 'professional_estimate' | 'quote' | 'invoice';
 
 interface UserSummary {
   id: string;
@@ -628,12 +630,43 @@ interface DependencyResponse {
   workItem: WorkItemSummary;
   dependencyType: DependencyType;
 }
+
+interface WorkItemBudgetLine {
+  id: string;
+  workItemId: string;
+  description: string | null;
+  plannedAmount: number;
+  confidence: ConfidenceLevel;
+  confidenceMargin: number;          // Computed: 0.20, 0.10, 0.05, or 0.00
+  budgetCategory: BudgetCategoryResponse | null;
+  budgetSource: BudgetSourceSummary | null;
+  vendor: VendorSummary | null;
+  actualCost: number;                // Computed: sum of all linked invoices
+  actualCostPaid: number;            // Computed: sum of linked invoices with status 'paid'
+  invoiceCount: number;              // Computed: count of linked invoices
+  createdBy: UserSummary | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+interface BudgetSourceSummary {
+  id: string;
+  name: string;
+  sourceType: string;
+}
+
+interface VendorSummary {
+  id: string;
+  name: string;
+  specialty: string | null;
+}
 ```
 
 **Notes on the detail response:**
 - `tags` are always embedded (not paginated; a work item is unlikely to have more than ~20 tags).
 - `subtasks` are always embedded, sorted by `sortOrder` ascending.
 - `dependencies.predecessors` lists work items that this item depends on. `dependencies.successors` lists work items that depend on this item. Both include a summary of the related work item.
+- `budgets` are always embedded, listing all budget lines for the work item. Each budget line includes computed fields (`confidenceMargin`, `actualCost`, `actualCostPaid`, `invoiceCount`) derived from linked invoices and the confidence level enum.
 - Notes are NOT embedded in the detail response. They are fetched separately via `GET /api/work-items/:id/notes` to allow independent pagination if needed in the future.
 
 ---
@@ -825,6 +858,45 @@ Returns a single work item with full detail including tags, subtasks, and depend
     ],
     "successors": []
   },
+  "budgets": [
+    {
+      "id": "b1",
+      "workItemId": "a1b2c3d4-e5f6-7890-abcd-ef1234567890",
+      "description": "Foundation concrete materials",
+      "plannedAmount": 8500.00,
+      "confidence": "quote",
+      "confidenceMargin": 0.05,
+      "budgetCategory": {
+        "id": "bc-materials",
+        "name": "Materials",
+        "description": "Raw materials and building supplies",
+        "color": "#3B82F6",
+        "sortOrder": 0,
+        "createdAt": "2026-02-20T10:00:00.000Z",
+        "updatedAt": "2026-02-20T10:00:00.000Z"
+      },
+      "budgetSource": {
+        "id": "bs-1",
+        "name": "ABC Bank Mortgage",
+        "sourceType": "bank_loan"
+      },
+      "vendor": {
+        "id": "v1",
+        "name": "ABC Concrete",
+        "specialty": "Concrete Work"
+      },
+      "actualCost": 2500.00,
+      "actualCostPaid": 2500.00,
+      "invoiceCount": 1,
+      "createdBy": {
+        "id": "550e8400-e29b-41d4-a716-446655440000",
+        "displayName": "Admin User",
+        "email": "admin@example.com"
+      },
+      "createdAt": "2026-02-15T10:00:00.000Z",
+      "updatedAt": "2026-02-15T10:00:00.000Z"
+    }
+  ],
   "createdAt": "2026-02-15T10:00:00.000Z",
   "updatedAt": "2026-02-16T08:00:00.000Z"
 }
@@ -1555,6 +1627,251 @@ Removes a dependency from a work item.
 
 ---
 
+### Budget Line Endpoints
+
+Budget lines are nested under work items. Each budget line represents a cost estimate or allocation with its own confidence level, optional vendor, budget category, and budget source. All budget line endpoints require the parent work item to exist. Budget lines are NOT paginated (a work item typically has fewer than ~20 budget lines).
+
+#### `GET /api/work-items/:workItemId/budgets`
+
+Returns all budget lines for a work item.
+
+**Auth required**: Yes
+
+**Path parameters:**
+
+| Parameter | Type | Description |
+|-----------|------|-------------|
+| `workItemId` | string | Work item UUID |
+
+**Response** (200 OK):
+```json
+{
+  "budgets": [
+    {
+      "id": "b1",
+      "workItemId": "a1b2c3d4-e5f6-7890-abcd-ef1234567890",
+      "description": "Foundation concrete materials",
+      "plannedAmount": 8500.00,
+      "confidence": "quote",
+      "confidenceMargin": 0.05,
+      "budgetCategory": {
+        "id": "bc-materials",
+        "name": "Materials",
+        "description": "Raw materials and building supplies",
+        "color": "#3B82F6",
+        "sortOrder": 0,
+        "createdAt": "2026-02-20T10:00:00.000Z",
+        "updatedAt": "2026-02-20T10:00:00.000Z"
+      },
+      "budgetSource": {
+        "id": "bs-1",
+        "name": "ABC Bank Mortgage",
+        "sourceType": "bank_loan"
+      },
+      "vendor": {
+        "id": "v1",
+        "name": "ABC Concrete",
+        "specialty": "Concrete Work"
+      },
+      "actualCost": 2500.00,
+      "actualCostPaid": 2500.00,
+      "invoiceCount": 1,
+      "createdBy": {
+        "id": "550e8400-e29b-41d4-a716-446655440000",
+        "displayName": "Admin User",
+        "email": "admin@example.com"
+      },
+      "createdAt": "2026-02-15T10:00:00.000Z",
+      "updatedAt": "2026-02-15T10:00:00.000Z"
+    }
+  ]
+}
+```
+
+**Error responses:**
+
+| HTTP Status | Error Code | When |
+|-------------|------------|------|
+| 401 | `UNAUTHORIZED` | No valid session |
+| 404 | `NOT_FOUND` | Work item ID does not exist |
+
+---
+
+#### `POST /api/work-items/:workItemId/budgets`
+
+Creates a new budget line for a work item. The `createdBy` is automatically set to the authenticated user.
+
+**Auth required**: Yes
+
+**Path parameters:**
+
+| Parameter | Type | Description |
+|-----------|------|-------------|
+| `workItemId` | string | Work item UUID |
+
+**Request body:**
+```json
+{
+  "description": "Foundation concrete materials",
+  "plannedAmount": 8500.00,
+  "confidence": "quote",
+  "budgetCategoryId": "bc-materials",
+  "budgetSourceId": "bs-1",
+  "vendorId": "v1"
+}
+```
+
+| Field | Type | Required | Validation |
+|-------|------|----------|------------|
+| `description` | string \| null | No | Max 500 characters |
+| `plannedAmount` | number | Yes | Must be >= 0 |
+| `confidence` | string | No | One of: `own_estimate`, `professional_estimate`, `quote`, `invoice`. Default: `own_estimate` |
+| `budgetCategoryId` | string \| null | No | Must be a valid budget category UUID if provided |
+| `budgetSourceId` | string \| null | No | Must be a valid budget source UUID if provided |
+| `vendorId` | string \| null | No | Must be a valid vendor UUID if provided |
+
+**Response** (201 Created):
+```json
+{
+  "budget": {
+    "id": "b1",
+    "workItemId": "a1b2c3d4-e5f6-7890-abcd-ef1234567890",
+    "description": "Foundation concrete materials",
+    "plannedAmount": 8500.00,
+    "confidence": "quote",
+    "confidenceMargin": 0.05,
+    "budgetCategory": {
+      "id": "bc-materials",
+      "name": "Materials",
+      "description": "Raw materials and building supplies",
+      "color": "#3B82F6",
+      "sortOrder": 0,
+      "createdAt": "2026-02-20T10:00:00.000Z",
+      "updatedAt": "2026-02-20T10:00:00.000Z"
+    },
+    "budgetSource": {
+      "id": "bs-1",
+      "name": "ABC Bank Mortgage",
+      "sourceType": "bank_loan"
+    },
+    "vendor": {
+      "id": "v1",
+      "name": "ABC Concrete",
+      "specialty": "Concrete Work"
+    },
+    "actualCost": 0,
+    "actualCostPaid": 0,
+    "invoiceCount": 0,
+    "createdBy": {
+      "id": "550e8400-e29b-41d4-a716-446655440000",
+      "displayName": "Admin User",
+      "email": "admin@example.com"
+    },
+    "createdAt": "2026-02-20T14:00:00.000Z",
+    "updatedAt": "2026-02-20T14:00:00.000Z"
+  }
+}
+```
+
+**Error responses:**
+
+| HTTP Status | Error Code | When |
+|-------------|------------|------|
+| 400 | `VALIDATION_ERROR` | Missing plannedAmount, negative amount, invalid confidence value, non-existent budgetCategoryId/budgetSourceId/vendorId, description too long |
+| 401 | `UNAUTHORIZED` | No valid session |
+| 404 | `NOT_FOUND` | Work item ID does not exist |
+
+---
+
+#### `PATCH /api/work-items/:workItemId/budgets/:budgetId`
+
+Updates a budget line. All fields are optional; only provided fields are updated. The `updatedAt` timestamp is set automatically.
+
+**Auth required**: Yes
+
+**Path parameters:**
+
+| Parameter | Type | Description |
+|-----------|------|-------------|
+| `workItemId` | string | Work item UUID |
+| `budgetId` | string | Budget line UUID |
+
+**Request body** (all fields optional, at least one required):
+```json
+{
+  "description": "Updated description",
+  "plannedAmount": 9000.00,
+  "confidence": "invoice",
+  "budgetCategoryId": "bc-materials",
+  "budgetSourceId": null,
+  "vendorId": "v1"
+}
+```
+
+| Field | Type | Validation |
+|-------|------|------------|
+| `description` | string \| null | Max 500 characters; null clears the description |
+| `plannedAmount` | number | Must be >= 0 |
+| `confidence` | string | One of: `own_estimate`, `professional_estimate`, `quote`, `invoice` |
+| `budgetCategoryId` | string \| null | Valid budget category UUID or null to clear |
+| `budgetSourceId` | string \| null | Valid budget source UUID or null to clear |
+| `vendorId` | string \| null | Valid vendor UUID or null to clear |
+
+**Response** (200 OK):
+
+Returns the updated `WorkItemBudgetLine` object wrapped in `{ "budget": ... }`.
+
+**Error responses:**
+
+| HTTP Status | Error Code | When |
+|-------------|------------|------|
+| 400 | `VALIDATION_ERROR` | No fields provided, negative amount, invalid confidence value, non-existent budgetCategoryId/budgetSourceId/vendorId, description too long |
+| 401 | `UNAUTHORIZED` | No valid session |
+| 404 | `NOT_FOUND` | Work item or budget line does not exist, or budget line does not belong to this work item |
+
+---
+
+#### `DELETE /api/work-items/:workItemId/budgets/:budgetId`
+
+Deletes a budget line. Fails with 409 Conflict if the budget line has invoices linked to it.
+
+**Auth required**: Yes
+
+**Path parameters:**
+
+| Parameter | Type | Description |
+|-----------|------|-------------|
+| `workItemId` | string | Work item UUID |
+| `budgetId` | string | Budget line UUID |
+
+**Response** (204 No Content): Empty body.
+
+**Error responses:**
+
+| HTTP Status | Error Code | When |
+|-------------|------------|------|
+| 401 | `UNAUTHORIZED` | No valid session |
+| 404 | `NOT_FOUND` | Work item or budget line does not exist, or budget line does not belong to this work item |
+| 409 | `BUDGET_LINE_IN_USE` | Budget line has linked invoices and cannot be deleted |
+
+**Notes:**
+- The `BUDGET_LINE_IN_USE` error response includes a `details` field indicating the number of linked invoices:
+  ```json
+  {
+    "error": {
+      "code": "BUDGET_LINE_IN_USE",
+      "message": "Budget line has linked invoices and cannot be deleted",
+      "details": {
+        "invoiceCount": 3
+      }
+    }
+  }
+  ```
+- Budget lines with no linked invoices can be freely deleted.
+- The budget line must belong to the specified work item. If the budget line exists but belongs to a different work item, a 404 is returned.
+
+---
+
 ## EPIC-05: Budget Management
 
 Budget management endpoints for tracking construction costs, vendors, invoices, financing sources, and subsidy programs. All endpoints in this section require authentication. Both admin and member roles can perform all budget operations (no role restriction).
@@ -1754,7 +2071,7 @@ Updates a budget category's name, description, color, and/or sort order.
 
 #### `DELETE /api/budget-categories/:id`
 
-Deletes a budget category. Fails with 409 Conflict if the category is referenced by work items (via `budget_category_id` on work_items, added in a later story) or by subsidy programs (via `subsidy_program_categories`).
+Deletes a budget category. Fails with 409 Conflict if the category is referenced by work item budget lines (via `work_item_budgets.budget_category_id`) or by subsidy programs (via `subsidy_program_categories`).
 
 **Auth required**: Yes
 
@@ -1772,7 +2089,7 @@ Deletes a budget category. Fails with 409 Conflict if the category is referenced
 |-------------|------------|------|
 | 401 | `UNAUTHORIZED` | No valid session |
 | 404 | `NOT_FOUND` | Budget category ID does not exist |
-| 409 | `CATEGORY_IN_USE` | Category is referenced by work items or subsidy programs and cannot be deleted |
+| 409 | `CATEGORY_IN_USE` | Category is referenced by budget lines or subsidy programs and cannot be deleted |
 
 **Notes:**
 - The `CATEGORY_IN_USE` error response includes a `details` field indicating what references the category:
@@ -1783,12 +2100,11 @@ Deletes a budget category. Fails with 409 Conflict if the category is referenced
       "message": "Budget category is in use and cannot be deleted",
       "details": {
         "subsidyProgramCount": 2,
-        "workItemCount": 0
+        "budgetLineCount": 3
       }
     }
   }
   ```
-- Once the work_items table gains a `budget_category_id` FK (later story), the delete check will also verify that no work items reference this category.
 
 ---
 
@@ -1822,7 +2138,7 @@ interface VendorDetailResponse extends VendorResponse {
 
 **Notes on computed fields:**
 - `invoiceCount` is the total number of invoices for this vendor (all statuses).
-- `outstandingBalance` is the sum of `amount` for all invoices with status `pending` or `overdue`. Returns `0` if no outstanding invoices exist.
+- `outstandingBalance` is the sum of `amount` for all invoices with status `pending` or `claimed`. Returns `0` if no outstanding invoices exist.
 
 ---
 
@@ -2059,7 +2375,7 @@ Updates a vendor's information. All fields are optional; only provided fields ar
 
 #### `DELETE /api/vendors/:id`
 
-Deletes a vendor. Fails with 409 Conflict if the vendor has invoices or is linked to work items via `work_item_vendors`.
+Deletes a vendor. Fails with 409 Conflict if the vendor has invoices or is referenced by work item budget lines (via `work_item_budgets.vendor_id`).
 
 **Auth required**: Yes
 
@@ -2077,7 +2393,7 @@ Deletes a vendor. Fails with 409 Conflict if the vendor has invoices or is linke
 |-------------|------------|------|
 | 401 | `UNAUTHORIZED` | No valid session |
 | 404 | `NOT_FOUND` | Vendor ID does not exist |
-| 409 | `VENDOR_IN_USE` | Vendor has invoices or is linked to work items and cannot be deleted |
+| 409 | `VENDOR_IN_USE` | Vendor has invoices or is referenced by budget lines and cannot be deleted |
 
 **Notes:**
 - The `VENDOR_IN_USE` error response includes a `details` field indicating what references the vendor:
@@ -2088,23 +2404,24 @@ Deletes a vendor. Fails with 409 Conflict if the vendor has invoices or is linke
       "message": "Vendor is in use and cannot be deleted",
       "details": {
         "invoiceCount": 3,
-        "workItemCount": 2
+        "budgetLineCount": 2
       }
     }
   }
   ```
-- Vendors with no invoices and no work item associations can be freely deleted.
+- Vendors with no invoices and no budget line references can be freely deleted.
 
 ---
 
 ### Invoice Response Shape
 
 ```typescript
-type InvoiceStatus = 'pending' | 'paid' | 'overdue';
+type InvoiceStatus = 'pending' | 'paid' | 'claimed';
 
 interface InvoiceResponse {
   id: string;
   vendorId: string;
+  workItemBudgetId: string | null;
   invoiceNumber: string | null;
   amount: number;
   date: string;        // ISO 8601 date (YYYY-MM-DD)
@@ -2116,6 +2433,13 @@ interface InvoiceResponse {
   updatedAt: string;   // ISO 8601
 }
 ```
+
+**Notes on invoice status:**
+- `pending`: Invoice received, payment not yet made (default)
+- `paid`: Payment has been completed
+- `claimed`: Invoice has been submitted for reimbursement (e.g., to a subsidy program or financing source)
+
+The previous `overdue` status has been removed. Overdue detection is better handled as a computed state by comparing `dueDate` to the current date, rather than a manually-set status.
 
 ---
 
@@ -2144,6 +2468,7 @@ Returns all invoices for a vendor, sorted by `date` descending (newest first).
     {
       "id": "inv-1",
       "vendorId": "v1",
+      "workItemBudgetId": "b1",
       "invoiceNumber": "INV-2026-001",
       "amount": 2500.00,
       "date": "2026-03-15",
@@ -2191,7 +2516,8 @@ Creates a new invoice for a vendor. The `createdBy` is automatically set to the 
   "date": "2026-03-15",
   "dueDate": "2026-04-15",
   "status": "pending",
-  "notes": "First payment for foundation work"
+  "notes": "First payment for foundation work",
+  "workItemBudgetId": "b1"
 }
 ```
 
@@ -2201,8 +2527,9 @@ Creates a new invoice for a vendor. The `createdBy` is automatically set to the 
 | `amount` | number | Yes | Must be > 0 |
 | `date` | string | Yes | ISO 8601 date (YYYY-MM-DD) |
 | `dueDate` | string | No | ISO 8601 date (YYYY-MM-DD). Must be >= `date` if provided. |
-| `status` | string | No | One of: `pending`, `paid`, `overdue`. Default: `pending` |
+| `status` | string | No | One of: `pending`, `paid`, `claimed`. Default: `pending` |
 | `notes` | string | No | Max 2000 characters |
+| `workItemBudgetId` | string \| null | No | Must be a valid work item budget line UUID if provided. null or omitted means unlinked. |
 
 **Response** (201 Created):
 ```json
@@ -2210,6 +2537,7 @@ Creates a new invoice for a vendor. The `createdBy` is automatically set to the 
   "invoice": {
     "id": "inv-1",
     "vendorId": "v1",
+    "workItemBudgetId": "b1",
     "invoiceNumber": "INV-2026-001",
     "amount": 2500.00,
     "date": "2026-03-15",
@@ -2231,7 +2559,7 @@ Creates a new invoice for a vendor. The `createdBy` is automatically set to the 
 
 | HTTP Status | Error Code | When |
 |-------------|------------|------|
-| 400 | `VALIDATION_ERROR` | Missing amount or date, amount <= 0, invalid date format, dueDate < date, invalid status, field length violations |
+| 400 | `VALIDATION_ERROR` | Missing amount or date, amount <= 0, invalid date format, dueDate < date, invalid status, field length violations, non-existent workItemBudgetId |
 | 401 | `UNAUTHORIZED` | No valid session |
 | 404 | `NOT_FOUND` | Vendor ID does not exist |
 
@@ -2258,7 +2586,8 @@ Updates an invoice. All fields are optional; only provided fields are updated. T
   "date": "2026-03-16",
   "dueDate": "2026-04-16",
   "status": "paid",
-  "notes": "Updated after revision"
+  "notes": "Updated after revision",
+  "workItemBudgetId": "b1"
 }
 ```
 
@@ -2268,8 +2597,9 @@ Updates an invoice. All fields are optional; only provided fields are updated. T
 | `amount` | number | Must be > 0 |
 | `date` | string | ISO 8601 date (YYYY-MM-DD) |
 | `dueDate` | string \| null | ISO 8601 date (YYYY-MM-DD); null clears the field. Must be >= `date` if both are set (uses existing date if not being updated). |
-| `status` | string | One of: `pending`, `paid`, `overdue` |
+| `status` | string | One of: `pending`, `paid`, `claimed` |
 | `notes` | string \| null | Max 2000 characters; null clears the field |
+| `workItemBudgetId` | string \| null | Valid work item budget line UUID or null to unlink |
 
 **Response** (200 OK):
 ```json
@@ -2277,6 +2607,7 @@ Updates an invoice. All fields are optional; only provided fields are updated. T
   "invoice": {
     "id": "inv-1",
     "vendorId": "v1",
+    "workItemBudgetId": "b1",
     "invoiceNumber": "INV-2026-001-REV",
     "amount": 2750.00,
     "date": "2026-03-16",
@@ -2298,7 +2629,7 @@ Updates an invoice. All fields are optional; only provided fields are updated. T
 
 | HTTP Status | Error Code | When |
 |-------------|------------|------|
-| 400 | `VALIDATION_ERROR` | No fields provided, amount <= 0, invalid date format, dueDate < date, invalid status, field length violations |
+| 400 | `VALIDATION_ERROR` | No fields provided, amount <= 0, invalid date format, dueDate < date, invalid status, field length violations, non-existent workItemBudgetId |
 | 401 | `UNAUTHORIZED` | No valid session |
 | 404 | `NOT_FOUND` | Vendor ID or invoice ID does not exist, or invoice does not belong to this vendor |
 
@@ -2394,7 +2725,8 @@ All error codes are defined as an `ErrorCode` string literal union type in `@cor
 | `CIRCULAR_DEPENDENCY` | 409 | Circular dependency detected | Adding a work item dependency would create a cycle in the dependency graph |
 | `DUPLICATE_DEPENDENCY` | 409 | Duplicate dependency | A dependency between the same predecessor and successor already exists |
 | `CATEGORY_IN_USE` | 409 | Budget category in use | Budget category is referenced by work items or subsidy programs and cannot be deleted |
-| `VENDOR_IN_USE` | 409 | Vendor in use | Vendor has invoices or is linked to work items and cannot be deleted |
+| `VENDOR_IN_USE` | 409 | Vendor in use | Vendor has invoices or is referenced by budget lines and cannot be deleted |
+| `BUDGET_LINE_IN_USE` | 409 | Budget line in use | Budget line has linked invoices and cannot be deleted |
 
 ### Validation Error Details
 
@@ -2491,7 +2823,7 @@ All paginated list responses include a `pagination` object alongside the `items`
 **Notes:**
 - Page numbers are 1-indexed. Requesting page 0 or negative numbers returns a validation error.
 - Requesting a page beyond `totalPages` returns an empty `items` array with valid pagination metadata.
-- The `GET /api/users` endpoint does not use pagination (fewer than 5 users). The `GET /api/tags` endpoint does not use pagination (tags are expected to be a manageable number). The `GET /api/budget-categories` endpoint does not use pagination (budget categories are a small, finite collection).
+- The `GET /api/users` endpoint does not use pagination (fewer than 5 users). The `GET /api/tags` endpoint does not use pagination (tags are expected to be a manageable number). The `GET /api/budget-categories` endpoint does not use pagination (budget categories are a small, finite collection). The `GET /api/work-items/:id/budgets` endpoint does not use pagination (budget lines per work item are a small collection). The `GET /api/vendors/:id/invoices` endpoint does not use pagination (invoices per vendor are typically fewer than ~50).
 
 ### Filtering & Sorting
 
