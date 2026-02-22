@@ -2969,6 +2969,7 @@ interface CategoryBudgetSummary {
   projectedMax: number;          // Blended: invoiced lines use actualCost, non-invoiced use maxPlanned
   actualCost: number;            // SUM of all invoice amounts linked to budget lines in this category
   actualCostPaid: number;        // SUM of paid/claimed invoice amounts linked to budget lines in this category
+  actualCostClaimed: number;     // SUM of claimed invoice amounts linked to budget lines in this category (subset of actualCostPaid)
   budgetLineCount: number;
 }
 
@@ -2984,6 +2985,7 @@ interface BudgetOverview {
 
   actualCost: number;                  // All invoices linked to budget lines
   actualCostPaid: number;              // Paid/claimed invoices only
+  actualCostClaimed: number;           // Claimed invoices only (subset of actualCostPaid)
 
   remainingVsMinPlanned: number;       // availableFunds - minPlanned
   remainingVsMaxPlanned: number;       // availableFunds - maxPlanned
@@ -2991,6 +2993,7 @@ interface BudgetOverview {
   remainingVsProjectedMax: number;     // availableFunds - projectedMax
   remainingVsActualCost: number;       // availableFunds - actualCost
   remainingVsActualPaid: number;       // availableFunds - actualCostPaid
+  remainingVsActualClaimed: number;    // availableFunds - actualCostClaimed
 
   categorySummaries: CategoryBudgetSummary[];
 
@@ -3038,12 +3041,14 @@ Returns aggregated project-level budget data for the dashboard. This endpoint co
     "projectedMax": 340000.00,
     "actualCost": 85000.00,
     "actualCostPaid": 70000.00,
+    "actualCostClaimed": 25000.00,
     "remainingVsMinPlanned": 220000.00,
     "remainingVsMaxPlanned": 130000.00,
     "remainingVsProjectedMin": 235000.00,
     "remainingVsProjectedMax": 160000.00,
     "remainingVsActualCost": 415000.00,
     "remainingVsActualPaid": 430000.00,
+    "remainingVsActualClaimed": 475000.00,
     "categorySummaries": [
       {
         "categoryId": "bc-materials",
@@ -3055,6 +3060,7 @@ Returns aggregated project-level budget data for the dashboard. This endpoint co
         "projectedMax": 145000.00,
         "actualCost": 45000.00,
         "actualCostPaid": 40000.00,
+        "actualCostClaimed": 15000.00,
         "budgetLineCount": 8
       },
       {
@@ -3067,6 +3073,7 @@ Returns aggregated project-level budget data for the dashboard. This endpoint co
         "projectedMax": 7000.00,
         "actualCost": 0,
         "actualCostPaid": 0,
+        "actualCostClaimed": 0,
         "budgetLineCount": 1
       }
     ],
