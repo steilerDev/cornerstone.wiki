@@ -16,6 +16,8 @@ This page documents all security findings for Cornerstone, maintained by the `se
 | [Vendor email field lacks format validation](#low-vendor-email-field-lacks-format-validation) | Low | Open | #151 |
 | [Missing server-side maxLength on text fields](#low-missing-server-side-maxlength-on-text-fields) | Low | Open | #151 #152 |
 | [workItemBudgetId cross-vendor boundary not enforced](#low-workitembudgetid-cross-vendor-boundary-not-enforced) | Low | Open | #187 |
+| [Swallowed promise rejection in budget line fetch](#low-swallowed-promise-rejection-in-budget-line-fetch) | Low | Open | #193 |
+| [pageSize 200 exceeds server maximum of 100](#low-pagesize-200-exceeds-server-maximum-of-100) | Low | Open | #193 |
 
 ---
 
@@ -241,6 +243,72 @@ Data integrity only. No confidentiality breach — all authenticated users can v
 
 ---
 
+### [LOW] Swallowed Promise Rejection in Budget Line Fetch
+
+**OWASP Category**: A09 — Security Logging & Monitoring Failures (secondary UX degradation)
+**Severity**: Low
+**Status**: Open
+**Date Found**: 2026-02-22
+
+**Description**:
+In the invoice create and edit modals, the `fetchWorkItemBudgets` call is fired as a `void .then(...)` chain with no `.catch()` handler. If the API call fails (network error, 401 session expiry, 500), `budgetLinesLoading` remains `true` indefinitely — permanently disabling the Budget Line dropdown with no user-visible error or recovery path. The user must close and reopen the modal to reset the state. Not a direct security vulnerability, but a silent failure that prevents UI error reporting.
+
+**Affected Files**:
+
+- `client/src/pages/VendorDetailPage/VendorDetailPage.tsx:1037-1040` — create modal budget line fetch, no `.catch()`
+- `client/src/pages/VendorDetailPage/VendorDetailPage.tsx:1256-1259` — edit modal budget line fetch, no `.catch()`
+
+**Proof of Concept**:
+With an active session, open the Add Invoice or Edit Invoice modal, disconnect the network, then select a work item from the dropdown. The Budget Line field appears but stays in a perpetually disabled state with no error shown.
+
+**Remediation**:
+Add a `.catch()` handler that resets `budgetLinesLoading(false)` and sets an inline error state:
+```tsx
+void fetchWorkItemBudgets(workItemId)
+  .then((lines) => {
+    setBudgetLines(lines);
+    setBudgetLinesLoading(false);
+  })
+  .catch(() => {
+    setBudgetLinesLoading(false);
+    // optionally: setBudgetLineError('Failed to load budget lines.');
+  });
+```
+
+**Risk if Unaddressed**:
+Degraded UX — users cannot link invoices to budget lines if the network call fails. No confidentiality, integrity, or authorization risk.
+
+---
+
+### [LOW] pageSize 200 Exceeds Server Maximum of 100
+
+**OWASP Category**: A05 — Security Misconfiguration (client-server contract mismatch)
+**Severity**: Low
+**Status**: Open
+**Date Found**: 2026-02-22
+
+**Description**:
+The `VendorDetailPage` fetches work items for the invoice modal with `listWorkItems({ pageSize: 200 })`. The server-side AJV schema for `GET /api/work-items` enforces `maximum: 100` on `pageSize` (`server/src/routes/workItems.ts:44`), so Fastify returns a 400 validation error. The `void .then(...)` call has no `.catch()` branch, so this rejection is silently swallowed — `workItems` stays as `[]` and the "Link to Work Item" dropdown appears empty. The invoice budget-line linking feature is functionally broken: users cannot link any invoice to a work item.
+
+**Affected Files**:
+
+- `client/src/pages/VendorDetailPage/VendorDetailPage.tsx:127` — `listWorkItems({ pageSize: 200 })`
+- `server/src/routes/workItems.ts:44` — `pageSize: { type: 'integer', minimum: 1, maximum: 100 }`
+
+**Proof of Concept**:
+Open the Vendor Detail page, click "Add Invoice". The "Link to Work Item" dropdown shows only the "None" option, even with work items present in the project.
+
+**Remediation**:
+Change `pageSize: 200` to `pageSize: 100` (the server maximum). If more than 100 work items need to be selectable, the server limit should be raised with appropriate pagination support.
+```tsx
+void listWorkItems({ pageSize: 100 }).then((res) => setWorkItems(res.items));
+```
+
+**Risk if Unaddressed**:
+Invoice-to-budget-line linking is entirely non-functional. No security risk, but the feature is broken for all users.
+
+---
+
 ## Design Review Phase
 
 *No separate design-phase findings; security was reviewed inline with each implementation PR.*
@@ -255,3 +323,4 @@ Data integrity only. No confidentiality breach — all authenticated users can v
 | 2026-02-17 | EPIC-03 Work Items (PRs #97–#106) | security-engineer |
 | 2026-02-20 | EPIC-05 Budget (PRs #150–#158) | security-engineer |
 | 2026-02-21 | EPIC-05 Budget Rework (PR #187) | security-engineer |
+| 2026-02-22 | EPIC-05 Budget Frontend Rework (PR #193) | security-engineer |
