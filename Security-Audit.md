@@ -343,3 +343,4 @@ _No separate design-phase findings; security was reviewed inline with each imple
 | 2026-02-20 | EPIC-05 Budget (PRs #150–#158)           | security-engineer |
 | 2026-02-21 | EPIC-05 Budget Rework (PR #187)          | security-engineer |
 | 2026-02-22 | EPIC-05 Budget Frontend Rework (PR #193) | security-engineer |
+| 2026-02-22 | Budget Hero Bar + Category Filter (PR #195) | security-engineer |
