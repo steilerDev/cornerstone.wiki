@@ -15,12 +15,14 @@ Cornerstone needs testing at multiple levels:
 ### Alternatives Considered
 
 **Vitest** (original decision)
+
 - Built on top of Vite's transform pipeline -- native TypeScript and ESM support
 - Jest-compatible API (describe, it, expect)
 - Shares Vite's configuration
 - **Rejected**: When Vite was replaced by Webpack (ADR-004) due to native binary issues, Vitest lost its primary advantage of sharing Vite's configuration. Vitest also depends on esbuild internally, which has the same native binary crash issue on ARM64 emulation.
 
 **Jest 30.x**
+
 - The most widely used JavaScript test runner with mature ecosystem
 - ESM support via `--experimental-vm-modules` flag (stable enough for production use)
 - TypeScript support via ts-jest (pure JavaScript transform, no native binaries)
@@ -30,6 +32,7 @@ Cornerstone needs testing at multiple levels:
 - Works reliably in all environments
 
 **Playwright** (for E2E)
+
 - Cross-browser testing (Chromium, Firefox, WebKit)
 - Excellent TypeScript support and auto-wait mechanisms
 - Built-in test runner with parallel execution
@@ -55,14 +58,14 @@ A single `jest.config.ts` at the project root configures test discovery across a
 
 ```typescript
 // Uses ts-jest ESM preset
-preset: 'ts-jest/presets/default-esm'
+preset: 'ts-jest/presets/default-esm';
 
 // Projects for server, client, and shared workspaces
 projects: [
   { displayName: 'server', testMatch: ['<rootDir>/server/src/**/*.test.ts'] },
   { displayName: 'client', testMatch: ['<rootDir>/client/src/**/*.test.{ts,tsx}'] },
-  { displayName: 'shared', testMatch: ['<rootDir>/shared/src/**/*.test.ts'] }
-]
+  { displayName: 'shared', testMatch: ['<rootDir>/shared/src/**/*.test.ts'] },
+];
 ```
 
 The client project uses `jest-environment-jsdom` for DOM testing with `@testing-library/react` and `@testing-library/jest-dom`.
@@ -77,6 +80,7 @@ npm run test:coverage       # Run with coverage reporting
 ## Consequences
 
 ### Positive
+
 - Mature, battle-tested framework with extensive community support and documentation
 - Pure JavaScript transform chain (ts-jest) -- no native binary dependencies
 - Co-located test files make it easy to find and maintain tests
@@ -86,6 +90,7 @@ npm run test:coverage       # Run with coverage reporting
 - jsdom environment provides realistic DOM for component testing
 
 ### Negative
+
 - ESM support requires `--experimental-vm-modules` flag (stable in practice, but still flagged as experimental)
 - Two test runners (Jest + Playwright) add some tooling complexity
 - Playwright E2E tests are slower than unit tests and require browser installation

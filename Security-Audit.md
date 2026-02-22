@@ -6,18 +6,18 @@ This page documents all security findings for Cornerstone, maintained by the `se
 
 ## Audit Summary
 
-| Finding | Severity | Status | PR |
-|---------|----------|--------|----|
-| [Rate limiting missing on auth endpoints](#medium-rate-limiting-missing-on-auth-endpoints) | Medium | Open | — |
-| [Security headers not configured](#low-security-headers-not-configured) | Low | Open | — |
-| [Account lockout not implemented](#low-account-lockout-not-implemented) | Low | Open | — |
-| [budget_categories.name case-sensitive DB constraint](#low-budget_categoriesname-db-unique-constraint-is-case-sensitive) | Low | Open | #150 |
-| [409 error details expose internal counts](#low-409-error-details-expose-internal-counts) | Low | Open | #150 #151 #152 #187 |
-| [Vendor email field lacks format validation](#low-vendor-email-field-lacks-format-validation) | Low | Open | #151 |
-| [Missing server-side maxLength on text fields](#low-missing-server-side-maxlength-on-text-fields) | Low | Open | #151 #152 |
-| [workItemBudgetId cross-vendor boundary not enforced](#low-workitembudgetid-cross-vendor-boundary-not-enforced) | Low | Open | #187 |
-| [Swallowed promise rejection in budget line fetch](#low-swallowed-promise-rejection-in-budget-line-fetch) | Low | Open | #193 |
-| [pageSize 200 exceeds server maximum of 100](#low-pagesize-200-exceeds-server-maximum-of-100) | Low | Open | #193 |
+| Finding                                                                                                                  | Severity | Status | PR                  |
+| ------------------------------------------------------------------------------------------------------------------------ | -------- | ------ | ------------------- |
+| [Rate limiting missing on auth endpoints](#medium-rate-limiting-missing-on-auth-endpoints)                               | Medium   | Open   | —                   |
+| [Security headers not configured](#low-security-headers-not-configured)                                                  | Low      | Open   | —                   |
+| [Account lockout not implemented](#low-account-lockout-not-implemented)                                                  | Low      | Open   | —                   |
+| [budget_categories.name case-sensitive DB constraint](#low-budget_categoriesname-db-unique-constraint-is-case-sensitive) | Low      | Open   | #150                |
+| [409 error details expose internal counts](#low-409-error-details-expose-internal-counts)                                | Low      | Open   | #150 #151 #152 #187 |
+| [Vendor email field lacks format validation](#low-vendor-email-field-lacks-format-validation)                            | Low      | Open   | #151                |
+| [Missing server-side maxLength on text fields](#low-missing-server-side-maxlength-on-text-fields)                        | Low      | Open   | #151 #152           |
+| [workItemBudgetId cross-vendor boundary not enforced](#low-workitembudgetid-cross-vendor-boundary-not-enforced)          | Low      | Open   | #187                |
+| [Swallowed promise rejection in budget line fetch](#low-swallowed-promise-rejection-in-budget-line-fetch)                | Low      | Open   | #193                |
+| [pageSize 200 exceeds server maximum of 100](#low-pagesize-200-exceeds-server-maximum-of-100)                            | Low      | Open   | #193                |
 
 ---
 
@@ -34,6 +34,7 @@ This page documents all security findings for Cornerstone, maintained by the `se
 The `/api/auth/login`, `/api/auth/setup`, and password-change endpoints have no rate limiting. An attacker could attempt credential stuffing or brute-force attacks at unlimited speed.
 
 **Affected Files**:
+
 - `server/src/routes/auth.ts` — no rate limit preHandler on login and setup routes
 
 **Proof of Concept**:
@@ -41,6 +42,7 @@ Send unlimited POST requests to `/api/auth/login` with varying passwords; no thr
 
 **Remediation**:
 Install `@fastify/rate-limit` and apply a preHandler on auth endpoints:
+
 ```typescript
 await app.register(import('@fastify/rate-limit'), {
   max: 10,
@@ -48,6 +50,7 @@ await app.register(import('@fastify/rate-limit'), {
   keyGenerator: (req) => req.ip,
 });
 ```
+
 Apply with `{ config: { rateLimit: { max: 5, timeWindow: '1 minute' } } }` on login and setup routes.
 
 **Risk if Unaddressed**:
@@ -66,10 +69,12 @@ Credential brute-force is technically possible, though mitigated by bcrypt/Argon
 No `Content-Security-Policy`, `Strict-Transport-Security`, `X-Frame-Options`, or `X-Content-Type-Options` headers are set. These are defense-in-depth headers.
 
 **Affected Files**:
+
 - `server/src/app.ts` — no helmet-equivalent plugin registered
 
 **Remediation**:
 Install `@fastify/helmet`:
+
 ```typescript
 await app.register(import('@fastify/helmet'), {
   contentSecurityPolicy: {
@@ -99,6 +104,7 @@ Clickjacking and MIME-sniffing risks remain. Low impact given self-hosted deploy
 No account lockout after repeated failed login attempts. Combined with the rate limiting gap, this allows unlimited password attempts per account.
 
 **Affected Files**:
+
 - `server/src/services/userService.ts` — login function has no failed-attempt counter
 
 **Remediation**:
@@ -121,11 +127,13 @@ Brute-force remains theoretically possible. Argon2id hashing significantly limit
 The `budget_categories.name TEXT UNIQUE NOT NULL` DB constraint is case-sensitive (SQLite default), while the application service enforces case-insensitive uniqueness via a `LOWER()` comparison. A direct database insert (bypassing the application layer) could create duplicate category names differing only by case.
 
 **Affected Files**:
+
 - `server/src/db/migrations/0003_budget_categories.sql` — `name TEXT UNIQUE NOT NULL`
 - `server/src/services/budgetCategoryService.ts` — `LOWER()` uniqueness check
 
 **Remediation**:
 Change the DB constraint to use a case-insensitive collation:
+
 ```sql
 name TEXT UNIQUE NOT NULL COLLATE NOCASE
 ```
@@ -147,6 +155,7 @@ Very low. Only reachable via direct DB access, which requires physical server ac
 The 409 conflict error responses from `CATEGORY_IN_USE`, `VENDOR_IN_USE`, `BUDGET_SOURCE_IN_USE`, and `BUDGET_LINE_IN_USE` errors include a `details` field exposing internal relationship counts (e.g., `{ invoiceCount: 3, budgetLineCount: 1 }`). These counts are visible to authenticated clients in the raw API response, though not surfaced in the UI.
 
 **Affected Files**:
+
 - `server/src/errors/AppError.ts` — all `InUse` error constructors
 
 **Proof of Concept**:
@@ -172,13 +181,16 @@ Information disclosure to authenticated users. Low risk given authenticated-only
 The `email` field on vendor create/update has no format validation — the AJV schema does not set `format: 'email'` and the service layer has no regex. Any string is accepted and stored. XSS is mitigated by React's auto-escaping, but malformed data could be stored.
 
 **Affected Files**:
+
 - `server/src/routes/vendors.ts` — `email: { type: 'string' }` lacks format constraint
 
 **Remediation**:
 Add `format: 'email'` to the AJV schema properties for `email`:
+
 ```typescript
 email: { type: ['string', 'null'], format: 'email', maxLength: 254 },
 ```
+
 Note: Fastify must have `ajv.plugins` configured with `ajv-formats` for `format` to be enforced.
 
 **Risk if Unaddressed**:
@@ -198,6 +210,7 @@ Malformed email data stored; no direct security exploit path.
 `budget_sources.terms` and `budget_sources.notes` text fields lack `maxLength` constraints in the AJV request schema. Similarly, `vendors.notes` and `invoices.notes` have AJV-level constraints but no DB-level TEXT length enforcement (SQLite TEXT is unlimited). These omissions allow very large strings to be stored.
 
 **Affected Files**:
+
 - `server/src/routes/budgetSources.ts` — `terms` and `notes` lack maxLength
 
 **Remediation**:
@@ -220,22 +233,26 @@ Storage DoS if an authenticated user submits very large text. Low risk in self-h
 When creating or updating an invoice with a `workItemBudgetId`, the service validates that the referenced budget line exists but does not verify any relationship between the budget line's work item and the invoice's vendor. An authenticated user can link an invoice from Vendor A to a budget line associated with a completely unrelated work item (with no connection to Vendor A). This produces confusing budget aggregation data.
 
 **Affected Files**:
+
 - `server/src/services/invoiceService.ts:131-139` — `createInvoice` FK validation
 - `server/src/services/invoiceService.ts:236-246` — `updateInvoice` FK validation
 
 **Proof of Concept**:
+
 1. Create a work item with a budget line (budget line ID = `bl-1`)
 2. Create an unrelated vendor (vendor ID = `v-99`)
 3. POST `/api/vendors/v-99/invoices` with `{ workItemBudgetId: "bl-1", ... }` — succeeds
 
 **Remediation**:
 After verifying the budget line exists, optionally verify the budget line belongs to a work item that references the same vendor:
+
 ```typescript
 // Check vendor-budget line consistency
 if (budgetLine.vendorId && budgetLine.vendorId !== vendorId) {
   throw new ValidationError('Budget line belongs to a different vendor');
 }
 ```
+
 Alternatively, accept as a design decision — the budget line's `vendorId` is optional (a budget line can exist without a vendor) so the cross-link may be intentionally flexible.
 
 **Risk if Unaddressed**:
@@ -263,6 +280,7 @@ With an active session, open the Add Invoice or Edit Invoice modal, disconnect t
 
 **Remediation**:
 Add a `.catch()` handler that resets `budgetLinesLoading(false)` and sets an inline error state:
+
 ```tsx
 void fetchWorkItemBudgets(workItemId)
   .then((lines) => {
@@ -300,6 +318,7 @@ Open the Vendor Detail page, click "Add Invoice". The "Link to Work Item" dropdo
 
 **Remediation**:
 Change `pageSize: 200` to `pageSize: 100` (the server maximum). If more than 100 work items need to be selectable, the server limit should be raised with appropriate pagination support.
+
 ```tsx
 void listWorkItems({ pageSize: 100 }).then((res) => setWorkItems(res.items));
 ```
@@ -311,16 +330,16 @@ Invoice-to-budget-line linking is entirely non-functional. No security risk, but
 
 ## Design Review Phase
 
-*No separate design-phase findings; security was reviewed inline with each implementation PR.*
+_No separate design-phase findings; security was reviewed inline with each implementation PR._
 
 ---
 
 ## Audit History
 
-| Date | Scope | Reviewer |
-|------|-------|----------|
-| 2026-02-16 | EPIC-01 Auth (PRs #55–#82) | security-engineer |
-| 2026-02-17 | EPIC-03 Work Items (PRs #97–#106) | security-engineer |
-| 2026-02-20 | EPIC-05 Budget (PRs #150–#158) | security-engineer |
-| 2026-02-21 | EPIC-05 Budget Rework (PR #187) | security-engineer |
+| Date       | Scope                                    | Reviewer          |
+| ---------- | ---------------------------------------- | ----------------- |
+| 2026-02-16 | EPIC-01 Auth (PRs #55–#82)               | security-engineer |
+| 2026-02-17 | EPIC-03 Work Items (PRs #97–#106)        | security-engineer |
+| 2026-02-20 | EPIC-05 Budget (PRs #150–#158)           | security-engineer |
+| 2026-02-21 | EPIC-05 Budget Rework (PR #187)          | security-engineer |
 | 2026-02-22 | EPIC-05 Budget Frontend Rework (PR #193) | security-engineer |

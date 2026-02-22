@@ -17,18 +17,21 @@ Cornerstone is a full-stack TypeScript application with a React client, Fastify 
 ### Alternatives Considered
 
 **Single-package structure (flat)**
+
 - All code in one `src/` directory with `client/` and `server/` subdirectories
 - Simplest setup but makes independent builds difficult
 - Shared types require import path conventions rather than package boundaries
 - Build configuration becomes complex (one tsconfig handling both client and server)
 
 **Turborepo / Nx monorepo**
+
 - Powerful build orchestration with caching and parallel execution
 - Additional tooling dependency and configuration complexity
 - Designed for large monorepos with many packages -- overkill for 3 packages
 - Adds a learning curve for new contributors
 
 **npm workspaces (native)**
+
 - Built into npm; no additional tooling required
 - Supports `npm run <script> -w <workspace>` for targeted execution
 - Workspace packages reference each other via `"*"` version specifier
@@ -102,25 +105,27 @@ Both `server` and `client` depend on `shared`. The `shared` package has no depen
 3. `server` (tsc) -- produces Node.js modules in `server/dist/`
 
 The root `build` script enforces this order:
+
 ```
 npm run build -w shared && npm run build -w client && npm run build -w server
 ```
 
 ### Naming Conventions
 
-| Context | Convention | Example |
-|---------|-----------|---------|
-| Database columns | snake_case | `created_at`, `budget_category_id` |
-| TypeScript variables/functions | camelCase | `createdAt`, `getBudgetCategory` |
-| TypeScript types/interfaces | PascalCase | `WorkItem`, `BudgetCategory` |
-| File names (TS) | camelCase | `workItem.ts`, `budgetService.ts` |
-| File names (React components) | PascalCase | `WorkItemCard.tsx`, `GanttChart.tsx` |
-| API endpoints | kebab-case | `/api/work-items`, `/api/budget-categories` |
-| CSS class names | Tailwind utilities | (no custom BEM/class conventions) |
+| Context                        | Convention         | Example                                     |
+| ------------------------------ | ------------------ | ------------------------------------------- |
+| Database columns               | snake_case         | `created_at`, `budget_category_id`          |
+| TypeScript variables/functions | camelCase          | `createdAt`, `getBudgetCategory`            |
+| TypeScript types/interfaces    | PascalCase         | `WorkItem`, `BudgetCategory`                |
+| File names (TS)                | camelCase          | `workItem.ts`, `budgetService.ts`           |
+| File names (React components)  | PascalCase         | `WorkItemCard.tsx`, `GanttChart.tsx`        |
+| API endpoints                  | kebab-case         | `/api/work-items`, `/api/budget-categories` |
+| CSS class names                | Tailwind utilities | (no custom BEM/class conventions)           |
 
 ## Consequences
 
 ### Positive
+
 - No additional monorepo tooling beyond npm
 - Clear separation of concerns between client, server, and shared code
 - TypeScript project references ensure correct build ordering
@@ -128,6 +133,7 @@ npm run build -w shared && npm run build -w client && npm run build -w server
 - Simple enough for a small team to understand immediately
 
 ### Negative
+
 - npm workspaces lack build caching (every `npm run build` rebuilds from scratch)
 - No parallel build orchestration (sequential build order required)
 - Adding a fourth package (e.g., e2e tests) requires updating the root workspace config

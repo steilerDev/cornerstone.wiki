@@ -16,6 +16,7 @@ Cornerstone uses SQLite as its database (a hard requirement for simplicity and s
 ### Alternatives Considered
 
 **Raw better-sqlite3**
+
 - Zero abstraction overhead; direct synchronous SQLite access
 - No type safety on queries -- SQL strings with manual type assertions
 - No migration tooling; would need a separate migration runner
@@ -23,6 +24,7 @@ Cornerstone uses SQLite as its database (a hard requirement for simplicity and s
 - Higher risk of runtime SQL errors
 
 **Knex.js (query builder)**
+
 - Mature query builder with migration support
 - Works well with better-sqlite3 via `knex-better-sqlite3`
 - Limited TypeScript type inference -- query results need manual typing
@@ -30,6 +32,7 @@ Cornerstone uses SQLite as its database (a hard requirement for simplicity and s
 - Good for complex raw SQL but less ergonomic for standard CRUD
 
 **Drizzle ORM**
+
 - Type-safe schema definitions that generate TypeScript types
 - Lightweight "thin ORM" approach -- stays close to SQL semantics
 - First-class SQLite support via `drizzle-orm/better-sqlite3`
@@ -39,6 +42,7 @@ Cornerstone uses SQLite as its database (a hard requirement for simplicity and s
 - Active development with frequent releases
 
 **Prisma**
+
 - Full-featured ORM with code generation
 - Heavy runtime (Prisma Engine binary) -- overkill for SQLite
 - Schema defined in `.prisma` files (not TypeScript)
@@ -54,6 +58,7 @@ Drizzle-kit will be used for generating and running migrations. The schema is de
 ## Consequences
 
 ### Positive
+
 - Full type safety from schema definition through query results
 - Schema changes are validated at compile time
 - `drizzle-kit generate` creates SQL migration files automatically from schema diffs
@@ -62,6 +67,7 @@ Drizzle-kit will be used for generating and running migrations. The schema is de
 - SQL-like API means the team can reason about generated queries easily
 
 ### Negative
+
 - Drizzle is newer than Knex/Prisma; some edge cases may be less documented
 - `drizzle-kit` CLI occasionally has rough edges with migration ordering
 - The team needs to learn Drizzle's API (though it maps closely to SQL)

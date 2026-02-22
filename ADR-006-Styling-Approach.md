@@ -22,6 +22,7 @@ Per ADR-004, the frontend build chain must avoid native binary dependencies. Thi
 ### Alternatives Considered
 
 **Tailwind CSS v4** (original decision)
+
 - Utility-first CSS framework with zero runtime
 - Excellent responsive design utilities
 - Design system built in
@@ -29,6 +30,7 @@ Per ADR-004, the frontend build chain must avoid native binary dependencies. Thi
 - **Rejected**: Tailwind CSS v4's oxide engine depends on Lightning CSS, which ships platform-specific native binaries that crash on ARM64 emulation. This is the same class of issue that eliminated Vite (ADR-004).
 
 **styled-components / Emotion (CSS-in-JS)**
+
 - Dynamic styles based on props
 - Runtime CSS injection -- adds JavaScript overhead
 - Larger bundle size due to runtime
@@ -36,6 +38,7 @@ Per ADR-004, the frontend build chain must avoid native binary dependencies. Thi
 - **Not chosen**: Runtime overhead and bundle size penalty are unnecessary for this project's scale.
 
 **CSS Modules**
+
 - Scoped CSS per component; no class name collisions
 - Standard CSS syntax with module import (`import styles from './Foo.module.css'`)
 - Works with Webpack's css-loader (pure JavaScript, no native binaries)
@@ -121,6 +124,7 @@ In Jest tests, `identity-obj-proxy` mocks CSS Module imports, returning class na
 ## Consequences
 
 ### Positive
+
 - Pure JavaScript build chain -- no native binary dependencies
 - Zero runtime overhead (styles are compiled at build time)
 - Component-scoped styles prevent class name collisions
@@ -130,6 +134,7 @@ In Jest tests, `identity-obj-proxy` mocks CSS Module imports, returning class na
 - Works seamlessly with Webpack (ADR-004) and Jest (ADR-005)
 
 ### Negative
+
 - No built-in utility classes -- requires writing more CSS for common patterns (padding, margin, flex)
 - Responsive styles require explicit media queries in each module (no shorthand prefixes like Tailwind's `md:`)
 - No design system out of the box -- must define and maintain custom properties manually

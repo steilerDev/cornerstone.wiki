@@ -41,20 +41,20 @@ Cornerstone is a full-stack TypeScript web application deployed as a single Dock
 
 ## Tech Stack
 
-| Layer | Technology | Version |
-|-------|-----------|---------|
-| Server | Fastify | 5.x |
-| Client | React | 19.x |
-| Routing (client) | React Router | 7.x |
-| Database | SQLite via better-sqlite3 | -- |
-| ORM | Drizzle ORM | 0.38.x |
-| Bundler (client) | Webpack | 5.x |
-| Styling | CSS Modules | -- |
-| Testing (unit/integration) | Jest (ts-jest) | 30.x |
-| Testing (E2E) | Playwright | (TBD) |
-| Language | TypeScript | ~5.9 |
-| Runtime | Node.js | 24 LTS |
-| Container | Docker (DHI Alpine) | -- |
+| Layer                      | Technology                | Version |
+| -------------------------- | ------------------------- | ------- |
+| Server                     | Fastify                   | 5.x     |
+| Client                     | React                     | 19.x    |
+| Routing (client)           | React Router              | 7.x     |
+| Database                   | SQLite via better-sqlite3 | --      |
+| ORM                        | Drizzle ORM               | 0.38.x  |
+| Bundler (client)           | Webpack                   | 5.x     |
+| Styling                    | CSS Modules               | --      |
+| Testing (unit/integration) | Jest (ts-jest)            | 30.x    |
+| Testing (E2E)              | Playwright                | (TBD)   |
+| Language                   | TypeScript                | ~5.9    |
+| Runtime                    | Node.js                   | 24 LTS  |
+| Container                  | Docker (DHI Alpine)       | --      |
 
 See individual ADRs for detailed rationale: [ADR Index](ADR-Index)
 
@@ -62,11 +62,11 @@ See individual ADRs for detailed rationale: [ADR Index](ADR-Index)
 
 The project uses **npm workspaces** with three packages:
 
-| Package | Name | Purpose |
-|---------|------|---------|
+| Package   | Name                  | Purpose                                           |
+| --------- | --------------------- | ------------------------------------------------- |
 | `shared/` | `@cornerstone/shared` | TypeScript types shared between server and client |
-| `server/` | `@cornerstone/server` | Fastify REST API server |
-| `client/` | `@cornerstone/client` | React SPA |
+| `server/` | `@cornerstone/server` | Fastify REST API server                           |
+| `client/` | `@cornerstone/client` | React SPA                                         |
 
 See [ADR-007: Project Structure](ADR-007-Project-Structure) for the full directory layout.
 
@@ -115,10 +115,10 @@ See [ADR-010: Authentication Architecture](ADR-010-Authentication-Architecture) 
 
 **Roles:**
 
-| Role | Permissions |
-|------|-------------|
-| Admin | Full access: create, edit, delete everything + manage users |
-| Member | Create and edit work items, budget entries, comments |
+| Role   | Permissions                                                 |
+| ------ | ----------------------------------------------------------- |
+| Admin  | Full access: create, edit, delete everything + manage users |
+| Member | Create and edit work items, budget entries, comments        |
 
 **Frontend auth:**
 
@@ -245,24 +245,24 @@ All configuration is via environment variables:
 
 ### Core
 
-| Variable | Default | Description |
-|----------|---------|-------------|
-| `PORT` | `3000` | Server port |
-| `HOST` | `0.0.0.0` | Server bind address |
-| `DATABASE_URL` | `/app/data/cornerstone.db` | SQLite database file path |
-| `LOG_LEVEL` | `info` | Pino log level |
-| `NODE_ENV` | `production` | Environment (production/development) |
+| Variable       | Default                    | Description                          |
+| -------------- | -------------------------- | ------------------------------------ |
+| `PORT`         | `3000`                     | Server port                          |
+| `HOST`         | `0.0.0.0`                  | Server bind address                  |
+| `DATABASE_URL` | `/app/data/cornerstone.db` | SQLite database file path            |
+| `LOG_LEVEL`    | `info`                     | Pino log level                       |
+| `NODE_ENV`     | `production`               | Environment (production/development) |
 
 ### Authentication & Sessions
 
-| Variable | Default | Description |
-|----------|---------|-------------|
-| `SESSION_DURATION` | `604800` | Session lifetime in seconds (default: 7 days) |
-| `SECURE_COOKIES` | `true` | Set `Secure` flag on cookies; set to `false` for local dev without TLS |
-| `OIDC_ISSUER` | (none) | OIDC provider issuer URL |
-| `OIDC_CLIENT_ID` | (none) | OIDC client ID |
-| `OIDC_CLIENT_SECRET` | (none) | OIDC client secret |
-| `OIDC_REDIRECT_URI` | (none) | OIDC callback URL (e.g., `https://cornerstone.example.com/api/auth/oidc/callback`) |
+| Variable             | Default  | Description                                                                        |
+| -------------------- | -------- | ---------------------------------------------------------------------------------- |
+| `SESSION_DURATION`   | `604800` | Session lifetime in seconds (default: 7 days)                                      |
+| `SECURE_COOKIES`     | `true`   | Set `Secure` flag on cookies; set to `false` for local dev without TLS             |
+| `OIDC_ISSUER`        | (none)   | OIDC provider issuer URL                                                           |
+| `OIDC_CLIENT_ID`     | (none)   | OIDC client ID                                                                     |
+| `OIDC_CLIENT_SECRET` | (none)   | OIDC client secret                                                                 |
+| `OIDC_REDIRECT_URI`  | (none)   | OIDC callback URL (e.g., `https://cornerstone.example.com/api/auth/oidc/callback`) |
 
 OIDC is enabled when all four OIDC variables are set. Additional variables for Paperless-ngx will be defined as that feature is implemented.
 
@@ -284,11 +284,11 @@ The development sandbox environment has only **4 GB of total RAM**. This is insu
 
 The following flags have been applied to all three test scripts (`test`, `test:watch`, `test:coverage`) in the **root `package.json`**:
 
-| Flag | Value | Purpose |
-|------|-------|---------|
-| `--max-old-space-size` | `2048` | Caps the V8 heap at 2 GB (Node.js flag), preventing a single process from consuming all available memory |
-| `--maxWorkers` | `2` | Limits Jest to 2 parallel workers instead of auto-detecting CPU cores |
-| `--workerIdleMemoryLimit` | `300MB` | Recycles any Jest worker whose memory exceeds 300 MB, preventing unbounded heap growth from jsdom leaks |
+| Flag                      | Value   | Purpose                                                                                                  |
+| ------------------------- | ------- | -------------------------------------------------------------------------------------------------------- |
+| `--max-old-space-size`    | `2048`  | Caps the V8 heap at 2 GB (Node.js flag), preventing a single process from consuming all available memory |
+| `--maxWorkers`            | `2`     | Limits Jest to 2 parallel workers instead of auto-detecting CPU cores                                    |
+| `--workerIdleMemoryLimit` | `300MB` | Recycles any Jest worker whose memory exceeds 300 MB, preventing unbounded heap growth from jsdom leaks  |
 
 Example of the current `test` script:
 

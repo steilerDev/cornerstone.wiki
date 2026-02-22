@@ -13,6 +13,7 @@ GET /api/health
 **Auth required**: No
 
 **Response** (200 OK):
+
 ```json
 {
   "status": "ok",
@@ -35,27 +36,27 @@ All authenticated API requests use a server-side session. The session token is d
 
 ### Session Cookie
 
-| Property | Value |
-|----------|-------|
-| Name | `cornerstone_session` |
-| HttpOnly | `true` |
-| SameSite | `Strict` |
-| Secure | Configurable via `SECURE_COOKIES` env var (default: `true`) |
-| Path | `/` |
-| Max-Age | Configurable via `SESSION_DURATION` env var (default: `604800` seconds = 7 days) |
+| Property | Value                                                                            |
+| -------- | -------------------------------------------------------------------------------- |
+| Name     | `cornerstone_session`                                                            |
+| HttpOnly | `true`                                                                           |
+| SameSite | `Strict`                                                                         |
+| Secure   | Configurable via `SECURE_COOKIES` env var (default: `true`)                      |
+| Path     | `/`                                                                              |
+| Max-Age  | Configurable via `SESSION_DURATION` env var (default: `604800` seconds = 7 days) |
 
 The cookie is set on successful login (local or OIDC) and cleared on logout.
 
 ### Environment Variables (Auth)
 
-| Variable | Default | Description |
-|----------|---------|-------------|
-| `SESSION_DURATION` | `604800` | Session lifetime in seconds (default: 7 days) |
-| `SECURE_COOKIES` | `true` | Set `Secure` flag on cookies; set to `false` for local dev without TLS |
-| `OIDC_ISSUER` | (none) | OIDC provider issuer URL (e.g., `https://auth.example.com/realms/main`) |
-| `OIDC_CLIENT_ID` | (none) | OIDC client ID |
-| `OIDC_CLIENT_SECRET` | (none) | OIDC client secret |
-| `OIDC_REDIRECT_URI` | (none) | OIDC callback URL (e.g., `https://cornerstone.example.com/api/auth/oidc/callback`) |
+| Variable             | Default  | Description                                                                        |
+| -------------------- | -------- | ---------------------------------------------------------------------------------- |
+| `SESSION_DURATION`   | `604800` | Session lifetime in seconds (default: 7 days)                                      |
+| `SECURE_COOKIES`     | `true`   | Set `Secure` flag on cookies; set to `false` for local dev without TLS             |
+| `OIDC_ISSUER`        | (none)   | OIDC provider issuer URL (e.g., `https://auth.example.com/realms/main`)            |
+| `OIDC_CLIENT_ID`     | (none)   | OIDC client ID                                                                     |
+| `OIDC_CLIENT_SECRET` | (none)   | OIDC client secret                                                                 |
+| `OIDC_REDIRECT_URI`  | (none)   | OIDC callback URL (e.g., `https://cornerstone.example.com/api/auth/oidc/callback`) |
 
 OIDC is enabled when all four OIDC variables (`OIDC_ISSUER`, `OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET`, `OIDC_REDIRECT_URI`) are set. If any are missing, OIDC endpoints return 404.
 
@@ -70,6 +71,7 @@ Returns the current authentication state. This is the first endpoint the client 
 **Auth required**: No (returns different shapes based on auth state)
 
 **Response** (200 OK -- authenticated):
+
 ```json
 {
   "user": {
@@ -85,6 +87,7 @@ Returns the current authentication state. This is the first endpoint the client 
 ```
 
 **Response** (200 OK -- not authenticated, setup required):
+
 ```json
 {
   "user": null,
@@ -94,6 +97,7 @@ Returns the current authentication state. This is the first endpoint the client 
 ```
 
 **Response** (200 OK -- not authenticated, setup complete):
+
 ```json
 {
   "user": null,
@@ -103,6 +107,7 @@ Returns the current authentication state. This is the first endpoint the client 
 ```
 
 **Notes:**
+
 - This endpoint never returns 401. It always returns 200 with the current state.
 - `setupRequired: true` means zero users exist in the database; the client should show the setup form.
 - `oidcEnabled` tells the client whether to show the "Login with SSO" button.
@@ -116,6 +121,7 @@ Creates the first admin user. Only works when zero users exist in the database.
 **Auth required**: No
 
 **Request body**:
+
 ```json
 {
   "email": "admin@example.com",
@@ -124,13 +130,14 @@ Creates the first admin user. Only works when zero users exist in the database.
 }
 ```
 
-| Field | Type | Validation |
-|-------|------|------------|
-| `email` | string | Required. Valid email format. |
-| `displayName` | string | Required. 1-100 characters. |
-| `password` | string | Required. Minimum 12 characters. |
+| Field         | Type   | Validation                       |
+| ------------- | ------ | -------------------------------- |
+| `email`       | string | Required. Valid email format.    |
+| `displayName` | string | Required. 1-100 characters.      |
+| `password`    | string | Required. Minimum 12 characters. |
 
 **Response** (201 Created):
+
 ```json
 {
   "user": {
@@ -148,10 +155,10 @@ The response also sets the `cornerstone_session` cookie (the admin is logged in 
 
 **Error responses:**
 
-| HTTP Status | Error Code | When |
-|-------------|------------|------|
-| 400 | `VALIDATION_ERROR` | Invalid email, password too short, or missing fields |
-| 403 | `SETUP_COMPLETE` | At least one user already exists |
+| HTTP Status | Error Code         | When                                                 |
+| ----------- | ------------------ | ---------------------------------------------------- |
+| 400         | `VALIDATION_ERROR` | Invalid email, password too short, or missing fields |
+| 403         | `SETUP_COMPLETE`   | At least one user already exists                     |
 
 ---
 
@@ -162,6 +169,7 @@ Authenticates a local user with email and password.
 **Auth required**: No
 
 **Request body**:
+
 ```json
 {
   "email": "admin@example.com",
@@ -169,12 +177,13 @@ Authenticates a local user with email and password.
 }
 ```
 
-| Field | Type | Validation |
-|-------|------|------------|
-| `email` | string | Required. |
-| `password` | string | Required. |
+| Field      | Type   | Validation |
+| ---------- | ------ | ---------- |
+| `email`    | string | Required.  |
+| `password` | string | Required.  |
 
 **Response** (200 OK):
+
 ```json
 {
   "user": {
@@ -192,13 +201,14 @@ The response also sets the `cornerstone_session` cookie.
 
 **Error responses:**
 
-| HTTP Status | Error Code | When |
-|-------------|------------|------|
-| 400 | `VALIDATION_ERROR` | Missing email or password |
-| 401 | `INVALID_CREDENTIALS` | Wrong email/password, or user is OIDC-only (no information leakage about which) |
-| 401 | `ACCOUNT_DEACTIVATED` | User account has been deactivated |
+| HTTP Status | Error Code            | When                                                                            |
+| ----------- | --------------------- | ------------------------------------------------------------------------------- |
+| 400         | `VALIDATION_ERROR`    | Missing email or password                                                       |
+| 401         | `INVALID_CREDENTIALS` | Wrong email/password, or user is OIDC-only (no information leakage about which) |
+| 401         | `ACCOUNT_DEACTIVATED` | User account has been deactivated                                               |
 
 **Security notes:**
+
 - The `INVALID_CREDENTIALS` error uses a generic message ("Invalid email or password") that does not reveal whether the email exists or the password was wrong.
 - Deactivated users receive `ACCOUNT_DEACTIVATED` to distinguish from invalid credentials (the user should contact an admin).
 - OIDC users attempting local login receive `INVALID_CREDENTIALS` (they have no password_hash).
@@ -217,9 +227,9 @@ Destroys the current session and clears the session cookie.
 
 **Error responses:**
 
-| HTTP Status | Error Code | When |
-|-------------|------------|------|
-| 401 | `UNAUTHORIZED` | No valid session |
+| HTTP Status | Error Code     | When             |
+| ----------- | -------------- | ---------------- |
+| 401         | `UNAUTHORIZED` | No valid session |
 
 ---
 
@@ -231,11 +241,12 @@ Initiates the OIDC Authorization Code flow by redirecting the user to the OIDC p
 
 **Query parameters:**
 
-| Parameter | Type | Description |
-|-----------|------|-------------|
+| Parameter  | Type   | Description                                                             |
+| ---------- | ------ | ----------------------------------------------------------------------- |
 | `redirect` | string | Optional. URL path to redirect to after successful login (default: `/`) |
 
 **Response** (302 Found): Redirects to the OIDC provider's authorization endpoint with:
+
 - `response_type=code`
 - `client_id` from config
 - `redirect_uri` from config
@@ -244,9 +255,9 @@ Initiates the OIDC Authorization Code flow by redirecting the user to the OIDC p
 
 **Error responses:**
 
-| HTTP Status | Error Code | When |
-|-------------|------------|------|
-| 404 | `OIDC_NOT_CONFIGURED` | OIDC environment variables are not set |
+| HTTP Status | Error Code            | When                                   |
+| ----------- | --------------------- | -------------------------------------- |
+| 404         | `OIDC_NOT_CONFIGURED` | OIDC environment variables are not set |
 
 ---
 
@@ -258,16 +269,17 @@ Handles the OIDC provider's redirect after the user authenticates.
 
 **Query parameters** (set by the OIDC provider):
 
-| Parameter | Type | Description |
-|-----------|------|-------------|
-| `code` | string | Authorization code from the provider |
-| `state` | string | CSRF state parameter to validate |
-| `error` | string | Error code from the provider (if auth failed) |
+| Parameter           | Type   | Description                                          |
+| ------------------- | ------ | ---------------------------------------------------- |
+| `code`              | string | Authorization code from the provider                 |
+| `state`             | string | CSRF state parameter to validate                     |
+| `error`             | string | Error code from the provider (if auth failed)        |
 | `error_description` | string | Error description from the provider (if auth failed) |
 
 **Response** (302 Found): On success, redirects to the app (the path from the original `redirect` parameter, or `/`). The `cornerstone_session` cookie is set.
 
 **Behavior:**
+
 1. Validates the `state` parameter against the stored value
 2. Exchanges the `code` for tokens using the OIDC token endpoint
 3. Extracts `sub`, `email`, `name`/`preferred_username` from the ID token
@@ -279,16 +291,17 @@ Handles the OIDC provider's redirect after the user authenticates.
 
 **Error responses** (all via redirect to `/login?error=<code>`):
 
-| Redirect Error | When |
-|----------------|------|
-| `oidc_not_configured` | OIDC env vars not set |
-| `oidc_error` | OIDC provider returned an error |
-| `invalid_state` | State parameter mismatch (CSRF) |
-| `missing_email` | ID token does not contain an email claim |
-| `email_conflict` | Email already used by a different auth provider |
-| `account_deactivated` | User account has been deactivated |
+| Redirect Error        | When                                            |
+| --------------------- | ----------------------------------------------- |
+| `oidc_not_configured` | OIDC env vars not set                           |
+| `oidc_error`          | OIDC provider returned an error                 |
+| `invalid_state`       | State parameter mismatch (CSRF)                 |
+| `missing_email`       | ID token does not contain an email claim        |
+| `email_conflict`      | Email already used by a different auth provider |
+| `account_deactivated` | User account has been deactivated               |
 
 **Notes:**
+
 - OIDC callback errors redirect to the login page with a query parameter rather than returning JSON, because this endpoint is called via browser redirect (not AJAX).
 - The `email_conflict` case occurs when an OIDC user's email matches an existing local user's email. This prevents account confusion.
 
@@ -303,6 +316,7 @@ Returns the full profile of the currently authenticated user.
 **Auth required**: Yes
 
 **Response** (200 OK):
+
 ```json
 {
   "id": "550e8400-e29b-41d4-a716-446655440000",
@@ -317,9 +331,9 @@ Returns the full profile of the currently authenticated user.
 
 **Error responses:**
 
-| HTTP Status | Error Code | When |
-|-------------|------------|------|
-| 401 | `UNAUTHORIZED` | No valid session |
+| HTTP Status | Error Code     | When             |
+| ----------- | -------------- | ---------------- |
+| 401         | `UNAUTHORIZED` | No valid session |
 
 ---
 
@@ -330,17 +344,19 @@ Updates the current user's profile. Only `displayName` can be changed by the use
 **Auth required**: Yes
 
 **Request body**:
+
 ```json
 {
   "displayName": "New Display Name"
 }
 ```
 
-| Field | Type | Validation |
-|-------|------|------------|
+| Field         | Type   | Validation                  |
+| ------------- | ------ | --------------------------- |
 | `displayName` | string | Required. 1-100 characters. |
 
 **Response** (200 OK):
+
 ```json
 {
   "id": "550e8400-e29b-41d4-a716-446655440000",
@@ -355,10 +371,10 @@ Updates the current user's profile. Only `displayName` can be changed by the use
 
 **Error responses:**
 
-| HTTP Status | Error Code | When |
-|-------------|------------|------|
-| 400 | `VALIDATION_ERROR` | Invalid or missing displayName |
-| 401 | `UNAUTHORIZED` | No valid session |
+| HTTP Status | Error Code         | When                           |
+| ----------- | ------------------ | ------------------------------ |
+| 400         | `VALIDATION_ERROR` | Invalid or missing displayName |
+| 401         | `UNAUTHORIZED`     | No valid session               |
 
 ---
 
@@ -369,6 +385,7 @@ Changes the current user's password. Only available for local auth users.
 **Auth required**: Yes
 
 **Request body**:
+
 ```json
 {
   "currentPassword": "oldpassword123",
@@ -376,21 +393,21 @@ Changes the current user's password. Only available for local auth users.
 }
 ```
 
-| Field | Type | Validation |
-|-------|------|------------|
+| Field             | Type   | Validation                        |
+| ----------------- | ------ | --------------------------------- |
 | `currentPassword` | string | Required. Must match stored hash. |
-| `newPassword` | string | Required. Minimum 12 characters. |
+| `newPassword`     | string | Required. Minimum 12 characters.  |
 
 **Response** (204 No Content): Empty body.
 
 **Error responses:**
 
-| HTTP Status | Error Code | When |
-|-------------|------------|------|
-| 400 | `VALIDATION_ERROR` | Missing fields or newPassword too short |
-| 401 | `UNAUTHORIZED` | No valid session |
-| 401 | `INVALID_CREDENTIALS` | Current password is incorrect |
-| 403 | `FORBIDDEN` | User is OIDC-authenticated (cannot change password) |
+| HTTP Status | Error Code            | When                                                |
+| ----------- | --------------------- | --------------------------------------------------- |
+| 400         | `VALIDATION_ERROR`    | Missing fields or newPassword too short             |
+| 401         | `UNAUTHORIZED`        | No valid session                                    |
+| 401         | `INVALID_CREDENTIALS` | Current password is incorrect                       |
+| 403         | `FORBIDDEN`           | User is OIDC-authenticated (cannot change password) |
 
 ---
 
@@ -402,11 +419,12 @@ Returns a list of all users. Supports search filtering.
 
 **Query parameters:**
 
-| Parameter | Type | Description |
-|-----------|------|-------------|
-| `q` | string | Optional. Search filter matching email or display_name (case-insensitive LIKE) |
+| Parameter | Type   | Description                                                                    |
+| --------- | ------ | ------------------------------------------------------------------------------ |
+| `q`       | string | Optional. Search filter matching email or display_name (case-insensitive LIKE) |
 
 **Response** (200 OK):
+
 ```json
 {
   "users": [
@@ -433,16 +451,17 @@ Returns a list of all users. Supports search filtering.
 ```
 
 **Notes:**
+
 - Returns both active and deactivated users (deactivated users have `deactivatedAt` set)
 - No pagination needed for <5 users; will be revisited if the user count model changes
 - The `password_hash` and `oidc_subject` fields are never exposed in API responses
 
 **Error responses:**
 
-| HTTP Status | Error Code | When |
-|-------------|------------|------|
-| 401 | `UNAUTHORIZED` | No valid session |
-| 403 | `FORBIDDEN` | User is not an admin |
+| HTTP Status | Error Code     | When                 |
+| ----------- | -------------- | -------------------- |
+| 401         | `UNAUTHORIZED` | No valid session     |
+| 403         | `FORBIDDEN`    | User is not an admin |
 
 ---
 
@@ -454,11 +473,12 @@ Updates a user's role or display name. Admins can also update a user's email.
 
 **Path parameters:**
 
-| Parameter | Type | Description |
-|-----------|------|-------------|
-| `id` | string | User UUID |
+| Parameter | Type   | Description |
+| --------- | ------ | ----------- |
+| `id`      | string | User UUID   |
 
 **Request body** (all fields optional, at least one required):
+
 ```json
 {
   "displayName": "Updated Name",
@@ -467,13 +487,14 @@ Updates a user's role or display name. Admins can also update a user's email.
 }
 ```
 
-| Field | Type | Validation |
-|-------|------|------------|
-| `displayName` | string | 1-100 characters |
-| `email` | string | Valid email format |
-| `role` | string | `"admin"` or `"member"` |
+| Field         | Type   | Validation              |
+| ------------- | ------ | ----------------------- |
+| `displayName` | string | 1-100 characters        |
+| `email`       | string | Valid email format      |
+| `role`        | string | `"admin"` or `"member"` |
 
 **Response** (200 OK):
+
 ```json
 {
   "id": "660e8400-e29b-41d4-a716-446655440001",
@@ -488,14 +509,14 @@ Updates a user's role or display name. Admins can also update a user's email.
 
 **Error responses:**
 
-| HTTP Status | Error Code | When |
-|-------------|------------|------|
-| 400 | `VALIDATION_ERROR` | Invalid fields or no fields provided |
-| 401 | `UNAUTHORIZED` | No valid session |
-| 403 | `FORBIDDEN` | User is not an admin |
-| 404 | `NOT_FOUND` | User ID does not exist |
-| 409 | `LAST_ADMIN` | Attempting to demote the last admin to member |
-| 409 | `CONFLICT` | Email already in use by another user |
+| HTTP Status | Error Code         | When                                          |
+| ----------- | ------------------ | --------------------------------------------- |
+| 400         | `VALIDATION_ERROR` | Invalid fields or no fields provided          |
+| 401         | `UNAUTHORIZED`     | No valid session                              |
+| 403         | `FORBIDDEN`        | User is not an admin                          |
+| 404         | `NOT_FOUND`        | User ID does not exist                        |
+| 409         | `LAST_ADMIN`       | Attempting to demote the last admin to member |
+| 409         | `CONFLICT`         | Email already in use by another user          |
 
 ---
 
@@ -507,23 +528,24 @@ Deactivates a user account (soft delete). Sets `deactivated_at` and invalidates 
 
 **Path parameters:**
 
-| Parameter | Type | Description |
-|-----------|------|-------------|
-| `id` | string | User UUID |
+| Parameter | Type   | Description |
+| --------- | ------ | ----------- |
+| `id`      | string | User UUID   |
 
 **Response** (204 No Content): Empty body.
 
 **Error responses:**
 
-| HTTP Status | Error Code | When |
-|-------------|------------|------|
-| 401 | `UNAUTHORIZED` | No valid session |
-| 403 | `FORBIDDEN` | User is not an admin |
-| 404 | `NOT_FOUND` | User ID does not exist |
-| 409 | `SELF_DEACTIVATION` | Admin attempting to deactivate themselves |
-| 409 | `LAST_ADMIN` | Attempting to deactivate the last admin |
+| HTTP Status | Error Code          | When                                      |
+| ----------- | ------------------- | ----------------------------------------- |
+| 401         | `UNAUTHORIZED`      | No valid session                          |
+| 403         | `FORBIDDEN`         | User is not an admin                      |
+| 404         | `NOT_FOUND`         | User ID does not exist                    |
+| 409         | `SELF_DEACTIVATION` | Admin attempting to deactivate themselves |
+| 409         | `LAST_ADMIN`        | Attempting to deactivate the last admin   |
 
 **Notes:**
+
 - This is a soft delete: the user record is retained with `deactivated_at` set to the current timestamp
 - All active sessions for the deactivated user are deleted immediately
 - Deactivated users cannot log in (local login returns `ACCOUNT_DEACTIVATED`; OIDC callback redirects with error)
@@ -535,13 +557,13 @@ Deactivates a user account (soft delete). Sets `deactivated_at` and invalidates 
 
 All `/api/*` routes are protected by a Fastify `preHandler` hook except:
 
-| Unprotected Routes | Reason |
-|--------------------|--------|
-| `GET /api/health` | Health check for Docker/monitoring |
-| `GET /api/auth/me` | Must work without auth to detect setup state |
-| `POST /api/auth/setup` | Must work without auth (no users exist yet) |
-| `POST /api/auth/login` | Must work without auth (logging in) |
-| `GET /api/auth/oidc/login` | Must work without auth (initiating OIDC flow) |
+| Unprotected Routes            | Reason                                          |
+| ----------------------------- | ----------------------------------------------- |
+| `GET /api/health`             | Health check for Docker/monitoring              |
+| `GET /api/auth/me`            | Must work without auth to detect setup state    |
+| `POST /api/auth/setup`        | Must work without auth (no users exist yet)     |
+| `POST /api/auth/login`        | Must work without auth (logging in)             |
+| `GET /api/auth/oidc/login`    | Must work without auth (initiating OIDC flow)   |
 | `GET /api/auth/oidc/callback` | Must work without auth (OIDC provider callback) |
 
 Admin-only routes additionally check `user.role === 'admin'` via a `requireRole('admin')` decorator.
@@ -637,13 +659,13 @@ interface WorkItemBudgetLine {
   description: string | null;
   plannedAmount: number;
   confidence: ConfidenceLevel;
-  confidenceMargin: number;          // Computed: 0.20, 0.10, 0.05, or 0.00
+  confidenceMargin: number; // Computed: 0.20, 0.10, 0.05, or 0.00
   budgetCategory: BudgetCategoryResponse | null;
   budgetSource: BudgetSourceSummary | null;
   vendor: VendorSummary | null;
-  actualCost: number;                // Computed: sum of all linked invoices
-  actualCostPaid: number;            // Computed: sum of linked invoices with status 'paid' or 'claimed'
-  invoiceCount: number;              // Computed: count of linked invoices
+  actualCost: number; // Computed: sum of all linked invoices
+  actualCostPaid: number; // Computed: sum of linked invoices with status 'paid' or 'claimed'
+  invoiceCount: number; // Computed: count of linked invoices
   createdBy: UserSummary | null;
   createdAt: string;
   updatedAt: string;
@@ -663,6 +685,7 @@ interface VendorSummary {
 ```
 
 **Notes on the detail response:**
+
 - `tags` are always embedded (not paginated; a work item is unlikely to have more than ~20 tags).
 - `subtasks` are always embedded, sorted by `sortOrder` ascending.
 - `dependencies.predecessors` lists work items that this item depends on. `dependencies.successors` lists work items that depend on this item. Both include a summary of the related work item.
@@ -681,18 +704,19 @@ Returns a paginated, filterable, sortable list of work items.
 
 **Query parameters:**
 
-| Parameter | Type | Default | Description |
-|-----------|------|---------|-------------|
-| `page` | integer | `1` | Page number (1-indexed) |
-| `pageSize` | integer | `25` | Items per page (max 100) |
-| `status` | string | (none) | Filter by status. One of: `not_started`, `in_progress`, `completed`, `blocked` |
-| `assignedUserId` | string | (none) | Filter by assigned user UUID |
-| `tagId` | string | (none) | Filter by tag UUID (returns work items that have this tag) |
-| `q` | string | (none) | Search title and description (case-insensitive substring match) |
-| `sortBy` | string | `created_at` | Sort field. One of: `title`, `status`, `start_date`, `end_date`, `created_at`, `updated_at` |
-| `sortOrder` | string | `desc` | Sort direction: `asc` or `desc` |
+| Parameter        | Type    | Default      | Description                                                                                 |
+| ---------------- | ------- | ------------ | ------------------------------------------------------------------------------------------- |
+| `page`           | integer | `1`          | Page number (1-indexed)                                                                     |
+| `pageSize`       | integer | `25`         | Items per page (max 100)                                                                    |
+| `status`         | string  | (none)       | Filter by status. One of: `not_started`, `in_progress`, `completed`, `blocked`              |
+| `assignedUserId` | string  | (none)       | Filter by assigned user UUID                                                                |
+| `tagId`          | string  | (none)       | Filter by tag UUID (returns work items that have this tag)                                  |
+| `q`              | string  | (none)       | Search title and description (case-insensitive substring match)                             |
+| `sortBy`         | string  | `created_at` | Sort field. One of: `title`, `status`, `start_date`, `end_date`, `created_at`, `updated_at` |
+| `sortOrder`      | string  | `desc`       | Sort direction: `asc` or `desc`                                                             |
 
 **Response** (200 OK):
+
 ```json
 {
   "items": [
@@ -708,9 +732,7 @@ Returns a paginated, filterable, sortable list of work items.
         "displayName": "Admin User",
         "email": "admin@example.com"
       },
-      "tags": [
-        { "id": "t1", "name": "Structural", "color": "#FF5733" }
-      ],
+      "tags": [{ "id": "t1", "name": "Structural", "color": "#FF5733" }],
       "createdAt": "2026-02-15T10:00:00.000Z",
       "updatedAt": "2026-02-15T10:00:00.000Z"
     }
@@ -726,10 +748,10 @@ Returns a paginated, filterable, sortable list of work items.
 
 **Error responses:**
 
-| HTTP Status | Error Code | When |
-|-------------|------------|------|
-| 400 | `VALIDATION_ERROR` | Invalid query parameters (e.g., invalid status value, page < 1, pageSize > 100) |
-| 401 | `UNAUTHORIZED` | No valid session |
+| HTTP Status | Error Code         | When                                                                            |
+| ----------- | ------------------ | ------------------------------------------------------------------------------- |
+| 400         | `VALIDATION_ERROR` | Invalid query parameters (e.g., invalid status value, page < 1, pageSize > 100) |
+| 401         | `UNAUTHORIZED`     | No valid session                                                                |
 
 ---
 
@@ -740,6 +762,7 @@ Creates a new work item.
 **Auth required**: Yes
 
 **Request body:**
+
 ```json
 {
   "title": "Foundation Work",
@@ -755,18 +778,18 @@ Creates a new work item.
 }
 ```
 
-| Field | Type | Required | Validation |
-|-------|------|----------|------------|
-| `title` | string | Yes | 1-500 characters |
-| `description` | string | No | Max 10000 characters |
-| `status` | string | No | One of: `not_started`, `in_progress`, `completed`, `blocked`. Default: `not_started` |
-| `startDate` | string | No | ISO 8601 date (YYYY-MM-DD) |
-| `endDate` | string | No | ISO 8601 date (YYYY-MM-DD). Must be >= `startDate` if both provided |
-| `durationDays` | integer | No | >= 0 |
-| `startAfter` | string | No | ISO 8601 date (YYYY-MM-DD) |
-| `startBefore` | string | No | ISO 8601 date (YYYY-MM-DD). Must be >= `startAfter` if both provided |
-| `assignedUserId` | string | No | Must be a valid, active user UUID |
-| `tagIds` | string[] | No | Array of existing tag UUIDs |
+| Field            | Type     | Required | Validation                                                                           |
+| ---------------- | -------- | -------- | ------------------------------------------------------------------------------------ |
+| `title`          | string   | Yes      | 1-500 characters                                                                     |
+| `description`    | string   | No       | Max 10000 characters                                                                 |
+| `status`         | string   | No       | One of: `not_started`, `in_progress`, `completed`, `blocked`. Default: `not_started` |
+| `startDate`      | string   | No       | ISO 8601 date (YYYY-MM-DD)                                                           |
+| `endDate`        | string   | No       | ISO 8601 date (YYYY-MM-DD). Must be >= `startDate` if both provided                  |
+| `durationDays`   | integer  | No       | >= 0                                                                                 |
+| `startAfter`     | string   | No       | ISO 8601 date (YYYY-MM-DD)                                                           |
+| `startBefore`    | string   | No       | ISO 8601 date (YYYY-MM-DD). Must be >= `startAfter` if both provided                 |
+| `assignedUserId` | string   | No       | Must be a valid, active user UUID                                                    |
+| `tagIds`         | string[] | No       | Array of existing tag UUIDs                                                          |
 
 The `createdBy` field is automatically set to the authenticated user's ID.
 
@@ -776,10 +799,10 @@ Returns a `WorkItemDetail` object (same shape as `GET /api/work-items/:id`).
 
 **Error responses:**
 
-| HTTP Status | Error Code | When |
-|-------------|------------|------|
-| 400 | `VALIDATION_ERROR` | Empty title, invalid status, invalid date format, startDate > endDate, startAfter > startBefore, non-existent assignedUserId or tagIds |
-| 401 | `UNAUTHORIZED` | No valid session |
+| HTTP Status | Error Code         | When                                                                                                                                   |
+| ----------- | ------------------ | -------------------------------------------------------------------------------------------------------------------------------------- |
+| 400         | `VALIDATION_ERROR` | Empty title, invalid status, invalid date format, startDate > endDate, startAfter > startBefore, non-existent assignedUserId or tagIds |
+| 401         | `UNAUTHORIZED`     | No valid session                                                                                                                       |
 
 ---
 
@@ -791,11 +814,12 @@ Returns a single work item with full detail including tags, subtasks, and depend
 
 **Path parameters:**
 
-| Parameter | Type | Description |
-|-----------|------|-------------|
-| `id` | string | Work item UUID |
+| Parameter | Type   | Description    |
+| --------- | ------ | -------------- |
+| `id`      | string | Work item UUID |
 
 **Response** (200 OK):
+
 ```json
 {
   "id": "a1b2c3d4-e5f6-7890-abcd-ef1234567890",
@@ -817,9 +841,7 @@ Returns a single work item with full detail including tags, subtasks, and depend
     "displayName": "Admin User",
     "email": "admin@example.com"
   },
-  "tags": [
-    { "id": "t1", "name": "Structural", "color": "#FF5733" }
-  ],
+  "tags": [{ "id": "t1", "name": "Structural", "color": "#FF5733" }],
   "subtasks": [
     {
       "id": "s1",
@@ -863,7 +885,7 @@ Returns a single work item with full detail including tags, subtasks, and depend
       "id": "b1",
       "workItemId": "a1b2c3d4-e5f6-7890-abcd-ef1234567890",
       "description": "Foundation concrete materials",
-      "plannedAmount": 8500.00,
+      "plannedAmount": 8500.0,
       "confidence": "quote",
       "confidenceMargin": 0.05,
       "budgetCategory": {
@@ -885,8 +907,8 @@ Returns a single work item with full detail including tags, subtasks, and depend
         "name": "ABC Concrete",
         "specialty": "Concrete Work"
       },
-      "actualCost": 2500.00,
-      "actualCostPaid": 2500.00,
+      "actualCost": 2500.0,
+      "actualCostPaid": 2500.0,
       "invoiceCount": 1,
       "createdBy": {
         "id": "550e8400-e29b-41d4-a716-446655440000",
@@ -904,10 +926,10 @@ Returns a single work item with full detail including tags, subtasks, and depend
 
 **Error responses:**
 
-| HTTP Status | Error Code | When |
-|-------------|------------|------|
-| 401 | `UNAUTHORIZED` | No valid session |
-| 404 | `NOT_FOUND` | Work item ID does not exist |
+| HTTP Status | Error Code     | When                        |
+| ----------- | -------------- | --------------------------- |
+| 401         | `UNAUTHORIZED` | No valid session            |
+| 404         | `NOT_FOUND`    | Work item ID does not exist |
 
 ---
 
@@ -919,11 +941,12 @@ Updates a work item. All fields are optional; only provided fields are updated. 
 
 **Path parameters:**
 
-| Parameter | Type | Description |
-|-----------|------|-------------|
-| `id` | string | Work item UUID |
+| Parameter | Type   | Description    |
+| --------- | ------ | -------------- |
+| `id`      | string | Work item UUID |
 
 **Request body** (all fields optional, at least one required):
+
 ```json
 {
   "title": "Updated Foundation Work",
@@ -939,20 +962,21 @@ Updates a work item. All fields are optional; only provided fields are updated. 
 }
 ```
 
-| Field | Type | Validation |
-|-------|------|------------|
-| `title` | string | 1-500 characters |
-| `description` | string \| null | Max 10000 characters; null clears the description |
-| `status` | string | One of: `not_started`, `in_progress`, `completed`, `blocked` |
-| `startDate` | string \| null | ISO 8601 date or null to clear |
-| `endDate` | string \| null | ISO 8601 date or null to clear. Must be >= `startDate` if both are set |
-| `durationDays` | integer \| null | >= 0 or null to clear |
-| `startAfter` | string \| null | ISO 8601 date or null to clear |
-| `startBefore` | string \| null | ISO 8601 date or null to clear. Must be >= `startAfter` if both are set |
-| `assignedUserId` | string \| null | Valid active user UUID or null to unassign |
-| `tagIds` | string[] | Array of tag UUIDs. Replaces all current tags (set-semantics). Pass `[]` to remove all tags. |
+| Field            | Type            | Validation                                                                                   |
+| ---------------- | --------------- | -------------------------------------------------------------------------------------------- |
+| `title`          | string          | 1-500 characters                                                                             |
+| `description`    | string \| null  | Max 10000 characters; null clears the description                                            |
+| `status`         | string          | One of: `not_started`, `in_progress`, `completed`, `blocked`                                 |
+| `startDate`      | string \| null  | ISO 8601 date or null to clear                                                               |
+| `endDate`        | string \| null  | ISO 8601 date or null to clear. Must be >= `startDate` if both are set                       |
+| `durationDays`   | integer \| null | >= 0 or null to clear                                                                        |
+| `startAfter`     | string \| null  | ISO 8601 date or null to clear                                                               |
+| `startBefore`    | string \| null  | ISO 8601 date or null to clear. Must be >= `startAfter` if both are set                      |
+| `assignedUserId` | string \| null  | Valid active user UUID or null to unassign                                                   |
+| `tagIds`         | string[]        | Array of tag UUIDs. Replaces all current tags (set-semantics). Pass `[]` to remove all tags. |
 
 **Notes:**
+
 - When `tagIds` is provided, it replaces the entire tag set for the work item. Existing tag associations not in the array are removed; new ones are added.
 - Nullable fields can be explicitly set to `null` to clear the value.
 
@@ -962,11 +986,11 @@ Returns the updated `WorkItemDetail` object.
 
 **Error responses:**
 
-| HTTP Status | Error Code | When |
-|-------------|------------|------|
-| 400 | `VALIDATION_ERROR` | Invalid field values, startDate > endDate, startAfter > startBefore, non-existent assignedUserId or tagIds, no fields provided |
-| 401 | `UNAUTHORIZED` | No valid session |
-| 404 | `NOT_FOUND` | Work item ID does not exist |
+| HTTP Status | Error Code         | When                                                                                                                           |
+| ----------- | ------------------ | ------------------------------------------------------------------------------------------------------------------------------ |
+| 400         | `VALIDATION_ERROR` | Invalid field values, startDate > endDate, startAfter > startBefore, non-existent assignedUserId or tagIds, no fields provided |
+| 401         | `UNAUTHORIZED`     | No valid session                                                                                                               |
+| 404         | `NOT_FOUND`        | Work item ID does not exist                                                                                                    |
 
 ---
 
@@ -978,18 +1002,18 @@ Deletes a work item. Cascades to notes, subtasks, tag associations, and dependen
 
 **Path parameters:**
 
-| Parameter | Type | Description |
-|-----------|------|-------------|
-| `id` | string | Work item UUID |
+| Parameter | Type   | Description    |
+| --------- | ------ | -------------- |
+| `id`      | string | Work item UUID |
 
 **Response** (204 No Content): Empty body.
 
 **Error responses:**
 
-| HTTP Status | Error Code | When |
-|-------------|------------|------|
-| 401 | `UNAUTHORIZED` | No valid session |
-| 404 | `NOT_FOUND` | Work item ID does not exist |
+| HTTP Status | Error Code     | When                        |
+| ----------- | -------------- | --------------------------- |
+| 401         | `UNAUTHORIZED` | No valid session            |
+| 404         | `NOT_FOUND`    | Work item ID does not exist |
 
 ---
 
@@ -1004,6 +1028,7 @@ Returns all tags sorted alphabetically by name.
 **Auth required**: Yes
 
 **Response** (200 OK):
+
 ```json
 {
   "tags": [
@@ -1016,9 +1041,9 @@ Returns all tags sorted alphabetically by name.
 
 **Error responses:**
 
-| HTTP Status | Error Code | When |
-|-------------|------------|------|
-| 401 | `UNAUTHORIZED` | No valid session |
+| HTTP Status | Error Code     | When             |
+| ----------- | -------------- | ---------------- |
+| 401         | `UNAUTHORIZED` | No valid session |
 
 ---
 
@@ -1029,6 +1054,7 @@ Creates a new tag.
 **Auth required**: Yes
 
 **Request body:**
+
 ```json
 {
   "name": "Electrical",
@@ -1036,12 +1062,13 @@ Creates a new tag.
 }
 ```
 
-| Field | Type | Required | Validation |
-|-------|------|----------|------------|
-| `name` | string | Yes | 1-50 characters. Must be unique (case-insensitive). |
-| `color` | string | No | Hex color code matching `/^#[0-9A-Fa-f]{6}$/`, or null |
+| Field   | Type   | Required | Validation                                             |
+| ------- | ------ | -------- | ------------------------------------------------------ |
+| `name`  | string | Yes      | 1-50 characters. Must be unique (case-insensitive).    |
+| `color` | string | No       | Hex color code matching `/^#[0-9A-Fa-f]{6}$/`, or null |
 
 **Response** (201 Created):
+
 ```json
 {
   "id": "t1",
@@ -1053,11 +1080,11 @@ Creates a new tag.
 
 **Error responses:**
 
-| HTTP Status | Error Code | When |
-|-------------|------------|------|
-| 400 | `VALIDATION_ERROR` | Empty name, name too long, invalid color format |
-| 401 | `UNAUTHORIZED` | No valid session |
-| 409 | `CONFLICT` | A tag with the same name already exists (case-insensitive) |
+| HTTP Status | Error Code         | When                                                       |
+| ----------- | ------------------ | ---------------------------------------------------------- |
+| 400         | `VALIDATION_ERROR` | Empty name, name too long, invalid color format            |
+| 401         | `UNAUTHORIZED`     | No valid session                                           |
+| 409         | `CONFLICT`         | A tag with the same name already exists (case-insensitive) |
 
 ---
 
@@ -1069,11 +1096,12 @@ Updates a tag's name and/or color.
 
 **Path parameters:**
 
-| Parameter | Type | Description |
-|-----------|------|-------------|
-| `id` | string | Tag UUID |
+| Parameter | Type   | Description |
+| --------- | ------ | ----------- |
+| `id`      | string | Tag UUID    |
 
 **Request body** (at least one field required):
+
 ```json
 {
   "name": "Electrical Work",
@@ -1081,12 +1109,13 @@ Updates a tag's name and/or color.
 }
 ```
 
-| Field | Type | Validation |
-|-------|------|------------|
-| `name` | string | 1-50 characters. Must be unique (case-insensitive). |
-| `color` | string \| null | Hex color code or null to clear |
+| Field   | Type           | Validation                                          |
+| ------- | -------------- | --------------------------------------------------- |
+| `name`  | string         | 1-50 characters. Must be unique (case-insensitive). |
+| `color` | string \| null | Hex color code or null to clear                     |
 
 **Response** (200 OK):
+
 ```json
 {
   "id": "t1",
@@ -1098,12 +1127,12 @@ Updates a tag's name and/or color.
 
 **Error responses:**
 
-| HTTP Status | Error Code | When |
-|-------------|------------|------|
-| 400 | `VALIDATION_ERROR` | Invalid fields or no fields provided |
-| 401 | `UNAUTHORIZED` | No valid session |
-| 404 | `NOT_FOUND` | Tag ID does not exist |
-| 409 | `CONFLICT` | A tag with the new name already exists (case-insensitive) |
+| HTTP Status | Error Code         | When                                                      |
+| ----------- | ------------------ | --------------------------------------------------------- |
+| 400         | `VALIDATION_ERROR` | Invalid fields or no fields provided                      |
+| 401         | `UNAUTHORIZED`     | No valid session                                          |
+| 404         | `NOT_FOUND`        | Tag ID does not exist                                     |
+| 409         | `CONFLICT`         | A tag with the new name already exists (case-insensitive) |
 
 ---
 
@@ -1115,18 +1144,18 @@ Deletes a tag. Cascading removes the tag from all work items that reference it.
 
 **Path parameters:**
 
-| Parameter | Type | Description |
-|-----------|------|-------------|
-| `id` | string | Tag UUID |
+| Parameter | Type   | Description |
+| --------- | ------ | ----------- |
+| `id`      | string | Tag UUID    |
 
 **Response** (204 No Content): Empty body.
 
 **Error responses:**
 
-| HTTP Status | Error Code | When |
-|-------------|------------|------|
-| 401 | `UNAUTHORIZED` | No valid session |
-| 404 | `NOT_FOUND` | Tag ID does not exist |
+| HTTP Status | Error Code     | When                  |
+| ----------- | -------------- | --------------------- |
+| 401         | `UNAUTHORIZED` | No valid session      |
+| 404         | `NOT_FOUND`    | Tag ID does not exist |
 
 ---
 
@@ -1142,11 +1171,12 @@ Returns all notes for a work item, sorted by `created_at` descending (newest fir
 
 **Path parameters:**
 
-| Parameter | Type | Description |
-|-----------|------|-------------|
+| Parameter    | Type   | Description    |
+| ------------ | ------ | -------------- |
 | `workItemId` | string | Work item UUID |
 
 **Response** (200 OK):
+
 ```json
 {
   "notes": [
@@ -1168,10 +1198,10 @@ The `createdBy` object contains `id` and `displayName` only (not the full user r
 
 **Error responses:**
 
-| HTTP Status | Error Code | When |
-|-------------|------------|------|
-| 401 | `UNAUTHORIZED` | No valid session |
-| 404 | `NOT_FOUND` | Work item ID does not exist |
+| HTTP Status | Error Code     | When                        |
+| ----------- | -------------- | --------------------------- |
+| 401         | `UNAUTHORIZED` | No valid session            |
+| 404         | `NOT_FOUND`    | Work item ID does not exist |
 
 ---
 
@@ -1183,22 +1213,24 @@ Adds a note to a work item. The `createdBy` is automatically set to the authenti
 
 **Path parameters:**
 
-| Parameter | Type | Description |
-|-----------|------|-------------|
+| Parameter    | Type   | Description    |
+| ------------ | ------ | -------------- |
 | `workItemId` | string | Work item UUID |
 
 **Request body:**
+
 ```json
 {
   "content": "Foundation concrete has cured successfully."
 }
 ```
 
-| Field | Type | Required | Validation |
-|-------|------|----------|------------|
-| `content` | string | Yes | 1-10000 characters |
+| Field     | Type   | Required | Validation         |
+| --------- | ------ | -------- | ------------------ |
+| `content` | string | Yes      | 1-10000 characters |
 
 **Response** (201 Created):
+
 ```json
 {
   "id": "n1",
@@ -1214,11 +1246,11 @@ Adds a note to a work item. The `createdBy` is automatically set to the authenti
 
 **Error responses:**
 
-| HTTP Status | Error Code | When |
-|-------------|------------|------|
-| 400 | `VALIDATION_ERROR` | Empty content |
-| 401 | `UNAUTHORIZED` | No valid session |
-| 404 | `NOT_FOUND` | Work item ID does not exist |
+| HTTP Status | Error Code         | When                        |
+| ----------- | ------------------ | --------------------------- |
+| 400         | `VALIDATION_ERROR` | Empty content               |
+| 401         | `UNAUTHORIZED`     | No valid session            |
+| 404         | `NOT_FOUND`        | Work item ID does not exist |
 
 ---
 
@@ -1230,32 +1262,33 @@ Updates a note's content. Only the note's author or an admin can edit a note.
 
 **Path parameters:**
 
-| Parameter | Type | Description |
-|-----------|------|-------------|
+| Parameter    | Type   | Description    |
+| ------------ | ------ | -------------- |
 | `workItemId` | string | Work item UUID |
-| `noteId` | string | Note UUID |
+| `noteId`     | string | Note UUID      |
 
 **Request body:**
+
 ```json
 {
   "content": "Updated note content."
 }
 ```
 
-| Field | Type | Required | Validation |
-|-------|------|----------|------------|
-| `content` | string | Yes | 1-10000 characters |
+| Field     | Type   | Required | Validation         |
+| --------- | ------ | -------- | ------------------ |
+| `content` | string | Yes      | 1-10000 characters |
 
 **Response** (200 OK): Returns the updated note object.
 
 **Error responses:**
 
-| HTTP Status | Error Code | When |
-|-------------|------------|------|
-| 400 | `VALIDATION_ERROR` | Empty content |
-| 401 | `UNAUTHORIZED` | No valid session |
-| 403 | `FORBIDDEN` | Non-admin user trying to edit another user's note |
-| 404 | `NOT_FOUND` | Work item or note does not exist |
+| HTTP Status | Error Code         | When                                              |
+| ----------- | ------------------ | ------------------------------------------------- |
+| 400         | `VALIDATION_ERROR` | Empty content                                     |
+| 401         | `UNAUTHORIZED`     | No valid session                                  |
+| 403         | `FORBIDDEN`        | Non-admin user trying to edit another user's note |
+| 404         | `NOT_FOUND`        | Work item or note does not exist                  |
 
 ---
 
@@ -1267,20 +1300,20 @@ Deletes a note. Only the note's author or an admin can delete a note.
 
 **Path parameters:**
 
-| Parameter | Type | Description |
-|-----------|------|-------------|
+| Parameter    | Type   | Description    |
+| ------------ | ------ | -------------- |
 | `workItemId` | string | Work item UUID |
-| `noteId` | string | Note UUID |
+| `noteId`     | string | Note UUID      |
 
 **Response** (204 No Content): Empty body.
 
 **Error responses:**
 
-| HTTP Status | Error Code | When |
-|-------------|------------|------|
-| 401 | `UNAUTHORIZED` | No valid session |
-| 403 | `FORBIDDEN` | Non-admin user trying to delete another user's note |
-| 404 | `NOT_FOUND` | Work item or note does not exist |
+| HTTP Status | Error Code     | When                                                |
+| ----------- | -------------- | --------------------------------------------------- |
+| 401         | `UNAUTHORIZED` | No valid session                                    |
+| 403         | `FORBIDDEN`    | Non-admin user trying to delete another user's note |
+| 404         | `NOT_FOUND`    | Work item or note does not exist                    |
 
 ---
 
@@ -1296,11 +1329,12 @@ Returns all subtasks for a work item, sorted by `sort_order` ascending.
 
 **Path parameters:**
 
-| Parameter | Type | Description |
-|-----------|------|-------------|
+| Parameter    | Type   | Description    |
+| ------------ | ------ | -------------- |
 | `workItemId` | string | Work item UUID |
 
 **Response** (200 OK):
+
 ```json
 {
   "subtasks": [
@@ -1326,10 +1360,10 @@ Returns all subtasks for a work item, sorted by `sort_order` ascending.
 
 **Error responses:**
 
-| HTTP Status | Error Code | When |
-|-------------|------------|------|
-| 401 | `UNAUTHORIZED` | No valid session |
-| 404 | `NOT_FOUND` | Work item ID does not exist |
+| HTTP Status | Error Code     | When                        |
+| ----------- | -------------- | --------------------------- |
+| 401         | `UNAUTHORIZED` | No valid session            |
+| 404         | `NOT_FOUND`    | Work item ID does not exist |
 
 ---
 
@@ -1341,11 +1375,12 @@ Adds a subtask to a work item. If `sortOrder` is not provided, the subtask is ap
 
 **Path parameters:**
 
-| Parameter | Type | Description |
-|-----------|------|-------------|
+| Parameter    | Type   | Description    |
+| ------------ | ------ | -------------- |
 | `workItemId` | string | Work item UUID |
 
 **Request body:**
+
 ```json
 {
   "title": "Excavate site",
@@ -1353,12 +1388,13 @@ Adds a subtask to a work item. If `sortOrder` is not provided, the subtask is ap
 }
 ```
 
-| Field | Type | Required | Validation |
-|-------|------|----------|------------|
-| `title` | string | Yes | 1-500 characters |
-| `sortOrder` | integer | No | >= 0 |
+| Field       | Type    | Required | Validation       |
+| ----------- | ------- | -------- | ---------------- |
+| `title`     | string  | Yes      | 1-500 characters |
+| `sortOrder` | integer | No       | >= 0             |
 
 **Response** (201 Created):
+
 ```json
 {
   "id": "s1",
@@ -1372,11 +1408,11 @@ Adds a subtask to a work item. If `sortOrder` is not provided, the subtask is ap
 
 **Error responses:**
 
-| HTTP Status | Error Code | When |
-|-------------|------------|------|
-| 400 | `VALIDATION_ERROR` | Empty title, non-integer sortOrder |
-| 401 | `UNAUTHORIZED` | No valid session |
-| 404 | `NOT_FOUND` | Work item ID does not exist |
+| HTTP Status | Error Code         | When                               |
+| ----------- | ------------------ | ---------------------------------- |
+| 400         | `VALIDATION_ERROR` | Empty title, non-integer sortOrder |
+| 401         | `UNAUTHORIZED`     | No valid session                   |
+| 404         | `NOT_FOUND`        | Work item ID does not exist        |
 
 ---
 
@@ -1388,12 +1424,13 @@ Updates a subtask's title, completion status, and/or sort order.
 
 **Path parameters:**
 
-| Parameter | Type | Description |
-|-----------|------|-------------|
+| Parameter    | Type   | Description    |
+| ------------ | ------ | -------------- |
 | `workItemId` | string | Work item UUID |
-| `subtaskId` | string | Subtask UUID |
+| `subtaskId`  | string | Subtask UUID   |
 
 **Request body** (at least one field required):
+
 ```json
 {
   "title": "Updated subtask title",
@@ -1402,21 +1439,21 @@ Updates a subtask's title, completion status, and/or sort order.
 }
 ```
 
-| Field | Type | Validation |
-|-------|------|------------|
-| `title` | string | 1-500 characters |
-| `isCompleted` | boolean | true or false |
-| `sortOrder` | integer | >= 0 |
+| Field         | Type    | Validation       |
+| ------------- | ------- | ---------------- |
+| `title`       | string  | 1-500 characters |
+| `isCompleted` | boolean | true or false    |
+| `sortOrder`   | integer | >= 0             |
 
 **Response** (200 OK): Returns the updated subtask object.
 
 **Error responses:**
 
-| HTTP Status | Error Code | When |
-|-------------|------------|------|
-| 400 | `VALIDATION_ERROR` | Invalid fields or no fields provided |
-| 401 | `UNAUTHORIZED` | No valid session |
-| 404 | `NOT_FOUND` | Work item or subtask does not exist |
+| HTTP Status | Error Code         | When                                 |
+| ----------- | ------------------ | ------------------------------------ |
+| 400         | `VALIDATION_ERROR` | Invalid fields or no fields provided |
+| 401         | `UNAUTHORIZED`     | No valid session                     |
+| 404         | `NOT_FOUND`        | Work item or subtask does not exist  |
 
 ---
 
@@ -1428,19 +1465,19 @@ Deletes a subtask.
 
 **Path parameters:**
 
-| Parameter | Type | Description |
-|-----------|------|-------------|
+| Parameter    | Type   | Description    |
+| ------------ | ------ | -------------- |
 | `workItemId` | string | Work item UUID |
-| `subtaskId` | string | Subtask UUID |
+| `subtaskId`  | string | Subtask UUID   |
 
 **Response** (204 No Content): Empty body.
 
 **Error responses:**
 
-| HTTP Status | Error Code | When |
-|-------------|------------|------|
-| 401 | `UNAUTHORIZED` | No valid session |
-| 404 | `NOT_FOUND` | Work item or subtask does not exist |
+| HTTP Status | Error Code     | When                                |
+| ----------- | -------------- | ----------------------------------- |
+| 401         | `UNAUTHORIZED` | No valid session                    |
+| 404         | `NOT_FOUND`    | Work item or subtask does not exist |
 
 ---
 
@@ -1452,41 +1489,64 @@ Bulk reorders all subtasks for a work item. Accepts an ordered array of subtask 
 
 **Path parameters:**
 
-| Parameter | Type | Description |
-|-----------|------|-------------|
+| Parameter    | Type   | Description    |
+| ------------ | ------ | -------------- |
 | `workItemId` | string | Work item UUID |
 
 **Request body:**
+
 ```json
 {
   "subtaskIds": ["s2", "s1", "s3"]
 }
 ```
 
-| Field | Type | Required | Validation |
-|-------|------|----------|------------|
-| `subtaskIds` | string[] | Yes | Array of subtask UUIDs. Must contain ALL subtask IDs belonging to this work item (no subset reordering). |
+| Field        | Type     | Required | Validation                                                                                               |
+| ------------ | -------- | -------- | -------------------------------------------------------------------------------------------------------- |
+| `subtaskIds` | string[] | Yes      | Array of subtask UUIDs. Must contain ALL subtask IDs belonging to this work item (no subset reordering). |
 
 Each subtask's `sort_order` is set to its index in the array (0-indexed). All subtask `updatedAt` timestamps are updated.
 
 **Response** (200 OK):
+
 ```json
 {
   "subtasks": [
-    { "id": "s2", "title": "Pour concrete", "isCompleted": false, "sortOrder": 0, "createdAt": "...", "updatedAt": "..." },
-    { "id": "s1", "title": "Excavate site", "isCompleted": true, "sortOrder": 1, "createdAt": "...", "updatedAt": "..." },
-    { "id": "s3", "title": "Inspect foundation", "isCompleted": false, "sortOrder": 2, "createdAt": "...", "updatedAt": "..." }
+    {
+      "id": "s2",
+      "title": "Pour concrete",
+      "isCompleted": false,
+      "sortOrder": 0,
+      "createdAt": "...",
+      "updatedAt": "..."
+    },
+    {
+      "id": "s1",
+      "title": "Excavate site",
+      "isCompleted": true,
+      "sortOrder": 1,
+      "createdAt": "...",
+      "updatedAt": "..."
+    },
+    {
+      "id": "s3",
+      "title": "Inspect foundation",
+      "isCompleted": false,
+      "sortOrder": 2,
+      "createdAt": "...",
+      "updatedAt": "..."
+    }
   ]
 }
 ```
 
 **Error responses:**
 
-| HTTP Status | Error Code | When |
-|-------------|------------|------|
-| 400 | `VALIDATION_ERROR` | Empty array, any subtask ID does not belong to this work item, array does not contain all subtask IDs for this work item, duplicate IDs |
-| 401 | `UNAUTHORIZED` | No valid session |
-| 404 | `NOT_FOUND` | Work item ID does not exist |
+| HTTP Status | Error Code         | When                                                                                                                                    |
+| ----------- | ------------------ | --------------------------------------------------------------------------------------------------------------------------------------- |
+| 400         | `VALIDATION_ERROR` | Empty array, any subtask ID does not belong to this work item, array does not contain all subtask IDs for this work item, duplicate IDs |
+| 401         | `UNAUTHORIZED`     | No valid session                                                                                                                        |
+| 404         | `NOT_FOUND`        | Work item ID does not exist                                                                                                             |
 
 ---
 
@@ -1502,11 +1562,12 @@ Returns both predecessors and successors for a work item.
 
 **Path parameters:**
 
-| Parameter | Type | Description |
-|-----------|------|-------------|
-| `id` | string | Work item UUID |
+| Parameter | Type   | Description    |
+| --------- | ------ | -------------- |
+| `id`      | string | Work item UUID |
 
 **Response** (200 OK):
+
 ```json
 {
   "predecessors": [
@@ -1548,10 +1609,10 @@ Returns both predecessors and successors for a work item.
 
 **Error responses:**
 
-| HTTP Status | Error Code | When |
-|-------------|------------|------|
-| 401 | `UNAUTHORIZED` | No valid session |
-| 404 | `NOT_FOUND` | Work item ID does not exist |
+| HTTP Status | Error Code     | When                        |
+| ----------- | -------------- | --------------------------- |
+| 401         | `UNAUTHORIZED` | No valid session            |
+| 404         | `NOT_FOUND`    | Work item ID does not exist |
 
 ---
 
@@ -1563,11 +1624,12 @@ Adds a dependency to a work item. The work item identified by `:id` becomes the 
 
 **Path parameters:**
 
-| Parameter | Type | Description |
-|-----------|------|-------------|
-| `id` | string | Successor work item UUID (the item that depends on the predecessor) |
+| Parameter | Type   | Description                                                         |
+| --------- | ------ | ------------------------------------------------------------------- |
+| `id`      | string | Successor work item UUID (the item that depends on the predecessor) |
 
 **Request body:**
+
 ```json
 {
   "predecessorId": "prev-item-id",
@@ -1575,14 +1637,15 @@ Adds a dependency to a work item. The work item identified by `:id` becomes the 
 }
 ```
 
-| Field | Type | Required | Validation |
-|-------|------|----------|------------|
-| `predecessorId` | string | Yes | Must be a valid work item UUID, different from `:id` |
-| `dependencyType` | string | No | One of: `finish_to_start`, `start_to_start`, `finish_to_finish`, `start_to_finish`. Default: `finish_to_start` |
+| Field            | Type   | Required | Validation                                                                                                     |
+| ---------------- | ------ | -------- | -------------------------------------------------------------------------------------------------------------- |
+| `predecessorId`  | string | Yes      | Must be a valid work item UUID, different from `:id`                                                           |
+| `dependencyType` | string | No       | One of: `finish_to_start`, `start_to_start`, `finish_to_finish`, `start_to_finish`. Default: `finish_to_start` |
 
 **Circular dependency detection:** Before creating the dependency, the server performs a depth-first traversal of the dependency graph starting from the predecessor, following the successor direction. If the traversal reaches the current work item (`:id`), a cycle would be created and the request is rejected.
 
 **Response** (201 Created):
+
 ```json
 {
   "predecessorId": "prev-item-id",
@@ -1593,13 +1656,13 @@ Adds a dependency to a work item. The work item identified by `:id` becomes the 
 
 **Error responses:**
 
-| HTTP Status | Error Code | When |
-|-------------|------------|------|
-| 400 | `VALIDATION_ERROR` | Missing predecessorId, self-referencing dependency (predecessorId === :id), invalid dependencyType |
-| 401 | `UNAUTHORIZED` | No valid session |
-| 404 | `NOT_FOUND` | Either work item (successor or predecessor) does not exist |
-| 409 | `CIRCULAR_DEPENDENCY` | Adding this dependency would create a cycle. The `details` field includes `cycle` (array of work item IDs in the detected cycle) |
-| 409 | `DUPLICATE_DEPENDENCY` | A dependency between these two work items already exists |
+| HTTP Status | Error Code             | When                                                                                                                             |
+| ----------- | ---------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
+| 400         | `VALIDATION_ERROR`     | Missing predecessorId, self-referencing dependency (predecessorId === :id), invalid dependencyType                               |
+| 401         | `UNAUTHORIZED`         | No valid session                                                                                                                 |
+| 404         | `NOT_FOUND`            | Either work item (successor or predecessor) does not exist                                                                       |
+| 409         | `CIRCULAR_DEPENDENCY`  | Adding this dependency would create a cycle. The `details` field includes `cycle` (array of work item IDs in the detected cycle) |
+| 409         | `DUPLICATE_DEPENDENCY` | A dependency between these two work items already exists                                                                         |
 
 ---
 
@@ -1611,19 +1674,19 @@ Removes a dependency from a work item.
 
 **Path parameters:**
 
-| Parameter | Type | Description |
-|-----------|------|-------------|
-| `id` | string | Successor work item UUID |
+| Parameter       | Type   | Description                |
+| --------------- | ------ | -------------------------- |
+| `id`            | string | Successor work item UUID   |
 | `predecessorId` | string | Predecessor work item UUID |
 
 **Response** (204 No Content): Empty body.
 
 **Error responses:**
 
-| HTTP Status | Error Code | When |
-|-------------|------------|------|
-| 401 | `UNAUTHORIZED` | No valid session |
-| 404 | `NOT_FOUND` | The dependency (this predecessor/successor pair) does not exist |
+| HTTP Status | Error Code     | When                                                            |
+| ----------- | -------------- | --------------------------------------------------------------- |
+| 401         | `UNAUTHORIZED` | No valid session                                                |
+| 404         | `NOT_FOUND`    | The dependency (this predecessor/successor pair) does not exist |
 
 ---
 
@@ -1639,11 +1702,12 @@ Returns all budget lines for a work item.
 
 **Path parameters:**
 
-| Parameter | Type | Description |
-|-----------|------|-------------|
+| Parameter    | Type   | Description    |
+| ------------ | ------ | -------------- |
 | `workItemId` | string | Work item UUID |
 
 **Response** (200 OK):
+
 ```json
 {
   "budgets": [
@@ -1651,7 +1715,7 @@ Returns all budget lines for a work item.
       "id": "b1",
       "workItemId": "a1b2c3d4-e5f6-7890-abcd-ef1234567890",
       "description": "Foundation concrete materials",
-      "plannedAmount": 8500.00,
+      "plannedAmount": 8500.0,
       "confidence": "quote",
       "confidenceMargin": 0.05,
       "budgetCategory": {
@@ -1673,8 +1737,8 @@ Returns all budget lines for a work item.
         "name": "ABC Concrete",
         "specialty": "Concrete Work"
       },
-      "actualCost": 2500.00,
-      "actualCostPaid": 2500.00,
+      "actualCost": 2500.0,
+      "actualCostPaid": 2500.0,
       "invoiceCount": 1,
       "createdBy": {
         "id": "550e8400-e29b-41d4-a716-446655440000",
@@ -1690,10 +1754,10 @@ Returns all budget lines for a work item.
 
 **Error responses:**
 
-| HTTP Status | Error Code | When |
-|-------------|------------|------|
-| 401 | `UNAUTHORIZED` | No valid session |
-| 404 | `NOT_FOUND` | Work item ID does not exist |
+| HTTP Status | Error Code     | When                        |
+| ----------- | -------------- | --------------------------- |
+| 401         | `UNAUTHORIZED` | No valid session            |
+| 404         | `NOT_FOUND`    | Work item ID does not exist |
 
 ---
 
@@ -1705,15 +1769,16 @@ Creates a new budget line for a work item. The `createdBy` is automatically set 
 
 **Path parameters:**
 
-| Parameter | Type | Description |
-|-----------|------|-------------|
+| Parameter    | Type   | Description    |
+| ------------ | ------ | -------------- |
 | `workItemId` | string | Work item UUID |
 
 **Request body:**
+
 ```json
 {
   "description": "Foundation concrete materials",
-  "plannedAmount": 8500.00,
+  "plannedAmount": 8500.0,
   "confidence": "quote",
   "budgetCategoryId": "bc-materials",
   "budgetSourceId": "bs-1",
@@ -1721,23 +1786,24 @@ Creates a new budget line for a work item. The `createdBy` is automatically set 
 }
 ```
 
-| Field | Type | Required | Validation |
-|-------|------|----------|------------|
-| `description` | string \| null | No | Max 500 characters |
-| `plannedAmount` | number | Yes | Must be >= 0 |
-| `confidence` | string | No | One of: `own_estimate`, `professional_estimate`, `quote`, `invoice`. Default: `own_estimate` |
-| `budgetCategoryId` | string \| null | No | Must be a valid budget category UUID if provided |
-| `budgetSourceId` | string \| null | No | Must be a valid budget source UUID if provided |
-| `vendorId` | string \| null | No | Must be a valid vendor UUID if provided |
+| Field              | Type           | Required | Validation                                                                                   |
+| ------------------ | -------------- | -------- | -------------------------------------------------------------------------------------------- |
+| `description`      | string \| null | No       | Max 500 characters                                                                           |
+| `plannedAmount`    | number         | Yes      | Must be >= 0                                                                                 |
+| `confidence`       | string         | No       | One of: `own_estimate`, `professional_estimate`, `quote`, `invoice`. Default: `own_estimate` |
+| `budgetCategoryId` | string \| null | No       | Must be a valid budget category UUID if provided                                             |
+| `budgetSourceId`   | string \| null | No       | Must be a valid budget source UUID if provided                                               |
+| `vendorId`         | string \| null | No       | Must be a valid vendor UUID if provided                                                      |
 
 **Response** (201 Created):
+
 ```json
 {
   "budget": {
     "id": "b1",
     "workItemId": "a1b2c3d4-e5f6-7890-abcd-ef1234567890",
     "description": "Foundation concrete materials",
-    "plannedAmount": 8500.00,
+    "plannedAmount": 8500.0,
     "confidence": "quote",
     "confidenceMargin": 0.05,
     "budgetCategory": {
@@ -1775,11 +1841,11 @@ Creates a new budget line for a work item. The `createdBy` is automatically set 
 
 **Error responses:**
 
-| HTTP Status | Error Code | When |
-|-------------|------------|------|
-| 400 | `VALIDATION_ERROR` | Missing plannedAmount, negative amount, invalid confidence value, non-existent budgetCategoryId/budgetSourceId/vendorId, description too long |
-| 401 | `UNAUTHORIZED` | No valid session |
-| 404 | `NOT_FOUND` | Work item ID does not exist |
+| HTTP Status | Error Code         | When                                                                                                                                          |
+| ----------- | ------------------ | --------------------------------------------------------------------------------------------------------------------------------------------- |
+| 400         | `VALIDATION_ERROR` | Missing plannedAmount, negative amount, invalid confidence value, non-existent budgetCategoryId/budgetSourceId/vendorId, description too long |
+| 401         | `UNAUTHORIZED`     | No valid session                                                                                                                              |
+| 404         | `NOT_FOUND`        | Work item ID does not exist                                                                                                                   |
 
 ---
 
@@ -1791,16 +1857,17 @@ Updates a budget line. All fields are optional; only provided fields are updated
 
 **Path parameters:**
 
-| Parameter | Type | Description |
-|-----------|------|-------------|
-| `workItemId` | string | Work item UUID |
-| `budgetId` | string | Budget line UUID |
+| Parameter    | Type   | Description      |
+| ------------ | ------ | ---------------- |
+| `workItemId` | string | Work item UUID   |
+| `budgetId`   | string | Budget line UUID |
 
 **Request body** (all fields optional, at least one required):
+
 ```json
 {
   "description": "Updated description",
-  "plannedAmount": 9000.00,
+  "plannedAmount": 9000.0,
   "confidence": "invoice",
   "budgetCategoryId": "bc-materials",
   "budgetSourceId": null,
@@ -1808,14 +1875,14 @@ Updates a budget line. All fields are optional; only provided fields are updated
 }
 ```
 
-| Field | Type | Validation |
-|-------|------|------------|
-| `description` | string \| null | Max 500 characters; null clears the description |
-| `plannedAmount` | number | Must be >= 0 |
-| `confidence` | string | One of: `own_estimate`, `professional_estimate`, `quote`, `invoice` |
-| `budgetCategoryId` | string \| null | Valid budget category UUID or null to clear |
-| `budgetSourceId` | string \| null | Valid budget source UUID or null to clear |
-| `vendorId` | string \| null | Valid vendor UUID or null to clear |
+| Field              | Type           | Validation                                                          |
+| ------------------ | -------------- | ------------------------------------------------------------------- |
+| `description`      | string \| null | Max 500 characters; null clears the description                     |
+| `plannedAmount`    | number         | Must be >= 0                                                        |
+| `confidence`       | string         | One of: `own_estimate`, `professional_estimate`, `quote`, `invoice` |
+| `budgetCategoryId` | string \| null | Valid budget category UUID or null to clear                         |
+| `budgetSourceId`   | string \| null | Valid budget source UUID or null to clear                           |
+| `vendorId`         | string \| null | Valid vendor UUID or null to clear                                  |
 
 **Response** (200 OK):
 
@@ -1823,11 +1890,11 @@ Returns the updated `WorkItemBudgetLine` object wrapped in `{ "budget": ... }`.
 
 **Error responses:**
 
-| HTTP Status | Error Code | When |
-|-------------|------------|------|
-| 400 | `VALIDATION_ERROR` | No fields provided, negative amount, invalid confidence value, non-existent budgetCategoryId/budgetSourceId/vendorId, description too long |
-| 401 | `UNAUTHORIZED` | No valid session |
-| 404 | `NOT_FOUND` | Work item or budget line does not exist, or budget line does not belong to this work item |
+| HTTP Status | Error Code         | When                                                                                                                                       |
+| ----------- | ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------ |
+| 400         | `VALIDATION_ERROR` | No fields provided, negative amount, invalid confidence value, non-existent budgetCategoryId/budgetSourceId/vendorId, description too long |
+| 401         | `UNAUTHORIZED`     | No valid session                                                                                                                           |
+| 404         | `NOT_FOUND`        | Work item or budget line does not exist, or budget line does not belong to this work item                                                  |
 
 ---
 
@@ -1839,22 +1906,23 @@ Deletes a budget line. Fails with 409 Conflict if the budget line has invoices l
 
 **Path parameters:**
 
-| Parameter | Type | Description |
-|-----------|------|-------------|
-| `workItemId` | string | Work item UUID |
-| `budgetId` | string | Budget line UUID |
+| Parameter    | Type   | Description      |
+| ------------ | ------ | ---------------- |
+| `workItemId` | string | Work item UUID   |
+| `budgetId`   | string | Budget line UUID |
 
 **Response** (204 No Content): Empty body.
 
 **Error responses:**
 
-| HTTP Status | Error Code | When |
-|-------------|------------|------|
-| 401 | `UNAUTHORIZED` | No valid session |
-| 404 | `NOT_FOUND` | Work item or budget line does not exist, or budget line does not belong to this work item |
-| 409 | `BUDGET_LINE_IN_USE` | Budget line has linked invoices and cannot be deleted |
+| HTTP Status | Error Code           | When                                                                                      |
+| ----------- | -------------------- | ----------------------------------------------------------------------------------------- |
+| 401         | `UNAUTHORIZED`       | No valid session                                                                          |
+| 404         | `NOT_FOUND`          | Work item or budget line does not exist, or budget line does not belong to this work item |
+| 409         | `BUDGET_LINE_IN_USE` | Budget line has linked invoices and cannot be deleted                                     |
 
 **Notes:**
+
 - The `BUDGET_LINE_IN_USE` error response includes a `details` field indicating the number of linked invoices:
   ```json
   {
@@ -1885,8 +1953,8 @@ interface BudgetCategoryResponse {
   description: string | null;
   color: string | null;
   sortOrder: number;
-  createdAt: string;   // ISO 8601
-  updatedAt: string;   // ISO 8601
+  createdAt: string; // ISO 8601
+  updatedAt: string; // ISO 8601
 }
 ```
 
@@ -1903,6 +1971,7 @@ Returns all budget categories sorted by `sort_order` ascending.
 **Auth required**: Yes
 
 **Response** (200 OK):
+
 ```json
 {
   "categories": [
@@ -1930,9 +1999,9 @@ Returns all budget categories sorted by `sort_order` ascending.
 
 **Error responses:**
 
-| HTTP Status | Error Code | When |
-|-------------|------------|------|
-| 401 | `UNAUTHORIZED` | No valid session |
+| HTTP Status | Error Code     | When             |
+| ----------- | -------------- | ---------------- |
+| 401         | `UNAUTHORIZED` | No valid session |
 
 ---
 
@@ -1943,6 +2012,7 @@ Creates a new budget category.
 **Auth required**: Yes
 
 **Request body:**
+
 ```json
 {
   "name": "Appliances",
@@ -1952,14 +2022,15 @@ Creates a new budget category.
 }
 ```
 
-| Field | Type | Required | Validation |
-|-------|------|----------|------------|
-| `name` | string | Yes | 1-100 characters. Must be unique (case-insensitive). |
-| `description` | string | No | Max 500 characters. |
-| `color` | string | No | Hex color code matching `/^#[0-9A-Fa-f]{6}$/`, or null |
-| `sortOrder` | integer | No | >= 0. Default: 0 |
+| Field         | Type    | Required | Validation                                             |
+| ------------- | ------- | -------- | ------------------------------------------------------ |
+| `name`        | string  | Yes      | 1-100 characters. Must be unique (case-insensitive).   |
+| `description` | string  | No       | Max 500 characters.                                    |
+| `color`       | string  | No       | Hex color code matching `/^#[0-9A-Fa-f]{6}$/`, or null |
+| `sortOrder`   | integer | No       | >= 0. Default: 0                                       |
 
 **Response** (201 Created):
+
 ```json
 {
   "id": "a1b2c3d4-e5f6-7890-abcd-ef1234567890",
@@ -1974,11 +2045,11 @@ Creates a new budget category.
 
 **Error responses:**
 
-| HTTP Status | Error Code | When |
-|-------------|------------|------|
-| 400 | `VALIDATION_ERROR` | Empty name, name too long, description too long, invalid color format, negative sortOrder |
-| 401 | `UNAUTHORIZED` | No valid session |
-| 409 | `CONFLICT` | A category with the same name already exists (case-insensitive) |
+| HTTP Status | Error Code         | When                                                                                      |
+| ----------- | ------------------ | ----------------------------------------------------------------------------------------- |
+| 400         | `VALIDATION_ERROR` | Empty name, name too long, description too long, invalid color format, negative sortOrder |
+| 401         | `UNAUTHORIZED`     | No valid session                                                                          |
+| 409         | `CONFLICT`         | A category with the same name already exists (case-insensitive)                           |
 
 ---
 
@@ -1990,11 +2061,12 @@ Returns a single budget category.
 
 **Path parameters:**
 
-| Parameter | Type | Description |
-|-----------|------|-------------|
-| `id` | string | Budget category UUID |
+| Parameter | Type   | Description          |
+| --------- | ------ | -------------------- |
+| `id`      | string | Budget category UUID |
 
 **Response** (200 OK):
+
 ```json
 {
   "id": "bc-materials",
@@ -2009,10 +2081,10 @@ Returns a single budget category.
 
 **Error responses:**
 
-| HTTP Status | Error Code | When |
-|-------------|------------|------|
-| 401 | `UNAUTHORIZED` | No valid session |
-| 404 | `NOT_FOUND` | Budget category ID does not exist |
+| HTTP Status | Error Code     | When                              |
+| ----------- | -------------- | --------------------------------- |
+| 401         | `UNAUTHORIZED` | No valid session                  |
+| 404         | `NOT_FOUND`    | Budget category ID does not exist |
 
 ---
 
@@ -2024,11 +2096,12 @@ Updates a budget category's name, description, color, and/or sort order.
 
 **Path parameters:**
 
-| Parameter | Type | Description |
-|-----------|------|-------------|
-| `id` | string | Budget category UUID |
+| Parameter | Type   | Description          |
+| --------- | ------ | -------------------- |
+| `id`      | string | Budget category UUID |
 
 **Request body** (at least one field required):
+
 ```json
 {
   "name": "Building Materials",
@@ -2038,14 +2111,15 @@ Updates a budget category's name, description, color, and/or sort order.
 }
 ```
 
-| Field | Type | Validation |
-|-------|------|------------|
-| `name` | string | 1-100 characters. Must be unique (case-insensitive). |
-| `description` | string \| null | Max 500 characters; null clears the description |
-| `color` | string \| null | Hex color code or null to clear |
-| `sortOrder` | integer | >= 0 |
+| Field         | Type           | Validation                                           |
+| ------------- | -------------- | ---------------------------------------------------- |
+| `name`        | string         | 1-100 characters. Must be unique (case-insensitive). |
+| `description` | string \| null | Max 500 characters; null clears the description      |
+| `color`       | string \| null | Hex color code or null to clear                      |
+| `sortOrder`   | integer        | >= 0                                                 |
 
 **Response** (200 OK):
+
 ```json
 {
   "id": "bc-materials",
@@ -2060,12 +2134,12 @@ Updates a budget category's name, description, color, and/or sort order.
 
 **Error responses:**
 
-| HTTP Status | Error Code | When |
-|-------------|------------|------|
-| 400 | `VALIDATION_ERROR` | Invalid fields or no fields provided |
-| 401 | `UNAUTHORIZED` | No valid session |
-| 404 | `NOT_FOUND` | Budget category ID does not exist |
-| 409 | `CONFLICT` | A category with the new name already exists (case-insensitive) |
+| HTTP Status | Error Code         | When                                                           |
+| ----------- | ------------------ | -------------------------------------------------------------- |
+| 400         | `VALIDATION_ERROR` | Invalid fields or no fields provided                           |
+| 401         | `UNAUTHORIZED`     | No valid session                                               |
+| 404         | `NOT_FOUND`        | Budget category ID does not exist                              |
+| 409         | `CONFLICT`         | A category with the new name already exists (case-insensitive) |
 
 ---
 
@@ -2077,21 +2151,22 @@ Deletes a budget category. Fails with 409 Conflict if the category is referenced
 
 **Path parameters:**
 
-| Parameter | Type | Description |
-|-----------|------|-------------|
-| `id` | string | Budget category UUID |
+| Parameter | Type   | Description          |
+| --------- | ------ | -------------------- |
+| `id`      | string | Budget category UUID |
 
 **Response** (204 No Content): Empty body.
 
 **Error responses:**
 
-| HTTP Status | Error Code | When |
-|-------------|------------|------|
-| 401 | `UNAUTHORIZED` | No valid session |
-| 404 | `NOT_FOUND` | Budget category ID does not exist |
-| 409 | `CATEGORY_IN_USE` | Category is referenced by budget lines or subsidy programs and cannot be deleted |
+| HTTP Status | Error Code        | When                                                                             |
+| ----------- | ----------------- | -------------------------------------------------------------------------------- |
+| 401         | `UNAUTHORIZED`    | No valid session                                                                 |
+| 404         | `NOT_FOUND`       | Budget category ID does not exist                                                |
+| 409         | `CATEGORY_IN_USE` | Category is referenced by budget lines or subsidy programs and cannot be deleted |
 
 **Notes:**
+
 - The `CATEGORY_IN_USE` error response includes a `details` field indicating what references the category:
   ```json
   {
@@ -2122,8 +2197,8 @@ interface VendorResponse {
   address: string | null;
   notes: string | null;
   createdBy: UserSummary | null;
-  createdAt: string;   // ISO 8601
-  updatedAt: string;   // ISO 8601
+  createdAt: string; // ISO 8601
+  updatedAt: string; // ISO 8601
 }
 ```
 
@@ -2137,6 +2212,7 @@ interface VendorDetailResponse extends VendorResponse {
 ```
 
 **Notes on computed fields:**
+
 - `invoiceCount` is the total number of invoices for this vendor (all statuses).
 - `outstandingBalance` is the sum of `amount` for all invoices with status `pending` or `claimed`. Returns `0` if no outstanding invoices exist.
 
@@ -2154,15 +2230,16 @@ Returns a paginated, searchable list of vendors sorted by name ascending.
 
 **Query parameters:**
 
-| Parameter | Type | Default | Description |
-|-----------|------|---------|-------------|
-| `page` | integer | `1` | Page number (1-indexed) |
-| `pageSize` | integer | `25` | Items per page (max 100) |
-| `q` | string | (none) | Search filter matching `name` or `specialty` (case-insensitive substring match) |
-| `sortBy` | string | `name` | Sort field. One of: `name`, `specialty`, `created_at`, `updated_at` |
-| `sortOrder` | string | `asc` | Sort direction: `asc` or `desc` |
+| Parameter   | Type    | Default | Description                                                                     |
+| ----------- | ------- | ------- | ------------------------------------------------------------------------------- |
+| `page`      | integer | `1`     | Page number (1-indexed)                                                         |
+| `pageSize`  | integer | `25`    | Items per page (max 100)                                                        |
+| `q`         | string  | (none)  | Search filter matching `name` or `specialty` (case-insensitive substring match) |
+| `sortBy`    | string  | `name`  | Sort field. One of: `name`, `specialty`, `created_at`, `updated_at`             |
+| `sortOrder` | string  | `asc`   | Sort direction: `asc` or `desc`                                                 |
 
 **Response** (200 OK):
+
 ```json
 {
   "items": [
@@ -2194,10 +2271,10 @@ Returns a paginated, searchable list of vendors sorted by name ascending.
 
 **Error responses:**
 
-| HTTP Status | Error Code | When |
-|-------------|------------|------|
-| 400 | `VALIDATION_ERROR` | Invalid query parameters (e.g., page < 1, pageSize > 100, invalid sortBy) |
-| 401 | `UNAUTHORIZED` | No valid session |
+| HTTP Status | Error Code         | When                                                                      |
+| ----------- | ------------------ | ------------------------------------------------------------------------- |
+| 400         | `VALIDATION_ERROR` | Invalid query parameters (e.g., page < 1, pageSize > 100, invalid sortBy) |
+| 401         | `UNAUTHORIZED`     | No valid session                                                          |
 
 ---
 
@@ -2208,6 +2285,7 @@ Creates a new vendor.
 **Auth required**: Yes
 
 **Request body:**
+
 ```json
 {
   "name": "ABC Plumbing",
@@ -2219,18 +2297,19 @@ Creates a new vendor.
 }
 ```
 
-| Field | Type | Required | Validation |
-|-------|------|----------|------------|
-| `name` | string | Yes | 1-200 characters |
-| `specialty` | string | No | Max 200 characters |
-| `phone` | string | No | Max 50 characters |
-| `email` | string | No | Max 200 characters. Valid email format if provided. |
-| `address` | string | No | Max 500 characters |
-| `notes` | string | No | Max 2000 characters |
+| Field       | Type   | Required | Validation                                          |
+| ----------- | ------ | -------- | --------------------------------------------------- |
+| `name`      | string | Yes      | 1-200 characters                                    |
+| `specialty` | string | No       | Max 200 characters                                  |
+| `phone`     | string | No       | Max 50 characters                                   |
+| `email`     | string | No       | Max 200 characters. Valid email format if provided. |
+| `address`   | string | No       | Max 500 characters                                  |
+| `notes`     | string | No       | Max 2000 characters                                 |
 
 The `createdBy` field is automatically set to the authenticated user's ID.
 
 **Response** (201 Created):
+
 ```json
 {
   "vendor": {
@@ -2254,10 +2333,10 @@ The `createdBy` field is automatically set to the authenticated user's ID.
 
 **Error responses:**
 
-| HTTP Status | Error Code | When |
-|-------------|------------|------|
-| 400 | `VALIDATION_ERROR` | Empty name, name too long, invalid email format, other field length violations |
-| 401 | `UNAUTHORIZED` | No valid session |
+| HTTP Status | Error Code         | When                                                                           |
+| ----------- | ------------------ | ------------------------------------------------------------------------------ |
+| 400         | `VALIDATION_ERROR` | Empty name, name too long, invalid email format, other field length violations |
+| 401         | `UNAUTHORIZED`     | No valid session                                                               |
 
 ---
 
@@ -2269,11 +2348,12 @@ Returns a single vendor with full details including computed invoice statistics.
 
 **Path parameters:**
 
-| Parameter | Type | Description |
-|-----------|------|-------------|
-| `id` | string | Vendor UUID |
+| Parameter | Type   | Description |
+| --------- | ------ | ----------- |
+| `id`      | string | Vendor UUID |
 
 **Response** (200 OK):
+
 ```json
 {
   "vendor": {
@@ -2290,7 +2370,7 @@ Returns a single vendor with full details including computed invoice statistics.
       "email": "admin@example.com"
     },
     "invoiceCount": 3,
-    "outstandingBalance": 4500.00,
+    "outstandingBalance": 4500.0,
     "createdAt": "2026-02-20T10:00:00.000Z",
     "updatedAt": "2026-02-20T10:00:00.000Z"
   }
@@ -2299,10 +2379,10 @@ Returns a single vendor with full details including computed invoice statistics.
 
 **Error responses:**
 
-| HTTP Status | Error Code | When |
-|-------------|------------|------|
-| 401 | `UNAUTHORIZED` | No valid session |
-| 404 | `NOT_FOUND` | Vendor ID does not exist |
+| HTTP Status | Error Code     | When                     |
+| ----------- | -------------- | ------------------------ |
+| 401         | `UNAUTHORIZED` | No valid session         |
+| 404         | `NOT_FOUND`    | Vendor ID does not exist |
 
 ---
 
@@ -2314,11 +2394,12 @@ Updates a vendor's information. All fields are optional; only provided fields ar
 
 **Path parameters:**
 
-| Parameter | Type | Description |
-|-----------|------|-------------|
-| `id` | string | Vendor UUID |
+| Parameter | Type   | Description |
+| --------- | ------ | ----------- |
+| `id`      | string | Vendor UUID |
 
 **Request body** (all fields optional, at least one required):
+
 ```json
 {
   "name": "ABC Plumbing Co.",
@@ -2330,16 +2411,17 @@ Updates a vendor's information. All fields are optional; only provided fields ar
 }
 ```
 
-| Field | Type | Validation |
-|-------|------|------------|
-| `name` | string | 1-200 characters |
-| `specialty` | string \| null | Max 200 characters; null clears the field |
-| `phone` | string \| null | Max 50 characters; null clears the field |
-| `email` | string \| null | Max 200 characters. Valid email format if provided. null clears the field. |
-| `address` | string \| null | Max 500 characters; null clears the field |
-| `notes` | string \| null | Max 2000 characters; null clears the field |
+| Field       | Type           | Validation                                                                 |
+| ----------- | -------------- | -------------------------------------------------------------------------- |
+| `name`      | string         | 1-200 characters                                                           |
+| `specialty` | string \| null | Max 200 characters; null clears the field                                  |
+| `phone`     | string \| null | Max 50 characters; null clears the field                                   |
+| `email`     | string \| null | Max 200 characters. Valid email format if provided. null clears the field. |
+| `address`   | string \| null | Max 500 characters; null clears the field                                  |
+| `notes`     | string \| null | Max 2000 characters; null clears the field                                 |
 
 **Response** (200 OK):
+
 ```json
 {
   "vendor": {
@@ -2356,7 +2438,7 @@ Updates a vendor's information. All fields are optional; only provided fields ar
       "email": "admin@example.com"
     },
     "invoiceCount": 3,
-    "outstandingBalance": 4500.00,
+    "outstandingBalance": 4500.0,
     "createdAt": "2026-02-20T10:00:00.000Z",
     "updatedAt": "2026-02-20T15:00:00.000Z"
   }
@@ -2365,11 +2447,11 @@ Updates a vendor's information. All fields are optional; only provided fields ar
 
 **Error responses:**
 
-| HTTP Status | Error Code | When |
-|-------------|------------|------|
-| 400 | `VALIDATION_ERROR` | Invalid fields or no fields provided |
-| 401 | `UNAUTHORIZED` | No valid session |
-| 404 | `NOT_FOUND` | Vendor ID does not exist |
+| HTTP Status | Error Code         | When                                 |
+| ----------- | ------------------ | ------------------------------------ |
+| 400         | `VALIDATION_ERROR` | Invalid fields or no fields provided |
+| 401         | `UNAUTHORIZED`     | No valid session                     |
+| 404         | `NOT_FOUND`        | Vendor ID does not exist             |
 
 ---
 
@@ -2381,21 +2463,22 @@ Deletes a vendor. Fails with 409 Conflict if the vendor has invoices or is refer
 
 **Path parameters:**
 
-| Parameter | Type | Description |
-|-----------|------|-------------|
-| `id` | string | Vendor UUID |
+| Parameter | Type   | Description |
+| --------- | ------ | ----------- |
+| `id`      | string | Vendor UUID |
 
 **Response** (204 No Content): Empty body.
 
 **Error responses:**
 
-| HTTP Status | Error Code | When |
-|-------------|------------|------|
-| 401 | `UNAUTHORIZED` | No valid session |
-| 404 | `NOT_FOUND` | Vendor ID does not exist |
-| 409 | `VENDOR_IN_USE` | Vendor has invoices or is referenced by budget lines and cannot be deleted |
+| HTTP Status | Error Code      | When                                                                       |
+| ----------- | --------------- | -------------------------------------------------------------------------- |
+| 401         | `UNAUTHORIZED`  | No valid session                                                           |
+| 404         | `NOT_FOUND`     | Vendor ID does not exist                                                   |
+| 409         | `VENDOR_IN_USE` | Vendor has invoices or is referenced by budget lines and cannot be deleted |
 
 **Notes:**
+
 - The `VENDOR_IN_USE` error response includes a `details` field indicating what references the vendor:
   ```json
   {
@@ -2424,17 +2507,18 @@ interface InvoiceResponse {
   workItemBudgetId: string | null;
   invoiceNumber: string | null;
   amount: number;
-  date: string;        // ISO 8601 date (YYYY-MM-DD)
-  dueDate: string | null;  // ISO 8601 date
+  date: string; // ISO 8601 date (YYYY-MM-DD)
+  dueDate: string | null; // ISO 8601 date
   status: InvoiceStatus;
   notes: string | null;
   createdBy: UserSummary | null;
-  createdAt: string;   // ISO 8601
-  updatedAt: string;   // ISO 8601
+  createdAt: string; // ISO 8601
+  updatedAt: string; // ISO 8601
 }
 ```
 
 **Notes on invoice status:**
+
 - `pending`: Invoice received, payment not yet made (default)
 - `paid`: Payment has been completed
 - `claimed`: Invoice has been submitted for reimbursement (e.g., to a subsidy program or financing source)
@@ -2457,11 +2541,12 @@ Returns all invoices for a vendor, sorted by `date` descending (newest first).
 
 **Path parameters:**
 
-| Parameter | Type | Description |
-|-----------|------|-------------|
+| Parameter  | Type   | Description |
+| ---------- | ------ | ----------- |
 | `vendorId` | string | Vendor UUID |
 
 **Response** (200 OK):
+
 ```json
 {
   "invoices": [
@@ -2470,7 +2555,7 @@ Returns all invoices for a vendor, sorted by `date` descending (newest first).
       "vendorId": "v1",
       "workItemBudgetId": "b1",
       "invoiceNumber": "INV-2026-001",
-      "amount": 2500.00,
+      "amount": 2500.0,
       "date": "2026-03-15",
       "dueDate": "2026-04-15",
       "status": "pending",
@@ -2489,10 +2574,10 @@ Returns all invoices for a vendor, sorted by `date` descending (newest first).
 
 **Error responses:**
 
-| HTTP Status | Error Code | When |
-|-------------|------------|------|
-| 401 | `UNAUTHORIZED` | No valid session |
-| 404 | `NOT_FOUND` | Vendor ID does not exist |
+| HTTP Status | Error Code     | When                     |
+| ----------- | -------------- | ------------------------ |
+| 401         | `UNAUTHORIZED` | No valid session         |
+| 404         | `NOT_FOUND`    | Vendor ID does not exist |
 
 ---
 
@@ -2504,15 +2589,16 @@ Creates a new invoice for a vendor. The `createdBy` is automatically set to the 
 
 **Path parameters:**
 
-| Parameter | Type | Description |
-|-----------|------|-------------|
+| Parameter  | Type   | Description |
+| ---------- | ------ | ----------- |
 | `vendorId` | string | Vendor UUID |
 
 **Request body:**
+
 ```json
 {
   "invoiceNumber": "INV-2026-001",
-  "amount": 2500.00,
+  "amount": 2500.0,
   "date": "2026-03-15",
   "dueDate": "2026-04-15",
   "status": "pending",
@@ -2521,17 +2607,18 @@ Creates a new invoice for a vendor. The `createdBy` is automatically set to the 
 }
 ```
 
-| Field | Type | Required | Validation |
-|-------|------|----------|------------|
-| `invoiceNumber` | string | No | Max 100 characters |
-| `amount` | number | Yes | Must be > 0 |
-| `date` | string | Yes | ISO 8601 date (YYYY-MM-DD) |
-| `dueDate` | string | No | ISO 8601 date (YYYY-MM-DD). Must be >= `date` if provided. |
-| `status` | string | No | One of: `pending`, `paid`, `claimed`. Default: `pending` |
-| `notes` | string | No | Max 2000 characters |
-| `workItemBudgetId` | string \| null | No | Must be a valid work item budget line UUID if provided. null or omitted means unlinked. |
+| Field              | Type           | Required | Validation                                                                              |
+| ------------------ | -------------- | -------- | --------------------------------------------------------------------------------------- |
+| `invoiceNumber`    | string         | No       | Max 100 characters                                                                      |
+| `amount`           | number         | Yes      | Must be > 0                                                                             |
+| `date`             | string         | Yes      | ISO 8601 date (YYYY-MM-DD)                                                              |
+| `dueDate`          | string         | No       | ISO 8601 date (YYYY-MM-DD). Must be >= `date` if provided.                              |
+| `status`           | string         | No       | One of: `pending`, `paid`, `claimed`. Default: `pending`                                |
+| `notes`            | string         | No       | Max 2000 characters                                                                     |
+| `workItemBudgetId` | string \| null | No       | Must be a valid work item budget line UUID if provided. null or omitted means unlinked. |
 
 **Response** (201 Created):
+
 ```json
 {
   "invoice": {
@@ -2539,7 +2626,7 @@ Creates a new invoice for a vendor. The `createdBy` is automatically set to the 
     "vendorId": "v1",
     "workItemBudgetId": "b1",
     "invoiceNumber": "INV-2026-001",
-    "amount": 2500.00,
+    "amount": 2500.0,
     "date": "2026-03-15",
     "dueDate": "2026-04-15",
     "status": "pending",
@@ -2557,11 +2644,11 @@ Creates a new invoice for a vendor. The `createdBy` is automatically set to the 
 
 **Error responses:**
 
-| HTTP Status | Error Code | When |
-|-------------|------------|------|
-| 400 | `VALIDATION_ERROR` | Missing amount or date, amount <= 0, invalid date format, dueDate < date, invalid status, field length violations, non-existent workItemBudgetId |
-| 401 | `UNAUTHORIZED` | No valid session |
-| 404 | `NOT_FOUND` | Vendor ID does not exist |
+| HTTP Status | Error Code         | When                                                                                                                                             |
+| ----------- | ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------ |
+| 400         | `VALIDATION_ERROR` | Missing amount or date, amount <= 0, invalid date format, dueDate < date, invalid status, field length violations, non-existent workItemBudgetId |
+| 401         | `UNAUTHORIZED`     | No valid session                                                                                                                                 |
+| 404         | `NOT_FOUND`        | Vendor ID does not exist                                                                                                                         |
 
 ---
 
@@ -2573,16 +2660,17 @@ Updates an invoice. All fields are optional; only provided fields are updated. T
 
 **Path parameters:**
 
-| Parameter | Type | Description |
-|-----------|------|-------------|
-| `vendorId` | string | Vendor UUID |
+| Parameter   | Type   | Description  |
+| ----------- | ------ | ------------ |
+| `vendorId`  | string | Vendor UUID  |
 | `invoiceId` | string | Invoice UUID |
 
 **Request body** (all fields optional, at least one required):
+
 ```json
 {
   "invoiceNumber": "INV-2026-001-REV",
-  "amount": 2750.00,
+  "amount": 2750.0,
   "date": "2026-03-16",
   "dueDate": "2026-04-16",
   "status": "paid",
@@ -2591,17 +2679,18 @@ Updates an invoice. All fields are optional; only provided fields are updated. T
 }
 ```
 
-| Field | Type | Validation |
-|-------|------|------------|
-| `invoiceNumber` | string \| null | Max 100 characters; null clears the field |
-| `amount` | number | Must be > 0 |
-| `date` | string | ISO 8601 date (YYYY-MM-DD) |
-| `dueDate` | string \| null | ISO 8601 date (YYYY-MM-DD); null clears the field. Must be >= `date` if both are set (uses existing date if not being updated). |
-| `status` | string | One of: `pending`, `paid`, `claimed` |
-| `notes` | string \| null | Max 2000 characters; null clears the field |
-| `workItemBudgetId` | string \| null | Valid work item budget line UUID or null to unlink |
+| Field              | Type           | Validation                                                                                                                      |
+| ------------------ | -------------- | ------------------------------------------------------------------------------------------------------------------------------- |
+| `invoiceNumber`    | string \| null | Max 100 characters; null clears the field                                                                                       |
+| `amount`           | number         | Must be > 0                                                                                                                     |
+| `date`             | string         | ISO 8601 date (YYYY-MM-DD)                                                                                                      |
+| `dueDate`          | string \| null | ISO 8601 date (YYYY-MM-DD); null clears the field. Must be >= `date` if both are set (uses existing date if not being updated). |
+| `status`           | string         | One of: `pending`, `paid`, `claimed`                                                                                            |
+| `notes`            | string \| null | Max 2000 characters; null clears the field                                                                                      |
+| `workItemBudgetId` | string \| null | Valid work item budget line UUID or null to unlink                                                                              |
 
 **Response** (200 OK):
+
 ```json
 {
   "invoice": {
@@ -2609,7 +2698,7 @@ Updates an invoice. All fields are optional; only provided fields are updated. T
     "vendorId": "v1",
     "workItemBudgetId": "b1",
     "invoiceNumber": "INV-2026-001-REV",
-    "amount": 2750.00,
+    "amount": 2750.0,
     "date": "2026-03-16",
     "dueDate": "2026-04-16",
     "status": "paid",
@@ -2627,13 +2716,14 @@ Updates an invoice. All fields are optional; only provided fields are updated. T
 
 **Error responses:**
 
-| HTTP Status | Error Code | When |
-|-------------|------------|------|
-| 400 | `VALIDATION_ERROR` | No fields provided, amount <= 0, invalid date format, dueDate < date, invalid status, field length violations, non-existent workItemBudgetId |
-| 401 | `UNAUTHORIZED` | No valid session |
-| 404 | `NOT_FOUND` | Vendor ID or invoice ID does not exist, or invoice does not belong to this vendor |
+| HTTP Status | Error Code         | When                                                                                                                                         |
+| ----------- | ------------------ | -------------------------------------------------------------------------------------------------------------------------------------------- |
+| 400         | `VALIDATION_ERROR` | No fields provided, amount <= 0, invalid date format, dueDate < date, invalid status, field length violations, non-existent workItemBudgetId |
+| 401         | `UNAUTHORIZED`     | No valid session                                                                                                                             |
+| 404         | `NOT_FOUND`        | Vendor ID or invoice ID does not exist, or invoice does not belong to this vendor                                                            |
 
 **Notes:**
+
 - The invoice must belong to the specified vendor. If the invoice exists but belongs to a different vendor, a 404 is returned (not 403) to avoid leaking information about other vendors' invoices.
 
 ---
@@ -2646,21 +2736,22 @@ Deletes an invoice.
 
 **Path parameters:**
 
-| Parameter | Type | Description |
-|-----------|------|-------------|
-| `vendorId` | string | Vendor UUID |
+| Parameter   | Type   | Description  |
+| ----------- | ------ | ------------ |
+| `vendorId`  | string | Vendor UUID  |
 | `invoiceId` | string | Invoice UUID |
 
 **Response** (204 No Content): Empty body.
 
 **Error responses:**
 
-| HTTP Status | Error Code | When |
-|-------------|------------|------|
-| 401 | `UNAUTHORIZED` | No valid session |
-| 404 | `NOT_FOUND` | Vendor ID or invoice ID does not exist, or invoice does not belong to this vendor |
+| HTTP Status | Error Code     | When                                                                              |
+| ----------- | -------------- | --------------------------------------------------------------------------------- |
+| 401         | `UNAUTHORIZED` | No valid session                                                                  |
+| 404         | `NOT_FOUND`    | Vendor ID or invoice ID does not exist, or invoice does not belong to this vendor |
 
 **Notes:**
+
 - Deleting an invoice will update the vendor's computed `outstandingBalance` and `invoiceCount` fields (visible in subsequent `GET /api/vendors/:id` responses).
 - The invoice must belong to the specified vendor. If the invoice exists but belongs to a different vendor, a 404 is returned.
 
@@ -2677,21 +2768,22 @@ interface BudgetSourceResponse {
   name: string;
   sourceType: BudgetSourceType;
   totalAmount: number;
-  usedAmount: number;              // Computed: SUM(planned_amount) of linked budget lines (planned allocation perspective)
-  availableAmount: number;         // Computed: totalAmount - usedAmount (planned perspective)
-  claimedAmount: number;           // Computed: SUM(amount) of claimed invoices on linked budget lines (actual drawdown perspective)
-  actualAvailableAmount: number;   // Computed: totalAmount - claimedAmount (actual perspective)
+  usedAmount: number; // Computed: SUM(planned_amount) of linked budget lines (planned allocation perspective)
+  availableAmount: number; // Computed: totalAmount - usedAmount (planned perspective)
+  claimedAmount: number; // Computed: SUM(amount) of claimed invoices on linked budget lines (actual drawdown perspective)
+  actualAvailableAmount: number; // Computed: totalAmount - claimedAmount (actual perspective)
   interestRate: number | null;
   terms: string | null;
   notes: string | null;
   status: BudgetSourceStatus;
   createdBy: UserSummary | null;
-  createdAt: string;   // ISO 8601
-  updatedAt: string;   // ISO 8601
+  createdAt: string; // ISO 8601
+  updatedAt: string; // ISO 8601
 }
 ```
 
 **Notes on computed fields:**
+
 - `usedAmount` represents the **planned allocation perspective** -- the sum of `planned_amount` from all `work_item_budgets` rows referencing this source. It reflects how much of the source has been earmarked for budget lines.
 - `availableAmount` is `totalAmount - usedAmount`, showing how much planned capacity remains.
 - `claimedAmount` represents the **actual drawdown perspective** -- the sum of `amount` from invoices with status `claimed` that are linked (via `work_item_budget_id`) to budget lines referencing this source. It reflects how much has actually been drawn down from the financing source.
@@ -2710,6 +2802,7 @@ Returns all budget sources, sorted by name ascending.
 **Auth required**: Yes
 
 **Response** (200 OK):
+
 ```json
 {
   "budgetSources": [
@@ -2717,11 +2810,11 @@ Returns all budget sources, sorted by name ascending.
       "id": "bs-1",
       "name": "ABC Bank Mortgage",
       "sourceType": "bank_loan",
-      "totalAmount": 350000.00,
-      "usedAmount": 125000.00,
-      "availableAmount": 225000.00,
-      "claimedAmount": 45000.00,
-      "actualAvailableAmount": 305000.00,
+      "totalAmount": 350000.0,
+      "usedAmount": 125000.0,
+      "availableAmount": 225000.0,
+      "claimedAmount": 45000.0,
+      "actualAvailableAmount": 305000.0,
       "interestRate": 3.5,
       "terms": "30-year fixed, monthly payments",
       "notes": "Primary financing source",
@@ -2740,9 +2833,9 @@ Returns all budget sources, sorted by name ascending.
 
 **Error responses:**
 
-| HTTP Status | Error Code | When |
-|-------------|------------|------|
-| 401 | `UNAUTHORIZED` | No valid session |
+| HTTP Status | Error Code     | When             |
+| ----------- | -------------- | ---------------- |
+| 401         | `UNAUTHORIZED` | No valid session |
 
 ---
 
@@ -2753,11 +2846,12 @@ Creates a new budget source.
 **Auth required**: Yes
 
 **Request body:**
+
 ```json
 {
   "name": "ABC Bank Mortgage",
   "sourceType": "bank_loan",
-  "totalAmount": 350000.00,
+  "totalAmount": 350000.0,
   "interestRate": 3.5,
   "terms": "30-year fixed, monthly payments",
   "notes": "Primary financing source",
@@ -2765,30 +2859,31 @@ Creates a new budget source.
 }
 ```
 
-| Field | Type | Required | Validation |
-|-------|------|----------|------------|
-| `name` | string | Yes | 1-200 characters |
-| `sourceType` | string | Yes | One of: `bank_loan`, `credit_line`, `savings`, `other` |
-| `totalAmount` | number | Yes | Must be > 0 |
-| `interestRate` | number \| null | No | 0-100 if provided |
-| `terms` | string \| null | No | Free text |
-| `notes` | string \| null | No | Free text |
-| `status` | string | No | One of: `active`, `exhausted`, `closed`. Default: `active` |
+| Field          | Type           | Required | Validation                                                 |
+| -------------- | -------------- | -------- | ---------------------------------------------------------- |
+| `name`         | string         | Yes      | 1-200 characters                                           |
+| `sourceType`   | string         | Yes      | One of: `bank_loan`, `credit_line`, `savings`, `other`     |
+| `totalAmount`  | number         | Yes      | Must be > 0                                                |
+| `interestRate` | number \| null | No       | 0-100 if provided                                          |
+| `terms`        | string \| null | No       | Free text                                                  |
+| `notes`        | string \| null | No       | Free text                                                  |
+| `status`       | string         | No       | One of: `active`, `exhausted`, `closed`. Default: `active` |
 
 The `createdBy` field is automatically set to the authenticated user's ID.
 
 **Response** (201 Created):
+
 ```json
 {
   "budgetSource": {
     "id": "bs-1",
     "name": "ABC Bank Mortgage",
     "sourceType": "bank_loan",
-    "totalAmount": 350000.00,
+    "totalAmount": 350000.0,
     "usedAmount": 0,
-    "availableAmount": 350000.00,
+    "availableAmount": 350000.0,
     "claimedAmount": 0,
-    "actualAvailableAmount": 350000.00,
+    "actualAvailableAmount": 350000.0,
     "interestRate": 3.5,
     "terms": "30-year fixed, monthly payments",
     "notes": "Primary financing source",
@@ -2806,10 +2901,10 @@ The `createdBy` field is automatically set to the authenticated user's ID.
 
 **Error responses:**
 
-| HTTP Status | Error Code | When |
-|-------------|------------|------|
-| 400 | `VALIDATION_ERROR` | Empty name, name too long, missing/invalid sourceType, totalAmount <= 0, interestRate out of range, invalid status |
-| 401 | `UNAUTHORIZED` | No valid session |
+| HTTP Status | Error Code         | When                                                                                                               |
+| ----------- | ------------------ | ------------------------------------------------------------------------------------------------------------------ |
+| 400         | `VALIDATION_ERROR` | Empty name, name too long, missing/invalid sourceType, totalAmount <= 0, interestRate out of range, invalid status |
+| 401         | `UNAUTHORIZED`     | No valid session                                                                                                   |
 
 ---
 
@@ -2821,22 +2916,23 @@ Returns a single budget source with computed allocation and drawdown fields.
 
 **Path parameters:**
 
-| Parameter | Type | Description |
-|-----------|------|-------------|
-| `id` | string | Budget source UUID |
+| Parameter | Type   | Description        |
+| --------- | ------ | ------------------ |
+| `id`      | string | Budget source UUID |
 
 **Response** (200 OK):
+
 ```json
 {
   "budgetSource": {
     "id": "bs-1",
     "name": "ABC Bank Mortgage",
     "sourceType": "bank_loan",
-    "totalAmount": 350000.00,
-    "usedAmount": 125000.00,
-    "availableAmount": 225000.00,
-    "claimedAmount": 45000.00,
-    "actualAvailableAmount": 305000.00,
+    "totalAmount": 350000.0,
+    "usedAmount": 125000.0,
+    "availableAmount": 225000.0,
+    "claimedAmount": 45000.0,
+    "actualAvailableAmount": 305000.0,
     "interestRate": 3.5,
     "terms": "30-year fixed, monthly payments",
     "notes": "Primary financing source",
@@ -2854,10 +2950,10 @@ Returns a single budget source with computed allocation and drawdown fields.
 
 **Error responses:**
 
-| HTTP Status | Error Code | When |
-|-------------|------------|------|
-| 401 | `UNAUTHORIZED` | No valid session |
-| 404 | `NOT_FOUND` | Budget source ID does not exist |
+| HTTP Status | Error Code     | When                            |
+| ----------- | -------------- | ------------------------------- |
+| 401         | `UNAUTHORIZED` | No valid session                |
+| 404         | `NOT_FOUND`    | Budget source ID does not exist |
 
 ---
 
@@ -2869,16 +2965,17 @@ Updates a budget source's fields. All fields are optional; only provided fields 
 
 **Path parameters:**
 
-| Parameter | Type | Description |
-|-----------|------|-------------|
-| `id` | string | Budget source UUID |
+| Parameter | Type   | Description        |
+| --------- | ------ | ------------------ |
+| `id`      | string | Budget source UUID |
 
 **Request body** (all fields optional, at least one required):
+
 ```json
 {
   "name": "ABC Bank Mortgage (Updated)",
   "sourceType": "bank_loan",
-  "totalAmount": 400000.00,
+  "totalAmount": 400000.0,
   "interestRate": 3.25,
   "terms": "Updated terms",
   "notes": "Updated notes",
@@ -2886,15 +2983,15 @@ Updates a budget source's fields. All fields are optional; only provided fields 
 }
 ```
 
-| Field | Type | Validation |
-|-------|------|------------|
-| `name` | string | 1-200 characters |
-| `sourceType` | string | One of: `bank_loan`, `credit_line`, `savings`, `other` |
-| `totalAmount` | number | Must be > 0 |
-| `interestRate` | number \| null | 0-100 if provided; null clears the field |
-| `terms` | string \| null | null clears the field |
-| `notes` | string \| null | null clears the field |
-| `status` | string | One of: `active`, `exhausted`, `closed` |
+| Field          | Type           | Validation                                             |
+| -------------- | -------------- | ------------------------------------------------------ |
+| `name`         | string         | 1-200 characters                                       |
+| `sourceType`   | string         | One of: `bank_loan`, `credit_line`, `savings`, `other` |
+| `totalAmount`  | number         | Must be > 0                                            |
+| `interestRate` | number \| null | 0-100 if provided; null clears the field               |
+| `terms`        | string \| null | null clears the field                                  |
+| `notes`        | string \| null | null clears the field                                  |
+| `status`       | string         | One of: `active`, `exhausted`, `closed`                |
 
 **Response** (200 OK):
 
@@ -2902,11 +2999,11 @@ Returns the updated `BudgetSourceResponse` object wrapped in `{ "budgetSource": 
 
 **Error responses:**
 
-| HTTP Status | Error Code | When |
-|-------------|------------|------|
-| 400 | `VALIDATION_ERROR` | No fields provided, invalid field values |
-| 401 | `UNAUTHORIZED` | No valid session |
-| 404 | `NOT_FOUND` | Budget source ID does not exist |
+| HTTP Status | Error Code         | When                                     |
+| ----------- | ------------------ | ---------------------------------------- |
+| 400         | `VALIDATION_ERROR` | No fields provided, invalid field values |
+| 401         | `UNAUTHORIZED`     | No valid session                         |
+| 404         | `NOT_FOUND`        | Budget source ID does not exist          |
 
 ---
 
@@ -2918,21 +3015,22 @@ Deletes a budget source. Fails with 409 Conflict if the source is referenced by 
 
 **Path parameters:**
 
-| Parameter | Type | Description |
-|-----------|------|-------------|
-| `id` | string | Budget source UUID |
+| Parameter | Type   | Description        |
+| --------- | ------ | ------------------ |
+| `id`      | string | Budget source UUID |
 
 **Response** (204 No Content): Empty body.
 
 **Error responses:**
 
-| HTTP Status | Error Code | When |
-|-------------|------------|------|
-| 401 | `UNAUTHORIZED` | No valid session |
-| 404 | `NOT_FOUND` | Budget source ID does not exist |
-| 409 | `BUDGET_SOURCE_IN_USE` | Budget source is referenced by budget lines and cannot be deleted |
+| HTTP Status | Error Code             | When                                                              |
+| ----------- | ---------------------- | ----------------------------------------------------------------- |
+| 401         | `UNAUTHORIZED`         | No valid session                                                  |
+| 404         | `NOT_FOUND`            | Budget source ID does not exist                                   |
+| 409         | `BUDGET_SOURCE_IN_USE` | Budget source is referenced by budget lines and cannot be deleted |
 
 **Notes:**
+
 - The `BUDGET_SOURCE_IN_USE` error response includes a `details` field indicating the number of referencing budget lines:
   ```json
   {
@@ -2960,62 +3058,65 @@ type ConfidenceLevel = 'own_estimate' | 'professional_estimate' | 'quote' | 'inv
 const CONFIDENCE_MARGINS: Record<ConfidenceLevel, number>;
 
 interface CategoryBudgetSummary {
-  categoryId: string | null;     // null for "Uncategorized" virtual category
+  categoryId: string | null; // null for "Uncategorized" virtual category
   categoryName: string;
   categoryColor: string | null;
-  minPlanned: number;            // SUM of per-line: max(0, plannedAmount*(1-margin) - subsidyReduction)
-  maxPlanned: number;            // SUM of per-line: max(0, plannedAmount*(1+margin) - subsidyReduction)
-  projectedMin: number;          // Blended: invoiced lines use actualCost, non-invoiced use minPlanned
-  projectedMax: number;          // Blended: invoiced lines use actualCost, non-invoiced use maxPlanned
-  actualCost: number;            // SUM of all invoice amounts linked to budget lines in this category
-  actualCostPaid: number;        // SUM of paid/claimed invoice amounts linked to budget lines in this category
-  actualCostClaimed: number;     // SUM of claimed invoice amounts linked to budget lines in this category (subset of actualCostPaid)
+  minPlanned: number; // SUM of per-line: max(0, plannedAmount*(1-margin) - subsidyReduction)
+  maxPlanned: number; // SUM of per-line: max(0, plannedAmount*(1+margin) - subsidyReduction)
+  projectedMin: number; // Blended: invoiced lines use actualCost, non-invoiced use minPlanned
+  projectedMax: number; // Blended: invoiced lines use actualCost, non-invoiced use maxPlanned
+  actualCost: number; // SUM of all invoice amounts linked to budget lines in this category
+  actualCostPaid: number; // SUM of paid/claimed invoice amounts linked to budget lines in this category
+  actualCostClaimed: number; // SUM of claimed invoice amounts linked to budget lines in this category (subset of actualCostPaid)
   budgetLineCount: number;
 }
 
 interface BudgetOverview {
-  availableFunds: number;              // SUM(total_amount) of active budget sources
-  sourceCount: number;                 // Count of active budget sources
+  availableFunds: number; // SUM(total_amount) of active budget sources
+  sourceCount: number; // Count of active budget sources
 
-  minPlanned: number;                  // Total min with confidence margins and subsidy reductions
-  maxPlanned: number;                  // Total max with confidence margins and subsidy reductions
+  minPlanned: number; // Total min with confidence margins and subsidy reductions
+  maxPlanned: number; // Total max with confidence margins and subsidy reductions
 
-  projectedMin: number;                // Blended: invoiced lines use actualCost, non-invoiced use minPlanned
-  projectedMax: number;                // Blended: invoiced lines use actualCost, non-invoiced use maxPlanned
+  projectedMin: number; // Blended: invoiced lines use actualCost, non-invoiced use minPlanned
+  projectedMax: number; // Blended: invoiced lines use actualCost, non-invoiced use maxPlanned
 
-  actualCost: number;                  // All invoices linked to budget lines
-  actualCostPaid: number;              // Paid/claimed invoices only
-  actualCostClaimed: number;           // Claimed invoices only (subset of actualCostPaid)
+  actualCost: number; // All invoices linked to budget lines
+  actualCostPaid: number; // Paid/claimed invoices only
+  actualCostClaimed: number; // Claimed invoices only (subset of actualCostPaid)
 
-  remainingVsMinPlanned: number;       // availableFunds - minPlanned
-  remainingVsMaxPlanned: number;       // availableFunds - maxPlanned
-  remainingVsProjectedMin: number;     // availableFunds - projectedMin
-  remainingVsProjectedMax: number;     // availableFunds - projectedMax
-  remainingVsActualCost: number;       // availableFunds - actualCost
-  remainingVsActualPaid: number;       // availableFunds - actualCostPaid
-  remainingVsActualClaimed: number;    // availableFunds - actualCostClaimed
+  remainingVsMinPlanned: number; // availableFunds - minPlanned
+  remainingVsMaxPlanned: number; // availableFunds - maxPlanned
+  remainingVsProjectedMin: number; // availableFunds - projectedMin
+  remainingVsProjectedMax: number; // availableFunds - projectedMax
+  remainingVsActualCost: number; // availableFunds - actualCost
+  remainingVsActualPaid: number; // availableFunds - actualCostPaid
+  remainingVsActualClaimed: number; // availableFunds - actualCostClaimed
 
   categorySummaries: CategoryBudgetSummary[];
 
   subsidySummary: {
-    totalReductions: number;           // Total subsidy reductions across all budget lines
-    activeSubsidyCount: number;        // Count of non-rejected subsidy programs
+    totalReductions: number; // Total subsidy reductions across all budget lines
+    activeSubsidyCount: number; // Count of non-rejected subsidy programs
   };
 }
 ```
 
 **Notes on projected (blended) fields:**
+
 - The `projectedMin` and `projectedMax` fields provide a blended cost view that combines actuals and estimates. For each budget line:
   - If the line has any linked invoices, the invoice total is used (actual cost is known).
   - If the line has no invoices, the planned range (minPlanned/maxPlanned with confidence margins and subsidy reductions) is used.
 - This gives a more accurate picture as the project progresses and estimates are replaced by actual invoices.
 
 **Notes on subsidy reductions:**
+
 - A subsidy applies to a budget line only if: (a) the subsidy is linked to the budget line's work item, (b) the subsidy's status is not `rejected`, and (c) the subsidy's applicable categories include the budget line's category (or the subsidy has no category restrictions, making it universal).
 - Percentage subsidies reduce each matching line's planned amount by the percentage.
 - Fixed subsidies are divided equally across all matching budget lines for that (work item, subsidy) pair.
 
 **Notes on the `categorySummaries` array:**
+
 - Each real budget category appears as one entry, sorted by `sortOrder` then `name`.
 - If any budget lines have no category (`budget_category_id IS NULL`), a virtual `"Uncategorized"` entry is appended at the end with `categoryId: null` and `categoryColor: null`.
 
@@ -3030,47 +3131,48 @@ Returns aggregated project-level budget data for the dashboard. This endpoint co
 **Auth required**: Yes
 
 **Response** (200 OK):
+
 ```json
 {
   "overview": {
-    "availableFunds": 500000.00,
+    "availableFunds": 500000.0,
     "sourceCount": 2,
-    "minPlanned": 280000.00,
-    "maxPlanned": 370000.00,
-    "projectedMin": 265000.00,
-    "projectedMax": 340000.00,
-    "actualCost": 85000.00,
-    "actualCostPaid": 70000.00,
-    "actualCostClaimed": 25000.00,
-    "remainingVsMinPlanned": 220000.00,
-    "remainingVsMaxPlanned": 130000.00,
-    "remainingVsProjectedMin": 235000.00,
-    "remainingVsProjectedMax": 160000.00,
-    "remainingVsActualCost": 415000.00,
-    "remainingVsActualPaid": 430000.00,
-    "remainingVsActualClaimed": 475000.00,
+    "minPlanned": 280000.0,
+    "maxPlanned": 370000.0,
+    "projectedMin": 265000.0,
+    "projectedMax": 340000.0,
+    "actualCost": 85000.0,
+    "actualCostPaid": 70000.0,
+    "actualCostClaimed": 25000.0,
+    "remainingVsMinPlanned": 220000.0,
+    "remainingVsMaxPlanned": 130000.0,
+    "remainingVsProjectedMin": 235000.0,
+    "remainingVsProjectedMax": 160000.0,
+    "remainingVsActualCost": 415000.0,
+    "remainingVsActualPaid": 430000.0,
+    "remainingVsActualClaimed": 475000.0,
     "categorySummaries": [
       {
         "categoryId": "bc-materials",
         "categoryName": "Materials",
         "categoryColor": "#3B82F6",
-        "minPlanned": 120000.00,
-        "maxPlanned": 160000.00,
-        "projectedMin": 110000.00,
-        "projectedMax": 145000.00,
-        "actualCost": 45000.00,
-        "actualCostPaid": 40000.00,
-        "actualCostClaimed": 15000.00,
+        "minPlanned": 120000.0,
+        "maxPlanned": 160000.0,
+        "projectedMin": 110000.0,
+        "projectedMax": 145000.0,
+        "actualCost": 45000.0,
+        "actualCostPaid": 40000.0,
+        "actualCostClaimed": 15000.0,
         "budgetLineCount": 8
       },
       {
         "categoryId": null,
         "categoryName": "Uncategorized",
         "categoryColor": null,
-        "minPlanned": 5000.00,
-        "maxPlanned": 7000.00,
-        "projectedMin": 5000.00,
-        "projectedMax": 7000.00,
+        "minPlanned": 5000.0,
+        "maxPlanned": 7000.0,
+        "projectedMin": 5000.0,
+        "projectedMax": 7000.0,
         "actualCost": 0,
         "actualCostPaid": 0,
         "actualCostClaimed": 0,
@@ -3078,7 +3180,7 @@ Returns aggregated project-level budget data for the dashboard. This endpoint co
       }
     ],
     "subsidySummary": {
-      "totalReductions": 15000.00,
+      "totalReductions": 15000.0,
       "activeSubsidyCount": 2
     }
   }
@@ -3087,11 +3189,12 @@ Returns aggregated project-level budget data for the dashboard. This endpoint co
 
 **Error responses:**
 
-| HTTP Status | Error Code | When |
-|-------------|------------|------|
-| 401 | `UNAUTHORIZED` | No valid session |
+| HTTP Status | Error Code     | When             |
+| ----------- | -------------- | ---------------- |
+| 401         | `UNAUTHORIZED` | No valid session |
 
 **Notes:**
+
 - Returns zero-valued fields when there is no budget data (no sources, no budget lines, no invoices). The response shape is always the same regardless of whether data exists.
 - `categorySummaries` is an empty array when there are no budget lines.
 - The overview endpoint has no query parameters -- it always returns the full project-level summary.
@@ -3111,9 +3214,9 @@ All error responses conform to the `ApiErrorResponse` interface defined in `@cor
 ```typescript
 interface ApiErrorResponse {
   error: {
-    code: ErrorCode;    // Machine-readable error code (see table below)
-    message: string;    // Human-readable description
-    details?: Record<string, unknown>;  // Optional additional context
+    code: ErrorCode; // Machine-readable error code (see table below)
+    message: string; // Human-readable description
+    details?: Record<string, unknown>; // Optional additional context
   };
 }
 ```
@@ -3136,31 +3239,31 @@ The `details` field is omitted entirely (not `null`) when there is no additional
 
 All error codes are defined as an `ErrorCode` string literal union type in `@cornerstone/shared`. The `code` field in every error response is constrained to one of these values.
 
-| Error Code | HTTP Status | Description | When Used |
-|-----------|-------------|-------------|-----------|
-| `NOT_FOUND` | 404 | Resource not found | A specific entity (by ID) does not exist |
-| `ROUTE_NOT_FOUND` | 404 | API route not found | The requested `/api/*` path does not match any registered route |
-| `VALIDATION_ERROR` | 400 | Request validation failed | Request body, query params, or path params fail JSON schema validation; or business logic validation fails |
-| `UNAUTHORIZED` | 401 | Not authenticated | No valid session/token provided |
-| `FORBIDDEN` | 403 | Not authorized | Authenticated but insufficient permissions |
-| `CONFLICT` | 409 | Resource conflict | Duplicate unique constraint, optimistic locking conflict |
-| `INTERNAL_ERROR` | 500 | Internal server error | Unhandled/unexpected server errors |
-| `SETUP_REQUIRED` | -- | Setup needed | No users exist (returned in `GET /api/auth/me` response body, not as an error) |
-| `SETUP_COMPLETE` | 403 | Setup already done | `POST /api/auth/setup` called when users already exist |
-| `INVALID_CREDENTIALS` | 401 | Authentication failed | Wrong email/password on login or password change |
-| `ACCOUNT_DEACTIVATED` | 401 | Account disabled | Deactivated user attempting to log in |
-| `SELF_DEACTIVATION` | 409 | Cannot deactivate self | Admin trying to deactivate their own account |
-| `LAST_ADMIN` | 409 | Cannot remove last admin | Attempting to demote or deactivate the only remaining admin |
-| `OIDC_NOT_CONFIGURED` | 404 | OIDC not available | OIDC env vars not set |
-| `OIDC_ERROR` | 502 | OIDC provider error | OIDC provider returned an error or is unreachable |
-| `EMAIL_CONFLICT` | 409 | Email already in use | OIDC user's email matches a different auth provider's user |
-| `CIRCULAR_DEPENDENCY` | 409 | Circular dependency detected | Adding a work item dependency would create a cycle in the dependency graph |
-| `DUPLICATE_DEPENDENCY` | 409 | Duplicate dependency | A dependency between the same predecessor and successor already exists |
-| `CATEGORY_IN_USE` | 409 | Budget category in use | Budget category is referenced by work items or subsidy programs and cannot be deleted |
-| `VENDOR_IN_USE` | 409 | Vendor in use | Vendor has invoices or is referenced by budget lines and cannot be deleted |
-| `BUDGET_SOURCE_IN_USE` | 409 | Budget source in use | Budget source is referenced by budget lines and cannot be deleted |
-| `SUBSIDY_PROGRAM_IN_USE` | 409 | Subsidy program in use | Subsidy program is referenced by work items and cannot be deleted |
-| `BUDGET_LINE_IN_USE` | 409 | Budget line in use | Budget line has linked invoices and cannot be deleted |
+| Error Code               | HTTP Status | Description                  | When Used                                                                                                  |
+| ------------------------ | ----------- | ---------------------------- | ---------------------------------------------------------------------------------------------------------- |
+| `NOT_FOUND`              | 404         | Resource not found           | A specific entity (by ID) does not exist                                                                   |
+| `ROUTE_NOT_FOUND`        | 404         | API route not found          | The requested `/api/*` path does not match any registered route                                            |
+| `VALIDATION_ERROR`       | 400         | Request validation failed    | Request body, query params, or path params fail JSON schema validation; or business logic validation fails |
+| `UNAUTHORIZED`           | 401         | Not authenticated            | No valid session/token provided                                                                            |
+| `FORBIDDEN`              | 403         | Not authorized               | Authenticated but insufficient permissions                                                                 |
+| `CONFLICT`               | 409         | Resource conflict            | Duplicate unique constraint, optimistic locking conflict                                                   |
+| `INTERNAL_ERROR`         | 500         | Internal server error        | Unhandled/unexpected server errors                                                                         |
+| `SETUP_REQUIRED`         | --          | Setup needed                 | No users exist (returned in `GET /api/auth/me` response body, not as an error)                             |
+| `SETUP_COMPLETE`         | 403         | Setup already done           | `POST /api/auth/setup` called when users already exist                                                     |
+| `INVALID_CREDENTIALS`    | 401         | Authentication failed        | Wrong email/password on login or password change                                                           |
+| `ACCOUNT_DEACTIVATED`    | 401         | Account disabled             | Deactivated user attempting to log in                                                                      |
+| `SELF_DEACTIVATION`      | 409         | Cannot deactivate self       | Admin trying to deactivate their own account                                                               |
+| `LAST_ADMIN`             | 409         | Cannot remove last admin     | Attempting to demote or deactivate the only remaining admin                                                |
+| `OIDC_NOT_CONFIGURED`    | 404         | OIDC not available           | OIDC env vars not set                                                                                      |
+| `OIDC_ERROR`             | 502         | OIDC provider error          | OIDC provider returned an error or is unreachable                                                          |
+| `EMAIL_CONFLICT`         | 409         | Email already in use         | OIDC user's email matches a different auth provider's user                                                 |
+| `CIRCULAR_DEPENDENCY`    | 409         | Circular dependency detected | Adding a work item dependency would create a cycle in the dependency graph                                 |
+| `DUPLICATE_DEPENDENCY`   | 409         | Duplicate dependency         | A dependency between the same predecessor and successor already exists                                     |
+| `CATEGORY_IN_USE`        | 409         | Budget category in use       | Budget category is referenced by work items or subsidy programs and cannot be deleted                      |
+| `VENDOR_IN_USE`          | 409         | Vendor in use                | Vendor has invoices or is referenced by budget lines and cannot be deleted                                 |
+| `BUDGET_SOURCE_IN_USE`   | 409         | Budget source in use         | Budget source is referenced by budget lines and cannot be deleted                                          |
+| `SUBSIDY_PROGRAM_IN_USE` | 409         | Subsidy program in use       | Subsidy program is referenced by work items and cannot be deleted                                          |
+| `BUDGET_LINE_IN_USE`     | 409         | Budget line in use           | Budget line has linked invoices and cannot be deleted                                                      |
 
 ### Validation Error Details
 
@@ -3190,6 +3293,7 @@ When `code` is `VALIDATION_ERROR` and the error originates from Fastify's JSON s
 ```
 
 Each entry in `fields` includes:
+
 - `path` -- JSON pointer to the field that failed validation (e.g., `/name`, `/address/zip`), or `/` for root-level errors
 - `message` -- Human-readable validation failure message from AJV
 - `params` -- AJV-specific parameters for the validation rule (optional, present when AJV provides them)
@@ -3200,23 +3304,24 @@ In production mode (`NODE_ENV=production`), `INTERNAL_ERROR` responses always re
 
 ### HTTP Status Codes
 
-| Code | Usage |
-|------|-------|
-| 200 | Successful retrieval or update |
-| 201 | Successful creation |
-| 204 | Successful deletion or action with no response body |
-| 302 | OIDC redirects |
-| 400 | Validation error (malformed request) |
-| 401 | Not authenticated or invalid credentials |
-| 403 | Not authorized (insufficient role) or action not permitted |
-| 404 | Resource not found or route not found |
-| 409 | Conflict (duplicate, self-deactivation, last admin) |
-| 500 | Internal server error |
-| 502 | Bad gateway (OIDC provider error) |
+| Code | Usage                                                      |
+| ---- | ---------------------------------------------------------- |
+| 200  | Successful retrieval or update                             |
+| 201  | Successful creation                                        |
+| 204  | Successful deletion or action with no response body        |
+| 302  | OIDC redirects                                             |
+| 400  | Validation error (malformed request)                       |
+| 401  | Not authenticated or invalid credentials                   |
+| 403  | Not authorized (insufficient role) or action not permitted |
+| 404  | Resource not found or route not found                      |
+| 409  | Conflict (duplicate, self-deactivation, last admin)        |
+| 500  | Internal server error                                      |
+| 502  | Bad gateway (OIDC provider error)                          |
 
 ### Content Type
 
 All requests and responses use `application/json`, except:
+
 - OIDC redirect endpoints (`GET /api/auth/oidc/login` and `GET /api/auth/oidc/callback`) which return HTTP redirects (302)
 - `204 No Content` responses which have no body
 
@@ -3226,10 +3331,10 @@ Offset-based pagination is used for list endpoints that may return many items. T
 
 **Query parameters:**
 
-| Parameter | Type | Default | Constraints | Description |
-|-----------|------|---------|-------------|-------------|
-| `page` | integer | `1` | >= 1 | Page number (1-indexed) |
-| `pageSize` | integer | `25` | 1-100 | Items per page |
+| Parameter  | Type    | Default | Constraints | Description             |
+| ---------- | ------- | ------- | ----------- | ----------------------- |
+| `page`     | integer | `1`     | >= 1        | Page number (1-indexed) |
+| `pageSize` | integer | `25`    | 1-100       | Items per page          |
 
 **Response metadata:**
 
@@ -3247,14 +3352,15 @@ All paginated list responses include a `pagination` object alongside the `items`
 }
 ```
 
-| Field | Type | Description |
-|-------|------|-------------|
-| `page` | integer | Current page number |
-| `pageSize` | integer | Items per page (as requested, clamped to 1-100) |
+| Field        | Type    | Description                                        |
+| ------------ | ------- | -------------------------------------------------- |
+| `page`       | integer | Current page number                                |
+| `pageSize`   | integer | Items per page (as requested, clamped to 1-100)    |
 | `totalItems` | integer | Total number of items matching the filter criteria |
-| `totalPages` | integer | Computed: `ceil(totalItems / pageSize)` |
+| `totalPages` | integer | Computed: `ceil(totalItems / pageSize)`            |
 
 **Notes:**
+
 - Page numbers are 1-indexed. Requesting page 0 or negative numbers returns a validation error.
 - Requesting a page beyond `totalPages` returns an empty `items` array with valid pagination metadata.
 - The `GET /api/users` endpoint does not use pagination (fewer than 5 users). The `GET /api/tags` endpoint does not use pagination (tags are expected to be a manageable number). The `GET /api/budget-categories` endpoint does not use pagination (budget categories are a small, finite collection). The `GET /api/budget-sources` endpoint does not use pagination (budget sources are a small, finite collection). The `GET /api/work-items/:id/budgets` endpoint does not use pagination (budget lines per work item are a small collection). The `GET /api/vendors/:id/invoices` endpoint does not use pagination (invoices per vendor are typically fewer than ~50).
@@ -3264,12 +3370,14 @@ All paginated list responses include a `pagination` object alongside the `items`
 List endpoints support filtering and sorting via query parameters:
 
 **Filtering:**
+
 - Filter parameters use the exact field name (e.g., `status`, `assignedUserId`, `tagId`)
 - Multiple values for the same filter are not supported in a single parameter; use one value per filter
 - Multiple different filters are combined with AND logic
 - Text search uses the `q` parameter for case-insensitive substring matching
 
 **Sorting:**
+
 - `sortBy` specifies the field to sort by (default varies per endpoint)
 - `sortOrder` specifies direction: `asc` or `desc` (default varies per endpoint)
 - Only one sort field is supported per request
@@ -3285,8 +3393,8 @@ interface UserResponse {
   displayName: string;
   role: 'admin' | 'member';
   authProvider: 'local' | 'oidc';
-  createdAt: string;           // ISO 8601
-  updatedAt?: string;          // ISO 8601 (included in profile endpoints)
+  createdAt: string; // ISO 8601
+  updatedAt?: string; // ISO 8601 (included in profile endpoints)
   deactivatedAt?: string | null; // ISO 8601 or null (included in admin list)
 }
 ```

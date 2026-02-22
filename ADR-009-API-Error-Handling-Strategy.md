@@ -46,6 +46,7 @@ export type ErrorCode =
 The `ApiError` interface's `code` field is typed as `ErrorCode` (not `string`), ensuring compile-time validation everywhere the type is used.
 
 We chose a string literal union over a TypeScript `enum` because:
+
 - Unions produce no runtime JavaScript; enums generate a reverse-mapping object
 - Unions are more idiomatic in modern TypeScript
 - Unions compose better with other type operations (mapped types, conditional types)
@@ -54,14 +55,14 @@ We chose a string literal union over a TypeScript `enum` because:
 
 A base `AppError` class and domain-specific subclasses live in `server/src/errors/AppError.ts`:
 
-| Class | Error Code | HTTP Status | Default Message |
-|-------|-----------|-------------|-----------------|
-| `AppError` | (any `ErrorCode`) | (any) | (required) |
-| `NotFoundError` | `NOT_FOUND` | 404 | "Resource not found" |
-| `ValidationError` | `VALIDATION_ERROR` | 400 | "Validation failed" |
-| `UnauthorizedError` | `UNAUTHORIZED` | 401 | "Unauthorized" |
-| `ForbiddenError` | `FORBIDDEN` | 403 | "Forbidden" |
-| `ConflictError` | `CONFLICT` | 409 | "Resource conflict" |
+| Class               | Error Code         | HTTP Status | Default Message      |
+| ------------------- | ------------------ | ----------- | -------------------- |
+| `AppError`          | (any `ErrorCode`)  | (any)       | (required)           |
+| `NotFoundError`     | `NOT_FOUND`        | 404         | "Resource not found" |
+| `ValidationError`   | `VALIDATION_ERROR` | 400         | "Validation failed"  |
+| `UnauthorizedError` | `UNAUTHORIZED`     | 401         | "Unauthorized"       |
+| `ForbiddenError`    | `FORBIDDEN`        | 403         | "Forbidden"          |
+| `ConflictError`     | `CONFLICT`         | 409         | "Resource conflict"  |
 
 Route handlers and services throw these errors; they never format `ApiErrorResponse` directly.
 

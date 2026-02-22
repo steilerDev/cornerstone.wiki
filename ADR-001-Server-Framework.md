@@ -20,6 +20,7 @@ Cornerstone needs a Node.js HTTP server framework to serve the REST API and stat
 ### Alternatives Considered
 
 **Express (v4/v5)**
+
 - The most widely used Node.js framework with the largest ecosystem
 - Weak TypeScript support; types are community-maintained and often lag behind
 - Middleware-based architecture can lead to ordering bugs
@@ -28,6 +29,7 @@ Cornerstone needs a Node.js HTTP server framework to serve the REST API and stat
 - Performance adequate for this scale
 
 **Hono**
+
 - Lightweight, fast, excellent TypeScript support
 - Designed for edge runtimes (Cloudflare Workers, Deno, Bun) but works with Node.js
 - Smaller ecosystem; fewer battle-tested plugins for OIDC, sessions, and database
@@ -35,6 +37,7 @@ Cornerstone needs a Node.js HTTP server framework to serve the REST API and stat
 - Static file serving and SPA fallback require more manual setup
 
 **Fastify (v5)**
+
 - Excellent TypeScript support with typed plugins and decorators
 - Plugin system enforces encapsulation and modularity
 - Built-in JSON schema validation (using AJV) and serialization
@@ -50,6 +53,7 @@ Use **Fastify v5** as the server framework.
 ## Consequences
 
 ### Positive
+
 - Type-safe route definitions reduce runtime errors
 - Plugin encapsulation keeps auth, database, and route concerns separated
 - Built-in validation eliminates the need for a separate validation library
@@ -58,6 +62,7 @@ Use **Fastify v5** as the server framework.
 - Structured logging (pino) is built in
 
 ### Negative
+
 - Smaller community than Express; fewer Stack Overflow answers
 - Plugin encapsulation model requires understanding scopes (can be confusing initially)
 - Some Express middleware is not directly compatible (must use Fastify equivalents)

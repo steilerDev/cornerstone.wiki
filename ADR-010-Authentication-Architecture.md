@@ -12,6 +12,7 @@ Cornerstone needs an authentication system that supports two flows:
 2. **OIDC authentication** -- OpenID Connect as the primary authentication mechanism, with automatic user provisioning on first login.
 
 Key requirements from the project requirements (Section 2.5, 3.3, 5):
+
 - OIDC as primary authentication (supporting Keycloak, Auth0, Okta, Google, Azure AD, Authentik)
 - Local admin authentication for initial setup and fallback
 - Automatic user provisioning on first OIDC login
@@ -104,6 +105,7 @@ interface AuthContextValue {
 ```
 
 **App initialization flow:**
+
 1. `AuthProvider` calls `GET /api/auth/me` on mount
 2. While loading, show a spinner/skeleton
 3. If `setupRequired`, render the setup page
@@ -132,12 +134,12 @@ interface AuthContextValue {
 
 **Chosen**: `HttpOnly=true`, `SameSite=Strict`, `Secure=true` (configurable for dev).
 
-| Flag | Value | Purpose |
-|------|-------|---------|
-| `HttpOnly` | `true` | Prevents JavaScript access to the cookie (XSS mitigation) |
-| `SameSite` | `Strict` | Prevents the cookie from being sent on cross-site requests (CSRF mitigation) |
-| `Secure` | Configurable (`SECURE_COOKIES` env var, default `true`) | Cookie only sent over HTTPS in production |
-| `Path` | `/` | Cookie available for all routes (needed for OIDC callback) |
+| Flag       | Value                                                   | Purpose                                                                      |
+| ---------- | ------------------------------------------------------- | ---------------------------------------------------------------------------- |
+| `HttpOnly` | `true`                                                  | Prevents JavaScript access to the cookie (XSS mitigation)                    |
+| `SameSite` | `Strict`                                                | Prevents the cookie from being sent on cross-site requests (CSRF mitigation) |
+| `Secure`   | Configurable (`SECURE_COOKIES` env var, default `true`) | Cookie only sent over HTTPS in production                                    |
+| `Path`     | `/`                                                     | Cookie available for all routes (needed for OIDC callback)                   |
 
 **Rationale**: This is the most restrictive cookie configuration possible. `SameSite=Strict` is preferred over `Lax` because Cornerstone does not need cross-site cookie delivery (it is a standalone app, not embedded in another site). The `Secure` flag is configurable because local development typically runs without TLS.
 

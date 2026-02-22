@@ -20,6 +20,7 @@ The Gantt chart is the most complex UI component and a core differentiator of th
 ### Alternatives Considered
 
 **Vue 3**
+
 - Excellent developer experience with Composition API
 - Good TypeScript support (improved significantly in Vue 3)
 - Smaller ecosystem for Gantt chart libraries compared to React
@@ -27,6 +28,7 @@ The Gantt chart is the most complex UI component and a core differentiator of th
 - Strong community, but fewer open-source interactive charting components
 
 **Svelte / SvelteKit**
+
 - Excellent performance with compile-time reactivity
 - Smaller bundle sizes by default
 - Very limited ecosystem for Gantt chart components
@@ -35,6 +37,7 @@ The Gantt chart is the most complex UI component and a core differentiator of th
 - Would require building the Gantt chart largely from scratch using D3 or Canvas
 
 **React 19**
+
 - Largest ecosystem of any frontend framework
 - Multiple Gantt chart options: gantt-task-react, frappe-gantt-react, or custom D3/SVG-based solutions
 - Mature drag-and-drop libraries: dnd-kit (modern, accessible), react-beautiful-dnd
@@ -50,6 +53,7 @@ Use **React 19** as the frontend framework, with **React Router v7** for client-
 ## Consequences
 
 ### Positive
+
 - Rich ecosystem for all UI requirements (Gantt, drag-and-drop, tables, forms)
 - Multiple Gantt chart implementation paths available (library-based or custom SVG/D3)
 - Strong TypeScript integration with generic component patterns
@@ -57,6 +61,7 @@ Use **React 19** as the frontend framework, with **React Router v7** for client-
 - TanStack ecosystem (Query, Table, Form) provides excellent data management patterns
 
 ### Negative
+
 - Larger bundle size compared to Svelte (mitigated by code splitting and tree shaking)
 - JSX syntax is polarizing (some developers prefer template-based approaches)
 - React's rendering model requires care with memoization for complex visualizations

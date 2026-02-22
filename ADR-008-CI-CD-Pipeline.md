@@ -20,23 +20,27 @@ Key requirements:
 ### Alternatives Considered
 
 **GitLab CI**
+
 - Would require migrating the repository or mirroring to GitLab
 - GitHub Actions has tighter integration with GitHub Issues, PRs, Projects, and Wiki
 - The team already uses GitHub for all project management tooling
 - No compelling advantage for this project's needs
 
 **conventional-changelog (manual versioning)**
+
 - Generates changelogs from Conventional Commits but requires manual version bumping
 - Developers must remember to run `npm version`, tag, and push
 - semantic-release fully automates the version-bump-tag-release cycle with zero manual steps
 
 **GitHub Container Registry (GHCR)**
+
 - Free for public repositories and tightly integrated with GitHub
 - DHI (Docker Hardened Images) base images are hosted on Docker Hub and authenticated via Docker Hub credentials
 - Using Docker Hub for both base image pulls and published images keeps authentication simpler (one set of credentials)
 - Docker Scout (CVE scanning) integrates natively with Docker Hub
 
 **Trivy / Grype for image scanning**
+
 - Mature, well-regarded open-source scanners
 - Docker Scout integrates natively with Docker Hub and outputs SARIF for the GitHub Security tab
 - Since the project already uses Docker Hub for DHI images and publishing, Docker Scout is the natural choice
@@ -97,10 +101,10 @@ Branch protection rules for `main` are configured manually via repository settin
 
 ### Required Repository Secrets
 
-| Secret             | Purpose                                        |
-|--------------------|------------------------------------------------|
+| Secret               | Purpose                                         |
+| -------------------- | ----------------------------------------------- |
 | `DOCKERHUB_USERNAME` | Docker Hub username for image push and DHI pull |
-| `DOCKERHUB_TOKEN`    | Docker Hub access token                        |
+| `DOCKERHUB_TOKEN`    | Docker Hub access token                         |
 
 Note: `GITHUB_TOKEN` is provided automatically by GitHub Actions and is sufficient for semantic-release to create GitHub Releases (no PAT needed).
 

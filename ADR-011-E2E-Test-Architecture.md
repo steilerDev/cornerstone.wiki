@@ -54,11 +54,11 @@ All containers are managed programmatically via the `testcontainers` Node.js lib
 
 **Managed services:**
 
-| Service | Image | Purpose |
-|---------|-------|---------|
-| **Cornerstone app** | `cornerstone:e2e` (built from the project Dockerfile) | The fully built production container — server + client + SQLite |
-| **OIDC provider** | A lightweight mock OIDC server (e.g., `ghcr.io/navikt/mock-oauth2-server`) | Issues real OIDC tokens for auth flow testing without depending on an external IdP |
-| **Upstream proxy** | `nginx:alpine` (or equivalent) | Sits in front of the app to test `trustProxy`, `X-Forwarded-*` header propagation, and TLS termination behavior |
+| Service             | Image                                                                      | Purpose                                                                                                         |
+| ------------------- | -------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------- |
+| **Cornerstone app** | `cornerstone:e2e` (built from the project Dockerfile)                      | The fully built production container — server + client + SQLite                                                 |
+| **OIDC provider**   | A lightweight mock OIDC server (e.g., `ghcr.io/navikt/mock-oauth2-server`) | Issues real OIDC tokens for auth flow testing without depending on an external IdP                              |
+| **Upstream proxy**  | `nginx:alpine` (or equivalent)                                             | Sits in front of the app to test `trustProxy`, `X-Forwarded-*` header propagation, and TLS termination behavior |
 
 **Network topology:**
 
@@ -90,13 +90,13 @@ All three containers share a Docker network created by testcontainers. Playwrigh
 
 Every E2E test runs against all configured viewport projects. Playwright's `projects` array defines the following targets:
 
-| Project Name | Width | Height | Source |
-|-------------|-------|--------|--------|
-| `desktop-lg` | 1920 | 1080 | Custom viewport |
-| `desktop-md` | 1440 | 900 | Custom viewport |
-| `tablet` | 768 | 1024 | Playwright `devices['iPad (gen 7)']` descriptor (includes touch and user agent) |
-| `mobile-iphone` | 375 | 812 | Playwright `devices['iPhone 13']` descriptor (includes touch and user agent) |
-| `mobile-android` | 390 | 844 | Playwright `devices['Pixel 5']` descriptor (includes touch and user agent) |
+| Project Name     | Width | Height | Source                                                                          |
+| ---------------- | ----- | ------ | ------------------------------------------------------------------------------- |
+| `desktop-lg`     | 1920  | 1080   | Custom viewport                                                                 |
+| `desktop-md`     | 1440  | 900    | Custom viewport                                                                 |
+| `tablet`         | 768   | 1024   | Playwright `devices['iPad (gen 7)']` descriptor (includes touch and user agent) |
+| `mobile-iphone`  | 375   | 812    | Playwright `devices['iPhone 13']` descriptor (includes touch and user agent)    |
+| `mobile-android` | 390   | 844    | Playwright `devices['Pixel 5']` descriptor (includes touch and user agent)      |
 
 Device descriptors provide realistic touch event emulation and user agent strings. Desktop projects use only viewport dimensions (no touch emulation).
 
@@ -127,7 +127,7 @@ cornerstone/
     tests/
       auth/                   # Auth flow tests (login, logout, OIDC, setup)
       ...                     # Organized by feature/epic, added as stories are completed
-  ```
+```
 
 The `e2e/` directory is an npm workspace (`@cornerstone/e2e`) with its own `package.json` and `tsconfig.json`. It depends on `@cornerstone/shared` for type definitions but has no dependency on `@cornerstone/server` or `@cornerstone/client` — it tests the built Docker image as a black box.
 
@@ -212,19 +212,19 @@ e2e:
 
 **Artifact collection:**
 
-| Artifact | Purpose |
-|----------|---------|
-| `test-results/` | Screenshots on failure, traces for debugging |
+| Artifact             | Purpose                                                      |
+| -------------------- | ------------------------------------------------------------ |
+| `test-results/`      | Screenshots on failure, traces for debugging                 |
 | `playwright-report/` | HTML report with test results, timeline, and failure details |
 
 **Parallel execution**: Playwright's built-in `fullyParallel: true` setting runs test files across multiple workers. The number of workers defaults to half the available CPU cores. Since each viewport project multiplies the test count by 5, parallelism is important for keeping CI times reasonable.
 
 **Timeout configuration:**
 
-| Setting | Value | Rationale |
-|---------|-------|-----------|
-| `timeout` (per test) | 30 seconds | Generous but bounded; prevents hung tests from blocking CI |
-| `expect.timeout` | 5 seconds | Default assertion timeout for web-first assertions |
+| Setting               | Value       | Rationale                                                             |
+| --------------------- | ----------- | --------------------------------------------------------------------- |
+| `timeout` (per test)  | 30 seconds  | Generous but bounded; prevents hung tests from blocking CI            |
+| `expect.timeout`      | 5 seconds   | Default assertion timeout for web-first assertions                    |
 | `globalSetup timeout` | 120 seconds | Container startup + health check wait can take time, especially on CI |
 
 ### 6. Playwright Configuration Summary
@@ -255,13 +255,13 @@ Key settings for `playwright.config.ts`:
 
 ### 7. Ownership Boundary
 
-| Concern | Owner |
-|---------|-------|
-| E2E test architecture (this ADR) | `product-architect` |
-| Playwright config, test code, page objects, fixtures | `e2e-test-engineer` |
-| Unit tests, integration tests, coverage | `qa-integration-tester` |
-| UAT scenario definitions | `uat-validator` |
-| `data-testid` attributes in components | `frontend-developer` (on request from `e2e-test-engineer`) |
+| Concern                                              | Owner                                                      |
+| ---------------------------------------------------- | ---------------------------------------------------------- |
+| E2E test architecture (this ADR)                     | `product-architect`                                        |
+| Playwright config, test code, page objects, fixtures | `e2e-test-engineer`                                        |
+| Unit tests, integration tests, coverage              | `qa-integration-tester`                                    |
+| UAT scenario definitions                             | `uat-validator`                                            |
+| `data-testid` attributes in components               | `frontend-developer` (on request from `e2e-test-engineer`) |
 
 The `e2e-test-engineer` consults this ADR for structural decisions and escalates to the `product-architect` only when deviating from the established design.
 
