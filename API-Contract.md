@@ -642,7 +642,7 @@ interface WorkItemBudgetLine {
   budgetSource: BudgetSourceSummary | null;
   vendor: VendorSummary | null;
   actualCost: number;                // Computed: sum of all linked invoices
-  actualCostPaid: number;            // Computed: sum of linked invoices with status 'paid'
+  actualCostPaid: number;            // Computed: sum of linked invoices with status 'paid' or 'claimed'
   invoiceCount: number;              // Computed: count of linked invoices
   createdBy: UserSummary | null;
   createdAt: string;
