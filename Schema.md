@@ -616,7 +616,7 @@ Financing sources for the construction project (bank loans, credit lines, saving
 **Design rationale:**
 
 - **`interest_rate` as REAL**: Stored as a percentage value (e.g., 3.5 means 3.5%), not a fraction. This matches how users think about rates and avoids conversion errors.
-- **`total_amount` without `used_amount`**: The used amount is computed by summing related work item budget allocations (to be added in a later story when work items get budget fields). Storing both total and used would create a data consistency risk.
+- **`total_amount` without `used_amount` or `claimed_amount`**: Both `usedAmount` (planned allocation: sum of linked budget lines' `planned_amount`) and `claimedAmount` (actual drawdown: sum of claimed invoices on linked budget lines) are computed at the API layer. Storing them would create data consistency risks. The API also exposes derived fields `availableAmount` (totalAmount - usedAmount) and `actualAvailableAmount` (totalAmount - claimedAmount) for the two perspectives (planned vs actual).
 - **No payment schedule table**: The requirements mention "Payment schedules to creditors" but for this scale (< 5 users), the `terms` and `notes` fields are sufficient to describe payment schedules. A dedicated payment schedule table would add significant complexity for minimal benefit.
 
 ### `subsidy_programs`

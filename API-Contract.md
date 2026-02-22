@@ -2666,6 +2666,431 @@ Deletes an invoice.
 
 ---
 
+### Budget Source Response Shape
+
+```typescript
+type BudgetSourceType = 'bank_loan' | 'credit_line' | 'savings' | 'other';
+type BudgetSourceStatus = 'active' | 'exhausted' | 'closed';
+
+interface BudgetSourceResponse {
+  id: string;
+  name: string;
+  sourceType: BudgetSourceType;
+  totalAmount: number;
+  usedAmount: number;              // Computed: SUM(planned_amount) of linked budget lines (planned allocation perspective)
+  availableAmount: number;         // Computed: totalAmount - usedAmount (planned perspective)
+  claimedAmount: number;           // Computed: SUM(amount) of claimed invoices on linked budget lines (actual drawdown perspective)
+  actualAvailableAmount: number;   // Computed: totalAmount - claimedAmount (actual perspective)
+  interestRate: number | null;
+  terms: string | null;
+  notes: string | null;
+  status: BudgetSourceStatus;
+  createdBy: UserSummary | null;
+  createdAt: string;   // ISO 8601
+  updatedAt: string;   // ISO 8601
+}
+```
+
+**Notes on computed fields:**
+- `usedAmount` represents the **planned allocation perspective** -- the sum of `planned_amount` from all `work_item_budgets` rows referencing this source. It reflects how much of the source has been earmarked for budget lines.
+- `availableAmount` is `totalAmount - usedAmount`, showing how much planned capacity remains.
+- `claimedAmount` represents the **actual drawdown perspective** -- the sum of `amount` from invoices with status `claimed` that are linked (via `work_item_budget_id`) to budget lines referencing this source. It reflects how much has actually been drawn down from the financing source.
+- `actualAvailableAmount` is `totalAmount - claimedAmount`, showing how much of the source's funds remain after actual drawdowns.
+
+---
+
+### Budget Source Endpoints
+
+Budget sources represent financing sources for the construction project (e.g., bank loans, credit lines, savings). Budget sources are a small collection and are NOT paginated. All budget source endpoints require authentication. Both admin and member roles can perform all budget source operations (no role restriction).
+
+#### `GET /api/budget-sources`
+
+Returns all budget sources, sorted by name ascending.
+
+**Auth required**: Yes
+
+**Response** (200 OK):
+```json
+{
+  "budgetSources": [
+    {
+      "id": "bs-1",
+      "name": "ABC Bank Mortgage",
+      "sourceType": "bank_loan",
+      "totalAmount": 350000.00,
+      "usedAmount": 125000.00,
+      "availableAmount": 225000.00,
+      "claimedAmount": 45000.00,
+      "actualAvailableAmount": 305000.00,
+      "interestRate": 3.5,
+      "terms": "30-year fixed, monthly payments",
+      "notes": "Primary financing source",
+      "status": "active",
+      "createdBy": {
+        "id": "550e8400-e29b-41d4-a716-446655440000",
+        "displayName": "Admin User",
+        "email": "admin@example.com"
+      },
+      "createdAt": "2026-02-20T10:00:00.000Z",
+      "updatedAt": "2026-02-20T10:00:00.000Z"
+    }
+  ]
+}
+```
+
+**Error responses:**
+
+| HTTP Status | Error Code | When |
+|-------------|------------|------|
+| 401 | `UNAUTHORIZED` | No valid session |
+
+---
+
+#### `POST /api/budget-sources`
+
+Creates a new budget source.
+
+**Auth required**: Yes
+
+**Request body:**
+```json
+{
+  "name": "ABC Bank Mortgage",
+  "sourceType": "bank_loan",
+  "totalAmount": 350000.00,
+  "interestRate": 3.5,
+  "terms": "30-year fixed, monthly payments",
+  "notes": "Primary financing source",
+  "status": "active"
+}
+```
+
+| Field | Type | Required | Validation |
+|-------|------|----------|------------|
+| `name` | string | Yes | 1-200 characters |
+| `sourceType` | string | Yes | One of: `bank_loan`, `credit_line`, `savings`, `other` |
+| `totalAmount` | number | Yes | Must be > 0 |
+| `interestRate` | number \| null | No | 0-100 if provided |
+| `terms` | string \| null | No | Free text |
+| `notes` | string \| null | No | Free text |
+| `status` | string | No | One of: `active`, `exhausted`, `closed`. Default: `active` |
+
+The `createdBy` field is automatically set to the authenticated user's ID.
+
+**Response** (201 Created):
+```json
+{
+  "budgetSource": {
+    "id": "bs-1",
+    "name": "ABC Bank Mortgage",
+    "sourceType": "bank_loan",
+    "totalAmount": 350000.00,
+    "usedAmount": 0,
+    "availableAmount": 350000.00,
+    "claimedAmount": 0,
+    "actualAvailableAmount": 350000.00,
+    "interestRate": 3.5,
+    "terms": "30-year fixed, monthly payments",
+    "notes": "Primary financing source",
+    "status": "active",
+    "createdBy": {
+      "id": "550e8400-e29b-41d4-a716-446655440000",
+      "displayName": "Admin User",
+      "email": "admin@example.com"
+    },
+    "createdAt": "2026-02-20T14:00:00.000Z",
+    "updatedAt": "2026-02-20T14:00:00.000Z"
+  }
+}
+```
+
+**Error responses:**
+
+| HTTP Status | Error Code | When |
+|-------------|------------|------|
+| 400 | `VALIDATION_ERROR` | Empty name, name too long, missing/invalid sourceType, totalAmount <= 0, interestRate out of range, invalid status |
+| 401 | `UNAUTHORIZED` | No valid session |
+
+---
+
+#### `GET /api/budget-sources/:id`
+
+Returns a single budget source with computed allocation and drawdown fields.
+
+**Auth required**: Yes
+
+**Path parameters:**
+
+| Parameter | Type | Description |
+|-----------|------|-------------|
+| `id` | string | Budget source UUID |
+
+**Response** (200 OK):
+```json
+{
+  "budgetSource": {
+    "id": "bs-1",
+    "name": "ABC Bank Mortgage",
+    "sourceType": "bank_loan",
+    "totalAmount": 350000.00,
+    "usedAmount": 125000.00,
+    "availableAmount": 225000.00,
+    "claimedAmount": 45000.00,
+    "actualAvailableAmount": 305000.00,
+    "interestRate": 3.5,
+    "terms": "30-year fixed, monthly payments",
+    "notes": "Primary financing source",
+    "status": "active",
+    "createdBy": {
+      "id": "550e8400-e29b-41d4-a716-446655440000",
+      "displayName": "Admin User",
+      "email": "admin@example.com"
+    },
+    "createdAt": "2026-02-20T10:00:00.000Z",
+    "updatedAt": "2026-02-20T10:00:00.000Z"
+  }
+}
+```
+
+**Error responses:**
+
+| HTTP Status | Error Code | When |
+|-------------|------------|------|
+| 401 | `UNAUTHORIZED` | No valid session |
+| 404 | `NOT_FOUND` | Budget source ID does not exist |
+
+---
+
+#### `PATCH /api/budget-sources/:id`
+
+Updates a budget source's fields. All fields are optional; only provided fields are updated. The `updatedAt` timestamp is set automatically.
+
+**Auth required**: Yes
+
+**Path parameters:**
+
+| Parameter | Type | Description |
+|-----------|------|-------------|
+| `id` | string | Budget source UUID |
+
+**Request body** (all fields optional, at least one required):
+```json
+{
+  "name": "ABC Bank Mortgage (Updated)",
+  "sourceType": "bank_loan",
+  "totalAmount": 400000.00,
+  "interestRate": 3.25,
+  "terms": "Updated terms",
+  "notes": "Updated notes",
+  "status": "active"
+}
+```
+
+| Field | Type | Validation |
+|-------|------|------------|
+| `name` | string | 1-200 characters |
+| `sourceType` | string | One of: `bank_loan`, `credit_line`, `savings`, `other` |
+| `totalAmount` | number | Must be > 0 |
+| `interestRate` | number \| null | 0-100 if provided; null clears the field |
+| `terms` | string \| null | null clears the field |
+| `notes` | string \| null | null clears the field |
+| `status` | string | One of: `active`, `exhausted`, `closed` |
+
+**Response** (200 OK):
+
+Returns the updated `BudgetSourceResponse` object wrapped in `{ "budgetSource": ... }`.
+
+**Error responses:**
+
+| HTTP Status | Error Code | When |
+|-------------|------------|------|
+| 400 | `VALIDATION_ERROR` | No fields provided, invalid field values |
+| 401 | `UNAUTHORIZED` | No valid session |
+| 404 | `NOT_FOUND` | Budget source ID does not exist |
+
+---
+
+#### `DELETE /api/budget-sources/:id`
+
+Deletes a budget source. Fails with 409 Conflict if the source is referenced by work item budget lines (via `work_item_budgets.budget_source_id`).
+
+**Auth required**: Yes
+
+**Path parameters:**
+
+| Parameter | Type | Description |
+|-----------|------|-------------|
+| `id` | string | Budget source UUID |
+
+**Response** (204 No Content): Empty body.
+
+**Error responses:**
+
+| HTTP Status | Error Code | When |
+|-------------|------------|------|
+| 401 | `UNAUTHORIZED` | No valid session |
+| 404 | `NOT_FOUND` | Budget source ID does not exist |
+| 409 | `BUDGET_SOURCE_IN_USE` | Budget source is referenced by budget lines and cannot be deleted |
+
+**Notes:**
+- The `BUDGET_SOURCE_IN_USE` error response includes a `details` field indicating the number of referencing budget lines:
+  ```json
+  {
+    "error": {
+      "code": "BUDGET_SOURCE_IN_USE",
+      "message": "Budget source is in use and cannot be deleted",
+      "details": {
+        "budgetLineCount": 5
+      }
+    }
+  }
+  ```
+- Budget sources with no budget line references can be freely deleted.
+
+---
+
+### Budget Overview Response Shape
+
+The budget overview provides aggregated project-level budget data for the dashboard. All fields are **computed** (not stored in the database).
+
+```typescript
+type ConfidenceLevel = 'own_estimate' | 'professional_estimate' | 'quote' | 'invoice';
+
+// Margin factors: own_estimate=0.20, professional_estimate=0.10, quote=0.05, invoice=0.00
+const CONFIDENCE_MARGINS: Record<ConfidenceLevel, number>;
+
+interface CategoryBudgetSummary {
+  categoryId: string | null;     // null for "Uncategorized" virtual category
+  categoryName: string;
+  categoryColor: string | null;
+  minPlanned: number;            // SUM of per-line: max(0, plannedAmount*(1-margin) - subsidyReduction)
+  maxPlanned: number;            // SUM of per-line: max(0, plannedAmount*(1+margin) - subsidyReduction)
+  projectedMin: number;          // Blended: invoiced lines use actualCost, non-invoiced use minPlanned
+  projectedMax: number;          // Blended: invoiced lines use actualCost, non-invoiced use maxPlanned
+  actualCost: number;            // SUM of all invoice amounts linked to budget lines in this category
+  actualCostPaid: number;        // SUM of paid/claimed invoice amounts linked to budget lines in this category
+  budgetLineCount: number;
+}
+
+interface BudgetOverview {
+  availableFunds: number;              // SUM(total_amount) of active budget sources
+  sourceCount: number;                 // Count of active budget sources
+
+  minPlanned: number;                  // Total min with confidence margins and subsidy reductions
+  maxPlanned: number;                  // Total max with confidence margins and subsidy reductions
+
+  projectedMin: number;                // Blended: invoiced lines use actualCost, non-invoiced use minPlanned
+  projectedMax: number;                // Blended: invoiced lines use actualCost, non-invoiced use maxPlanned
+
+  actualCost: number;                  // All invoices linked to budget lines
+  actualCostPaid: number;              // Paid/claimed invoices only
+
+  remainingVsMinPlanned: number;       // availableFunds - minPlanned
+  remainingVsMaxPlanned: number;       // availableFunds - maxPlanned
+  remainingVsProjectedMin: number;     // availableFunds - projectedMin
+  remainingVsProjectedMax: number;     // availableFunds - projectedMax
+  remainingVsActualCost: number;       // availableFunds - actualCost
+  remainingVsActualPaid: number;       // availableFunds - actualCostPaid
+
+  categorySummaries: CategoryBudgetSummary[];
+
+  subsidySummary: {
+    totalReductions: number;           // Total subsidy reductions across all budget lines
+    activeSubsidyCount: number;        // Count of non-rejected subsidy programs
+  };
+}
+```
+
+**Notes on projected (blended) fields:**
+- The `projectedMin` and `projectedMax` fields provide a blended cost view that combines actuals and estimates. For each budget line:
+  - If the line has any linked invoices, the invoice total is used (actual cost is known).
+  - If the line has no invoices, the planned range (minPlanned/maxPlanned with confidence margins and subsidy reductions) is used.
+- This gives a more accurate picture as the project progresses and estimates are replaced by actual invoices.
+
+**Notes on subsidy reductions:**
+- A subsidy applies to a budget line only if: (a) the subsidy is linked to the budget line's work item, (b) the subsidy's status is not `rejected`, and (c) the subsidy's applicable categories include the budget line's category (or the subsidy has no category restrictions, making it universal).
+- Percentage subsidies reduce each matching line's planned amount by the percentage.
+- Fixed subsidies are divided equally across all matching budget lines for that (work item, subsidy) pair.
+
+**Notes on the `categorySummaries` array:**
+- Each real budget category appears as one entry, sorted by `sortOrder` then `name`.
+- If any budget lines have no category (`budget_category_id IS NULL`), a virtual `"Uncategorized"` entry is appended at the end with `categoryId: null` and `categoryColor: null`.
+
+---
+
+### Budget Overview Endpoint
+
+#### `GET /api/budget/overview`
+
+Returns aggregated project-level budget data for the dashboard. This endpoint computes all values on-the-fly from the underlying tables (budget sources, budget lines, invoices, subsidy programs).
+
+**Auth required**: Yes
+
+**Response** (200 OK):
+```json
+{
+  "overview": {
+    "availableFunds": 500000.00,
+    "sourceCount": 2,
+    "minPlanned": 280000.00,
+    "maxPlanned": 370000.00,
+    "projectedMin": 265000.00,
+    "projectedMax": 340000.00,
+    "actualCost": 85000.00,
+    "actualCostPaid": 70000.00,
+    "remainingVsMinPlanned": 220000.00,
+    "remainingVsMaxPlanned": 130000.00,
+    "remainingVsProjectedMin": 235000.00,
+    "remainingVsProjectedMax": 160000.00,
+    "remainingVsActualCost": 415000.00,
+    "remainingVsActualPaid": 430000.00,
+    "categorySummaries": [
+      {
+        "categoryId": "bc-materials",
+        "categoryName": "Materials",
+        "categoryColor": "#3B82F6",
+        "minPlanned": 120000.00,
+        "maxPlanned": 160000.00,
+        "projectedMin": 110000.00,
+        "projectedMax": 145000.00,
+        "actualCost": 45000.00,
+        "actualCostPaid": 40000.00,
+        "budgetLineCount": 8
+      },
+      {
+        "categoryId": null,
+        "categoryName": "Uncategorized",
+        "categoryColor": null,
+        "minPlanned": 5000.00,
+        "maxPlanned": 7000.00,
+        "projectedMin": 5000.00,
+        "projectedMax": 7000.00,
+        "actualCost": 0,
+        "actualCostPaid": 0,
+        "budgetLineCount": 1
+      }
+    ],
+    "subsidySummary": {
+      "totalReductions": 15000.00,
+      "activeSubsidyCount": 2
+    }
+  }
+}
+```
+
+**Error responses:**
+
+| HTTP Status | Error Code | When |
+|-------------|------------|------|
+| 401 | `UNAUTHORIZED` | No valid session |
+
+**Notes:**
+- Returns zero-valued fields when there is no budget data (no sources, no budget lines, no invoices). The response shape is always the same regardless of whether data exists.
+- `categorySummaries` is an empty array when there are no budget lines.
+- The overview endpoint has no query parameters -- it always returns the full project-level summary.
+
+---
+
 ## Conventions
 
 ### Base URL
@@ -2726,6 +3151,8 @@ All error codes are defined as an `ErrorCode` string literal union type in `@cor
 | `DUPLICATE_DEPENDENCY` | 409 | Duplicate dependency | A dependency between the same predecessor and successor already exists |
 | `CATEGORY_IN_USE` | 409 | Budget category in use | Budget category is referenced by work items or subsidy programs and cannot be deleted |
 | `VENDOR_IN_USE` | 409 | Vendor in use | Vendor has invoices or is referenced by budget lines and cannot be deleted |
+| `BUDGET_SOURCE_IN_USE` | 409 | Budget source in use | Budget source is referenced by budget lines and cannot be deleted |
+| `SUBSIDY_PROGRAM_IN_USE` | 409 | Subsidy program in use | Subsidy program is referenced by work items and cannot be deleted |
 | `BUDGET_LINE_IN_USE` | 409 | Budget line in use | Budget line has linked invoices and cannot be deleted |
 
 ### Validation Error Details
@@ -2823,7 +3250,7 @@ All paginated list responses include a `pagination` object alongside the `items`
 **Notes:**
 - Page numbers are 1-indexed. Requesting page 0 or negative numbers returns a validation error.
 - Requesting a page beyond `totalPages` returns an empty `items` array with valid pagination metadata.
-- The `GET /api/users` endpoint does not use pagination (fewer than 5 users). The `GET /api/tags` endpoint does not use pagination (tags are expected to be a manageable number). The `GET /api/budget-categories` endpoint does not use pagination (budget categories are a small, finite collection). The `GET /api/work-items/:id/budgets` endpoint does not use pagination (budget lines per work item are a small collection). The `GET /api/vendors/:id/invoices` endpoint does not use pagination (invoices per vendor are typically fewer than ~50).
+- The `GET /api/users` endpoint does not use pagination (fewer than 5 users). The `GET /api/tags` endpoint does not use pagination (tags are expected to be a manageable number). The `GET /api/budget-categories` endpoint does not use pagination (budget categories are a small, finite collection). The `GET /api/budget-sources` endpoint does not use pagination (budget sources are a small, finite collection). The `GET /api/work-items/:id/budgets` endpoint does not use pagination (budget lines per work item are a small collection). The `GET /api/vendors/:id/invoices` endpoint does not use pagination (invoices per vendor are typically fewer than ~50).
 
 ### Filtering & Sorting
 
