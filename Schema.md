@@ -268,13 +268,14 @@ Checklist items within a work item. Subtasks are ordered and can be individually
 
 ### `work_item_dependencies`
 
-Defines predecessor/successor relationships between work items for scheduling and Gantt chart visualization. Supports four standard dependency types used in project management.
+Defines predecessor/successor relationships between work items for scheduling and Gantt chart visualization. Supports four standard dependency types used in project management. The `lead_lag_days` column (added by migration 0006 in EPIC-06) supports lead and lag time between dependent tasks.
 
-| Column            | Type | Constraints                                                                                                                            | Description                                       |
-| ----------------- | ---- | -------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------- |
-| `predecessor_id`  | TEXT | NOT NULL, REFERENCES work_items(id) ON DELETE CASCADE                                                                                  | The work item that must complete (or start) first |
-| `successor_id`    | TEXT | NOT NULL, REFERENCES work_items(id) ON DELETE CASCADE                                                                                  | The work item that depends on the predecessor     |
-| `dependency_type` | TEXT | NOT NULL DEFAULT 'finish_to_start' CHECK(dependency_type IN ('finish_to_start','start_to_start','finish_to_finish','start_to_finish')) | Type of scheduling dependency                     |
+| Column            | Type    | Constraints                                                                                                                            | Description                                                                          |
+| ----------------- | ------- | -------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------ |
+| `predecessor_id`  | TEXT    | NOT NULL, REFERENCES work_items(id) ON DELETE CASCADE                                                                                  | The work item that must complete (or start) first                                    |
+| `successor_id`    | TEXT    | NOT NULL, REFERENCES work_items(id) ON DELETE CASCADE                                                                                  | The work item that depends on the predecessor                                        |
+| `dependency_type` | TEXT    | NOT NULL DEFAULT 'finish_to_start' CHECK(dependency_type IN ('finish_to_start','start_to_start','finish_to_finish','start_to_finish')) | Type of scheduling dependency                                                        |
+| `lead_lag_days`   | INTEGER | NOT NULL DEFAULT 0                                                                                                                     | Lead (negative) or lag (positive) days offset; e.g., +3 = 3-day gap, -2 = 2-day overlap |
 
 **Primary key:** Composite `(predecessor_id, successor_id)`
 
@@ -303,6 +304,7 @@ Defines predecessor/successor relationships between work items for scheduling an
 - **Circular dependency detection at application layer**: SQLite cannot enforce acyclicity via constraints. The API layer performs a depth-first traversal before creating a dependency to detect and reject cycles.
 - **CASCADE on both FKs**: When either work item in a dependency pair is deleted, the dependency is removed. This prevents orphaned dependencies and ensures the dependency graph stays valid.
 - **`finish_to_start` as default**: This is by far the most common dependency type in construction projects ("do this before that").
+- **`lead_lag_days` column** (added by migration 0006): Supports lead and lag time offsets between dependent tasks. Positive values add waiting time (lag); negative values allow overlap (lead). Default 0 means the dependency relationship has no time offset. This column is used by the scheduling engine (ADR-014) when computing earliest/latest start and finish dates.
 
 ### Entity Relationship Diagram (EPIC-01 + EPIC-03)
 
@@ -841,6 +843,7 @@ Junction table linking work items to subsidy programs (many-to-many). A work ite
     |  | pred_id FK     |      | c_by FK        |
     |  | succ_id FK     |      +----------------+
     |  | dep_type       |
+    |  | lead_lag_days  |
     |  +----------------+      +---------------------+
     |                          | budget_sources      |
     |  work_item_subtasks      +---------------------+
@@ -1148,4 +1151,151 @@ DROP TABLE IF EXISTS work_item_vendors;
 -- Rollback (requires reversing the table recreations):
 -- This migration is not trivially reversible due to SQLite table recreation.
 -- To rollback: restore from backup or rerun migrations 0001-0004 on a fresh database.
+```
+
+---
+
+## EPIC-06: Timeline, Gantt Chart & Dependency Management
+
+EPIC-06 adds milestones, milestone-work-item associations, and lead/lag days for dependencies. These tables support the Gantt chart visualization, scheduling engine, and milestone tracking features.
+
+### `milestones`
+
+Major project milestones that mark significant progress points in the construction project. Milestones have a target date and can be linked to work items that contribute to that milestone.
+
+| Column         | Type    | Constraints                                           | Description                                               |
+| -------------- | ------- | ----------------------------------------------------- | --------------------------------------------------------- |
+| `id`           | INTEGER | PRIMARY KEY AUTOINCREMENT                             | Auto-incrementing integer ID                              |
+| `title`        | TEXT    | NOT NULL                                              | Milestone title (e.g., "Foundation Complete")             |
+| `description`  | TEXT    | nullable                                              | Detailed description of the milestone                     |
+| `target_date`  | TEXT    | NOT NULL                                              | Target completion date (ISO 8601 date, e.g., `2026-04-15`) |
+| `is_completed` | INTEGER | NOT NULL DEFAULT 0                                    | Completion state (0 = not completed, 1 = completed)       |
+| `completed_at` | TEXT    | nullable                                              | ISO 8601 timestamp when the milestone was marked complete |
+| `color`        | TEXT    | nullable                                              | Hex color code (e.g., `#FF5733`) for Gantt chart display  |
+| `created_by`   | TEXT    | NOT NULL, REFERENCES users(id) ON DELETE SET NULL     | User who created this milestone                           |
+| `created_at`   | TEXT    | NOT NULL DEFAULT CURRENT_TIMESTAMP                    | ISO 8601 timestamp, set on insert                         |
+| `updated_at`   | TEXT    | NOT NULL DEFAULT CURRENT_TIMESTAMP                    | ISO 8601 timestamp, updated on every modification         |
+
+**Indexes:**
+
+| Index                       | Columns       | Type  | Rationale                                        |
+| --------------------------- | ------------- | ----- | ------------------------------------------------ |
+| `idx_milestones_target_date` | `target_date` | INDEX | Efficient sorting and filtering by target date   |
+
+**Design rationale:**
+
+- **INTEGER PRIMARY KEY AUTOINCREMENT**: Unlike other entities in the schema that use TEXT UUIDs, milestones use auto-incrementing integer IDs. Milestones are a smaller, less sensitive entity (no information leakage concern from sequential IDs), and integer PKs provide simpler, more efficient joins for the `milestone_work_items` junction table. This also aligns with the task description specifying INTEGER PK.
+- **`is_completed` + `completed_at` pattern**: The boolean `is_completed` provides fast filtering, while `completed_at` records the exact timestamp for audit/display purposes. When `is_completed` is set to 1, `completed_at` is set to the current timestamp by the application. When set back to 0, `completed_at` is cleared to NULL.
+- **`color` for Gantt display**: Milestones appear as diamond markers on the Gantt chart. The optional color allows users to visually categorize milestones (e.g., red for critical, blue for permits, green for inspections).
+- **`created_by` NOT NULL with ON DELETE SET NULL**: Unlike budget tables that use nullable `created_by`, milestones require a creator. The SET NULL FK preserves the milestone if the creating user is removed.
+- **No `sort_order` column**: Milestones are naturally sorted by `target_date`. Unlike budget categories which have a custom display order, milestones are temporal and their position on the timeline is determined by their date.
+
+### `milestone_work_items`
+
+Junction table linking milestones to work items (many-to-many). A milestone can be associated with multiple work items that contribute to it; a work item can be part of multiple milestones.
+
+| Column         | Type    | Constraints                                           | Description   |
+| -------------- | ------- | ----------------------------------------------------- | ------------- |
+| `milestone_id` | INTEGER | NOT NULL, REFERENCES milestones(id) ON DELETE CASCADE | The milestone |
+| `work_item_id` | TEXT    | NOT NULL, REFERENCES work_items(id) ON DELETE CASCADE | The work item |
+
+**Primary key:** Composite `(milestone_id, work_item_id)`
+
+**Indexes:**
+
+| Index                                  | Columns        | Type  | Rationale                                                                                                             |
+| -------------------------------------- | -------------- | ----- | --------------------------------------------------------------------------------------------------------------------- |
+| `idx_milestone_work_items_work_item_id` | `work_item_id` | INDEX | Efficient lookup of all milestones for a given work item (the composite PK index covers milestone_id lookups) |
+
+**Design rationale:**
+
+- **Composite primary key**: No surrogate ID needed. The combination of milestone_id + work_item_id is naturally unique. Consistent with other junction tables in the schema.
+- **CASCADE on both sides**: Deleting a milestone removes its work item associations. Deleting a work item removes it from all milestones. Neither cascades to the other entity itself.
+- **Index on `work_item_id`**: The composite PK index is ordered (milestone_id, work_item_id), which is efficient for "get all work items for a milestone." The separate work_item_id index supports the reverse query: "get all milestones for a work item" (used in work item detail views and timeline rendering).
+
+### Entity Relationship Diagram (EPIC-06 additions)
+
+```
++---------------------+
+| milestones          |
++---------------------+
+| id (PK, INTEGER AI) |
+| title               |
+| description         |
+| target_date         |
+| is_completed        |
+| completed_at        |
+| color               |
+| created_by FK ------+---> users
+| created_at          |
+| updated_at          |
++---------------------+
+       |
+       | M:N
+       |
++------+-------------------+
+| milestone_work_items     |
++--------------------------+
+| milestone_id FK          |
+| work_item_id FK ---------+---> work_items
++--------------------------+
+
+work_item_dependencies (updated)
++---------------------+
+| predecessor_id FK   |---+
+| successor_id FK     |---+---> work_items
+| dependency_type     |
+| lead_lag_days       |   <-- NEW (EPIC-06)
++---------------------+
+```
+
+**Key relationships (EPIC-06):**
+
+- **milestones -> milestone_work_items -> work_items**: Many-to-many. A milestone can be associated with multiple work items; a work item can belong to multiple milestones. Both sides cascade on delete.
+- **users -> milestones**: One-to-many via `created_by`. ON DELETE SET NULL preserves milestones when the creating user is removed.
+- **work_item_dependencies.lead_lag_days**: New column added to the existing dependencies table. Positive values represent lag (waiting time); negative values represent lead (overlap). Used by the scheduling engine (ADR-014) when computing the critical path and auto-scheduling dates.
+
+### Migration File
+
+`server/src/db/migrations/0006_milestones.sql`
+
+```sql
+-- EPIC-06: Timeline, Gantt Chart & Dependency Management
+-- Creates milestones and milestone_work_items tables.
+-- Adds lead_lag_days column to work_item_dependencies.
+
+-- Milestones for tracking major project progress points
+CREATE TABLE milestones (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  title TEXT NOT NULL,
+  description TEXT,
+  target_date TEXT NOT NULL,
+  is_completed INTEGER NOT NULL DEFAULT 0,
+  completed_at TEXT,
+  color TEXT,
+  created_by TEXT NOT NULL REFERENCES users(id) ON DELETE SET NULL,
+  created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE INDEX idx_milestones_target_date ON milestones(target_date);
+
+-- Junction: milestones <-> work items (M:N)
+CREATE TABLE milestone_work_items (
+  milestone_id INTEGER NOT NULL REFERENCES milestones(id) ON DELETE CASCADE,
+  work_item_id TEXT NOT NULL REFERENCES work_items(id) ON DELETE CASCADE,
+  PRIMARY KEY (milestone_id, work_item_id)
+);
+
+CREATE INDEX idx_milestone_work_items_work_item_id ON milestone_work_items(work_item_id);
+
+-- Add lead/lag days to work item dependencies for scheduling offsets
+ALTER TABLE work_item_dependencies ADD COLUMN lead_lag_days INTEGER NOT NULL DEFAULT 0;
+
+-- Rollback:
+-- ALTER TABLE work_item_dependencies DROP COLUMN lead_lag_days;
+-- DROP INDEX IF EXISTS idx_milestone_work_items_work_item_id;
+-- DROP TABLE IF EXISTS milestone_work_items;
+-- DROP INDEX IF EXISTS idx_milestones_target_date;
+-- DROP TABLE IF EXISTS milestones;
 ```

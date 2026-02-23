@@ -651,6 +651,7 @@ interface SubtaskResponse {
 interface DependencyResponse {
   workItem: WorkItemSummary;
   dependencyType: DependencyType;
+  leadLagDays: number; // Lead (negative) or lag (positive) offset in days; default 0
 }
 
 interface WorkItemBudgetLine {
@@ -875,7 +876,8 @@ Returns a single work item with full detail including tags, subtasks, and depend
           "createdAt": "2026-02-10T10:00:00.000Z",
           "updatedAt": "2026-02-22T10:00:00.000Z"
         },
-        "dependencyType": "finish_to_start"
+        "dependencyType": "finish_to_start",
+        "leadLagDays": 0
       }
     ],
     "successors": []
@@ -1584,7 +1586,8 @@ Returns both predecessors and successors for a work item.
         "createdAt": "2026-02-10T10:00:00.000Z",
         "updatedAt": "2026-02-22T10:00:00.000Z"
       },
-      "dependencyType": "finish_to_start"
+      "dependencyType": "finish_to_start",
+      "leadLagDays": 0
     }
   ],
   "successors": [
@@ -1601,7 +1604,8 @@ Returns both predecessors and successors for a work item.
         "createdAt": "2026-02-10T10:00:00.000Z",
         "updatedAt": "2026-02-10T10:00:00.000Z"
       },
-      "dependencyType": "finish_to_start"
+      "dependencyType": "finish_to_start",
+      "leadLagDays": 0
     }
   ]
 }
@@ -1633,14 +1637,16 @@ Adds a dependency to a work item. The work item identified by `:id` becomes the 
 ```json
 {
   "predecessorId": "prev-item-id",
-  "dependencyType": "finish_to_start"
+  "dependencyType": "finish_to_start",
+  "leadLagDays": 3
 }
 ```
 
-| Field            | Type   | Required | Validation                                                                                                     |
-| ---------------- | ------ | -------- | -------------------------------------------------------------------------------------------------------------- |
-| `predecessorId`  | string | Yes      | Must be a valid work item UUID, different from `:id`                                                           |
-| `dependencyType` | string | No       | One of: `finish_to_start`, `start_to_start`, `finish_to_finish`, `start_to_finish`. Default: `finish_to_start` |
+| Field            | Type    | Required | Validation                                                                                                     |
+| ---------------- | ------- | -------- | -------------------------------------------------------------------------------------------------------------- |
+| `predecessorId`  | string  | Yes      | Must be a valid work item UUID, different from `:id`                                                           |
+| `dependencyType` | string  | No       | One of: `finish_to_start`, `start_to_start`, `finish_to_finish`, `start_to_finish`. Default: `finish_to_start` |
+| `leadLagDays`    | integer | No       | Lead (negative) or lag (positive) offset in days. Default: `0`                                                 |
 
 **Circular dependency detection:** Before creating the dependency, the server performs a depth-first traversal of the dependency graph starting from the predecessor, following the successor direction. If the traversal reaches the current work item (`:id`), a cycle would be created and the request is rejected.
 
@@ -1650,7 +1656,8 @@ Adds a dependency to a work item. The work item identified by `:id` becomes the 
 {
   "predecessorId": "prev-item-id",
   "successorId": "a1b2c3d4-e5f6-7890-abcd-ef1234567890",
-  "dependencyType": "finish_to_start"
+  "dependencyType": "finish_to_start",
+  "leadLagDays": 3
 }
 ```
 
@@ -1663,6 +1670,54 @@ Adds a dependency to a work item. The work item identified by `:id` becomes the 
 | 404         | `NOT_FOUND`            | Either work item (successor or predecessor) does not exist                                                                       |
 | 409         | `CIRCULAR_DEPENDENCY`  | Adding this dependency would create a cycle. The `details` field includes `cycle` (array of work item IDs in the detected cycle) |
 | 409         | `DUPLICATE_DEPENDENCY` | A dependency between these two work items already exists                                                                         |
+
+---
+
+#### `PATCH /api/work-items/:id/dependencies/:predecessorId`
+
+Updates a dependency's properties (dependency type and/or lead/lag days).
+
+**Auth required**: Yes
+
+**Path parameters:**
+
+| Parameter       | Type   | Description                                                         |
+| --------------- | ------ | ------------------------------------------------------------------- |
+| `id`            | string | Successor work item UUID                                            |
+| `predecessorId` | string | Predecessor work item UUID                                          |
+
+**Request body** (at least one field required):
+
+```json
+{
+  "dependencyType": "start_to_start",
+  "leadLagDays": -2
+}
+```
+
+| Field            | Type    | Validation                                                                        |
+| ---------------- | ------- | --------------------------------------------------------------------------------- |
+| `dependencyType` | string  | One of: `finish_to_start`, `start_to_start`, `finish_to_finish`, `start_to_finish` |
+| `leadLagDays`    | integer | Lead (negative) or lag (positive) offset in days                                  |
+
+**Response** (200 OK):
+
+```json
+{
+  "predecessorId": "prev-item-id",
+  "successorId": "a1b2c3d4-e5f6-7890-abcd-ef1234567890",
+  "dependencyType": "start_to_start",
+  "leadLagDays": -2
+}
+```
+
+**Error responses:**
+
+| HTTP Status | Error Code         | When                                                            |
+| ----------- | ------------------ | --------------------------------------------------------------- |
+| 400         | `VALIDATION_ERROR` | No fields provided, invalid dependencyType                      |
+| 401         | `UNAUTHORIZED`     | No valid session                                                |
+| 404         | `NOT_FOUND`        | The dependency (this predecessor/successor pair) does not exist |
 
 ---
 
@@ -3330,6 +3385,568 @@ Returns aggregated project-level budget data for the dashboard. This endpoint co
 
 ---
 
+## EPIC-06: Timeline, Gantt Chart & Dependency Management
+
+Timeline and scheduling endpoints for milestones, auto-scheduling, and aggregated timeline data. All endpoints in this section require authentication. Both admin and member roles can perform all timeline operations (no role restriction).
+
+### Milestone Response Shapes
+
+**Milestone summary** (used in list responses):
+
+```typescript
+interface MilestoneSummary {
+  id: number;
+  title: string;
+  description: string | null;
+  targetDate: string; // ISO 8601 date
+  isCompleted: boolean;
+  completedAt: string | null; // ISO 8601 timestamp
+  color: string | null;
+  workItemCount: number; // Computed: count of linked work items
+  createdBy: UserSummary | null;
+  createdAt: string; // ISO 8601 timestamp
+  updatedAt: string; // ISO 8601 timestamp
+}
+```
+
+**Milestone detail** (used in single-item responses):
+
+```typescript
+interface MilestoneDetail {
+  id: number;
+  title: string;
+  description: string | null;
+  targetDate: string; // ISO 8601 date
+  isCompleted: boolean;
+  completedAt: string | null; // ISO 8601 timestamp
+  color: string | null;
+  workItems: WorkItemSummary[]; // Linked work items (full summary)
+  createdBy: UserSummary | null;
+  createdAt: string; // ISO 8601 timestamp
+  updatedAt: string; // ISO 8601 timestamp
+}
+```
+
+---
+
+### Milestone Endpoints
+
+Milestones represent major project progress points. The milestone list is expected to remain small (fewer than ~50 milestones) so no pagination is used.
+
+#### `GET /api/milestones`
+
+Returns all milestones sorted by `target_date` ascending, with linked work item count.
+
+**Auth required**: Yes
+
+**Response** (200 OK):
+
+```json
+{
+  "milestones": [
+    {
+      "id": 1,
+      "title": "Foundation Complete",
+      "description": "All foundation work finished and inspected",
+      "targetDate": "2026-04-15",
+      "isCompleted": false,
+      "completedAt": null,
+      "color": "#EF4444",
+      "workItemCount": 3,
+      "createdBy": {
+        "id": "550e8400-e29b-41d4-a716-446655440000",
+        "displayName": "Admin User",
+        "email": "admin@example.com"
+      },
+      "createdAt": "2026-02-20T10:00:00.000Z",
+      "updatedAt": "2026-02-20T10:00:00.000Z"
+    }
+  ]
+}
+```
+
+**Error responses:**
+
+| HTTP Status | Error Code     | When             |
+| ----------- | -------------- | ---------------- |
+| 401         | `UNAUTHORIZED` | No valid session |
+
+---
+
+#### `POST /api/milestones`
+
+Creates a new milestone. The `createdBy` is automatically set to the authenticated user.
+
+**Auth required**: Yes
+
+**Request body:**
+
+```json
+{
+  "title": "Foundation Complete",
+  "description": "All foundation work finished and inspected",
+  "targetDate": "2026-04-15",
+  "color": "#EF4444"
+}
+```
+
+| Field         | Type           | Required | Validation                                             |
+| ------------- | -------------- | -------- | ------------------------------------------------------ |
+| `title`       | string         | Yes      | 1-200 characters                                       |
+| `description` | string \| null | No       | Max 2000 characters                                    |
+| `targetDate`  | string         | Yes      | ISO 8601 date (YYYY-MM-DD)                             |
+| `color`       | string \| null | No       | Hex color code matching `/^#[0-9A-Fa-f]{6}$/`, or null |
+
+**Response** (201 Created):
+
+```json
+{
+  "id": 1,
+  "title": "Foundation Complete",
+  "description": "All foundation work finished and inspected",
+  "targetDate": "2026-04-15",
+  "isCompleted": false,
+  "completedAt": null,
+  "color": "#EF4444",
+  "workItems": [],
+  "createdBy": {
+    "id": "550e8400-e29b-41d4-a716-446655440000",
+    "displayName": "Admin User",
+    "email": "admin@example.com"
+  },
+  "createdAt": "2026-02-20T10:00:00.000Z",
+  "updatedAt": "2026-02-20T10:00:00.000Z"
+}
+```
+
+**Error responses:**
+
+| HTTP Status | Error Code         | When                                                             |
+| ----------- | ------------------ | ---------------------------------------------------------------- |
+| 400         | `VALIDATION_ERROR` | Empty title, title too long, missing targetDate, invalid date format, invalid color format |
+| 401         | `UNAUTHORIZED`     | No valid session                                                 |
+
+---
+
+#### `GET /api/milestones/:id`
+
+Returns a single milestone with its linked work items (full summary).
+
+**Auth required**: Yes
+
+**Path parameters:**
+
+| Parameter | Type    | Description       |
+| --------- | ------- | ----------------- |
+| `id`      | integer | Milestone integer ID |
+
+**Response** (200 OK):
+
+```json
+{
+  "id": 1,
+  "title": "Foundation Complete",
+  "description": "All foundation work finished and inspected",
+  "targetDate": "2026-04-15",
+  "isCompleted": false,
+  "completedAt": null,
+  "color": "#EF4444",
+  "workItems": [
+    {
+      "id": "a1b2c3d4-e5f6-7890-abcd-ef1234567890",
+      "title": "Pour Foundation",
+      "status": "in_progress",
+      "startDate": "2026-03-15",
+      "endDate": "2026-03-25",
+      "durationDays": 10,
+      "assignedUser": null,
+      "tags": [],
+      "createdAt": "2026-02-15T10:00:00.000Z",
+      "updatedAt": "2026-02-15T10:00:00.000Z"
+    }
+  ],
+  "createdBy": {
+    "id": "550e8400-e29b-41d4-a716-446655440000",
+    "displayName": "Admin User",
+    "email": "admin@example.com"
+  },
+  "createdAt": "2026-02-20T10:00:00.000Z",
+  "updatedAt": "2026-02-20T10:00:00.000Z"
+}
+```
+
+**Error responses:**
+
+| HTTP Status | Error Code     | When                          |
+| ----------- | -------------- | ----------------------------- |
+| 401         | `UNAUTHORIZED` | No valid session              |
+| 404         | `NOT_FOUND`    | Milestone ID does not exist   |
+
+---
+
+#### `PATCH /api/milestones/:id`
+
+Updates a milestone. All fields are optional; only provided fields are updated. The `updatedAt` timestamp is set automatically.
+
+**Auth required**: Yes
+
+**Path parameters:**
+
+| Parameter | Type    | Description       |
+| --------- | ------- | ----------------- |
+| `id`      | integer | Milestone integer ID |
+
+**Request body** (all fields optional, at least one required):
+
+```json
+{
+  "title": "Foundation Complete & Inspected",
+  "description": "Updated description",
+  "targetDate": "2026-04-20",
+  "isCompleted": true,
+  "color": "#22C55E"
+}
+```
+
+| Field         | Type           | Validation                                               |
+| ------------- | -------------- | -------------------------------------------------------- |
+| `title`       | string         | 1-200 characters                                         |
+| `description` | string \| null | Max 2000 characters; null clears the description         |
+| `targetDate`  | string         | ISO 8601 date (YYYY-MM-DD)                               |
+| `isCompleted` | boolean        | true or false; setting to true auto-sets `completedAt`   |
+| `color`       | string \| null | Hex color code or null to clear                          |
+
+**Notes:**
+
+- When `isCompleted` is set to `true`, the `completedAt` field is automatically set to the current timestamp.
+- When `isCompleted` is set to `false`, the `completedAt` field is automatically cleared to `null`.
+
+**Response** (200 OK):
+
+Returns the updated `MilestoneDetail` object.
+
+**Error responses:**
+
+| HTTP Status | Error Code         | When                                        |
+| ----------- | ------------------ | ------------------------------------------- |
+| 400         | `VALIDATION_ERROR` | Invalid fields or no fields provided        |
+| 401         | `UNAUTHORIZED`     | No valid session                            |
+| 404         | `NOT_FOUND`        | Milestone ID does not exist                 |
+
+---
+
+#### `DELETE /api/milestones/:id`
+
+Deletes a milestone. Cascades to milestone-work-item associations (the work items themselves are not deleted).
+
+**Auth required**: Yes
+
+**Path parameters:**
+
+| Parameter | Type    | Description       |
+| --------- | ------- | ----------------- |
+| `id`      | integer | Milestone integer ID |
+
+**Response** (204 No Content): Empty body.
+
+**Error responses:**
+
+| HTTP Status | Error Code     | When                        |
+| ----------- | -------------- | --------------------------- |
+| 401         | `UNAUTHORIZED` | No valid session            |
+| 404         | `NOT_FOUND`    | Milestone ID does not exist |
+
+---
+
+### Milestone-Work Item Link Endpoints
+
+#### `POST /api/milestones/:id/work-items`
+
+Links a work item to a milestone.
+
+**Auth required**: Yes
+
+**Path parameters:**
+
+| Parameter | Type    | Description       |
+| --------- | ------- | ----------------- |
+| `id`      | integer | Milestone integer ID |
+
+**Request body:**
+
+```json
+{
+  "workItemId": "a1b2c3d4-e5f6-7890-abcd-ef1234567890"
+}
+```
+
+| Field        | Type   | Required | Validation                        |
+| ------------ | ------ | -------- | --------------------------------- |
+| `workItemId` | string | Yes      | Must be a valid work item UUID    |
+
+**Response** (201 Created):
+
+```json
+{
+  "milestoneId": 1,
+  "workItemId": "a1b2c3d4-e5f6-7890-abcd-ef1234567890"
+}
+```
+
+**Error responses:**
+
+| HTTP Status | Error Code         | When                                                     |
+| ----------- | ------------------ | -------------------------------------------------------- |
+| 400         | `VALIDATION_ERROR` | Missing workItemId                                       |
+| 401         | `UNAUTHORIZED`     | No valid session                                         |
+| 404         | `NOT_FOUND`        | Milestone or work item does not exist                    |
+| 409         | `CONFLICT`         | Work item is already linked to this milestone            |
+
+---
+
+#### `DELETE /api/milestones/:id/work-items/:workItemId`
+
+Unlinks a work item from a milestone.
+
+**Auth required**: Yes
+
+**Path parameters:**
+
+| Parameter    | Type    | Description          |
+| ------------ | ------- | -------------------- |
+| `id`         | integer | Milestone integer ID |
+| `workItemId` | string  | Work item UUID       |
+
+**Response** (204 No Content): Empty body.
+
+**Error responses:**
+
+| HTTP Status | Error Code     | When                                                              |
+| ----------- | -------------- | ----------------------------------------------------------------- |
+| 401         | `UNAUTHORIZED` | No valid session                                                  |
+| 404         | `NOT_FOUND`    | Milestone, work item, or the link between them does not exist     |
+
+---
+
+### Scheduling Endpoints
+
+#### `POST /api/schedule`
+
+Runs the auto-scheduling engine using the Critical Path Method (CPM). See [ADR-014](ADR-014-Scheduling-Engine-Architecture) for algorithm details.
+
+The endpoint returns a proposed schedule without persisting any changes. The client displays the results for user review, then applies accepted changes via individual `PATCH /api/work-items/:id` calls.
+
+**Auth required**: Yes
+
+**Request body:**
+
+```json
+{
+  "mode": "full",
+  "anchorWorkItemId": null
+}
+```
+
+| Field              | Type           | Required | Validation                                                                              |
+| ------------------ | -------------- | -------- | --------------------------------------------------------------------------------------- |
+| `mode`             | string         | Yes      | One of: `full`, `cascade`                                                               |
+| `anchorWorkItemId` | string \| null | No       | Work item UUID. Required when `mode` is `cascade`; ignored when `mode` is `full`.       |
+
+**Scheduling modes:**
+
+| Mode      | Description                                                                                      |
+| --------- | ------------------------------------------------------------------------------------------------ |
+| `full`    | Schedules all work items from scratch based on dependencies, constraints, and the current date   |
+| `cascade` | Starting from the anchor work item, propagates date changes only to downstream successors        |
+
+**Response** (200 OK):
+
+```json
+{
+  "scheduledItems": [
+    {
+      "workItemId": "a1b2c3d4-e5f6-7890-abcd-ef1234567890",
+      "previousStartDate": "2026-03-01",
+      "previousEndDate": "2026-03-15",
+      "scheduledStartDate": "2026-03-05",
+      "scheduledEndDate": "2026-03-19",
+      "totalFloat": 0,
+      "isCritical": true
+    },
+    {
+      "workItemId": "b2c3d4e5-f6a7-8901-bcde-f12345678901",
+      "previousStartDate": null,
+      "previousEndDate": null,
+      "scheduledStartDate": "2026-03-20",
+      "scheduledEndDate": "2026-03-30",
+      "totalFloat": 5,
+      "isCritical": false
+    }
+  ],
+  "criticalPath": ["a1b2c3d4-e5f6-7890-abcd-ef1234567890"],
+  "warnings": [
+    {
+      "workItemId": "c3d4e5f6-a7b8-9012-cdef-123456789012",
+      "type": "start_before_violated",
+      "message": "Scheduled start date (2026-04-10) exceeds start-before constraint (2026-04-01)"
+    },
+    {
+      "workItemId": "d4e5f6a7-b8c9-0123-defa-234567890123",
+      "type": "no_duration",
+      "message": "Work item has no duration set; scheduled as zero-duration"
+    }
+  ]
+}
+```
+
+**Response type definitions:**
+
+```typescript
+interface ScheduleResponse {
+  scheduledItems: ScheduledItem[];
+  criticalPath: string[];  // Array of work item IDs on the critical path (zero float)
+  warnings: ScheduleWarning[];
+}
+
+interface ScheduledItem {
+  workItemId: string;
+  previousStartDate: string | null;  // Current start_date before scheduling
+  previousEndDate: string | null;    // Current end_date before scheduling
+  scheduledStartDate: string;        // Proposed new start date (ISO 8601 date)
+  scheduledEndDate: string;          // Proposed new end date (ISO 8601 date)
+  totalFloat: number;                // Days of slack (0 = critical)
+  isCritical: boolean;               // true if on the critical path
+}
+
+type ScheduleWarningType = 'start_before_violated' | 'no_duration' | 'already_completed';
+
+interface ScheduleWarning {
+  workItemId: string;
+  type: ScheduleWarningType;
+  message: string;
+}
+```
+
+**Error responses:**
+
+| HTTP Status | Error Code            | When                                                                                                 |
+| ----------- | --------------------- | ---------------------------------------------------------------------------------------------------- |
+| 400         | `VALIDATION_ERROR`    | Invalid mode, missing anchorWorkItemId for cascade mode                                              |
+| 401         | `UNAUTHORIZED`        | No valid session                                                                                     |
+| 404         | `NOT_FOUND`           | Anchor work item does not exist (cascade mode)                                                       |
+| 409         | `CIRCULAR_DEPENDENCY` | The dependency graph contains a cycle. The `details` field includes `cycle` (array of work item IDs) |
+
+**Notes:**
+
+- The scheduling engine only processes work items that have at least one dependency or a `duration_days` value. Orphan work items with no dates and no dependencies are excluded.
+- Items with status `completed` are included in the schedule calculation (their dates are fixed), but a warning of type `already_completed` is generated if their dates would change.
+- The `criticalPath` array contains work item IDs in topological order (from project start to project end).
+
+---
+
+### Timeline Endpoints
+
+#### `GET /api/timeline`
+
+Returns an aggregated timeline view combining work items (with dates, dependencies, and scheduling metadata), milestones, and critical path information. This endpoint is optimized for rendering the Gantt chart and calendar views.
+
+**Auth required**: Yes
+
+**Response** (200 OK):
+
+```json
+{
+  "workItems": [
+    {
+      "id": "a1b2c3d4-e5f6-7890-abcd-ef1234567890",
+      "title": "Foundation Work",
+      "status": "in_progress",
+      "startDate": "2026-03-01",
+      "endDate": "2026-03-15",
+      "durationDays": 14,
+      "assignedUser": {
+        "id": "550e8400-e29b-41d4-a716-446655440000",
+        "displayName": "Admin User",
+        "email": "admin@example.com"
+      },
+      "tags": [{ "id": "t1", "name": "Structural", "color": "#FF5733" }]
+    }
+  ],
+  "dependencies": [
+    {
+      "predecessorId": "a1b2c3d4-e5f6-7890-abcd-ef1234567890",
+      "successorId": "b2c3d4e5-f6a7-8901-bcde-f12345678901",
+      "dependencyType": "finish_to_start",
+      "leadLagDays": 0
+    }
+  ],
+  "milestones": [
+    {
+      "id": 1,
+      "title": "Foundation Complete",
+      "targetDate": "2026-04-15",
+      "isCompleted": false,
+      "color": "#EF4444",
+      "workItemIds": ["a1b2c3d4-e5f6-7890-abcd-ef1234567890"]
+    }
+  ],
+  "criticalPath": ["a1b2c3d4-e5f6-7890-abcd-ef1234567890"]
+}
+```
+
+**Response type definitions:**
+
+```typescript
+interface TimelineResponse {
+  workItems: TimelineWorkItem[];
+  dependencies: TimelineDependency[];
+  milestones: TimelineMilestone[];
+  criticalPath: string[];  // Work item IDs on the critical path
+}
+
+interface TimelineWorkItem {
+  id: string;
+  title: string;
+  status: WorkItemStatus;
+  startDate: string | null;
+  endDate: string | null;
+  durationDays: number | null;
+  assignedUser: UserSummary | null;
+  tags: TagResponse[];
+}
+
+interface TimelineDependency {
+  predecessorId: string;
+  successorId: string;
+  dependencyType: DependencyType;
+  leadLagDays: number;
+}
+
+interface TimelineMilestone {
+  id: number;
+  title: string;
+  targetDate: string;
+  isCompleted: boolean;
+  color: string | null;
+  workItemIds: string[];  // IDs of linked work items
+}
+```
+
+**Error responses:**
+
+| HTTP Status | Error Code     | When             |
+| ----------- | -------------- | ---------------- |
+| 401         | `UNAUTHORIZED` | No valid session |
+
+**Notes:**
+
+- The timeline endpoint returns ALL work items that have at least one date set (`startDate` or `endDate`), ALL dependencies, ALL milestones, and the current critical path.
+- The critical path is computed on each request using the CPM algorithm (same as `POST /api/schedule` but read-only). For the small dataset sizes expected (<200 items), this is performant.
+- This endpoint does not include budget information -- it is purpose-built for the Gantt chart and calendar views. Use `GET /api/work-items/:id` for full work item details including budgets.
+- Household item delivery dates will be added to this endpoint when EPIC-04 is implemented. They will appear as a separate `householdItems` array with a visually distinct type.
+
+---
+
 ## Conventions
 
 ### Base URL
@@ -3492,7 +4109,7 @@ All paginated list responses include a `pagination` object alongside the `items`
 
 - Page numbers are 1-indexed. Requesting page 0 or negative numbers returns a validation error.
 - Requesting a page beyond `totalPages` returns an empty `items` array with valid pagination metadata.
-- The `GET /api/users` endpoint does not use pagination (fewer than 5 users). The `GET /api/tags` endpoint does not use pagination (tags are expected to be a manageable number). The `GET /api/budget-categories` endpoint does not use pagination (budget categories are a small, finite collection). The `GET /api/budget-sources` endpoint does not use pagination (budget sources are a small, finite collection). The `GET /api/work-items/:id/budgets` endpoint does not use pagination (budget lines per work item are a small collection). The `GET /api/vendors/:id/invoices` endpoint does not use pagination (invoices per vendor are typically fewer than ~50).
+- The `GET /api/users` endpoint does not use pagination (fewer than 5 users). The `GET /api/tags` endpoint does not use pagination (tags are expected to be a manageable number). The `GET /api/budget-categories` endpoint does not use pagination (budget categories are a small, finite collection). The `GET /api/budget-sources` endpoint does not use pagination (budget sources are a small, finite collection). The `GET /api/work-items/:id/budgets` endpoint does not use pagination (budget lines per work item are a small collection). The `GET /api/vendors/:id/invoices` endpoint does not use pagination (invoices per vendor are typically fewer than ~50). The `GET /api/milestones` endpoint does not use pagination (milestones are expected to be fewer than ~50).
 - The `GET /api/invoices` endpoint (standalone, cross-vendor) uses standard pagination since it spans all vendors and may return many items.
 
 ### Filtering & Sorting

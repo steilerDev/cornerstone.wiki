@@ -16,3 +16,5 @@ Architectural Decision Records for the Cornerstone project. Each ADR documents a
 | [ADR-010](ADR-010-Authentication-Architecture)              | Authentication Architecture: Sessions + OIDC + Argon2             | Accepted |
 | [ADR-011](ADR-011-E2E-Test-Architecture)                    | E2E Test Architecture: Playwright + Testcontainers                | Accepted |
 | [ADR-012](ADR-012-Pagination-Filtering-Sorting-Conventions) | Pagination, Filtering, and Sorting Conventions: Offset-based      | Accepted |
+| [ADR-013](ADR-013-Gantt-Chart-Rendering-Strategy)           | Gantt Chart Rendering Strategy: Custom SVG                        | Accepted |
+| [ADR-014](ADR-014-Scheduling-Engine-Architecture)           | Scheduling Engine Architecture: Server-side CPM                   | Accepted |
