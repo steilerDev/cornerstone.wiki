@@ -17,7 +17,8 @@ This page documents all security findings for Cornerstone, maintained by the `se
 | [Missing server-side maxLength on text fields](#low-missing-server-side-maxlength-on-text-fields)                        | Low      | Open   | #151 #152           |
 | [workItemBudgetId cross-vendor boundary not enforced](#low-workitembudgetid-cross-vendor-boundary-not-enforced)          | Low      | Open   | #187                |
 | [Swallowed promise rejection in budget line fetch](#low-swallowed-promise-rejection-in-budget-line-fetch)                | Low      | Open   | #193                |
-| [pageSize 200 exceeds server maximum of 100](#low-pagesize-200-exceeds-server-maximum-of-100)                            | Low      | Open   | #193                |
+| [pageSize 200 exceeds server maximum of 100](#low-pagesize-200-exceeds-server-maximum-of-100)                            | Low      | Resolved | #203              |
+| [getInvoiceByIdSchema missing additionalProperties: false](#informational-getinvoicebyidschema-missing-additionalproperties-false) | Informational | Open | #203        |
 
 ---
 
@@ -326,6 +327,48 @@ void listWorkItems({ pageSize: 100 }).then((res) => setWorkItems(res.items));
 **Risk if Unaddressed**:
 Invoice-to-budget-line linking is entirely non-functional. No security risk, but the feature is broken for all users.
 
+**Resolution**:
+PR #203 fixed the pageSize value to 100 and the new `InvoicesPage` uses `pageSize: 100`. Finding closed.
+
+---
+
+### [INFORMATIONAL] getInvoiceByIdSchema Missing additionalProperties: false
+
+**OWASP Category**: A05 — Security Misconfiguration (best-practice gap)
+**Severity**: Informational
+**Status**: Open
+**Date Found**: 2026-02-23
+**PR**: #203
+
+**Description**:
+The `getInvoiceByIdSchema` defined in `server/src/routes/standaloneInvoices.ts` does not include `additionalProperties: false` on the params schema. This is inconsistent with the `listAllInvoicesSchema` in the same file, which correctly sets `additionalProperties: false` on the querystring schema. While Fastify does not allow unknown path parameters to reach handler code (they are ignored), omitting this constraint is a defense-in-depth gap and an inconsistency in the codebase's validation style.
+
+**Affected Files**:
+
+- `server/src/routes/standaloneInvoices.ts:3317-3325` — `getInvoiceByIdSchema` params lacks `additionalProperties: false`
+
+**Proof of Concept**:
+No exploitable vector. Path parameters cannot contain unexpected extra fields because they are positionally extracted by the router. This is purely a best-practice gap.
+
+**Remediation**:
+Add `additionalProperties: false` to the params schema:
+
+```typescript
+const getInvoiceByIdSchema = {
+  params: {
+    type: 'object',
+    required: ['invoiceId'],
+    properties: {
+      invoiceId: { type: 'string' },
+    },
+    additionalProperties: false,
+  },
+};
+```
+
+**Risk if Unaddressed**:
+None. Informational best-practice recommendation only.
+
 ---
 
 ## Design Review Phase
@@ -344,3 +387,4 @@ _No separate design-phase findings; security was reviewed inline with each imple
 | 2026-02-21 | EPIC-05 Budget Rework (PR #187)          | security-engineer |
 | 2026-02-22 | EPIC-05 Budget Frontend Rework (PR #193) | security-engineer |
 | 2026-02-22 | Budget Hero Bar + Category Filter (PR #195) | security-engineer |
+| 2026-02-23 | Standalone Invoices View (PR #203) | security-engineer |
