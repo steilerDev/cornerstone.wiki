@@ -2504,6 +2504,7 @@ type InvoiceStatus = 'pending' | 'paid' | 'claimed';
 interface InvoiceResponse {
   id: string;
   vendorId: string;
+  vendorName: string; // Resolved from vendors table
   workItemBudgetId: string | null;
   invoiceNumber: string | null;
   amount: number;
@@ -2553,6 +2554,7 @@ Returns all invoices for a vendor, sorted by `date` descending (newest first).
     {
       "id": "inv-1",
       "vendorId": "v1",
+      "vendorName": "ABC Construction",
       "workItemBudgetId": "b1",
       "invoiceNumber": "INV-2026-001",
       "amount": 2500.0,
@@ -2624,6 +2626,7 @@ Creates a new invoice for a vendor. The `createdBy` is automatically set to the 
   "invoice": {
     "id": "inv-1",
     "vendorId": "v1",
+    "vendorName": "ABC Construction",
     "workItemBudgetId": "b1",
     "invoiceNumber": "INV-2026-001",
     "amount": 2500.0,
@@ -2696,6 +2699,7 @@ Updates an invoice. All fields are optional; only provided fields are updated. T
   "invoice": {
     "id": "inv-1",
     "vendorId": "v1",
+    "vendorName": "ABC Construction",
     "workItemBudgetId": "b1",
     "invoiceNumber": "INV-2026-001-REV",
     "amount": 2750.0,
@@ -2754,6 +2758,131 @@ Deletes an invoice.
 
 - Deleting an invoice will update the vendor's computed `outstandingBalance` and `invoiceCount` fields (visible in subsequent `GET /api/vendors/:id` responses).
 - The invoice must belong to the specified vendor. If the invoice exists but belongs to a different vendor, a 404 is returned.
+
+---
+
+### Standalone Invoice Endpoints
+
+These endpoints provide cross-vendor access to invoices. They complement the vendor-scoped endpoints above and are useful for listing all invoices across all vendors or fetching a single invoice without knowing its vendor.
+
+All standalone invoice endpoints require authentication. Both admin and member roles can perform all operations (no role restriction).
+
+#### `GET /api/invoices`
+
+Returns a paginated list of all invoices across all vendors. Supports filtering by status, vendor, and text search on invoice number.
+
+**Auth required**: Yes
+
+**Query parameters:**
+
+| Parameter   | Type                                             | Default | Constraints | Description                              |
+| ----------- | ------------------------------------------------ | ------- | ----------- | ---------------------------------------- |
+| `page`      | integer                                          | `1`     | >= 1        | Page number (1-indexed)                  |
+| `pageSize`  | integer                                          | `25`    | 1-100       | Items per page                           |
+| `q`         | string                                           | --      | Max 200     | Search in invoice number (case-insensitive) |
+| `status`    | `pending` \| `paid` \| `claimed`                 | --      | --          | Filter by invoice status                 |
+| `vendorId`  | string                                           | --      | --          | Filter by vendor UUID                    |
+| `sortBy`    | `date` \| `amount` \| `status` \| `vendor_name` \| `due_date` | `date`  | --          | Sort field                               |
+| `sortOrder` | `asc` \| `desc`                                  | `desc`  | --          | Sort direction                           |
+
+**Response** (200 OK):
+
+```json
+{
+  "invoices": [
+    {
+      "id": "inv-1",
+      "vendorId": "v1",
+      "vendorName": "ABC Construction",
+      "workItemBudgetId": "b1",
+      "invoiceNumber": "INV-2026-001",
+      "amount": 2500.00,
+      "date": "2026-03-15",
+      "dueDate": "2026-04-15",
+      "status": "pending",
+      "notes": "First payment for foundation work",
+      "createdBy": {
+        "id": "550e8400-e29b-41d4-a716-446655440000",
+        "displayName": "Admin User",
+        "email": "admin@example.com"
+      },
+      "createdAt": "2026-03-15T10:00:00.000Z",
+      "updatedAt": "2026-03-15T10:00:00.000Z"
+    }
+  ],
+  "pagination": {
+    "page": 1,
+    "pageSize": 25,
+    "totalItems": 42,
+    "totalPages": 2
+  },
+  "summary": {
+    "pending": { "count": 5, "totalAmount": 12500.00 },
+    "paid": { "count": 30, "totalAmount": 75000.00 },
+    "claimed": { "count": 7, "totalAmount": 17500.00 }
+  }
+}
+```
+
+**Notes:**
+
+- The `summary` field is always the **global** unfiltered summary across all invoices, regardless of the current filter or search parameters. This provides consistent dashboard-level totals.
+- Results are sorted by `date` descending by default (newest invoices first).
+- The `q` parameter searches invoice numbers using case-insensitive substring matching.
+
+**Error responses:**
+
+| HTTP Status | Error Code         | When                                                                 |
+| ----------- | ------------------ | -------------------------------------------------------------------- |
+| 400         | `VALIDATION_ERROR` | Invalid query parameters (page < 1, pageSize out of range, etc.)     |
+| 401         | `UNAUTHORIZED`     | No valid session                                                     |
+
+---
+
+#### `GET /api/invoices/:invoiceId`
+
+Returns a single invoice by ID, regardless of which vendor it belongs to.
+
+**Auth required**: Yes
+
+**Path parameters:**
+
+| Parameter   | Type   | Description  |
+| ----------- | ------ | ------------ |
+| `invoiceId` | string | Invoice UUID |
+
+**Response** (200 OK):
+
+```json
+{
+  "invoice": {
+    "id": "inv-1",
+    "vendorId": "v1",
+    "vendorName": "ABC Construction",
+    "workItemBudgetId": "b1",
+    "invoiceNumber": "INV-2026-001",
+    "amount": 2500.00,
+    "date": "2026-03-15",
+    "dueDate": "2026-04-15",
+    "status": "pending",
+    "notes": "First payment for foundation work",
+    "createdBy": {
+      "id": "550e8400-e29b-41d4-a716-446655440000",
+      "displayName": "Admin User",
+      "email": "admin@example.com"
+    },
+    "createdAt": "2026-03-15T10:00:00.000Z",
+    "updatedAt": "2026-03-15T10:00:00.000Z"
+  }
+}
+```
+
+**Error responses:**
+
+| HTTP Status | Error Code     | When                         |
+| ----------- | -------------- | ---------------------------- |
+| 401         | `UNAUTHORIZED` | No valid session             |
+| 404         | `NOT_FOUND`    | Invoice ID does not exist    |
 
 ---
 
@@ -3364,6 +3493,7 @@ All paginated list responses include a `pagination` object alongside the `items`
 - Page numbers are 1-indexed. Requesting page 0 or negative numbers returns a validation error.
 - Requesting a page beyond `totalPages` returns an empty `items` array with valid pagination metadata.
 - The `GET /api/users` endpoint does not use pagination (fewer than 5 users). The `GET /api/tags` endpoint does not use pagination (tags are expected to be a manageable number). The `GET /api/budget-categories` endpoint does not use pagination (budget categories are a small, finite collection). The `GET /api/budget-sources` endpoint does not use pagination (budget sources are a small, finite collection). The `GET /api/work-items/:id/budgets` endpoint does not use pagination (budget lines per work item are a small collection). The `GET /api/vendors/:id/invoices` endpoint does not use pagination (invoices per vendor are typically fewer than ~50).
+- The `GET /api/invoices` endpoint (standalone, cross-vendor) uses standard pagination since it spans all vendors and may return many items.
 
 ### Filtering & Sorting
 
@@ -3398,3 +3528,11 @@ interface UserResponse {
   deactivatedAt?: string | null; // ISO 8601 or null (included in admin list)
 }
 ```
+
+---
+
+## Deviation Log
+
+| Date       | Page Section                             | Deviation                                                                                                                                                   | Resolution                                                                                                                                                                  |
+| ---------- | ---------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 2026-02-23 | Invoice Response Shape, Invoice Endpoints | PR #203 added `vendorName` field to the `Invoice` interface and introduced standalone `GET /api/invoices` and `GET /api/invoices/:invoiceId` endpoints. Wiki was not updated alongside the implementation. | Updated Invoice Response Shape to include `vendorName: string`. Added "Standalone Invoice Endpoints" section documenting both new endpoints. Updated pagination notes. |
