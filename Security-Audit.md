@@ -21,6 +21,8 @@ This page documents all security findings for Cornerstone, maintained by the `se
 | [getInvoiceByIdSchema missing additionalProperties: false](#informational-getinvoicebyidschema-missing-additionalproperties-false) | Informational | Open | #203        |
 | [Milestone color field lacks schema-layer pattern constraint](#low-milestone-color-field-lacks-schema-layer-pattern-constraint) | Low | Open | #247 |
 | [leadLagDays field has no magnitude bound](#informational-leadlagdays-field-has-no-magnitude-bound) | Informational | Open | #247 |
+| [CircularDependencyError cycle field exposes internal work item IDs](#informational-circulardependencyerror-cycle-field-exposes-internal-work-item-ids) | Informational | Open | #248 |
+| [anchorWorkItemId schema lacks minLength constraint](#informational-anchorworkitemid-schema-lacks-minlength-constraint) | Informational | Open | #248 |
 
 ---
 
@@ -432,6 +434,63 @@ No direct security exploit. If future Gantt scheduling logic performs date arith
 
 ---
 
+### [INFORMATIONAL] CircularDependencyError cycle Field Exposes Internal Work Item IDs
+
+**OWASP Category**: A05 — Security Misconfiguration (information exposure)
+**Severity**: Informational
+**Status**: Open
+**Date Found**: 2026-02-24
+**PR**: #248
+
+**Description**:
+When a circular dependency is detected in the graph, `CircularDependencyError` is thrown with a `details: { cycle: result.cycleNodes }` payload that is included in the 409 error response body. The `cycleNodes` array contains internal work item IDs (e.g., UUIDs of items involved in the cycle). For an authenticated user, this is not a significant disclosure — they can already fetch all work item IDs via `GET /api/work-items`. The risk is informational in this single-tenant, self-hosted deployment model.
+
+**Affected Files**:
+
+- `server/src/routes/schedule.ts:101-104` — `CircularDependencyError` constructed with `{ cycle: result.cycleNodes }`
+- `server/src/errors/AppError.ts:110-119` — `CircularDependencyError` accepts `{ cycle: string[] }` details
+
+**Proof of Concept**:
+POST `/api/schedule` with `{ "mode": "full" }` when a dependency cycle exists. The 409 response body includes:
+```json
+{ "error": { "code": "CIRCULAR_DEPENDENCY", "message": "...", "details": { "cycle": ["work-item-uuid-a", "work-item-uuid-b"] } } }
+```
+
+**Remediation**:
+No remediation needed in this context. The work item IDs exposed are already visible to any authenticated user through the standard `GET /api/work-items` endpoint. The cycle detail is useful for UI diagnostics. If a multi-tenant architecture is ever introduced, the details field should be reconsidered.
+
+**Risk if Unaddressed**:
+Negligible in a single-tenant deployment. All authenticated users have equal read access to all work items.
+
+---
+
+### [INFORMATIONAL] anchorWorkItemId Schema Lacks minLength Constraint
+
+**OWASP Category**: A05 — Security Misconfiguration (defense-in-depth gap)
+**Severity**: Informational
+**Status**: Open
+**Date Found**: 2026-02-24
+**PR**: #248
+
+**Description**:
+The `anchorWorkItemId` field in the Fastify JSON schema is typed as `{ type: ['string', 'null'] }` with no `minLength` constraint. An empty string `""` passes JSON schema validation and reaches the route handler, where `!anchorWorkItemId` evaluates to `true` (empty string is falsy), so it is rejected with a 400 `VALIDATION_ERROR` — the correct outcome. However, the rejection happens at the service layer rather than at the schema boundary. This is the same defense-in-depth pattern noted in prior PRs for other fields.
+
+**Affected Files**:
+
+- `server/src/routes/schedule.ts:22` — `anchorWorkItemId: { type: ['string', 'null'] }` lacks `minLength: 1`
+
+**Remediation**:
+Add `minLength: 1` to the schema to reject empty strings at the Fastify validation layer rather than the handler layer:
+
+```typescript
+anchorWorkItemId: { type: ['string', 'null'], minLength: 1 },
+```
+
+**Risk if Unaddressed**:
+No exploitable vector. The handler correctly rejects empty `anchorWorkItemId` via the `!anchorWorkItemId` check. Purely a defense-in-depth gap.
+
+---
+
 ## Design Review Phase
 
 _No separate design-phase findings; security was reviewed inline with each implementation PR._
@@ -450,3 +509,4 @@ _No separate design-phase findings; security was reviewed inline with each imple
 | 2026-02-22 | Budget Hero Bar + Category Filter (PR #195) | security-engineer |
 | 2026-02-23 | Standalone Invoices View (PR #203) | security-engineer |
 | 2026-02-24 | EPIC-06 Milestones Backend (PR #247) | security-engineer |
+| 2026-02-24 | EPIC-06 Scheduling Engine — CPM (PR #248) | security-engineer |
