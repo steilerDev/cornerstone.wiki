@@ -19,6 +19,8 @@ This page documents all security findings for Cornerstone, maintained by the `se
 | [Swallowed promise rejection in budget line fetch](#low-swallowed-promise-rejection-in-budget-line-fetch)                | Low      | Open   | #193                |
 | [pageSize 200 exceeds server maximum of 100](#low-pagesize-200-exceeds-server-maximum-of-100)                            | Low      | Resolved | #203              |
 | [getInvoiceByIdSchema missing additionalProperties: false](#informational-getinvoicebyidschema-missing-additionalproperties-false) | Informational | Open | #203        |
+| [Milestone color field lacks schema-layer pattern constraint](#low-milestone-color-field-lacks-schema-layer-pattern-constraint) | Low | Open | #247 |
+| [leadLagDays field has no magnitude bound](#informational-leadlagdays-field-has-no-magnitude-bound) | Informational | Open | #247 |
 
 ---
 
@@ -371,6 +373,65 @@ None. Informational best-practice recommendation only.
 
 ---
 
+### [LOW] Milestone color Field Lacks Schema-Layer Pattern Constraint
+
+**OWASP Category**: A05 — Security Misconfiguration (best-practice gap)
+**Severity**: Low
+**Status**: Open
+**Date Found**: 2026-02-24
+**PR**: #247
+
+**Description**:
+The Fastify JSON schema for the `color` field in both `createMilestoneSchema` and `updateMilestoneSchema` is typed as `{ type: ['string', 'null'] }` with no `pattern` constraint. Hex color validation only happens inside `milestoneService.ts` via the `HEX_COLOR_RE` regex. This is functionally correct (the service throws `ValidationError` which maps to 400), but the omission means the API contract does not self-document the format constraint at the schema layer. This is consistent with the existing open finding "Missing server-side maxLength on text fields" — the same pattern of relying solely on service-layer validation.
+
+**Affected Files**:
+
+- `server/src/routes/milestones.ts:1819-1825` — `createMilestoneSchema` body, `color` lacks `pattern`
+- `server/src/routes/milestones.ts:1833-1840` — `updateMilestoneSchema` body, `color` lacks `pattern`
+
+**Proof of Concept**:
+No direct exploit. A client submitting `color: "red"` will receive a 400 from the service layer, not from Fastify schema validation. The rejection path is correct; the schema layer is simply less defensive.
+
+**Remediation**:
+Add a `pattern` constraint to the JSON schema for `color`:
+
+```typescript
+color: { type: ['string', 'null'], pattern: '^#[0-9A-Fa-f]{6}$' },
+```
+
+**Risk if Unaddressed**:
+None — service layer correctly validates and rejects invalid colors. Minor defense-in-depth gap.
+
+---
+
+### [INFORMATIONAL] leadLagDays Field Has No Magnitude Bound
+
+**OWASP Category**: A05 — Security Misconfiguration (defense-in-depth gap)
+**Severity**: Informational
+**Status**: Open
+**Date Found**: 2026-02-24
+**PR**: #247
+
+**Description**:
+The `leadLagDays` integer field on dependency create (`POST /api/work-items/:id/dependencies`) and update (`PATCH /api/work-items/:id/dependencies/:predecessorId`) accepts any integer value with no `minimum` or `maximum` constraint at the Fastify schema or service layer. A value like `999999999` would be silently stored and later consumed by Gantt scheduling calculations.
+
+**Affected Files**:
+
+- `server/src/routes/dependencies.ts:597` — `createDependencySchema` body: `leadLagDays: { type: 'integer' }`
+- `server/src/routes/dependencies.ts:614` — `updateDependencySchema` body: `leadLagDays: { type: 'integer' }`
+
+**Remediation**:
+Add sensible bounds to the JSON schema (±10 years as a reasonable maximum for a construction project):
+
+```typescript
+leadLagDays: { type: 'integer', minimum: -3650, maximum: 3650 },
+```
+
+**Risk if Unaddressed**:
+No direct security exploit. If future Gantt scheduling logic performs date arithmetic with an extreme `leadLagDays` value, integer overflow or unexpected scheduling results could occur. Informational only.
+
+---
+
 ## Design Review Phase
 
 _No separate design-phase findings; security was reviewed inline with each implementation PR._
@@ -388,3 +449,4 @@ _No separate design-phase findings; security was reviewed inline with each imple
 | 2026-02-22 | EPIC-05 Budget Frontend Rework (PR #193) | security-engineer |
 | 2026-02-22 | Budget Hero Bar + Category Filter (PR #195) | security-engineer |
 | 2026-02-23 | Standalone Invoices View (PR #203) | security-engineer |
+| 2026-02-24 | EPIC-06 Milestones Backend (PR #247) | security-engineer |
