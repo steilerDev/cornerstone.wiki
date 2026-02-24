@@ -510,3 +510,4 @@ _No separate design-phase findings; security was reviewed inline with each imple
 | 2026-02-23 | Standalone Invoices View (PR #203) | security-engineer |
 | 2026-02-24 | EPIC-06 Milestones Backend (PR #247) | security-engineer |
 | 2026-02-24 | EPIC-06 Scheduling Engine — CPM (PR #248) | security-engineer |
+| 2026-02-24 | EPIC-06 Timeline Data API (PR #249) | security-engineer |
