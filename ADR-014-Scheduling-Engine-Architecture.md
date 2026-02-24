@@ -88,7 +88,7 @@ The API endpoint (`POST /api/schedule`) supports two modes:
 
 ### Response Shape
 
-The scheduling endpoint supports a `dryRun` query parameter. When `dryRun=true`, the endpoint returns the proposed schedule without persisting changes (useful for preview/what-if analysis). When `dryRun` is absent or `false`, the endpoint persists computed `start_date` and `end_date` to work items in the database.
+The scheduling endpoint is **read-only** — it returns the computed schedule without persisting any changes to the database. The client displays results for user review, then applies accepted changes via individual `PATCH /api/work-items/:id` calls.
 
 ```typescript
 interface ScheduleResponse {
@@ -116,7 +116,7 @@ interface ScheduleWarning {
 }
 ```
 
-When run without `dryRun`, the dates are persisted automatically. When used with `dryRun=true`, the client can display proposed changes for user review.
+The client receives the computed schedule and can display proposed changes for user review before applying them.
 
 ### Interface Contract (for Backend Implementation)
 

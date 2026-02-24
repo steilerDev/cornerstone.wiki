@@ -3734,15 +3734,9 @@ Unlinks a work item from a milestone.
 
 Runs the auto-scheduling engine using the Critical Path Method (CPM). See [ADR-014](ADR-014-Scheduling-Engine-Architecture) for algorithm details.
 
-By default, the endpoint persists computed start/end dates to work items in the database. When `dryRun=true` is passed as a query parameter, the response includes the computed schedule but no changes are persisted -- useful for preview/what-if analysis. The client can also use dry-run mode to display proposed changes for user review before committing.
+The endpoint is **read-only** — it returns the computed schedule without persisting any changes to the database. The client displays results for user review, then applies accepted changes via individual `PATCH /api/work-items/:id` calls. This supports what-if analysis and gives users full control over which schedule changes to accept.
 
 **Auth required**: Yes
-
-**Query parameters:**
-
-| Parameter | Type    | Default | Description                                                                                          |
-| --------- | ------- | ------- | ---------------------------------------------------------------------------------------------------- |
-| `dryRun`  | boolean | `false` | When `true`, returns the computed schedule without persisting date changes to work items              |
 
 **Request body:**
 
@@ -3850,10 +3844,10 @@ interface ScheduleWarning {
 
 **Notes:**
 
-- When `dryRun` is absent or `false`, work item `start_date` and `end_date` are updated in the database for all scheduled items. When `dryRun=true`, no database changes are made.
+- The endpoint is read-only — no database changes are made. The client applies accepted changes via `PATCH /api/work-items/:id`.
 - Tasks with no dependencies and no constraints retain their current dates (they are not moved by the scheduling engine).
 - The scheduling engine only processes work items that have at least one dependency or a `duration_days` value. Orphan work items with no dates and no dependencies are excluded.
-- Items with status `completed` are included in the schedule calculation (their dates are fixed), but a warning of type `already_completed` is generated if their dates would change. Completed items are never persisted even when `dryRun=false`.
+- Items with status `completed` are included in the schedule calculation (their dates are fixed), but a warning of type `already_completed` is generated if their dates would change.
 - The `criticalPath` array contains work item IDs in topological order (from project start to project end).
 
 ---
