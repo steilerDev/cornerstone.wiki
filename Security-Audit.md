@@ -513,3 +513,4 @@ _No separate design-phase findings; security was reviewed inline with each imple
 | 2026-02-24 | EPIC-06 Timeline Data API (PR #249) | security-engineer |
 | 2026-02-24 | EPIC-06 Gantt Chart Core (PR #250) | security-engineer |
 | 2026-02-24 | EPIC-06 Gantt Interactive Features (PR #253) | security-engineer |
+| 2026-02-24 | EPIC-06 Milestones Frontend — CRUD Panel & Diamond Markers (PR #254) | security-engineer |
