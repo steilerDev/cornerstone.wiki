@@ -3734,9 +3734,15 @@ Unlinks a work item from a milestone.
 
 Runs the auto-scheduling engine using the Critical Path Method (CPM). See [ADR-014](ADR-014-Scheduling-Engine-Architecture) for algorithm details.
 
-The endpoint returns a proposed schedule without persisting any changes. The client displays the results for user review, then applies accepted changes via individual `PATCH /api/work-items/:id` calls.
+By default, the endpoint persists computed start/end dates to work items in the database. When `dryRun=true` is passed as a query parameter, the response includes the computed schedule but no changes are persisted -- useful for preview/what-if analysis. The client can also use dry-run mode to display proposed changes for user review before committing.
 
 **Auth required**: Yes
+
+**Query parameters:**
+
+| Parameter | Type    | Default | Description                                                                                          |
+| --------- | ------- | ------- | ---------------------------------------------------------------------------------------------------- |
+| `dryRun`  | boolean | `false` | When `true`, returns the computed schedule without persisting date changes to work items              |
 
 **Request body:**
 
@@ -3770,6 +3776,8 @@ The endpoint returns a proposed schedule without persisting any changes. The cli
       "previousEndDate": "2026-03-15",
       "scheduledStartDate": "2026-03-05",
       "scheduledEndDate": "2026-03-19",
+      "latestStartDate": "2026-03-05",
+      "latestFinishDate": "2026-03-19",
       "totalFloat": 0,
       "isCritical": true
     },
@@ -3779,6 +3787,8 @@ The endpoint returns a proposed schedule without persisting any changes. The cli
       "previousEndDate": null,
       "scheduledStartDate": "2026-03-20",
       "scheduledEndDate": "2026-03-30",
+      "latestStartDate": "2026-03-25",
+      "latestFinishDate": "2026-04-04",
       "totalFloat": 5,
       "isCritical": false
     }
@@ -3812,9 +3822,11 @@ interface ScheduledItem {
   workItemId: string;
   previousStartDate: string | null;  // Current start_date before scheduling
   previousEndDate: string | null;    // Current end_date before scheduling
-  scheduledStartDate: string;        // Proposed new start date (ISO 8601 date)
-  scheduledEndDate: string;          // Proposed new end date (ISO 8601 date)
-  totalFloat: number;                // Days of slack (0 = critical)
+  scheduledStartDate: string;        // Earliest start (ES) - ISO 8601 date
+  scheduledEndDate: string;          // Earliest finish (EF) - ISO 8601 date
+  latestStartDate: string;           // Latest start (LS) - ISO 8601 date
+  latestFinishDate: string;          // Latest finish (LF) - ISO 8601 date
+  totalFloat: number;                // Days of slack: LS - ES (0 = critical)
   isCritical: boolean;               // true if on the critical path
 }
 
@@ -3838,8 +3850,10 @@ interface ScheduleWarning {
 
 **Notes:**
 
+- When `dryRun` is absent or `false`, work item `start_date` and `end_date` are updated in the database for all scheduled items. When `dryRun=true`, no database changes are made.
+- Tasks with no dependencies and no constraints retain their current dates (they are not moved by the scheduling engine).
 - The scheduling engine only processes work items that have at least one dependency or a `duration_days` value. Orphan work items with no dates and no dependencies are excluded.
-- Items with status `completed` are included in the schedule calculation (their dates are fixed), but a warning of type `already_completed` is generated if their dates would change.
+- Items with status `completed` are included in the schedule calculation (their dates are fixed), but a warning of type `already_completed` is generated if their dates would change. Completed items are never persisted even when `dryRun=false`.
 - The `criticalPath` array contains work item IDs in topological order (from project start to project end).
 
 ---
