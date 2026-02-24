@@ -3860,6 +3860,18 @@ Returns an aggregated timeline view combining work items (with dates, dependenci
 
 **Auth required**: Yes
 
+**Query parameters:**
+
+| Parameter     | Type   | Required | Validation                                         |
+| ------------- | ------ | -------- | -------------------------------------------------- |
+| `from`        | string | No       | ISO 8601 date (YYYY-MM-DD). Filters to work items overlapping this start date. |
+| `to`          | string | No       | ISO 8601 date (YYYY-MM-DD). Filters to work items overlapping this end date. Must be >= `from` if both provided. |
+| `milestoneId` | number | No       | Milestone ID. Filters to work items linked to this milestone (plus their inter-dependencies). |
+
+When `from`/`to` are provided, only work items whose date range overlaps `[from, to]` are returned (i.e., `startDate <= to AND endDate >= from`). Work items with only one date set are included if that date falls within the range. Dependencies are filtered to only those between returned work items. Milestones are filtered to those with at least one linked work item in the result set (or all milestones if no date filter is applied). The critical path is recomputed over the full dataset regardless of filters (since filtering could break the path).
+
+When `milestoneId` is provided, only work items linked to that milestone are returned, along with dependencies between those work items. The specified milestone is always included in the `milestones` array. Cannot be combined with `from`/`to`.
+
 **Response** (200 OK):
 
 ```json
@@ -3872,6 +3884,8 @@ Returns an aggregated timeline view combining work items (with dates, dependenci
       "startDate": "2026-03-01",
       "endDate": "2026-03-15",
       "durationDays": 14,
+      "startAfter": "2026-02-28",
+      "startBefore": "2026-03-10",
       "assignedUser": {
         "id": "550e8400-e29b-41d4-a716-446655440000",
         "displayName": "Admin User",
@@ -3894,11 +3908,16 @@ Returns an aggregated timeline view combining work items (with dates, dependenci
       "title": "Foundation Complete",
       "targetDate": "2026-04-15",
       "isCompleted": false,
+      "completedAt": null,
       "color": "#EF4444",
       "workItemIds": ["a1b2c3d4-e5f6-7890-abcd-ef1234567890"]
     }
   ],
-  "criticalPath": ["a1b2c3d4-e5f6-7890-abcd-ef1234567890"]
+  "criticalPath": ["a1b2c3d4-e5f6-7890-abcd-ef1234567890"],
+  "dateRange": {
+    "earliest": "2026-03-01",
+    "latest": "2026-12-15"
+  }
 }
 ```
 
@@ -3910,6 +3929,7 @@ interface TimelineResponse {
   dependencies: TimelineDependency[];
   milestones: TimelineMilestone[];
   criticalPath: string[];  // Work item IDs on the critical path
+  dateRange: TimelineDateRange | null;  // null when no work items have dates
 }
 
 interface TimelineWorkItem {
@@ -3919,6 +3939,8 @@ interface TimelineWorkItem {
   startDate: string | null;
   endDate: string | null;
   durationDays: number | null;
+  startAfter: string | null;   // Earliest start constraint (scheduling)
+  startBefore: string | null;  // Latest start constraint (scheduling)
   assignedUser: UserSummary | null;
   tags: TagResponse[];
 }
@@ -3935,21 +3957,29 @@ interface TimelineMilestone {
   title: string;
   targetDate: string;
   isCompleted: boolean;
+  completedAt: string | null;  // ISO 8601 timestamp when completed
   color: string | null;
   workItemIds: string[];  // IDs of linked work items
+}
+
+interface TimelineDateRange {
+  earliest: string;  // ISO 8601 date — minimum start date across all work items
+  latest: string;    // ISO 8601 date — maximum end date across all work items
 }
 ```
 
 **Error responses:**
 
-| HTTP Status | Error Code     | When             |
-| ----------- | -------------- | ---------------- |
-| 401         | `UNAUTHORIZED` | No valid session |
+| HTTP Status | Error Code         | When                                                                           |
+| ----------- | ------------------ | ------------------------------------------------------------------------------ |
+| 400         | `VALIDATION_ERROR` | Invalid query parameters (bad date format, `from` > `to`, non-existent `milestoneId`, combining `milestoneId` with `from`/`to`) |
+| 401         | `UNAUTHORIZED`     | No valid session                                                               |
 
 **Notes:**
 
-- The timeline endpoint returns ALL work items that have at least one date set (`startDate` or `endDate`), ALL dependencies, ALL milestones, and the current critical path.
-- The critical path is computed on each request using the CPM algorithm (same as `POST /api/schedule` but read-only). For the small dataset sizes expected (<200 items), this is performant.
+- Without query parameters, the timeline endpoint returns ALL work items that have at least one date set (`startDate` or `endDate`), ALL dependencies, ALL milestones, and the current critical path.
+- The critical path is always computed over the full dataset using the CPM algorithm (same as `POST /api/schedule` but read-only). For the small dataset sizes expected (<200 items), this is performant. Filtering parameters affect which items are returned but not the critical path calculation.
+- `dateRange` is computed from the returned work items. If no work items have dates set, `dateRange` is `null`.
 - This endpoint does not include budget information -- it is purpose-built for the Gantt chart and calendar views. Use `GET /api/work-items/:id` for full work item details including budgets.
 - Household item delivery dates will be added to this endpoint when EPIC-04 is implemented. They will appear as a separate `householdItems` array with a visually distinct type.
 
