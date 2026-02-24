@@ -1172,7 +1172,7 @@ Major project milestones that mark significant progress points in the constructi
 | `is_completed` | INTEGER | NOT NULL DEFAULT 0                                    | Completion state (0 = not completed, 1 = completed)       |
 | `completed_at` | TEXT    | nullable                                              | ISO 8601 timestamp when the milestone was marked complete |
 | `color`        | TEXT    | nullable                                              | Hex color code (e.g., `#FF5733`) for Gantt chart display  |
-| `created_by`   | TEXT    | NOT NULL, REFERENCES users(id) ON DELETE SET NULL     | User who created this milestone                           |
+| `created_by`   | TEXT    | nullable, REFERENCES users(id) ON DELETE SET NULL     | User who created this milestone                           |
 | `created_at`   | TEXT    | NOT NULL DEFAULT CURRENT_TIMESTAMP                    | ISO 8601 timestamp, set on insert                         |
 | `updated_at`   | TEXT    | NOT NULL DEFAULT CURRENT_TIMESTAMP                    | ISO 8601 timestamp, updated on every modification         |
 
@@ -1187,7 +1187,7 @@ Major project milestones that mark significant progress points in the constructi
 - **INTEGER PRIMARY KEY AUTOINCREMENT**: Unlike other entities in the schema that use TEXT UUIDs, milestones use auto-incrementing integer IDs. Milestones are a smaller, less sensitive entity (no information leakage concern from sequential IDs), and integer PKs provide simpler, more efficient joins for the `milestone_work_items` junction table. This also aligns with the task description specifying INTEGER PK.
 - **`is_completed` + `completed_at` pattern**: The boolean `is_completed` provides fast filtering, while `completed_at` records the exact timestamp for audit/display purposes. When `is_completed` is set to 1, `completed_at` is set to the current timestamp by the application. When set back to 0, `completed_at` is cleared to NULL.
 - **`color` for Gantt display**: Milestones appear as diamond markers on the Gantt chart. The optional color allows users to visually categorize milestones (e.g., red for critical, blue for permits, green for inspections).
-- **`created_by` NOT NULL with ON DELETE SET NULL**: Unlike budget tables that use nullable `created_by`, milestones require a creator. The SET NULL FK preserves the milestone if the creating user is removed.
+- **`created_by` nullable with ON DELETE SET NULL**: Consistent with the budget tables pattern. The SET NULL FK preserves the milestone if the creating user is removed; nullable avoids constraint violations on user deletion.
 - **No `sort_order` column**: Milestones are naturally sorted by `target_date`. Unlike budget categories which have a custom display order, milestones are temporal and their position on the timeline is determined by their date.
 
 ### `milestone_work_items`
@@ -1273,7 +1273,7 @@ CREATE TABLE milestones (
   is_completed INTEGER NOT NULL DEFAULT 0,
   completed_at TEXT,
   color TEXT,
-  created_by TEXT NOT NULL REFERENCES users(id) ON DELETE SET NULL,
+  created_by TEXT REFERENCES users(id) ON DELETE SET NULL,
   created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
   updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
