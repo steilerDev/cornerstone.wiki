@@ -23,6 +23,7 @@ This page documents all security findings for Cornerstone, maintained by the `se
 | [leadLagDays field has no magnitude bound](#informational-leadlagdays-field-has-no-magnitude-bound) | Informational | Open | #247 |
 | [CircularDependencyError cycle field exposes internal work item IDs](#informational-circulardependencyerror-cycle-field-exposes-internal-work-item-ids) | Informational | Open | #248 |
 | [anchorWorkItemId schema lacks minLength constraint](#informational-anchorworkitemid-schema-lacks-minlength-constraint) | Informational | Open | #248 |
+| [workItemIds schema lacks maxItems and string maxLength bounds](#informational-workitemids-schema-lacks-maxitems-and-string-maxlength-bounds) | Informational | Open | #263 |
 
 ---
 
@@ -491,6 +492,44 @@ No exploitable vector. The handler correctly rejects empty `anchorWorkItemId` vi
 
 ---
 
+### [INFORMATIONAL] workItemIds Schema Lacks maxItems and String maxLength Bounds
+
+**OWASP Category**: A05 — Security Misconfiguration (defense-in-depth gap)
+**Severity**: Informational
+**Status**: Open
+**Date Found**: 2026-02-25
+**PR**: #263
+
+**Description**:
+The `workItemIds` array introduced in `createMilestoneSchema` (POST `/api/milestones`) has no `maxItems` bound and no `maxLength` on individual string items. A caller can submit an arbitrarily large array or arbitrarily long strings. The service-layer loop in `milestoneService.createMilestone` processes each ID with a separate DB round-trip (SELECT + INSERT), creating server-side processing cost proportional to array length with no upper bound enforced at the schema layer. This is the same defense-in-depth gap documented for other fields in the existing "Missing server-side maxLength on text fields" finding.
+
+All DB operations use Drizzle ORM parameterized queries — there is no SQL injection risk. This is purely a resource exhaustion concern.
+
+**Affected Files**:
+
+- `server/src/routes/milestones.ts` — `createMilestoneSchema` body: `workItemIds` items have no `maxLength`; array has no `maxItems`
+
+**Proof of Concept**:
+Submit `POST /api/milestones` with `workItemIds` containing thousands of entries or strings of arbitrary length. The request passes JSON schema validation and the service loop executes one DB query per entry.
+
+**Remediation**:
+Add `maxItems` and per-item `maxLength` to the JSON schema:
+
+```typescript
+workItemIds: {
+  type: 'array',
+  items: { type: 'string', maxLength: 36 },
+  maxItems: 200,
+},
+```
+
+`maxLength: 36` matches the UUID format used for work item IDs. `maxItems: 200` is a generous but bounded limit well above realistic use.
+
+**Risk if Unaddressed**:
+Authenticated user could cause excessive DB load by submitting a very large `workItemIds` array. Low risk given the self-hosted, trusted-user deployment model. No confidentiality or integrity risk.
+
+---
+
 ## Design Review Phase
 
 _No separate design-phase findings; security was reviewed inline with each implementation PR._
@@ -514,3 +553,4 @@ _No separate design-phase findings; security was reviewed inline with each imple
 | 2026-02-24 | EPIC-06 Gantt Chart Core (PR #250) | security-engineer |
 | 2026-02-24 | EPIC-06 Gantt Interactive Features (PR #253) | security-engineer |
 | 2026-02-24 | EPIC-06 Milestones Frontend — CRUD Panel & Diamond Markers (PR #254) | security-engineer |
+| 2026-02-25 | EPIC-06 UAT Fixes — projected dates, late milestones, WorkItemSelector (PR #263) | security-engineer |
