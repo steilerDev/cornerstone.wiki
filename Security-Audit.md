@@ -555,3 +555,4 @@ _No separate design-phase findings; security was reviewed inline with each imple
 | 2026-02-24 | EPIC-06 Milestones Frontend — CRUD Panel & Diamond Markers (PR #254) | security-engineer |
 | 2026-02-25 | EPIC-06 UAT Fixes — projected dates, late milestones, WorkItemSelector (PR #263) | security-engineer |
 | 2026-02-25 | EPIC-06 UAT Feedback Fixes — column zoom, milestone rows, back-to-timeline nav (PR #267) | security-engineer |
+| 2026-02-26 | Gantt dependency highlighting on hover — frontend-only (PR #306) | security-engineer |
