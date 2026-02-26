@@ -694,49 +694,66 @@ When adding a new semantic token that needs a dark mode override:
 
 ## Brand Identity
 
-### Logo
+### Logo Assets
+
+Source files live in `logo/` at the project root. Each asset has a light variant (black strokes, for light backgrounds) and a dark variant (white strokes, for dark backgrounds):
+
+| File | Type | Use Case |
+|------|------|----------|
+| `logo/icon_light.svg` | Icon only | Favicon, sidebar logo, docs navbar — light mode |
+| `logo/icon_dark.svg` | Icon only | Sidebar logo, docs navbar — dark mode |
+| `logo/logo_light.svg` | Full logo + text | README hero, docs intro — light mode |
+| `logo/logo_dark.svg` | Full logo + text | README hero, docs intro — dark mode |
+
+All variants share `rgb(59,130,246)` (blue-500) as the accent color and `rgb(209,213,219)` gray fills. The difference between light and dark variants is **stroke color**: black strokes for light backgrounds, white strokes for dark backgrounds.
+
+### Logo Component
 
 **Component**: `client/src/components/Logo/Logo.tsx`
 
 The Cornerstone logo is a keystone / arch motif — the central wedge stone of an arch, flanked by two column blocks on a shared base. It represents the product's role as the foundational element of a home-building project.
 
-**Design principles:**
+The component is **theme-aware**: it uses `useTheme()` from `ThemeContext` to select the correct image source (`/logo.svg` for light mode, `/logo-dark.svg` for dark mode).
 
-- Drawn as a single compound path using the even-odd fill rule (`fillRule="evenodd" clipRule="evenodd"`) so the arch opening is transparent (no background colour required)
-- Uses `fill="currentColor"` — **no hardcoded hex values in SVG attributes**
-- Control the colour via CSS on the wrapping element: `color: var(--color-sidebar-focus-ring)`
-- Accessible: `role="img"` and `aria-label="Cornerstone"` for screen readers
+**Files served:**
+
+- `client/public/logo.svg` — light variant (copy of `icon_light.svg`)
+- `client/public/logo-dark.svg` — dark variant (copy of `icon_dark.svg`)
 
 **Usage:**
 
 ```tsx
 import { Logo } from '../../components/Logo/Logo.js';
 
-// In sidebar (inherits white color from sidebar text context)
+// Automatically selects light/dark variant based on theme
 <Logo size={32} className={styles.logo} />;
 ```
 
 **Sizes:** The logo renders cleanly from 16px (very small) to 200px+. Default `size` prop is `32`.
 
-**Color context:**
-
-- Sidebar: wrap in an element with `color: var(--color-sidebar-text)` — logo becomes white
-- Light page: wrap in an element with `color: var(--color-text-primary)` — logo becomes dark
-- No hardcoded color — always inherits from context
-
 ### Favicon
 
 **File**: `client/public/favicon.svg`
 
-The favicon is a standalone SVG that does NOT use CSS custom properties (browser tab icons don't process CSS variables). It uses explicit `#3b82f6` (blue-500) fill on the keystone path.
+The favicon uses the light variant (`icon_light.svg`) — black strokes are visible on most browser chrome backgrounds. The `CopyWebpackPlugin` in `client/webpack.config.cjs` copies `client/public/` into the `dist/` output directory so the favicon is served correctly in both development and production.
 
-The `CopyWebpackPlugin` in `client/webpack.config.cjs` copies `client/public/` into the `dist/` output directory so the favicon is served correctly in both development and production.
+### Docs Site Logo
+
+The Docusaurus docs site uses theme-aware logos via the `srcDark` config option:
+
+- **Navbar logo**: `docs/static/img/logo.svg` (light) + `docs/static/img/logo-dark.svg` (dark)
+- **Intro hero**: `docs/static/img/logo-full.svg` (light) + `docs/static/img/logo-full-dark.svg` (dark), rendered via Docusaurus `ThemedImage` component
+- **Favicon**: `docs/static/img/favicon.svg` (light variant)
+
+### README Logo
+
+The README uses a `<picture>` element with `prefers-color-scheme` media queries (GitHub renders these natively) to swap between `logo/logo_light.svg` and `logo/logo_dark.svg`.
 
 ### Color Identity
 
-The brand primary color is **blue-500 (`#3b82f6`)**. This appears in:
+The brand primary color is **blue-500 (`rgb(59,130,246)` / `#3b82f6`)**. This appears in:
 
-- The favicon fill
+- The cornerstone block fill in all logo variants
 - Primary action buttons
 - Active nav item in the sidebar
 - Focus borders on form inputs
@@ -744,5 +761,5 @@ The brand primary color is **blue-500 (`#3b82f6`)**. This appears in:
 
 ---
 
-_Last updated: EPIC-12 Story 12.5 — Style Guide Documentation_
+_Last updated: Logo v2 — Light/Dark Variant Integration_
 _Managed by the `ux-designer` agent_
