@@ -24,6 +24,7 @@ This page documents all security findings for Cornerstone, maintained by the `se
 | [CircularDependencyError cycle field exposes internal work item IDs](#informational-circulardependencyerror-cycle-field-exposes-internal-work-item-ids) | Informational | Open | #248 |
 | [anchorWorkItemId schema lacks minLength constraint](#informational-anchorworkitemid-schema-lacks-minlength-constraint) | Informational | Open | #248 |
 | [workItemIds schema lacks maxItems and string maxLength bounds](#informational-workitemids-schema-lacks-maxitems-and-string-maxlength-bounds) | Informational | Open | #263 |
+| [actualStartDate and actualEndDate lack cross-field ordering validation](#informational-actualstartdate-and-actualenddate-lack-cross-field-ordering-validation) | Informational | Open | #308 |
 
 ---
 
@@ -530,6 +531,49 @@ Authenticated user could cause excessive DB load by submitting a very large `wor
 
 ---
 
+### [INFORMATIONAL] actualStartDate and actualEndDate Lack Cross-Field Ordering Validation
+
+**OWASP Category**: A05 — Security Misconfiguration (defense-in-depth gap)
+**Severity**: Informational
+**Status**: Open
+**Date Found**: 2026-02-26
+**PR**: #308
+
+**Description**:
+The `actualStartDate` and `actualEndDate` fields added to `createWorkItemSchema` and `updateWorkItemSchema` both carry `format: 'date'` constraints, which correctly enforces ISO date format. However, there is no cross-field validation ensuring `actualStartDate <= actualEndDate`. A caller can submit `actualStartDate: "2026-05-10"` and `actualEndDate: "2026-03-01"` — an end date that precedes the start date — and this passes schema validation and is written to the database without error.
+
+The existing `startDate` / `endDate` pair has the same gap (also noted as a carryover from prior PRs), so this is consistent with the project's existing validation style. The scheduling engine uses `actualStartDate` as `ES` and `actualEndDate` as `EF`, meaning an inverted actual-date pair would produce a negative-duration Gantt bar and potentially confuse CPM calculations for downstream dependencies.
+
+**Affected Files**:
+
+- `server/src/routes/workItems.ts:24-25` — `actualStartDate` / `actualEndDate` schema lacks cross-field ordering constraint
+- `server/src/services/workItemService.ts:445-451` — no ordering check before DB write
+
+**Proof of Concept**:
+```http
+PATCH /api/work-items/<id>
+Content-Type: application/json
+
+{ "actualStartDate": "2026-12-31", "actualEndDate": "2026-01-01" }
+```
+Returns 200. Both values are persisted. The Gantt bar for this item would have a negative computed width.
+
+**Remediation**:
+Add a cross-field ordering check in `workItemService.updateWorkItem` and `createWorkItem`, analogous to the existing `validateDateConstraints`:
+
+```typescript
+if (actualStartDate && actualEndDate && actualEndDate < actualStartDate) {
+  throw new ValidationError('actualEndDate must be on or after actualStartDate');
+}
+```
+
+Optionally, add this as a custom AJV keyword or an `if/then` JSON Schema constraint for defense-in-depth at the schema layer.
+
+**Risk if Unaddressed**:
+No confidentiality or authorization risk. An authenticated user could store an inverted actual-date pair that produces nonsensical Gantt rendering and could push downstream scheduled items to unexpected positions. Low practical risk in this single-tenant, trusted-user deployment model.
+
+---
+
 ## Design Review Phase
 
 _No separate design-phase findings; security was reviewed inline with each implementation PR._
@@ -556,3 +600,4 @@ _No separate design-phase findings; security was reviewed inline with each imple
 | 2026-02-25 | EPIC-06 UAT Fixes — projected dates, late milestones, WorkItemSelector (PR #263) | security-engineer |
 | 2026-02-25 | EPIC-06 UAT Feedback Fixes — column zoom, milestone rows, back-to-timeline nav (PR #267) | security-engineer |
 | 2026-02-26 | Gantt dependency highlighting on hover — frontend-only (PR #306) | security-engineer |
+| 2026-02-26 | EPIC-07 Actual dates, delay tracking, blocked-status removal (PR #308) | security-engineer |
