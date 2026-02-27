@@ -585,6 +585,8 @@ interface WorkItemSummary {
   status: WorkItemStatus;
   startDate: string | null;
   endDate: string | null;
+  actualStartDate: string | null;  // Actual start date (YYYY-MM-DD)
+  actualEndDate: string | null;    // Actual end date (YYYY-MM-DD)
   durationDays: number | null;
   assignedUser: UserSummary | null;
   tags: TagResponse[];
@@ -603,6 +605,8 @@ interface WorkItemDetail {
   status: WorkItemStatus;
   startDate: string | null;
   endDate: string | null;
+  actualStartDate: string | null;  // Actual start date (YYYY-MM-DD)
+  actualEndDate: string | null;    // Actual end date (YYYY-MM-DD)
   durationDays: number | null;
   startAfter: string | null;
   startBefore: string | null;
@@ -623,7 +627,7 @@ interface WorkItemDetail {
 **Supporting types:**
 
 ```typescript
-type WorkItemStatus = 'not_started' | 'in_progress' | 'completed' | 'blocked';
+type WorkItemStatus = 'not_started' | 'in_progress' | 'completed';
 type DependencyType = 'finish_to_start' | 'start_to_start' | 'finish_to_finish' | 'start_to_finish';
 type ConfidenceLevel = 'own_estimate' | 'professional_estimate' | 'quote' | 'invoice';
 
@@ -709,7 +713,7 @@ Returns a paginated, filterable, sortable list of work items.
 | ---------------- | ------- | ------------ | ------------------------------------------------------------------------------------------- |
 | `page`           | integer | `1`          | Page number (1-indexed)                                                                     |
 | `pageSize`       | integer | `25`         | Items per page (max 100)                                                                    |
-| `status`         | string  | (none)       | Filter by status. One of: `not_started`, `in_progress`, `completed`, `blocked`              |
+| `status`         | string  | (none)       | Filter by status. One of: `not_started`, `in_progress`, `completed`                         |
 | `assignedUserId` | string  | (none)       | Filter by assigned user UUID                                                                |
 | `tagId`          | string  | (none)       | Filter by tag UUID (returns work items that have this tag)                                  |
 | `q`              | string  | (none)       | Search title and description (case-insensitive substring match)                             |
@@ -727,6 +731,8 @@ Returns a paginated, filterable, sortable list of work items.
       "status": "in_progress",
       "startDate": "2026-03-01",
       "endDate": "2026-03-15",
+      "actualStartDate": "2026-03-02",
+      "actualEndDate": null,
       "durationDays": 14,
       "assignedUser": {
         "id": "550e8400-e29b-41d4-a716-446655440000",
@@ -783,14 +789,16 @@ Creates a new work item.
 | ---------------- | -------- | -------- | ------------------------------------------------------------------------------------ |
 | `title`          | string   | Yes      | 1-500 characters                                                                     |
 | `description`    | string   | No       | Max 10000 characters                                                                 |
-| `status`         | string   | No       | One of: `not_started`, `in_progress`, `completed`, `blocked`. Default: `not_started` |
-| `startDate`      | string   | No       | ISO 8601 date (YYYY-MM-DD)                                                           |
-| `endDate`        | string   | No       | ISO 8601 date (YYYY-MM-DD). Must be >= `startDate` if both provided                  |
-| `durationDays`   | integer  | No       | >= 0                                                                                 |
-| `startAfter`     | string   | No       | ISO 8601 date (YYYY-MM-DD)                                                           |
-| `startBefore`    | string   | No       | ISO 8601 date (YYYY-MM-DD). Must be >= `startAfter` if both provided                 |
-| `assignedUserId` | string   | No       | Must be a valid, active user UUID                                                    |
-| `tagIds`         | string[] | No       | Array of existing tag UUIDs                                                          |
+| `status`           | string   | No       | One of: `not_started`, `in_progress`, `completed`. Default: `not_started`            |
+| `startDate`        | string   | No       | ISO 8601 date (YYYY-MM-DD)                                                           |
+| `endDate`          | string   | No       | ISO 8601 date (YYYY-MM-DD). Must be >= `startDate` if both provided                  |
+| `actualStartDate`  | string   | No       | ISO 8601 date (YYYY-MM-DD) or null. Overrides auto-population on status transition.  |
+| `actualEndDate`    | string   | No       | ISO 8601 date (YYYY-MM-DD) or null. Overrides auto-population on status transition.  |
+| `durationDays`     | integer  | No       | >= 0                                                                                 |
+| `startAfter`       | string   | No       | ISO 8601 date (YYYY-MM-DD)                                                           |
+| `startBefore`      | string   | No       | ISO 8601 date (YYYY-MM-DD). Must be >= `startAfter` if both provided                 |
+| `assignedUserId`   | string   | No       | Must be a valid, active user UUID                                                    |
+| `tagIds`           | string[] | No       | Array of existing tag UUIDs                                                          |
 
 The `createdBy` field is automatically set to the authenticated user's ID.
 
@@ -829,6 +837,8 @@ Returns a single work item with full detail including tags, subtasks, and depend
   "status": "in_progress",
   "startDate": "2026-03-01",
   "endDate": "2026-03-15",
+  "actualStartDate": "2026-03-02",
+  "actualEndDate": null,
   "durationDays": 14,
   "startAfter": "2026-02-28",
   "startBefore": "2026-03-10",
@@ -870,6 +880,8 @@ Returns a single work item with full detail including tags, subtasks, and depend
           "status": "completed",
           "startDate": "2026-02-20",
           "endDate": "2026-02-22",
+          "actualStartDate": "2026-02-20",
+          "actualEndDate": "2026-02-22",
           "durationDays": 2,
           "assignedUser": null,
           "tags": [],
@@ -956,6 +968,8 @@ Updates a work item. All fields are optional; only provided fields are updated. 
   "status": "completed",
   "startDate": "2026-03-01",
   "endDate": "2026-03-20",
+  "actualStartDate": "2026-03-02",
+  "actualEndDate": "2026-03-18",
   "durationDays": 19,
   "startAfter": null,
   "startBefore": null,
@@ -964,23 +978,30 @@ Updates a work item. All fields are optional; only provided fields are updated. 
 }
 ```
 
-| Field            | Type            | Validation                                                                                   |
-| ---------------- | --------------- | -------------------------------------------------------------------------------------------- |
-| `title`          | string          | 1-500 characters                                                                             |
-| `description`    | string \| null  | Max 10000 characters; null clears the description                                            |
-| `status`         | string          | One of: `not_started`, `in_progress`, `completed`, `blocked`                                 |
-| `startDate`      | string \| null  | ISO 8601 date or null to clear                                                               |
-| `endDate`        | string \| null  | ISO 8601 date or null to clear. Must be >= `startDate` if both are set                       |
-| `durationDays`   | integer \| null | >= 0 or null to clear                                                                        |
-| `startAfter`     | string \| null  | ISO 8601 date or null to clear                                                               |
-| `startBefore`    | string \| null  | ISO 8601 date or null to clear. Must be >= `startAfter` if both are set                      |
-| `assignedUserId` | string \| null  | Valid active user UUID or null to unassign                                                   |
-| `tagIds`         | string[]        | Array of tag UUIDs. Replaces all current tags (set-semantics). Pass `[]` to remove all tags. |
+| Field              | Type            | Validation                                                                                   |
+| ------------------ | --------------- | -------------------------------------------------------------------------------------------- |
+| `title`            | string          | 1-500 characters                                                                             |
+| `description`      | string \| null  | Max 10000 characters; null clears the description                                            |
+| `status`           | string          | One of: `not_started`, `in_progress`, `completed`                                            |
+| `startDate`        | string \| null  | ISO 8601 date or null to clear                                                               |
+| `endDate`          | string \| null  | ISO 8601 date or null to clear. Must be >= `startDate` if both are set                       |
+| `actualStartDate`  | string \| null  | ISO 8601 date or null to clear. Overrides auto-population on status transition.              |
+| `actualEndDate`    | string \| null  | ISO 8601 date or null to clear. Overrides auto-population on status transition.              |
+| `durationDays`     | integer \| null | >= 0 or null to clear                                                                        |
+| `startAfter`       | string \| null  | ISO 8601 date or null to clear                                                               |
+| `startBefore`      | string \| null  | ISO 8601 date or null to clear. Must be >= `startAfter` if both are set                      |
+| `assignedUserId`   | string \| null  | Valid active user UUID or null to unassign                                                   |
+| `tagIds`           | string[]        | Array of tag UUIDs. Replaces all current tags (set-semantics). Pass `[]` to remove all tags. |
 
 **Notes:**
 
 - When `tagIds` is provided, it replaces the entire tag set for the work item. Existing tag associations not in the array are removed; new ones are added.
 - Nullable fields can be explicitly set to `null` to clear the value.
+- **Actual dates auto-population:** When `status` changes, actual dates are auto-populated as follows:
+  - `not_started` -> `in_progress`: sets `actualStartDate` to today (if not explicitly provided)
+  - `in_progress` -> `completed`: sets `actualEndDate` to today (if not explicitly provided)
+  - `not_started` -> `completed`: sets both `actualStartDate` and `actualEndDate` to today (if not explicitly provided)
+  - If `actualStartDate` or `actualEndDate` is explicitly included in the request body (even as `null`), the explicit value is used and auto-population is skipped for that field.
 
 **Response** (200 OK):
 
@@ -1580,6 +1601,8 @@ Returns both predecessors and successors for a work item.
         "status": "completed",
         "startDate": "2026-02-20",
         "endDate": "2026-02-22",
+        "actualStartDate": "2026-02-20",
+        "actualEndDate": "2026-02-22",
         "durationDays": 2,
         "assignedUser": null,
         "tags": [],
@@ -1598,6 +1621,8 @@ Returns both predecessors and successors for a work item.
         "status": "not_started",
         "startDate": null,
         "endDate": null,
+        "actualStartDate": null,
+        "actualEndDate": null,
         "durationDays": null,
         "assignedUser": null,
         "tags": [],
@@ -3558,6 +3583,8 @@ Returns a single milestone with its linked work items (full summary).
       "status": "in_progress",
       "startDate": "2026-03-15",
       "endDate": "2026-03-25",
+      "actualStartDate": "2026-03-16",
+      "actualEndDate": null,
       "durationDays": 10,
       "assignedUser": null,
       "tags": [],
@@ -3883,6 +3910,8 @@ When `milestoneId` is provided, only work items linked to that milestone are ret
       "status": "in_progress",
       "startDate": "2026-03-01",
       "endDate": "2026-03-15",
+      "actualStartDate": "2026-03-02",
+      "actualEndDate": null,
       "durationDays": 14,
       "startAfter": "2026-02-28",
       "startBefore": "2026-03-10",
@@ -3938,6 +3967,8 @@ interface TimelineWorkItem {
   status: WorkItemStatus;
   startDate: string | null;
   endDate: string | null;
+  actualStartDate: string | null;  // Actual start date for delay tracking
+  actualEndDate: string | null;    // Actual end date for delay tracking
   durationDays: number | null;
   startAfter: string | null;   // Earliest start constraint (scheduling)
   startBefore: string | null;  // Latest start constraint (scheduling)
@@ -4191,3 +4222,4 @@ interface UserResponse {
 | Date       | Page Section                             | Deviation                                                                                                                                                   | Resolution                                                                                                                                                                  |
 | ---------- | ---------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | 2026-02-23 | Invoice Response Shape, Invoice Endpoints | PR #203 added `vendorName` field to the `Invoice` interface and introduced standalone `GET /api/invoices` and `GET /api/invoices/:invoiceId` endpoints. Wiki was not updated alongside the implementation. | Updated Invoice Response Shape to include `vendorName: string`. Added "Standalone Invoice Endpoints" section documenting both new endpoints. Updated pagination notes. |
+| 2026-02-27 | Work Item Response Shapes, Work Item Endpoints, Timeline | PR #308 added `actualStartDate`/`actualEndDate` fields to work items and removed `blocked` from `WorkItemStatus`. Wiki was not updated alongside the implementation. | Updated `WorkItemSummary`, `WorkItemDetail`, and `TimelineWorkItem` types to include `actualStartDate`/`actualEndDate`. Updated `WorkItemStatus` to remove `blocked`. Updated POST/PATCH request bodies and validation. Added auto-population documentation. Updated JSON examples. |
