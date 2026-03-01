@@ -25,6 +25,10 @@ This page documents all security findings for Cornerstone, maintained by the `se
 | [anchorWorkItemId schema lacks minLength constraint](#informational-anchorworkitemid-schema-lacks-minlength-constraint) | Informational | Open | #248 |
 | [workItemIds schema lacks maxItems and string maxLength bounds](#informational-workitemids-schema-lacks-maxitems-and-string-maxlength-bounds) | Informational | Open | #263 |
 | [actualStartDate and actualEndDate lack cross-field ordering validation](#informational-actualstartdate-and-actualenddate-lack-cross-field-ordering-validation) | Informational | Open | #308 |
+| [SSRF via unvalidated PAPERLESS_URL environment variable](#medium-ssrf-via-unvalidated-paperless_url-environment-variable) | Medium | Open | #362 |
+| [getStatus error field leaks internal connectivity details](#low-getstatus-error-field-leaks-internal-connectivity-details) | Low | Open | #362 |
+| [Binary content-type passthrough allows arbitrary MIME types](#low-binary-content-type-passthrough-allows-arbitrary-mime-types) | Low | Open | #362 |
+| [tags query parameter lacks format validation](#low-tags-query-parameter-lacks-format-validation) | Low | Open | #362 |
 
 ---
 
@@ -531,6 +535,130 @@ Authenticated user could cause excessive DB load by submitting a very large `wor
 
 ---
 
+### [MEDIUM] SSRF via Unvalidated PAPERLESS_URL Environment Variable
+
+**OWASP Category**: A10 — Server-Side Request Forgery (SSRF)
+**Severity**: Medium
+**Status**: Open
+**Date Found**: 2026-03-01
+**PR**: #362
+
+**Description**:
+`PAPERLESS_URL` is accepted as a raw string with no URL validation in `config.ts`. Any string value, including `file://`, `ftp://`, or `http://169.254.169.254/` (cloud IMDS), is accepted without check and later concatenated directly into all upstream fetch URLs in `paperlessService.ts`. An operator with `.env` write access could redirect all proxy requests to internal services, metadata endpoints, or non-HTTP schemes.
+
+**Affected Files**:
+
+- `server/src/plugins/config.ts:108` — `paperlessUrl` accepted without URL format/scheme validation
+- `server/src/services/paperlessService.ts:91` — `` fetch(`${baseUrl}${path}`, ...) `` — unvalidated base URL
+
+**Proof of Concept**:
+Set `PAPERLESS_URL=http://169.254.169.254/latest/meta-data/` in `.env`. Any authenticated user triggering `GET /api/paperless/status` causes the server to fetch from the AWS IMDS endpoint.
+
+**Remediation**:
+Add URL validation in `loadConfig` using the built-in `URL` constructor:
+
+```typescript
+if (paperlessUrl) {
+  try {
+    const parsed = new URL(paperlessUrl);
+    if (!['http:', 'https:'].includes(parsed.protocol)) {
+      errors.push(`PAPERLESS_URL must use http or https scheme, got: ${parsed.protocol}`);
+    }
+  } catch {
+    errors.push(`PAPERLESS_URL is not a valid URL: ${paperlessUrl}`);
+  }
+}
+```
+
+**Risk if Unaddressed**:
+Operator with `.env` access can redirect proxy traffic to internal services. Blast radius is limited by the self-hosted deployment model — the attacker must already have server-level access. Should still be fixed for defense-in-depth.
+
+---
+
+### [LOW] getStatus Error Field Leaks Internal Connectivity Details
+
+**OWASP Category**: A05 — Security Misconfiguration (information exposure)
+**Severity**: Low
+**Status**: Open
+**Date Found**: 2026-03-01
+**PR**: #362
+
+**Description**:
+When Paperless-ngx is configured but unreachable, `getStatus()` returns the raw OS-level exception message in the `error` field of the 200 response body. This can expose internal hostnames, IP addresses, port numbers, or TLS error details (e.g., `ECONNREFUSED connect ECONNREFUSED 10.0.0.5:8000`) to any authenticated Cornerstone user.
+
+**Affected Files**:
+
+- `server/src/services/paperlessService.ts:262-263` — raw `err.message` returned in status response
+
+**Remediation**:
+Return a sanitized string instead of the raw error message, or document as accepted risk given the self-hosted admin context:
+
+```typescript
+return { configured: true, reachable: false, error: 'Cannot connect to Paperless-ngx' };
+```
+
+**Risk if Unaddressed**:
+Internal network topology may be disclosed to authenticated users. Low impact in self-hosted single-tenant deployment.
+
+---
+
+### [LOW] Binary Content-Type Passthrough Allows Arbitrary MIME Types
+
+**OWASP Category**: A05 — Security Misconfiguration
+**Severity**: Low
+**Status**: Open
+**Date Found**: 2026-03-01
+**PR**: #362
+
+**Description**:
+The thumb and preview endpoints forward the upstream `content-type` header from Paperless-ngx without any allowlist validation. If Paperless-ngx returns an unexpected content type such as `image/svg+xml` (which can contain embedded `<script>` elements), the browser may execute JavaScript in Cornerstone's origin when the image is rendered inline.
+
+**Affected Files**:
+
+- `server/src/routes/paperless.ts:165-173` — thumb endpoint, unvalidated content-type passthrough
+- `server/src/routes/paperless.ts:202-210` — preview endpoint, unvalidated content-type passthrough
+
+**Remediation**:
+Allowlist permitted content types and fall back to a safe default:
+
+```typescript
+const ALLOWED_THUMB_TYPES = new Set(['image/webp', 'image/jpeg', 'image/png', 'image/gif']);
+const upstreamType = upstream.headers.get('content-type') ?? '';
+const contentType = ALLOWED_THUMB_TYPES.has(upstreamType) ? upstreamType : 'image/webp';
+```
+
+**Risk if Unaddressed**:
+Low in practice — Paperless-ngx is a trusted backend. A compromised or misconfigured Paperless instance could deliver SVG-based XSS through the Cornerstone proxy.
+
+---
+
+### [LOW] tags Query Parameter Lacks Format Validation
+
+**OWASP Category**: A03 — Injection (low severity)
+**Severity**: Low
+**Status**: Open
+**Date Found**: 2026-03-01
+**PR**: #362
+
+**Description**:
+The `tags` query parameter on `GET /api/paperless/documents` is typed as `{ type: 'string', maxLength: 200 }` with no format constraint. Arbitrary strings are forwarded to Paperless-ngx via `URLSearchParams` (which correctly URL-encodes them, preventing header injection). Non-numeric values will cause Paperless-ngx to return an error surfaced as `PAPERLESS_ERROR 502`, potentially exposing upstream API error messages to the client.
+
+**Affected Files**:
+
+- `server/src/routes/paperless.ts:27` — `tags: { type: 'string', maxLength: 200 }` lacks `pattern` constraint
+
+**Remediation**:
+Add a pattern constraint to enforce comma-separated integers:
+
+```typescript
+tags: { type: 'string', maxLength: 200, pattern: '^\\d+(,\\d+)*$' },
+```
+
+**Risk if Unaddressed**:
+`URLSearchParams` encoding prevents HTTP injection. Only risk is upstream error message leakage on invalid input. Low impact.
+
+---
+
 ### [INFORMATIONAL] actualStartDate and actualEndDate Lack Cross-Field Ordering Validation
 
 **OWASP Category**: A05 — Security Misconfiguration (defense-in-depth gap)
@@ -602,3 +730,4 @@ _No separate design-phase findings; security was reviewed inline with each imple
 | 2026-02-26 | Gantt dependency highlighting on hover — frontend-only (PR #306) | security-engineer |
 | 2026-02-26 | EPIC-07 Actual dates, delay tracking, blocked-status removal (PR #308) | security-engineer |
 | 2026-02-27 | Retrospective improvements — dep pinning, shared CSS, formatDate, invoiceService refactor (PR #316) | security-engineer |
+| 2026-03-01 | EPIC-08 Paperless-ngx proxy service — backend foundation (PR #362) | security-engineer |
