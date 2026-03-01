@@ -25,10 +25,10 @@ This page documents all security findings for Cornerstone, maintained by the `se
 | [anchorWorkItemId schema lacks minLength constraint](#informational-anchorworkitemid-schema-lacks-minlength-constraint) | Informational | Open | #248 |
 | [workItemIds schema lacks maxItems and string maxLength bounds](#informational-workitemids-schema-lacks-maxitems-and-string-maxlength-bounds) | Informational | Open | #263 |
 | [actualStartDate and actualEndDate lack cross-field ordering validation](#informational-actualstartdate-and-actualenddate-lack-cross-field-ordering-validation) | Informational | Open | #308 |
-| [SSRF via unvalidated PAPERLESS_URL environment variable](#medium-ssrf-via-unvalidated-paperless_url-environment-variable) | Medium | Open | #362 |
-| [getStatus error field leaks internal connectivity details](#low-getstatus-error-field-leaks-internal-connectivity-details) | Low | Open | #362 |
-| [Binary content-type passthrough allows arbitrary MIME types](#low-binary-content-type-passthrough-allows-arbitrary-mime-types) | Low | Open | #362 |
-| [tags query parameter lacks format validation](#low-tags-query-parameter-lacks-format-validation) | Low | Open | #362 |
+| [SSRF via unvalidated PAPERLESS_URL environment variable](#medium-ssrf-via-unvalidated-paperless_url-environment-variable) | Medium | Resolved | #362 |
+| [getStatus error field leaks internal connectivity details](#low-getstatus-error-field-leaks-internal-connectivity-details) | Low | Resolved | #362 |
+| [Binary content-type passthrough allows arbitrary MIME types](#low-binary-content-type-passthrough-allows-arbitrary-mime-types) | Low | Resolved | #362 |
+| [tags query parameter lacks format validation](#low-tags-query-parameter-lacks-format-validation) | Low | Resolved | #362 |
 
 ---
 
@@ -539,8 +539,9 @@ Authenticated user could cause excessive DB load by submitting a very large `wor
 
 **OWASP Category**: A10 — Server-Side Request Forgery (SSRF)
 **Severity**: Medium
-**Status**: Open
+**Status**: Resolved
 **Date Found**: 2026-03-01
+**Date Resolved**: 2026-03-01
 **PR**: #362
 
 **Description**:
@@ -573,14 +574,18 @@ if (paperlessUrl) {
 **Risk if Unaddressed**:
 Operator with `.env` access can redirect proxy traffic to internal services. Blast radius is limited by the self-hosted deployment model — the attacker must already have server-level access. Should still be fixed for defense-in-depth.
 
+**Resolution**:
+PR #362 (round 2): `config.ts` now parses `PAPERLESS_URL` with `new URL()` at startup and enforces a `['http:', 'https:']` scheme allowlist, collecting validation errors into the existing `errors` array before throwing. `file://`, `ftp://`, and other schemes are rejected at server boot. Seven new tests cover http/https acceptance, file/ftp rejection, invalid URL rejection, and disabled-by-default behavior.
+
 ---
 
 ### [LOW] getStatus Error Field Leaks Internal Connectivity Details
 
 **OWASP Category**: A05 — Security Misconfiguration (information exposure)
 **Severity**: Low
-**Status**: Open
+**Status**: Resolved
 **Date Found**: 2026-03-01
+**Date Resolved**: 2026-03-01
 **PR**: #362
 
 **Description**:
@@ -600,14 +605,18 @@ return { configured: true, reachable: false, error: 'Cannot connect to Paperless
 **Risk if Unaddressed**:
 Internal network topology may be disclosed to authenticated users. Low impact in self-hosted single-tenant deployment.
 
+**Resolution**:
+PR #362 (round 2): `sanitizeErrorMessage()` added to `paperlessService.ts`. Two regex patterns redact IPv4 addresses (`\d{1,3}.\d{1,3}.\d{1,3}.\d{1,3}(?::\d+)?`) and `hostname:port` pairs, replacing with `<host>`. The error type (e.g., `ECONNREFUSED`, `ENOTFOUND`) is preserved. Four new tests verify IP and hostname redaction, non-network errors, and 403 probe failures.
+
 ---
 
 ### [LOW] Binary Content-Type Passthrough Allows Arbitrary MIME Types
 
 **OWASP Category**: A05 — Security Misconfiguration
 **Severity**: Low
-**Status**: Open
+**Status**: Resolved
 **Date Found**: 2026-03-01
+**Date Resolved**: 2026-03-01
 **PR**: #362
 
 **Description**:
@@ -630,14 +639,18 @@ const contentType = ALLOWED_THUMB_TYPES.has(upstreamType) ? upstreamType : 'imag
 **Risk if Unaddressed**:
 Low in practice — Paperless-ngx is a trusted backend. A compromised or misconfigured Paperless instance could deliver SVG-based XSS through the Cornerstone proxy.
 
+**Resolution**:
+PR #362 (round 2): `sanitizeBinaryContentType()` helper added to `paperless.ts`. A `BINARY_CONTENT_TYPE_ALLOWLIST` Set (`image/webp`, `image/png`, `image/jpeg`, `image/gif`, `application/pdf`) gates all content-type passthrough for thumb and preview endpoints. Types outside the allowlist (including `image/svg+xml`, `text/html`, `application/javascript`) fall back to `application/octet-stream`. MIME parameters (e.g., `image/webp; charset=utf-8`) are stripped before matching. Tests verify allowlisted passthrough, disallowed-type fallback, and null-header default-type behavior.
+
 ---
 
 ### [LOW] tags Query Parameter Lacks Format Validation
 
 **OWASP Category**: A03 — Injection (low severity)
 **Severity**: Low
-**Status**: Open
+**Status**: Resolved
 **Date Found**: 2026-03-01
+**Date Resolved**: 2026-03-01
 **PR**: #362
 
 **Description**:
@@ -656,6 +669,9 @@ tags: { type: 'string', maxLength: 200, pattern: '^\\d+(,\\d+)*$' },
 
 **Risk if Unaddressed**:
 `URLSearchParams` encoding prevents HTTP injection. Only risk is upstream error message leakage on invalid input. Low impact.
+
+**Resolution**:
+PR #362 (round 2): `pattern: '^\\d+(,\\d+)*$'` added to the `tags` property in `listDocumentsSchema`. Non-numeric and SQL-injection-style values now return 400 at the Fastify schema validation layer before reaching the service. Tests verify rejection of `abc`, `1 OR 1=1` (URL-encoded), and acceptance of valid comma-separated integers like `5,12,20`.
 
 ---
 
@@ -731,3 +747,4 @@ _No separate design-phase findings; security was reviewed inline with each imple
 | 2026-02-26 | EPIC-07 Actual dates, delay tracking, blocked-status removal (PR #308) | security-engineer |
 | 2026-02-27 | Retrospective improvements — dep pinning, shared CSS, formatDate, invoiceService refactor (PR #316) | security-engineer |
 | 2026-03-01 | EPIC-08 Paperless-ngx proxy service — backend foundation (PR #362) | security-engineer |
+| 2026-03-01 | EPIC-08 PR #362 round 2 — remediation verification (SSRF, content-type allowlist, error sanitization, tags pattern) | security-engineer |
