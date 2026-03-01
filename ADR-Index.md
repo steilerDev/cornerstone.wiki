@@ -18,3 +18,4 @@ Architectural Decision Records for the Cornerstone project. Each ADR documents a
 | [ADR-012](ADR-012-Pagination-Filtering-Sorting-Conventions) | Pagination, Filtering, and Sorting Conventions: Offset-based      | Accepted |
 | [ADR-013](ADR-013-Gantt-Chart-Rendering-Strategy)           | Gantt Chart Rendering Strategy: Custom SVG                        | Accepted |
 | [ADR-014](ADR-014-Scheduling-Engine-Architecture)           | Scheduling Engine Architecture: Server-side CPM                   | Accepted |
+| [ADR-015](ADR-015-Paperless-ngx-Integration-Architecture)  | Paperless-ngx Integration Architecture: Server Proxy + Polymorphic Links | Accepted |

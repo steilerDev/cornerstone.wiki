@@ -4315,6 +4315,443 @@ interface UserResponse {
 
 ---
 
+## EPIC-08: Paperless-ngx Document Integration
+
+### Overview
+
+EPIC-08 adds two groups of endpoints:
+
+1. **Paperless-ngx Proxy** (`/api/paperless/*`) -- proxies requests to a Paperless-ngx instance, transforming responses into Cornerstone's own shapes. Keeps the API token server-side.
+2. **Document Links** (`/api/document-links`) -- CRUD for linking Paperless-ngx documents to Cornerstone entities (work items, household items, invoices).
+
+Both groups require authentication. All proxy endpoints return `503 SERVICE_UNAVAILABLE` with error code `PAPERLESS_NOT_CONFIGURED` if the Paperless-ngx integration is not configured (missing `PAPERLESS_URL` or `PAPERLESS_API_TOKEN` environment variables).
+
+### Environment Variables
+
+| Variable              | Default | Description                                                 |
+| --------------------- | ------- | ----------------------------------------------------------- |
+| `PAPERLESS_URL`       | (none)  | Base URL of the Paperless-ngx instance                      |
+| `PAPERLESS_API_TOKEN` | (none)  | API authentication token for Paperless-ngx                  |
+
+See [ADR-015](ADR-015-Paperless-ngx-Integration-Architecture) for design rationale.
+
+---
+
+### Paperless-ngx Proxy Endpoints
+
+#### `GET /api/paperless/status`
+
+Returns the current status of the Paperless-ngx integration (configured, reachable).
+
+**Auth required**: Yes
+
+**Response** (200 OK -- configured and reachable):
+
+```json
+{
+  "configured": true,
+  "reachable": true,
+  "error": null
+}
+```
+
+**Response** (200 OK -- configured but unreachable):
+
+```json
+{
+  "configured": true,
+  "reachable": false,
+  "error": "Connection refused"
+}
+```
+
+**Response** (200 OK -- not configured):
+
+```json
+{
+  "configured": false,
+  "reachable": false,
+  "error": null
+}
+```
+
+**Notes:**
+
+- This endpoint always returns 200 OK. The status is encoded in the response body.
+- Unlike other proxy endpoints, this does not return 503 when Paperless-ngx is not configured.
+- The `reachable` check makes a lightweight call to the Paperless-ngx API to verify connectivity.
+
+---
+
+#### `GET /api/paperless/documents`
+
+Search and browse documents in Paperless-ngx.
+
+**Auth required**: Yes
+
+**Query parameters:**
+
+| Parameter      | Type   | Default | Description                                           |
+| -------------- | ------ | ------- | ----------------------------------------------------- |
+| `query`        | string | (none)  | Full-text search query                                |
+| `tags`         | string | (none)  | Comma-separated Paperless-ngx tag IDs to filter by    |
+| `correspondent`| number | (none)  | Filter by Paperless-ngx correspondent ID              |
+| `documentType` | number | (none)  | Filter by Paperless-ngx document type ID              |
+| `page`         | number | 1       | Page number (1-indexed)                               |
+| `pageSize`     | number | 25      | Items per page (max 100)                              |
+| `sortBy`       | string | `created` | Sort field: `created`, `added`, `modified`, `title`, `archive_serial_number` |
+| `sortOrder`    | string | `desc`  | Sort direction: `asc` or `desc`                       |
+
+**Response** (200 OK):
+
+```json
+{
+  "documents": [
+    {
+      "id": 42,
+      "title": "Invoice from Builder Co",
+      "content": "This invoice covers the foundation work...",
+      "tags": [
+        {
+          "id": 5,
+          "name": "invoice",
+          "color": "#ff0000",
+          "documentCount": 15
+        }
+      ],
+      "created": "2026-01-15",
+      "added": "2026-01-16T08:30:00Z",
+      "modified": "2026-01-16T08:30:00Z",
+      "correspondent": "Builder Co",
+      "documentType": "Invoice",
+      "archiveSerialNumber": 1042,
+      "originalFileName": "invoice-2026-001.pdf",
+      "pageCount": 2,
+      "searchHit": {
+        "score": 0.95,
+        "highlights": "This <em>invoice</em> covers the foundation work...",
+        "rank": 1
+      }
+    }
+  ],
+  "pagination": {
+    "page": 1,
+    "pageSize": 25,
+    "totalItems": 142,
+    "totalPages": 6
+  }
+}
+```
+
+**Notes:**
+
+- The `searchHit` field is only present when a `query` parameter is provided. It is `null` for non-search listings.
+- The `content` field may be truncated for list views. Use the detail endpoint for full content.
+- Tag, correspondent, and document type names are resolved server-side (the Paperless-ngx API returns IDs; the proxy resolves them to names).
+
+**Error responses:**
+
+| HTTP Status | Error Code                  | When                                |
+| ----------- | --------------------------- | ----------------------------------- |
+| 503         | `PAPERLESS_NOT_CONFIGURED`  | Paperless-ngx integration not set up |
+| 502         | `PAPERLESS_UNREACHABLE`     | Cannot connect to Paperless-ngx     |
+| 502         | `PAPERLESS_ERROR`           | Paperless-ngx returned an error     |
+
+---
+
+#### `GET /api/paperless/documents/:id`
+
+Fetch metadata for a single Paperless-ngx document.
+
+**Auth required**: Yes
+
+**URL parameters:**
+
+| Parameter | Type   | Description                |
+| --------- | ------ | -------------------------- |
+| `id`      | number | Paperless-ngx document ID  |
+
+**Response** (200 OK):
+
+```json
+{
+  "document": {
+    "id": 42,
+    "title": "Invoice from Builder Co",
+    "content": "Full document text content here...",
+    "tags": [
+      {
+        "id": 5,
+        "name": "invoice",
+        "color": "#ff0000",
+        "documentCount": 15
+      }
+    ],
+    "created": "2026-01-15",
+    "added": "2026-01-16T08:30:00Z",
+    "modified": "2026-01-16T08:30:00Z",
+    "correspondent": "Builder Co",
+    "documentType": "Invoice",
+    "archiveSerialNumber": 1042,
+    "originalFileName": "invoice-2026-001.pdf",
+    "pageCount": 2
+  }
+}
+```
+
+**Error responses:**
+
+| HTTP Status | Error Code                  | When                                |
+| ----------- | --------------------------- | ----------------------------------- |
+| 404         | `NOT_FOUND`                 | Document not found in Paperless-ngx |
+| 503         | `PAPERLESS_NOT_CONFIGURED`  | Paperless-ngx integration not set up |
+| 502         | `PAPERLESS_UNREACHABLE`     | Cannot connect to Paperless-ngx     |
+| 502         | `PAPERLESS_ERROR`           | Paperless-ngx returned an error     |
+
+---
+
+#### `GET /api/paperless/documents/:id/thumb`
+
+Fetch the thumbnail image for a Paperless-ngx document. Returns a binary image response (passthrough from Paperless-ngx).
+
+**Auth required**: Yes
+
+**URL parameters:**
+
+| Parameter | Type   | Description                |
+| --------- | ------ | -------------------------- |
+| `id`      | number | Paperless-ngx document ID  |
+
+**Response** (200 OK):
+
+- Content-Type: `image/webp` (or as returned by Paperless-ngx)
+- Body: Binary image data
+
+**Error responses:**
+
+| HTTP Status | Error Code                  | When                                |
+| ----------- | --------------------------- | ----------------------------------- |
+| 404         | `NOT_FOUND`                 | Document not found in Paperless-ngx |
+| 503         | `PAPERLESS_NOT_CONFIGURED`  | Paperless-ngx integration not set up |
+| 502         | `PAPERLESS_UNREACHABLE`     | Cannot connect to Paperless-ngx     |
+
+---
+
+#### `GET /api/paperless/documents/:id/preview`
+
+Fetch the preview PDF or original document for viewing. Returns a binary response (passthrough from Paperless-ngx).
+
+**Auth required**: Yes
+
+**URL parameters:**
+
+| Parameter | Type   | Description                |
+| --------- | ------ | -------------------------- |
+| `id`      | number | Paperless-ngx document ID  |
+
+**Response** (200 OK):
+
+- Content-Type: `application/pdf` (or as returned by Paperless-ngx)
+- Body: Binary document data
+
+**Error responses:**
+
+| HTTP Status | Error Code                  | When                                |
+| ----------- | --------------------------- | ----------------------------------- |
+| 404         | `NOT_FOUND`                 | Document not found in Paperless-ngx |
+| 503         | `PAPERLESS_NOT_CONFIGURED`  | Paperless-ngx integration not set up |
+| 502         | `PAPERLESS_UNREACHABLE`     | Cannot connect to Paperless-ngx     |
+
+---
+
+#### `GET /api/paperless/tags`
+
+List all tags from Paperless-ngx.
+
+**Auth required**: Yes
+
+**Response** (200 OK):
+
+```json
+{
+  "tags": [
+    {
+      "id": 5,
+      "name": "invoice",
+      "color": "#ff0000",
+      "documentCount": 15
+    },
+    {
+      "id": 12,
+      "name": "contract",
+      "color": "#0000ff",
+      "documentCount": 8
+    }
+  ]
+}
+```
+
+**Notes:**
+
+- Tags are not paginated (Paperless-ngx instances typically have fewer than ~100 tags).
+- The `documentCount` field indicates how many documents in Paperless-ngx have this tag.
+
+**Error responses:**
+
+| HTTP Status | Error Code                  | When                                |
+| ----------- | --------------------------- | ----------------------------------- |
+| 503         | `PAPERLESS_NOT_CONFIGURED`  | Paperless-ngx integration not set up |
+| 502         | `PAPERLESS_UNREACHABLE`     | Cannot connect to Paperless-ngx     |
+| 502         | `PAPERLESS_ERROR`           | Paperless-ngx returned an error     |
+
+---
+
+### Document Link Endpoints
+
+These endpoints manage the links between Cornerstone entities and Paperless-ngx documents. They operate on the local `document_links` table, not on Paperless-ngx directly.
+
+#### `POST /api/document-links`
+
+Create a link between a Cornerstone entity and a Paperless-ngx document.
+
+**Auth required**: Yes
+
+**Request body:**
+
+```json
+{
+  "entityType": "work_item",
+  "entityId": "550e8400-e29b-41d4-a716-446655440000",
+  "paperlessDocumentId": 42
+}
+```
+
+| Field                 | Type   | Validation                                                     |
+| --------------------- | ------ | -------------------------------------------------------------- |
+| `entityType`          | string | Required. One of: `work_item`, `household_item`, `invoice`.    |
+| `entityId`            | string | Required. Must reference an existing entity of the given type. |
+| `paperlessDocumentId` | number | Required. Must be a positive integer.                          |
+
+**Response** (201 Created):
+
+```json
+{
+  "documentLink": {
+    "id": "a1b2c3d4-e5f6-7890-abcd-ef1234567890",
+    "entityType": "work_item",
+    "entityId": "550e8400-e29b-41d4-a716-446655440000",
+    "paperlessDocumentId": 42,
+    "createdBy": {
+      "id": "user-uuid",
+      "displayName": "Admin User"
+    },
+    "createdAt": "2026-03-01T10:00:00.000Z"
+  }
+}
+```
+
+**Error responses:**
+
+| HTTP Status | Error Code               | When                                                    |
+| ----------- | ------------------------ | ------------------------------------------------------- |
+| 400         | `VALIDATION_ERROR`       | Invalid entity type, missing fields, or invalid ID format |
+| 404         | `NOT_FOUND`              | Referenced entity does not exist                        |
+| 409         | `DUPLICATE_DOCUMENT_LINK`| This exact link already exists                          |
+
+---
+
+#### `GET /api/document-links`
+
+List all document links for a given entity, enriched with Paperless-ngx document metadata.
+
+**Auth required**: Yes
+
+**Query parameters:**
+
+| Parameter   | Type   | Required | Description                                        |
+| ----------- | ------ | -------- | -------------------------------------------------- |
+| `entityType`| string | Yes      | One of: `work_item`, `household_item`, `invoice`   |
+| `entityId`  | string | Yes      | ID of the entity to get links for                  |
+
+**Response** (200 OK):
+
+```json
+{
+  "documentLinks": [
+    {
+      "id": "a1b2c3d4-e5f6-7890-abcd-ef1234567890",
+      "entityType": "work_item",
+      "entityId": "550e8400-e29b-41d4-a716-446655440000",
+      "paperlessDocumentId": 42,
+      "createdBy": {
+        "id": "user-uuid",
+        "displayName": "Admin User"
+      },
+      "createdAt": "2026-03-01T10:00:00.000Z",
+      "document": {
+        "id": 42,
+        "title": "Invoice from Builder Co",
+        "content": null,
+        "tags": [
+          {
+            "id": 5,
+            "name": "invoice",
+            "color": "#ff0000",
+            "documentCount": 15
+          }
+        ],
+        "created": "2026-01-15",
+        "added": "2026-01-16T08:30:00Z",
+        "modified": "2026-01-16T08:30:00Z",
+        "correspondent": "Builder Co",
+        "documentType": "Invoice",
+        "archiveSerialNumber": 1042,
+        "originalFileName": "invoice-2026-001.pdf",
+        "pageCount": 2
+      }
+    }
+  ]
+}
+```
+
+**Notes:**
+
+- Document metadata is fetched from Paperless-ngx on each request (no caching in Phase 1).
+- If a linked document has been deleted from Paperless-ngx, the `document` field will be `null`. The link itself is preserved.
+- The `content` field is set to `null` in list responses to reduce payload size. Use `GET /api/paperless/documents/:id` for full content.
+- Document links are not paginated (an entity typically has fewer than ~20 linked documents).
+- If Paperless-ngx is not configured, document links are returned without metadata (all `document` fields are `null`).
+
+**Error responses:**
+
+| HTTP Status | Error Code         | When                                             |
+| ----------- | ------------------ | ------------------------------------------------ |
+| 400         | `VALIDATION_ERROR` | Missing or invalid `entityType` or `entityId`    |
+
+---
+
+#### `DELETE /api/document-links/:id`
+
+Remove a link between a Cornerstone entity and a Paperless-ngx document.
+
+**Auth required**: Yes
+
+**URL parameters:**
+
+| Parameter | Type   | Description       |
+| --------- | ------ | ----------------- |
+| `id`      | string | Document link ID  |
+
+**Response** (204 No Content)
+
+**Error responses:**
+
+| HTTP Status | Error Code   | When                     |
+| ----------- | ------------ | ------------------------ |
+| 404         | `NOT_FOUND`  | Document link not found  |
+
+---
+
 ## Deviation Log
 
 | Date       | Page Section                             | Deviation                                                                                                                                                   | Resolution                                                                                                                                                                  |

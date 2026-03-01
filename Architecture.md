@@ -228,10 +228,37 @@ The error handler registers after config (to access `NODE_ENV` for production mo
 
 ### Paperless-ngx Integration
 
-- API proxy pattern: client requests go through Fastify, which proxies to Paperless-ngx
-- No direct client-to-Paperless-ngx communication
-- Document references stored as Paperless-ngx document IDs in the database
-- Metadata and thumbnails fetched on demand via the proxy
+See [ADR-015: Paperless-ngx Integration Architecture](ADR-015-Paperless-ngx-Integration-Architecture) for detailed rationale.
+
+**Communication pattern:** All Paperless-ngx API requests are proxied through the Fastify server. The browser never communicates directly with Paperless-ngx. This keeps the API token secure on the server and avoids CORS issues.
+
+**Proxy endpoints** under `/api/paperless/` provide a curated subset of the Paperless-ngx API:
+
+- `GET /api/paperless/status` -- Check if Paperless-ngx is configured and reachable
+- `GET /api/paperless/documents` -- Search/browse documents (with pagination, filtering, sorting)
+- `GET /api/paperless/documents/:id` -- Single document metadata
+- `GET /api/paperless/documents/:id/thumb` -- Document thumbnail (binary passthrough)
+- `GET /api/paperless/documents/:id/preview` -- Document preview/PDF (binary passthrough)
+- `GET /api/paperless/tags` -- List all Paperless-ngx tags
+
+**Document linking** uses a polymorphic `document_links` table that stores references between Cornerstone entities (work items, household items, invoices) and Paperless-ngx document IDs. Links are managed via:
+
+- `POST /api/document-links` -- Create a link
+- `GET /api/document-links?entityType=...&entityId=...` -- List links for an entity
+- `DELETE /api/document-links/:id` -- Remove a link
+
+**Configuration:** Two environment variables control the integration:
+
+| Variable              | Default | Description                                                 |
+| --------------------- | ------- | ----------------------------------------------------------- |
+| `PAPERLESS_URL`       | (none)  | Base URL of the Paperless-ngx instance                      |
+| `PAPERLESS_API_TOKEN` | (none)  | API authentication token for Paperless-ngx                  |
+
+The integration is enabled when both variables are set. If either is missing, proxy endpoints return `503 SERVICE_UNAVAILABLE`.
+
+**API version pinning:** All upstream requests include `Accept: application/json; version=5` to ensure a stable API contract.
+
+**Caching:** No server-side cache in the initial implementation. With fewer than 5 users, request volume is minimal. An in-memory LRU cache can be added later without changing the API contract.
 
 ### Static Asset Serving
 
@@ -264,7 +291,16 @@ All configuration is via environment variables:
 | `OIDC_CLIENT_SECRET` | (none)   | OIDC client secret                                                                 |
 | `OIDC_REDIRECT_URI`  | (none)   | OIDC callback URL (e.g., `https://cornerstone.example.com/api/auth/oidc/callback`) |
 
-OIDC is enabled when all four OIDC variables are set. Additional variables for Paperless-ngx will be defined as that feature is implemented.
+OIDC is enabled when all four OIDC variables are set.
+
+### Paperless-ngx
+
+| Variable              | Default | Description                                                                         |
+| --------------------- | ------- | ----------------------------------------------------------------------------------- |
+| `PAPERLESS_URL`       | (none)  | Base URL of the Paperless-ngx instance (e.g., `http://paperless:8000`)              |
+| `PAPERLESS_API_TOKEN` | (none)  | API authentication token for Paperless-ngx (obtain from Paperless-ngx admin panel)  |
+
+Paperless-ngx integration is enabled when both `PAPERLESS_URL` and `PAPERLESS_API_TOKEN` are set. If either is missing, all `/api/paperless/*` endpoints return 503.
 
 ## Deployment
 
