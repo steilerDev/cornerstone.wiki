@@ -2020,6 +2020,88 @@ Deletes a budget line. Fails with 409 Conflict if the budget line has invoices l
 
 ---
 
+#### `GET /api/work-items/:workItemId/subsidy-payback`
+
+Calculates the expected subsidy payback range for a specific work item. Returns the total min/max payback amounts and a per-subsidy breakdown. Only non-rejected subsidies linked to the work item are included.
+
+**Auth required**: Yes
+
+**Path parameters:**
+
+| Parameter    | Type   | Description    |
+| ------------ | ------ | -------------- |
+| `workItemId` | string | Work item UUID |
+
+**Response** (200 OK):
+
+```json
+{
+  "workItemId": "a1b2c3d4-e5f6-7890-abcd-ef1234567890",
+  "minTotalPayback": 8500.0,
+  "maxTotalPayback": 12500.0,
+  "subsidies": [
+    {
+      "subsidyProgramId": "sp-001",
+      "name": "Energy Efficiency Grant",
+      "reductionType": "percentage",
+      "reductionValue": 15,
+      "minPayback": 6000.0,
+      "maxPayback": 10000.0
+    },
+    {
+      "subsidyProgramId": "sp-002",
+      "name": "Regional Housing Support",
+      "reductionType": "fixed",
+      "reductionValue": 2500,
+      "minPayback": 2500.0,
+      "maxPayback": 2500.0
+    }
+  ]
+}
+```
+
+**Response type definitions:**
+
+```typescript
+interface WorkItemSubsidyPaybackResponse {
+  workItemId: string;
+  /** Minimum total payback across all non-rejected linked subsidies. */
+  minTotalPayback: number;
+  /** Maximum total payback across all non-rejected linked subsidies. */
+  maxTotalPayback: number;
+  /** Per-subsidy breakdown. Empty array when no subsidies are linked. */
+  subsidies: WorkItemSubsidyPaybackEntry[];
+}
+
+interface WorkItemSubsidyPaybackEntry {
+  subsidyProgramId: string;
+  name: string;
+  reductionType: 'percentage' | 'fixed';
+  reductionValue: number;
+  /** Minimum expected payback (lower bound based on confidence margins). */
+  minPayback: number;
+  /** Maximum expected payback (upper bound based on confidence margins). */
+  maxPayback: number;
+}
+```
+
+**Error responses:**
+
+| HTTP Status | Error Code     | When                                  |
+| ----------- | -------------- | ------------------------------------- |
+| 401         | `UNAUTHORIZED` | No valid session                      |
+| 404         | `NOT_FOUND`    | Work item does not exist              |
+
+**Notes:**
+
+- For **percentage** subsidies, the payback for each matching budget line is computed as: `lineAmount * (reductionValue / 100)`. The min/max range reflects confidence margins on non-invoiced budget lines. For invoiced lines, the actual cost is used (minPayback === maxPayback for that line).
+- For **fixed** subsidies, the payback is the fixed amount regardless of budget line values: `minPayback === maxPayback === reductionValue`.
+- A subsidy matches a budget line if: (a) the subsidy is linked to the work item, (b) the subsidy is not rejected, and (c) the subsidy's applicable categories include the budget line's category (or the subsidy has no category restrictions, making it universal).
+- When no subsidies are linked to the work item, all totals are 0 and `subsidies` is an empty array.
+- The confidence margin ranges are: own_estimate (plus/minus 20%), professional_estimate (plus/minus 10%), quote (plus/minus 5%), invoice (plus/minus 0%).
+
+---
+
 ## EPIC-05: Budget Management
 
 Budget management endpoints for tracking construction costs, vendors, invoices, financing sources, and subsidy programs. All endpoints in this section require authentication. Both admin and member roles can perform all budget operations (no role restriction).
@@ -3302,11 +3384,16 @@ interface BudgetOverview {
   remainingVsActualPaid: number; // availableFunds - actualCostPaid
   remainingVsActualClaimed: number; // availableFunds - actualCostClaimed
 
+  remainingVsMinPlannedWithPayback: number; // availableFunds + minTotalPayback - minPlanned
+  remainingVsMaxPlannedWithPayback: number; // availableFunds + maxTotalPayback - maxPlanned
+
   categorySummaries: CategoryBudgetSummary[];
 
   subsidySummary: {
     totalReductions: number; // Total subsidy reductions across all budget lines
     activeSubsidyCount: number; // Count of non-rejected subsidy programs
+    minTotalPayback: number; // Sum of min expected payback across all work items with linked subsidies
+    maxTotalPayback: number; // Sum of max expected payback across all work items with linked subsidies
   };
 }
 ```
@@ -3323,6 +3410,11 @@ interface BudgetOverview {
 - A subsidy applies to a budget line only if: (a) the subsidy is linked to the budget line's work item, (b) the subsidy's status is not `rejected`, and (c) the subsidy's applicable categories include the budget line's category (or the subsidy has no category restrictions, making it universal).
 - Percentage subsidies reduce each matching line's planned amount by the percentage.
 - Fixed subsidies are divided equally across all matching budget lines for that (work item, subsidy) pair.
+
+**Notes on payback-adjusted remaining perspectives:**
+
+- `remainingVsMinPlannedWithPayback` and `remainingVsMaxPlannedWithPayback` account for expected subsidy payback amounts. Formula: `availableFunds + totalPayback - totalPlanned`. This answers the question "how much remains if we receive the expected subsidy reimbursements?"
+- `subsidySummary.minTotalPayback` and `subsidySummary.maxTotalPayback` aggregate payback calculations across all work items that have linked, non-rejected subsidies. The min/max range reflects confidence margins on non-invoiced budget lines (same rules as the per-work-item `GET /api/work-items/:workItemId/subsidy-payback` endpoint).
 
 **Notes on the `categorySummaries` array:**
 
@@ -3360,6 +3452,8 @@ Returns aggregated project-level budget data for the dashboard. This endpoint co
     "remainingVsActualCost": 415000.0,
     "remainingVsActualPaid": 430000.0,
     "remainingVsActualClaimed": 475000.0,
+    "remainingVsMinPlannedWithPayback": 235000.0,
+    "remainingVsMaxPlannedWithPayback": 147500.0,
     "categorySummaries": [
       {
         "categoryId": "bc-materials",
@@ -3390,7 +3484,9 @@ Returns aggregated project-level budget data for the dashboard. This endpoint co
     ],
     "subsidySummary": {
       "totalReductions": 15000.0,
-      "activeSubsidyCount": 2
+      "activeSubsidyCount": 2,
+      "minTotalPayback": 15000.0,
+      "maxTotalPayback": 17500.0
     }
   }
 }
@@ -3849,6 +3945,7 @@ interface ScheduledItem {
   latestFinishDate: string;          // Latest finish (LF) - ISO 8601 date
   totalFloat: number;                // Days of slack: LS - ES (0 = critical)
   isCritical: boolean;               // true if on the critical path
+  isLate: boolean;                   // true when dates were clamped to today (behind schedule)
 }
 
 type ScheduleWarningType = 'start_before_violated' | 'no_duration' | 'already_completed';
@@ -3876,6 +3973,7 @@ interface ScheduleWarning {
 - The scheduling engine only processes work items that have at least one dependency or a `duration_days` value. Orphan work items with no dates and no dependencies are excluded.
 - Items with status `completed` are included in the schedule calculation (their dates are fixed), but a warning of type `already_completed` is generated if their dates would change.
 - The `criticalPath` array contains work item IDs in topological order (from project start to project end).
+- The `isLate` flag indicates that the scheduling engine clamped an item's dates to today because they fell in the past. Rule 2: a `not_started` item whose computed start is before today has its start floored to today. Rule 3: an `in_progress` item whose computed end is before today has its end floored to today. When actual dates are set (Rule 1), they take precedence and `isLate` is `false`.
 
 ---
 
