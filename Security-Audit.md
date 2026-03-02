@@ -29,6 +29,9 @@ This page documents all security findings for Cornerstone, maintained by the `se
 | [getStatus error field leaks internal connectivity details](#low-getstatus-error-field-leaks-internal-connectivity-details) | Low | Resolved | #362 |
 | [Binary content-type passthrough allows arbitrary MIME types](#low-binary-content-type-passthrough-allows-arbitrary-mime-types) | Low | Resolved | #362 |
 | [tags query parameter lacks format validation](#low-tags-query-parameter-lacks-format-validation) | Low | Resolved | #362 |
+| [No ownership check on DELETE /api/document-links/:id](#low-no-ownership-check-on-delete-apidocument-linksid) | Low | Open | #363 |
+| [deleteLinkSchema params lacks additionalProperties: false](#informational-deletelinkschemalinkschema-params-lacks-additionalproperties-false) | Informational | Open | #363 |
+| [entityId field has no maxLength bound](#informational-entityid-field-has-no-maxlength-bound) | Informational | Open | #363 |
 
 ---
 
@@ -718,6 +721,105 @@ No confidentiality or authorization risk. An authenticated user could store an i
 
 ---
 
+### [LOW] No Ownership Check on DELETE /api/document-links/:id
+
+**OWASP Category**: A01 — Broken Access Control (horizontal privilege escalation)
+**Severity**: Low
+**Status**: Open
+**Date Found**: 2026-03-02
+**PR**: #363
+
+**Description**:
+`DELETE /api/document-links/:id` allows any authenticated user to delete any document link by its ID regardless of who created it. The `createdBy` field is persisted on the link but is not consulted during deletion. A member-role user who knows or guesses a link ID created by another user can delete it.
+
+This finding requires a design decision. If the intent is that all authenticated users share equal write access to document links (consistent with how work items, budget lines, and invoices are managed in this single-tenant application), this is acceptable as an accepted design decision. If the intent is that only the link creator or an Admin can delete links, an ownership or role check must be added.
+
+**Affected Files**:
+
+- `server/src/routes/documentLinks.ts` — delete handler calls `documentLinkService.deleteLink(fastify.db, request.params.id)` with no ownership or role check
+- `server/src/services/documentLinkService.ts` — `deleteLink()` performs no ownership validation
+
+**Proof of Concept**:
+1. User A creates a document link → receives link ID `link-abc`
+2. User B (any authenticated user) sends `DELETE /api/document-links/link-abc` → 204 No Content, link deleted
+
+**Remediation**:
+If ownership restriction is desired, add a creator or role check before deletion:
+
+```typescript
+// In the delete handler:
+const existing = documentLinkService.getLinkById(fastify.db, request.params.id);
+if (!existing) throw new NotFoundError('Document link not found');
+if (existing.createdBy?.id !== request.user.id && request.user.role !== 'admin') {
+  throw new ForbiddenError('Cannot delete a link created by another user');
+}
+documentLinkService.deleteLink(fastify.db, request.params.id);
+```
+
+If the design intent is equal access (consistent with rest of the application), document this in ADR-015 and close this finding as Accepted Risk.
+
+**Risk if Unaddressed**:
+Any authenticated user can delete any document link created by any other user. In this single-tenant, trusted-user deployment model the blast radius is low — there is no cross-tenant data leakage, only potential collaborative disruption between users who already share all data.
+
+---
+
+### [INFORMATIONAL] deleteLinkSchema params Lacks additionalProperties: false
+
+**OWASP Category**: A05 — Security Misconfiguration (defense-in-depth gap)
+**Severity**: Informational
+**Status**: Open
+**Date Found**: 2026-03-02
+**PR**: #363
+
+**Description**:
+The `deleteLinkSchema` for `DELETE /api/document-links/:id` does not set `additionalProperties: false` on the `params` schema, inconsistent with `createLinkSchema` and `listLinksSchema` in the same file which correctly set `additionalProperties: false`. This is the same pattern noted in the existing finding for `getInvoiceByIdSchema`. Path parameters cannot contain unexpected extra fields in Fastify's positional router so there is no exploitable vector.
+
+**Affected Files**:
+
+- `server/src/routes/documentLinks.ts` — `deleteLinkSchema.params` lacks `additionalProperties: false`
+
+**Remediation**:
+```typescript
+const deleteLinkSchema = {
+  params: {
+    type: 'object',
+    required: ['id'],
+    properties: {
+      id: { type: 'string' },
+    },
+    additionalProperties: false,
+  },
+};
+```
+
+**Risk if Unaddressed**:
+None. Informational best-practice recommendation only.
+
+---
+
+### [INFORMATIONAL] entityId Field Has No maxLength Bound
+
+**OWASP Category**: A05 — Security Misconfiguration (defense-in-depth gap)
+**Severity**: Informational
+**Status**: Open
+**Date Found**: 2026-03-02
+**PR**: #363
+
+**Description**:
+The `entityId` field in both `createLinkSchema` (body) and `listLinksSchema` (querystring) sets `minLength: 1` but no `maxLength`. Entity IDs are UUIDs (36 characters) in practice. All DB operations use Drizzle ORM parameterized queries so there is no injection risk; SQLite TEXT columns are unbounded. This is consistent with the existing open finding "Missing server-side maxLength on text fields".
+
+**Affected Files**:
+
+- `server/src/routes/documentLinks.ts` — `createLinkSchema.body.properties.entityId` and `listLinksSchema.querystring.properties.entityId` lack `maxLength`
+
+**Remediation**:
+Add `maxLength: 36` to both `entityId` schema definitions to match the UUID format used throughout the application.
+
+**Risk if Unaddressed**:
+An authenticated user could store an oversized string in the `entity_id` column. No SQL injection or authorization risk. Low practical impact.
+
+---
+
 ## Design Review Phase
 
 _No separate design-phase findings; security was reviewed inline with each implementation PR._
@@ -748,3 +850,4 @@ _No separate design-phase findings; security was reviewed inline with each imple
 | 2026-02-27 | Retrospective improvements — dep pinning, shared CSS, formatDate, invoiceService refactor (PR #316) | security-engineer |
 | 2026-03-01 | EPIC-08 Paperless-ngx proxy service — backend foundation (PR #362) | security-engineer |
 | 2026-03-01 | EPIC-08 PR #362 round 2 — remediation verification (SSRF, content-type allowlist, error sanitization, tags pattern) | security-engineer |
+| 2026-03-02 | EPIC-08 Story 8.2 — Document Links Schema & CRUD API (PR #363) | security-engineer |
