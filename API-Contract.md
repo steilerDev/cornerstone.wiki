@@ -4752,6 +4752,1056 @@ Remove a link between a Cornerstone entity and a Paperless-ngx document.
 
 ---
 
+## EPIC-04: Household Items & Furniture Management
+
+Household items and furniture management endpoints. Household items are a distinct entity from work items (see [ADR-016](ADR-016-Household-Items-Architecture)), with their own purchase status workflow, category system, delivery tracking, and budget integration. All endpoints require authentication. Both admin and member roles can perform all household item operations (no role restriction).
+
+### Household Item Response Shapes
+
+```typescript
+type HouseholdItemCategory =
+  | 'furniture'
+  | 'appliances'
+  | 'fixtures'
+  | 'decor'
+  | 'electronics'
+  | 'outdoor'
+  | 'storage'
+  | 'other';
+
+type HouseholdItemStatus =
+  | 'not_ordered'
+  | 'ordered'
+  | 'in_transit'
+  | 'delivered';
+
+interface VendorSummary {
+  id: string;
+  name: string;
+  specialty: string | null;
+}
+
+/** Returned in list responses (GET /api/household-items). */
+interface HouseholdItemSummary {
+  id: string;
+  name: string;
+  description: string | null;
+  category: HouseholdItemCategory;
+  status: HouseholdItemStatus;
+  vendor: VendorSummary | null;
+  url: string | null;
+  room: string | null;
+  quantity: number;
+  orderDate: string | null;        // YYYY-MM-DD
+  expectedDeliveryDate: string | null;  // YYYY-MM-DD
+  actualDeliveryDate: string | null;    // YYYY-MM-DD
+  createdBy: UserSummary | null;
+  createdAt: string;               // ISO 8601
+  updatedAt: string;               // ISO 8601
+  /** IDs of tags attached to this item. */
+  tagIds: string[];
+  /** Number of budget lines. */
+  budgetLineCount: number;
+  /** Sum of plannedAmount across all budget lines. */
+  totalPlannedAmount: number;
+}
+
+/** Returned in detail responses (GET /api/household-items/:id). */
+interface HouseholdItemDetail extends HouseholdItemSummary {
+  /** Full tag objects. */
+  tags: Tag[];
+  /** Linked work item summaries. */
+  workItems: WorkItemSummary[];
+  /** Linked subsidy program summaries. */
+  subsidies: SubsidyProgramSummary[];
+}
+
+/** Lightweight subsidy reference embedded in detail response. */
+interface SubsidyProgramSummary {
+  id: string;
+  name: string;
+  reductionType: 'percentage' | 'fixed';
+  reductionValue: number;
+  applicationStatus: SubsidyApplicationStatus;
+}
+```
+
+### Household Item Endpoints
+
+#### `GET /api/household-items`
+
+Returns a paginated, filterable, sortable list of household items.
+
+**Auth required**: Yes
+
+**Query parameters:**
+
+| Parameter  | Type   | Default      | Description                                                                      |
+| ---------- | ------ | ------------ | -------------------------------------------------------------------------------- |
+| `page`     | number | 1            | Page number (1-indexed)                                                          |
+| `pageSize` | number | 25           | Items per page (max 100)                                                         |
+| `category` | string | (all)        | Filter by category (e.g., `furniture`, `appliances`)                             |
+| `status`   | string | (all)        | Filter by status (e.g., `not_ordered`, `ordered`)                                |
+| `vendorId` | string | (all)        | Filter by vendor UUID                                                            |
+| `room`     | string | (all)        | Filter by room (exact match)                                                     |
+| `tagId`    | string | (all)        | Filter by tag UUID (items that have this tag)                                    |
+| `q`        | string | (none)       | Full-text search across name, description, room                                  |
+| `sortBy`   | string | `created_at` | Sort field: `name`, `category`, `status`, `room`, `order_date`, `expected_delivery_date`, `created_at`, `updated_at` |
+| `sortOrder`| string | `desc`       | Sort direction: `asc` or `desc`                                                  |
+
+**Response** (200 OK):
+
+```json
+{
+  "items": [
+    {
+      "id": "hi-001",
+      "name": "Kitchen Island",
+      "description": "Custom maple kitchen island with granite top",
+      "category": "furniture",
+      "status": "ordered",
+      "vendor": {
+        "id": "v-ikea",
+        "name": "IKEA",
+        "specialty": "Furniture"
+      },
+      "url": "https://example.com/kitchen-island",
+      "room": "Kitchen",
+      "quantity": 1,
+      "orderDate": "2026-03-01",
+      "expectedDeliveryDate": "2026-04-15",
+      "actualDeliveryDate": null,
+      "createdBy": {
+        "id": "u1",
+        "displayName": "Admin User",
+        "email": "admin@example.com"
+      },
+      "createdAt": "2026-02-28T10:00:00.000Z",
+      "updatedAt": "2026-03-01T14:30:00.000Z",
+      "tagIds": ["tag-kitchen", "tag-priority"],
+      "budgetLineCount": 2,
+      "totalPlannedAmount": 3500.00
+    }
+  ],
+  "pagination": {
+    "page": 1,
+    "pageSize": 25,
+    "totalItems": 12,
+    "totalPages": 1
+  }
+}
+```
+
+**Error responses:**
+
+| HTTP Status | Error Code        | When                                                    |
+| ----------- | ----------------- | ------------------------------------------------------- |
+| 400         | `VALIDATION_ERROR`| Invalid query parameters                                |
+| 401         | `UNAUTHORIZED`    | No valid session                                        |
+
+---
+
+#### `POST /api/household-items`
+
+Creates a new household item. The `createdBy` is automatically set to the authenticated user.
+
+**Auth required**: Yes
+
+**Request body:**
+
+```json
+{
+  "name": "Kitchen Island",
+  "description": "Custom maple kitchen island with granite top",
+  "category": "furniture",
+  "status": "not_ordered",
+  "vendorId": "v-ikea",
+  "url": "https://example.com/kitchen-island",
+  "room": "Kitchen",
+  "quantity": 1,
+  "orderDate": null,
+  "expectedDeliveryDate": "2026-04-15",
+  "actualDeliveryDate": null,
+  "tagIds": ["tag-kitchen", "tag-priority"]
+}
+```
+
+| Field                  | Type             | Required | Validation                                                                         |
+| ---------------------- | ---------------- | -------- | ---------------------------------------------------------------------------------- |
+| `name`                 | string           | Yes      | 1-500 characters                                                                   |
+| `description`          | string \| null   | No       | Max 5000 characters                                                                |
+| `category`             | string           | No       | One of: `furniture`, `appliances`, `fixtures`, `decor`, `electronics`, `outdoor`, `storage`, `other`. Default: `other` |
+| `status`               | string           | No       | One of: `not_ordered`, `ordered`, `in_transit`, `delivered`. Default: `not_ordered` |
+| `vendorId`             | string \| null   | No       | Must be a valid vendor UUID if provided                                            |
+| `url`                  | string \| null   | No       | Max 2000 characters                                                                |
+| `room`                 | string \| null   | No       | Max 200 characters                                                                 |
+| `quantity`             | number           | No       | Integer >= 1. Default: 1                                                           |
+| `orderDate`            | string \| null   | No       | YYYY-MM-DD format                                                                  |
+| `expectedDeliveryDate` | string \| null   | No       | YYYY-MM-DD format                                                                  |
+| `actualDeliveryDate`   | string \| null   | No       | YYYY-MM-DD format                                                                  |
+| `tagIds`               | string[]         | No       | Array of valid tag UUIDs. Default: []                                              |
+
+**Response** (201 Created):
+
+```json
+{
+  "householdItem": {
+    "id": "hi-001",
+    "name": "Kitchen Island",
+    "...": "full HouseholdItemDetail shape"
+  }
+}
+```
+
+**Error responses:**
+
+| HTTP Status | Error Code         | When                                                 |
+| ----------- | ------------------ | ---------------------------------------------------- |
+| 400         | `VALIDATION_ERROR` | Invalid or missing fields                            |
+| 401         | `UNAUTHORIZED`     | No valid session                                     |
+| 404         | `NOT_FOUND`        | Referenced vendorId or tagId does not exist           |
+
+---
+
+#### `GET /api/household-items/:id`
+
+Returns the full detail of a household item, including tags, linked work items, and linked subsidies.
+
+**Auth required**: Yes
+
+**URL parameters:**
+
+| Parameter | Type   | Description        |
+| --------- | ------ | ------------------ |
+| `id`      | string | Household item UUID |
+
+**Response** (200 OK):
+
+```json
+{
+  "householdItem": {
+    "id": "hi-001",
+    "name": "Kitchen Island",
+    "description": "Custom maple kitchen island with granite top",
+    "category": "furniture",
+    "status": "ordered",
+    "vendor": { "id": "v-ikea", "name": "IKEA", "specialty": "Furniture" },
+    "url": "https://example.com/kitchen-island",
+    "room": "Kitchen",
+    "quantity": 1,
+    "orderDate": "2026-03-01",
+    "expectedDeliveryDate": "2026-04-15",
+    "actualDeliveryDate": null,
+    "createdBy": { "id": "u1", "displayName": "Admin User", "email": "admin@example.com" },
+    "createdAt": "2026-02-28T10:00:00.000Z",
+    "updatedAt": "2026-03-01T14:30:00.000Z",
+    "tagIds": ["tag-kitchen", "tag-priority"],
+    "budgetLineCount": 2,
+    "totalPlannedAmount": 3500.00,
+    "tags": [
+      { "id": "tag-kitchen", "name": "Kitchen", "color": "#E57373" },
+      { "id": "tag-priority", "name": "Priority", "color": "#FFB74D" }
+    ],
+    "workItems": [
+      { "id": "wi-001", "title": "Install Kitchen Cabinets", "status": "not_started" }
+    ],
+    "subsidies": [
+      {
+        "id": "sp-001",
+        "name": "Energy Efficiency Grant",
+        "reductionType": "percentage",
+        "reductionValue": 15,
+        "applicationStatus": "approved"
+      }
+    ]
+  }
+}
+```
+
+**Error responses:**
+
+| HTTP Status | Error Code     | When                         |
+| ----------- | -------------- | ---------------------------- |
+| 401         | `UNAUTHORIZED` | No valid session             |
+| 404         | `NOT_FOUND`    | Household item ID not found  |
+
+---
+
+#### `PATCH /api/household-items/:id`
+
+Updates an existing household item. All fields are optional; only provided fields are updated. Sending `tagIds` replaces the entire tag set (set-semantics).
+
+**Auth required**: Yes
+
+**URL parameters:**
+
+| Parameter | Type   | Description        |
+| --------- | ------ | ------------------ |
+| `id`      | string | Household item UUID |
+
+**Request body:**
+
+```json
+{
+  "name": "Updated Kitchen Island",
+  "status": "in_transit",
+  "tagIds": ["tag-kitchen"]
+}
+```
+
+| Field                  | Type             | Required | Validation                                                       |
+| ---------------------- | ---------------- | -------- | ---------------------------------------------------------------- |
+| `name`                 | string           | No       | 1-500 characters                                                 |
+| `description`          | string \| null   | No       | Max 5000 characters                                              |
+| `category`             | string           | No       | One of the valid categories                                      |
+| `status`               | string           | No       | One of the valid statuses                                        |
+| `vendorId`             | string \| null   | No       | Must be a valid vendor UUID if provided; null clears the vendor  |
+| `url`                  | string \| null   | No       | Max 2000 characters                                              |
+| `room`                 | string \| null   | No       | Max 200 characters                                               |
+| `quantity`             | number           | No       | Integer >= 1                                                     |
+| `orderDate`            | string \| null   | No       | YYYY-MM-DD format                                                |
+| `expectedDeliveryDate` | string \| null   | No       | YYYY-MM-DD format                                                |
+| `actualDeliveryDate`   | string \| null   | No       | YYYY-MM-DD format                                                |
+| `tagIds`               | string[]         | No       | Array of valid tag UUIDs (replaces entire tag set)               |
+
+**Response** (200 OK):
+
+```json
+{
+  "householdItem": {
+    "...": "full HouseholdItemDetail shape"
+  }
+}
+```
+
+**Error responses:**
+
+| HTTP Status | Error Code         | When                                            |
+| ----------- | ------------------ | ----------------------------------------------- |
+| 400         | `VALIDATION_ERROR` | Invalid fields or no fields provided             |
+| 401         | `UNAUTHORIZED`     | No valid session                                 |
+| 404         | `NOT_FOUND`        | Household item or referenced vendor/tag not found |
+
+---
+
+#### `DELETE /api/household-items/:id`
+
+Deletes a household item and all associated data (tags, notes, budget lines, work item links, subsidy links). Also cleans up any `document_links` entries for this household item.
+
+**Auth required**: Yes
+
+**URL parameters:**
+
+| Parameter | Type   | Description        |
+| --------- | ------ | ------------------ |
+| `id`      | string | Household item UUID |
+
+**Response** (204 No Content)
+
+**Error responses:**
+
+| HTTP Status | Error Code     | When                        |
+| ----------- | -------------- | --------------------------- |
+| 401         | `UNAUTHORIZED` | No valid session            |
+| 404         | `NOT_FOUND`    | Household item ID not found |
+
+**Notes:**
+
+- Cascade deletes handle `household_item_tags`, `household_item_notes`, `household_item_budgets`, `household_item_work_items`, and `household_item_subsidies` via FK ON DELETE CASCADE.
+- `document_links` entries must be cleaned up in application code (no FK constraint on polymorphic table).
+
+---
+
+### Household Item Note Endpoints
+
+Notes are nested under household items. Each note represents a comment or observation about the item. Notes are NOT paginated (a household item typically has fewer than ~50 notes).
+
+#### `GET /api/household-items/:householdItemId/notes`
+
+Returns all notes for a household item, ordered by creation date (newest first).
+
+**Auth required**: Yes
+
+**Path parameters:**
+
+| Parameter          | Type   | Description         |
+| ------------------ | ------ | ------------------- |
+| `householdItemId`  | string | Household item UUID |
+
+**Response** (200 OK):
+
+```json
+{
+  "notes": [
+    {
+      "id": "n1",
+      "householdItemId": "hi-001",
+      "content": "Confirmed color matches kitchen theme",
+      "createdBy": {
+        "id": "u1",
+        "displayName": "Admin User",
+        "email": "admin@example.com"
+      },
+      "createdAt": "2026-03-01T10:00:00.000Z",
+      "updatedAt": "2026-03-01T10:00:00.000Z"
+    }
+  ]
+}
+```
+
+**Error responses:**
+
+| HTTP Status | Error Code     | When                         |
+| ----------- | -------------- | ---------------------------- |
+| 401         | `UNAUTHORIZED` | No valid session             |
+| 404         | `NOT_FOUND`    | Household item ID not found  |
+
+---
+
+#### `POST /api/household-items/:householdItemId/notes`
+
+Creates a new note on a household item. The `createdBy` is automatically set to the authenticated user.
+
+**Auth required**: Yes
+
+**Path parameters:**
+
+| Parameter          | Type   | Description         |
+| ------------------ | ------ | ------------------- |
+| `householdItemId`  | string | Household item UUID |
+
+**Request body:**
+
+```json
+{
+  "content": "Confirmed color matches kitchen theme"
+}
+```
+
+| Field     | Type   | Required | Validation                  |
+| --------- | ------ | -------- | --------------------------- |
+| `content` | string | Yes      | 1-10000 characters          |
+
+**Response** (201 Created):
+
+```json
+{
+  "note": {
+    "id": "n1",
+    "householdItemId": "hi-001",
+    "content": "Confirmed color matches kitchen theme",
+    "createdBy": { "id": "u1", "displayName": "Admin User", "email": "admin@example.com" },
+    "createdAt": "2026-03-01T10:00:00.000Z",
+    "updatedAt": "2026-03-01T10:00:00.000Z"
+  }
+}
+```
+
+**Error responses:**
+
+| HTTP Status | Error Code         | When                                            |
+| ----------- | ------------------ | ----------------------------------------------- |
+| 400         | `VALIDATION_ERROR` | Invalid or missing content                       |
+| 401         | `UNAUTHORIZED`     | No valid session                                 |
+| 404         | `NOT_FOUND`        | Household item ID not found                      |
+
+---
+
+#### `PATCH /api/household-items/:householdItemId/notes/:noteId`
+
+Updates an existing note. Only the note author or an admin can update a note.
+
+**Auth required**: Yes
+
+**Path parameters:**
+
+| Parameter          | Type   | Description         |
+| ------------------ | ------ | ------------------- |
+| `householdItemId`  | string | Household item UUID |
+| `noteId`           | string | Note UUID           |
+
+**Request body:**
+
+```json
+{
+  "content": "Updated note content"
+}
+```
+
+| Field     | Type   | Required | Validation                  |
+| --------- | ------ | -------- | --------------------------- |
+| `content` | string | Yes      | 1-10000 characters          |
+
+**Response** (200 OK):
+
+```json
+{
+  "note": {
+    "...": "full note shape"
+  }
+}
+```
+
+**Error responses:**
+
+| HTTP Status | Error Code         | When                                               |
+| ----------- | ------------------ | -------------------------------------------------- |
+| 400         | `VALIDATION_ERROR` | Invalid content                                     |
+| 401         | `UNAUTHORIZED`     | No valid session                                    |
+| 403         | `FORBIDDEN`        | User is not the author and not an admin             |
+| 404         | `NOT_FOUND`        | Household item or note ID not found                 |
+
+---
+
+#### `DELETE /api/household-items/:householdItemId/notes/:noteId`
+
+Deletes a note. Only the note author or an admin can delete a note.
+
+**Auth required**: Yes
+
+**Path parameters:**
+
+| Parameter          | Type   | Description         |
+| ------------------ | ------ | ------------------- |
+| `householdItemId`  | string | Household item UUID |
+| `noteId`           | string | Note UUID           |
+
+**Response** (204 No Content)
+
+**Error responses:**
+
+| HTTP Status | Error Code     | When                                               |
+| ----------- | -------------- | -------------------------------------------------- |
+| 401         | `UNAUTHORIZED` | No valid session                                    |
+| 403         | `FORBIDDEN`    | User is not the author and not an admin             |
+| 404         | `NOT_FOUND`    | Household item or note ID not found                 |
+
+---
+
+### Household Item Budget Line Endpoints
+
+Budget lines are nested under household items. Each budget line represents a cost estimate or allocation with its own confidence level, optional vendor, budget category, and budget source. Budget lines are NOT paginated. The structure mirrors work item budget lines exactly, except household item budget lines do **not** link to invoices.
+
+#### `GET /api/household-items/:householdItemId/budgets`
+
+Returns all budget lines for a household item.
+
+**Auth required**: Yes
+
+**Path parameters:**
+
+| Parameter          | Type   | Description         |
+| ------------------ | ------ | ------------------- |
+| `householdItemId`  | string | Household item UUID |
+
+**Response** (200 OK):
+
+```json
+{
+  "budgets": [
+    {
+      "id": "hb-001",
+      "householdItemId": "hi-001",
+      "description": "Kitchen island base unit",
+      "plannedAmount": 2500.00,
+      "confidence": "quote",
+      "confidenceMargin": 0.05,
+      "budgetCategory": {
+        "id": "bc-furniture",
+        "name": "Furniture",
+        "description": "Furniture and fixtures",
+        "color": "#8B5CF6",
+        "sortOrder": 3,
+        "createdAt": "2026-02-20T10:00:00.000Z",
+        "updatedAt": "2026-02-20T10:00:00.000Z"
+      },
+      "budgetSource": {
+        "id": "bs-1",
+        "name": "Savings Account",
+        "sourceType": "savings"
+      },
+      "vendor": {
+        "id": "v-ikea",
+        "name": "IKEA",
+        "specialty": "Furniture"
+      },
+      "actualCost": 0,
+      "actualCostPaid": 0,
+      "invoiceCount": 0,
+      "createdBy": {
+        "id": "u1",
+        "displayName": "Admin User",
+        "email": "admin@example.com"
+      },
+      "createdAt": "2026-02-28T10:00:00.000Z",
+      "updatedAt": "2026-02-28T10:00:00.000Z"
+    }
+  ]
+}
+```
+
+**Notes:**
+
+- `actualCost`, `actualCostPaid`, and `invoiceCount` are always `0` for household item budget lines (invoices are not tracked through household items). These fields are included for shape consistency with work item budget lines.
+- `confidenceMargin` is a computed field: `own_estimate` = 0.20, `professional_estimate` = 0.10, `quote` = 0.05, `invoice` = 0.
+
+**Error responses:**
+
+| HTTP Status | Error Code     | When                         |
+| ----------- | -------------- | ---------------------------- |
+| 401         | `UNAUTHORIZED` | No valid session             |
+| 404         | `NOT_FOUND`    | Household item ID not found  |
+
+---
+
+#### `POST /api/household-items/:householdItemId/budgets`
+
+Creates a new budget line for a household item. The `createdBy` is automatically set to the authenticated user.
+
+**Auth required**: Yes
+
+**Path parameters:**
+
+| Parameter          | Type   | Description         |
+| ------------------ | ------ | ------------------- |
+| `householdItemId`  | string | Household item UUID |
+
+**Request body:**
+
+```json
+{
+  "description": "Kitchen island base unit",
+  "plannedAmount": 2500.00,
+  "confidence": "quote",
+  "budgetCategoryId": "bc-furniture",
+  "budgetSourceId": "bs-1",
+  "vendorId": "v-ikea"
+}
+```
+
+| Field              | Type           | Required | Validation                                                                                   |
+| ------------------ | -------------- | -------- | -------------------------------------------------------------------------------------------- |
+| `description`      | string \| null | No       | Max 500 characters                                                                           |
+| `plannedAmount`    | number         | Yes      | Must be >= 0                                                                                 |
+| `confidence`       | string         | No       | One of: `own_estimate`, `professional_estimate`, `quote`, `invoice`. Default: `own_estimate` |
+| `budgetCategoryId` | string \| null | No       | Must be a valid budget category UUID if provided                                             |
+| `budgetSourceId`   | string \| null | No       | Must be a valid budget source UUID if provided                                               |
+| `vendorId`         | string \| null | No       | Must be a valid vendor UUID if provided                                                      |
+
+**Response** (201 Created):
+
+```json
+{
+  "budget": {
+    "...": "full budget line shape"
+  }
+}
+```
+
+**Error responses:**
+
+| HTTP Status | Error Code         | When                                                            |
+| ----------- | ------------------ | --------------------------------------------------------------- |
+| 400         | `VALIDATION_ERROR` | Invalid or missing fields                                        |
+| 401         | `UNAUTHORIZED`     | No valid session                                                 |
+| 404         | `NOT_FOUND`        | Household item, budget category, budget source, or vendor not found |
+
+---
+
+#### `PATCH /api/household-items/:householdItemId/budgets/:budgetId`
+
+Updates an existing budget line.
+
+**Auth required**: Yes
+
+**Path parameters:**
+
+| Parameter          | Type   | Description         |
+| ------------------ | ------ | ------------------- |
+| `householdItemId`  | string | Household item UUID |
+| `budgetId`         | string | Budget line UUID    |
+
+**Request body:**
+
+```json
+{
+  "plannedAmount": 2800.00,
+  "confidence": "invoice"
+}
+```
+
+| Field              | Type           | Required | Validation                                                        |
+| ------------------ | -------------- | -------- | ----------------------------------------------------------------- |
+| `description`      | string \| null | No       | Max 500 characters                                                |
+| `plannedAmount`    | number         | No       | Must be >= 0                                                      |
+| `confidence`       | string         | No       | One of: `own_estimate`, `professional_estimate`, `quote`, `invoice` |
+| `budgetCategoryId` | string \| null | No       | Valid budget category UUID or null to clear                        |
+| `budgetSourceId`   | string \| null | No       | Valid budget source UUID or null to clear                          |
+| `vendorId`         | string \| null | No       | Valid vendor UUID or null to clear                                 |
+
+**Response** (200 OK):
+
+```json
+{
+  "budget": {
+    "...": "full budget line shape"
+  }
+}
+```
+
+**Error responses:**
+
+| HTTP Status | Error Code         | When                                                 |
+| ----------- | ------------------ | ---------------------------------------------------- |
+| 400         | `VALIDATION_ERROR` | Invalid fields or no fields provided                  |
+| 401         | `UNAUTHORIZED`     | No valid session                                      |
+| 404         | `NOT_FOUND`        | Household item, budget line, or reference ID not found |
+
+---
+
+#### `DELETE /api/household-items/:householdItemId/budgets/:budgetId`
+
+Deletes a budget line from a household item.
+
+**Auth required**: Yes
+
+**Path parameters:**
+
+| Parameter          | Type   | Description         |
+| ------------------ | ------ | ------------------- |
+| `householdItemId`  | string | Household item UUID |
+| `budgetId`         | string | Budget line UUID    |
+
+**Response** (204 No Content)
+
+**Error responses:**
+
+| HTTP Status | Error Code     | When                                      |
+| ----------- | -------------- | ----------------------------------------- |
+| 401         | `UNAUTHORIZED` | No valid session                          |
+| 404         | `NOT_FOUND`    | Household item or budget line ID not found |
+
+---
+
+### Household Item Work Item Link Endpoints
+
+Manages the M:N relationship between household items and work items. Links represent coordination needs (e.g., "this household item is needed for this work item"). Not paginated.
+
+#### `GET /api/household-items/:householdItemId/work-items`
+
+Returns all work items linked to a household item.
+
+**Auth required**: Yes
+
+**Path parameters:**
+
+| Parameter          | Type   | Description         |
+| ------------------ | ------ | ------------------- |
+| `householdItemId`  | string | Household item UUID |
+
+**Response** (200 OK):
+
+```json
+{
+  "workItems": [
+    {
+      "id": "wi-001",
+      "title": "Install Kitchen Cabinets",
+      "status": "not_started",
+      "startDate": "2026-05-01",
+      "endDate": "2026-05-05",
+      "assignedUser": { "id": "u1", "displayName": "Admin User", "email": "admin@example.com" }
+    }
+  ]
+}
+```
+
+**Error responses:**
+
+| HTTP Status | Error Code     | When                         |
+| ----------- | -------------- | ---------------------------- |
+| 401         | `UNAUTHORIZED` | No valid session             |
+| 404         | `NOT_FOUND`    | Household item ID not found  |
+
+---
+
+#### `POST /api/household-items/:householdItemId/work-items`
+
+Links a work item to a household item.
+
+**Auth required**: Yes
+
+**Path parameters:**
+
+| Parameter          | Type   | Description         |
+| ------------------ | ------ | ------------------- |
+| `householdItemId`  | string | Household item UUID |
+
+**Request body:**
+
+```json
+{
+  "workItemId": "wi-001"
+}
+```
+
+| Field        | Type   | Required | Validation                 |
+| ------------ | ------ | -------- | -------------------------- |
+| `workItemId` | string | Yes      | Must be a valid work item UUID |
+
+**Response** (201 Created):
+
+```json
+{
+  "workItem": {
+    "id": "wi-001",
+    "title": "Install Kitchen Cabinets",
+    "status": "not_started",
+    "startDate": "2026-05-01",
+    "endDate": "2026-05-05",
+    "assignedUser": { "id": "u1", "displayName": "Admin User", "email": "admin@example.com" }
+  }
+}
+```
+
+**Error responses:**
+
+| HTTP Status | Error Code         | When                                        |
+| ----------- | ------------------ | ------------------------------------------- |
+| 400         | `VALIDATION_ERROR` | Missing or invalid workItemId               |
+| 401         | `UNAUTHORIZED`     | No valid session                             |
+| 404         | `NOT_FOUND`        | Household item or work item ID not found     |
+| 409         | `CONFLICT`         | Link already exists                          |
+
+---
+
+#### `DELETE /api/household-items/:householdItemId/work-items/:workItemId`
+
+Removes a work item link from a household item.
+
+**Auth required**: Yes
+
+**Path parameters:**
+
+| Parameter          | Type   | Description         |
+| ------------------ | ------ | ------------------- |
+| `householdItemId`  | string | Household item UUID |
+| `workItemId`       | string | Work item UUID      |
+
+**Response** (204 No Content)
+
+**Error responses:**
+
+| HTTP Status | Error Code     | When                                         |
+| ----------- | -------------- | -------------------------------------------- |
+| 401         | `UNAUTHORIZED` | No valid session                              |
+| 404         | `NOT_FOUND`    | Household item, work item, or link not found  |
+
+---
+
+### Household Item Subsidy Link Endpoints
+
+Manages the M:N relationship between household items and subsidy programs. Not paginated.
+
+#### `GET /api/household-items/:householdItemId/subsidies`
+
+Returns all subsidy programs linked to a household item.
+
+**Auth required**: Yes
+
+**Path parameters:**
+
+| Parameter          | Type   | Description         |
+| ------------------ | ------ | ------------------- |
+| `householdItemId`  | string | Household item UUID |
+
+**Response** (200 OK):
+
+```json
+{
+  "subsidies": [
+    {
+      "id": "sp-001",
+      "name": "Energy Efficiency Grant",
+      "reductionType": "percentage",
+      "reductionValue": 15,
+      "applicationStatus": "approved"
+    }
+  ]
+}
+```
+
+**Error responses:**
+
+| HTTP Status | Error Code     | When                         |
+| ----------- | -------------- | ---------------------------- |
+| 401         | `UNAUTHORIZED` | No valid session             |
+| 404         | `NOT_FOUND`    | Household item ID not found  |
+
+---
+
+#### `POST /api/household-items/:householdItemId/subsidies`
+
+Links a subsidy program to a household item.
+
+**Auth required**: Yes
+
+**Path parameters:**
+
+| Parameter          | Type   | Description         |
+| ------------------ | ------ | ------------------- |
+| `householdItemId`  | string | Household item UUID |
+
+**Request body:**
+
+```json
+{
+  "subsidyProgramId": "sp-001"
+}
+```
+
+| Field              | Type   | Required | Validation                          |
+| ------------------ | ------ | -------- | ----------------------------------- |
+| `subsidyProgramId` | string | Yes      | Must be a valid subsidy program UUID |
+
+**Response** (201 Created):
+
+```json
+{
+  "subsidy": {
+    "id": "sp-001",
+    "name": "Energy Efficiency Grant",
+    "reductionType": "percentage",
+    "reductionValue": 15,
+    "applicationStatus": "approved"
+  }
+}
+```
+
+**Error responses:**
+
+| HTTP Status | Error Code         | When                                           |
+| ----------- | ------------------ | ---------------------------------------------- |
+| 400         | `VALIDATION_ERROR` | Missing or invalid subsidyProgramId             |
+| 401         | `UNAUTHORIZED`     | No valid session                                |
+| 404         | `NOT_FOUND`        | Household item or subsidy program ID not found  |
+| 409         | `CONFLICT`         | Link already exists                             |
+
+---
+
+#### `DELETE /api/household-items/:householdItemId/subsidies/:subsidyProgramId`
+
+Removes a subsidy program link from a household item.
+
+**Auth required**: Yes
+
+**Path parameters:**
+
+| Parameter          | Type   | Description           |
+| ------------------ | ------ | --------------------- |
+| `householdItemId`  | string | Household item UUID   |
+| `subsidyProgramId` | string | Subsidy program UUID  |
+
+**Response** (204 No Content)
+
+**Error responses:**
+
+| HTTP Status | Error Code     | When                                                |
+| ----------- | -------------- | --------------------------------------------------- |
+| 401         | `UNAUTHORIZED` | No valid session                                     |
+| 404         | `NOT_FOUND`    | Household item, subsidy program, or link not found   |
+
+---
+
+### Household Item Subsidy Payback Endpoint
+
+#### `GET /api/household-items/:householdItemId/subsidy-payback`
+
+Calculates the expected subsidy payback range for a household item. Returns the total min/max payback amounts and a per-subsidy breakdown. Only non-rejected subsidies linked to the household item are included. Same calculation logic as the work item subsidy payback endpoint.
+
+**Auth required**: Yes
+
+**Path parameters:**
+
+| Parameter          | Type   | Description         |
+| ------------------ | ------ | ------------------- |
+| `householdItemId`  | string | Household item UUID |
+
+**Response** (200 OK):
+
+```json
+{
+  "householdItemId": "hi-001",
+  "minTotalPayback": 375.00,
+  "maxTotalPayback": 525.00,
+  "subsidies": [
+    {
+      "subsidyProgramId": "sp-001",
+      "name": "Energy Efficiency Grant",
+      "reductionType": "percentage",
+      "reductionValue": 15,
+      "minPayback": 375.00,
+      "maxPayback": 525.00
+    }
+  ]
+}
+```
+
+**Response type definitions:**
+
+```typescript
+interface HouseholdItemSubsidyPaybackResponse {
+  householdItemId: string;
+  /** Minimum total payback across all non-rejected linked subsidies. */
+  minTotalPayback: number;
+  /** Maximum total payback across all non-rejected linked subsidies. */
+  maxTotalPayback: number;
+  /** Per-subsidy breakdown. Empty array when no subsidies are linked. */
+  subsidies: SubsidyPaybackEntry[];
+}
+
+/** Reuses the same SubsidyPaybackEntry shape as work item subsidy payback. */
+interface SubsidyPaybackEntry {
+  subsidyProgramId: string;
+  name: string;
+  reductionType: 'percentage' | 'fixed';
+  reductionValue: number;
+  /** Minimum expected payback (lower bound based on confidence margins). */
+  minPayback: number;
+  /** Maximum expected payback (upper bound based on confidence margins). */
+  maxPayback: number;
+}
+```
+
+**Error responses:**
+
+| HTTP Status | Error Code     | When                         |
+| ----------- | -------------- | ---------------------------- |
+| 401         | `UNAUTHORIZED` | No valid session             |
+| 404         | `NOT_FOUND`    | Household item ID not found  |
+
+**Notes:**
+
+- Same payback calculation rules as `GET /api/work-items/:workItemId/subsidy-payback`:
+  - **Percentage** subsidies: `lineAmount * (reductionValue / 100)` with confidence margins on non-invoiced budget lines.
+  - **Fixed** subsidies: `minPayback === maxPayback === reductionValue`.
+  - Confidence margin ranges: own_estimate (+-20%), professional_estimate (+-10%), quote (+-5%), invoice (+-0%).
+- When no subsidies are linked, all totals are 0 and `subsidies` is an empty array.
+
+---
+
+### Budget Overview Update
+
+The existing `GET /api/budget/overview` endpoint (EPIC-05) must be updated to include household item budget lines in its aggregation. The following changes apply:
+
+- `totalPlanned` includes household item budget lines in addition to work item budget lines.
+- `byCategory` breakdowns include household item budget line contributions per category.
+- `bySource` breakdowns include household item budget line contributions per source.
+- `subsidySummary` includes household items that have linked, non-rejected subsidies.
+- The response shape does not change; the backend aggregates across both `work_item_budgets` and `household_item_budgets` via UNION queries.
+
+---
+
 ## Deviation Log
 
 | Date       | Page Section                             | Deviation                                                                                                                                                   | Resolution                                                                                                                                                                  |

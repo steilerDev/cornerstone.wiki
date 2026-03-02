@@ -1448,6 +1448,312 @@ CREATE INDEX idx_document_links_paperless_doc
 
 ---
 
+## EPIC-04: Household Items & Furniture Management
+
+Household items and furniture purchases tracked alongside the construction project. A distinct entity from work items (see [ADR-016](ADR-016-Household-Items-Architecture)), with its own purchase status workflow, category system, delivery tracking, and budget integration.
+
+### `household_items`
+
+Main entity table for household items and furniture.
+
+| Column                   | Type    | Constraints                                                                                                              | Description                    |
+| ------------------------ | ------- | ------------------------------------------------------------------------------------------------------------------------ | ------------------------------ |
+| `id`                     | TEXT    | PRIMARY KEY                                                                                                              | UUID v4                        |
+| `name`                   | TEXT    | NOT NULL                                                                                                                 | Item name (1-500 chars)        |
+| `description`            | TEXT    | nullable                                                                                                                 | Detailed description/specs     |
+| `category`               | TEXT    | NOT NULL DEFAULT 'other' CHECK(category IN ('furniture','appliances','fixtures','decor','electronics','outdoor','storage','other')) | Item category    |
+| `status`                 | TEXT    | NOT NULL DEFAULT 'not_ordered' CHECK(status IN ('not_ordered','ordered','in_transit','delivered'))                        | Purchase status                |
+| `vendor_id`              | TEXT    | FK -> vendors(id) ON DELETE SET NULL                                                                                     | Supplier/vendor                |
+| `url`                    | TEXT    | nullable                                                                                                                 | Product URL                    |
+| `room`                   | TEXT    | nullable                                                                                                                 | Delivery location/room         |
+| `quantity`               | INTEGER | NOT NULL DEFAULT 1 CHECK(quantity >= 1)                                                                                  | Number of items                |
+| `order_date`             | TEXT    | nullable                                                                                                                 | Date ordered (YYYY-MM-DD)      |
+| `expected_delivery_date` | TEXT    | nullable                                                                                                                 | Expected delivery (YYYY-MM-DD) |
+| `actual_delivery_date`   | TEXT    | nullable                                                                                                                 | Actual delivery (YYYY-MM-DD)   |
+| `created_by`             | TEXT    | FK -> users(id) ON DELETE SET NULL                                                                                       | Creating user                  |
+| `created_at`             | TEXT    | NOT NULL                                                                                                                 | ISO 8601 timestamp             |
+| `updated_at`             | TEXT    | NOT NULL                                                                                                                 | ISO 8601 timestamp             |
+
+**Indexes:**
+
+| Index                             | Columns        | Rationale                               |
+| --------------------------------- | -------------- | --------------------------------------- |
+| `idx_household_items_category`    | `category`     | Filter by category                      |
+| `idx_household_items_status`      | `status`       | Filter by purchase status               |
+| `idx_household_items_room`        | `room`         | Filter by delivery room                 |
+| `idx_household_items_vendor_id`   | `vendor_id`    | Join to vendors                         |
+| `idx_household_items_created_at`  | `created_at`   | Sort by creation time                   |
+
+**Category values:**
+
+| Value         | Description                                      |
+| ------------- | ------------------------------------------------ |
+| `furniture`   | Tables, chairs, beds, sofas, shelving, etc.      |
+| `appliances`  | Kitchen appliances, HVAC, washer/dryer, etc.     |
+| `fixtures`    | Faucets, lighting, door hardware, etc.           |
+| `decor`       | Art, rugs, curtains, decorative accessories      |
+| `electronics` | TVs, speakers, networking equipment, etc.        |
+| `outdoor`     | Patio furniture, garden tools, outdoor equipment |
+| `storage`     | Closet systems, shelving units, bins, etc.       |
+| `other`       | Items that do not fit other categories           |
+
+**Status values:**
+
+| Value         | Description                                      |
+| ------------- | ------------------------------------------------ |
+| `not_ordered` | Item identified but not yet purchased/ordered    |
+| `ordered`     | Order placed with vendor/supplier                |
+| `in_transit`  | Item shipped, en route to delivery location      |
+| `delivered`   | Item received at the delivery location           |
+
+**Design rationale:**
+
+- **`category` as CHECK-constrained TEXT**: The category set is small (8 values) and relatively stable. A separate lookup table would add join complexity without benefit at this scale. New categories can be added via migration.
+- **`room` as free text**: Rooms vary greatly between homes (e.g., "Kitchen", "Master Bedroom", "Garage", "Guest Bathroom 2"). An enum would be too restrictive.
+- **`quantity` column**: Allows tracking multiples (e.g., "6x dining chairs") without creating separate rows. Defaults to 1.
+- **`url` column**: Product page links for reference during purchasing.
+- **`vendor_id` reuses EPIC-05 vendors table**: Vendors serve as both contractors (work items) and suppliers (household items).
+- **No status transition enforcement**: Users can set any valid status at any time to correct mistakes. The application does not enforce a linear workflow.
+
+### `household_item_tags`
+
+Many-to-many junction between household items and the shared `tags` table (same tags used by work items).
+
+| Column              | Type | Constraints                                           | Description    |
+| ------------------- | ---- | ----------------------------------------------------- | -------------- |
+| `household_item_id` | TEXT | NOT NULL FK -> household_items(id) ON DELETE CASCADE  | Household item |
+| `tag_id`            | TEXT | NOT NULL FK -> tags(id) ON DELETE CASCADE             | Tag            |
+
+**Primary key:** `(household_item_id, tag_id)`
+
+**Indexes:**
+
+| Index                              | Columns  | Rationale                          |
+| ---------------------------------- | -------- | ---------------------------------- |
+| `idx_household_item_tags_tag_id`   | `tag_id` | Reverse lookup: find items by tag  |
+
+### `household_item_notes`
+
+Notes/comments on household items. Follows the `work_item_notes` pattern.
+
+| Column              | Type | Constraints                                           | Description    |
+| ------------------- | ---- | ----------------------------------------------------- | -------------- |
+| `id`                | TEXT | PRIMARY KEY                                           | UUID v4        |
+| `household_item_id` | TEXT | NOT NULL FK -> household_items(id) ON DELETE CASCADE  | Parent item    |
+| `content`           | TEXT | NOT NULL                                              | Note text      |
+| `created_by`        | TEXT | FK -> users(id) ON DELETE SET NULL                    | Author         |
+| `created_at`        | TEXT | NOT NULL                                              | ISO 8601       |
+| `updated_at`        | TEXT | NOT NULL                                              | ISO 8601       |
+
+**Indexes:**
+
+| Index                                           | Columns              | Rationale                        |
+| ----------------------------------------------- | -------------------- | -------------------------------- |
+| `idx_household_item_notes_household_item_id`    | `household_item_id`  | Fetch notes for a specific item  |
+
+### `household_item_budgets`
+
+Budget lines for household items. Mirrors `work_item_budgets` exactly.
+
+| Column              | Type | Constraints                                                                                                    | Description      |
+| ------------------- | ---- | -------------------------------------------------------------------------------------------------------------- | ---------------- |
+| `id`                | TEXT | PRIMARY KEY                                                                                                    | UUID v4          |
+| `household_item_id` | TEXT | NOT NULL FK -> household_items(id) ON DELETE CASCADE                                                           | Parent item      |
+| `description`       | TEXT | nullable                                                                                                       | Line description |
+| `planned_amount`    | REAL | NOT NULL DEFAULT 0 CHECK(planned_amount >= 0)                                                                 | Planned cost     |
+| `confidence`        | TEXT | NOT NULL DEFAULT 'own_estimate' CHECK(confidence IN ('own_estimate','professional_estimate','quote','invoice')) | Confidence level |
+| `budget_category_id`| TEXT | FK -> budget_categories(id) ON DELETE SET NULL                                                                 | Budget category  |
+| `budget_source_id`  | TEXT | FK -> budget_sources(id) ON DELETE SET NULL                                                                    | Financing source |
+| `vendor_id`         | TEXT | FK -> vendors(id) ON DELETE SET NULL                                                                           | Vendor           |
+| `created_by`        | TEXT | FK -> users(id) ON DELETE SET NULL                                                                             | Creating user    |
+| `created_at`        | TEXT | NOT NULL                                                                                                       | ISO 8601         |
+| `updated_at`        | TEXT | NOT NULL                                                                                                       | ISO 8601         |
+
+**Indexes:**
+
+| Index                                                  | Columns              | Rationale                    |
+| ------------------------------------------------------ | -------------------- | ---------------------------- |
+| `idx_household_item_budgets_household_item_id`         | `household_item_id`  | Fetch budgets for an item    |
+| `idx_household_item_budgets_vendor_id`                 | `vendor_id`          | Join to vendors              |
+| `idx_household_item_budgets_budget_category_id`        | `budget_category_id` | Join to budget categories    |
+| `idx_household_item_budgets_budget_source_id`          | `budget_source_id`   | Join to budget sources       |
+
+**Design rationale:**
+
+- Same structure as `work_item_budgets` for consistency. Budget lines support confidence levels, categories, sources, and vendor references.
+- Household item budget lines do **not** link to invoices. Invoice tracking is done through the vendor system (EPIC-05). The API response includes `actualCost`, `actualCostPaid`, `invoiceCount`, and `invoices` fields for shape consistency, but they are always zero/empty.
+- Household item budget lines contribute to the project-level budget overview alongside work item budget lines.
+
+### `household_item_work_items`
+
+Junction table linking household items to work items for installation coordination.
+
+| Column              | Type | Constraints                                           | Description    |
+| ------------------- | ---- | ----------------------------------------------------- | -------------- |
+| `household_item_id` | TEXT | NOT NULL FK -> household_items(id) ON DELETE CASCADE  | Household item |
+| `work_item_id`      | TEXT | NOT NULL FK -> work_items(id) ON DELETE CASCADE       | Work item      |
+
+**Primary key:** `(household_item_id, work_item_id)`
+
+**Indexes:**
+
+| Index                                         | Columns         | Rationale                               |
+| --------------------------------------------- | --------------- | --------------------------------------- |
+| `idx_household_item_work_items_work_item_id`  | `work_item_id`  | Reverse lookup: find items by work item |
+
+**Design rationale:**
+
+- Simple M:N junction without dependency types (no FS/SS/FF/SF). The relationship represents "this household item is needed for this work item" (e.g., kitchen cabinets must be delivered before "Install Kitchen Cabinets" can start).
+- The timeline visualization can use `expected_delivery_date` alongside the linked work item's dates to show coordination needs.
+
+### `household_item_subsidies`
+
+Links household items to subsidy programs (M:N). Follows the `work_item_subsidies` pattern.
+
+| Column              | Type | Constraints                                                   | Description    |
+| ------------------- | ---- | ------------------------------------------------------------- | -------------- |
+| `household_item_id` | TEXT | NOT NULL FK -> household_items(id) ON DELETE CASCADE          | Household item |
+| `subsidy_program_id`| TEXT | NOT NULL FK -> subsidy_programs(id) ON DELETE CASCADE         | Subsidy        |
+
+**Primary key:** `(household_item_id, subsidy_program_id)`
+
+**Indexes:**
+
+| Index                                                    | Columns              | Rationale                           |
+| -------------------------------------------------------- | -------------------- | ----------------------------------- |
+| `idx_household_item_subsidies_subsidy_program_id`        | `subsidy_program_id` | Reverse lookup: find items by subsidy |
+
+### Migration File (0010 -- Household Items)
+
+`server/src/db/migrations/0010_household_items.sql`
+
+**Changes:**
+
+1. Creates the `household_items` table with category/status CHECK constraints
+2. Creates `household_item_tags` junction table (reuses shared `tags` table)
+3. Creates `household_item_notes` table
+4. Creates `household_item_budgets` table (mirrors `work_item_budgets`)
+5. Creates `household_item_work_items` junction table
+6. Creates `household_item_subsidies` junction table
+
+```sql
+-- Migration 0010: Create household items tables
+--
+-- EPIC-04: Household Items & Furniture Management
+--
+-- Creates the household_items entity and all supporting tables:
+--   - household_item_tags (M:N with shared tags table)
+--   - household_item_notes (comments/notes)
+--   - household_item_budgets (budget lines, mirrors work_item_budgets)
+--   - household_item_work_items (M:N link to work items for coordination)
+--   - household_item_subsidies (M:N with subsidy programs)
+--
+-- See ADR-016 for design rationale.
+--
+-- ROLLBACK:
+--   DROP TABLE IF EXISTS household_item_subsidies;
+--   DROP TABLE IF EXISTS household_item_work_items;
+--   DROP TABLE IF EXISTS household_item_budgets;
+--   DROP TABLE IF EXISTS household_item_notes;
+--   DROP TABLE IF EXISTS household_item_tags;
+--   DROP TABLE IF EXISTS household_items;
+
+-- ── household_items ─────────────────────────────────────────────────────────
+
+CREATE TABLE household_items (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  description TEXT,
+  category TEXT NOT NULL DEFAULT 'other'
+    CHECK(category IN ('furniture', 'appliances', 'fixtures', 'decor', 'electronics', 'outdoor', 'storage', 'other')),
+  status TEXT NOT NULL DEFAULT 'not_ordered'
+    CHECK(status IN ('not_ordered', 'ordered', 'in_transit', 'delivered')),
+  vendor_id TEXT REFERENCES vendors(id) ON DELETE SET NULL,
+  url TEXT,
+  room TEXT,
+  quantity INTEGER NOT NULL DEFAULT 1 CHECK(quantity >= 1),
+  order_date TEXT,
+  expected_delivery_date TEXT,
+  actual_delivery_date TEXT,
+  created_by TEXT REFERENCES users(id) ON DELETE SET NULL,
+  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+CREATE INDEX idx_household_items_category ON household_items(category);
+CREATE INDEX idx_household_items_status ON household_items(status);
+CREATE INDEX idx_household_items_room ON household_items(room);
+CREATE INDEX idx_household_items_vendor_id ON household_items(vendor_id);
+CREATE INDEX idx_household_items_created_at ON household_items(created_at);
+
+-- ── household_item_tags ─────────────────────────────────────────────────────
+
+CREATE TABLE household_item_tags (
+  household_item_id TEXT NOT NULL REFERENCES household_items(id) ON DELETE CASCADE,
+  tag_id TEXT NOT NULL REFERENCES tags(id) ON DELETE CASCADE,
+  PRIMARY KEY (household_item_id, tag_id)
+);
+
+CREATE INDEX idx_household_item_tags_tag_id ON household_item_tags(tag_id);
+
+-- ── household_item_notes ────────────────────────────────────────────────────
+
+CREATE TABLE household_item_notes (
+  id TEXT PRIMARY KEY,
+  household_item_id TEXT NOT NULL REFERENCES household_items(id) ON DELETE CASCADE,
+  content TEXT NOT NULL,
+  created_by TEXT REFERENCES users(id) ON DELETE SET NULL,
+  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+CREATE INDEX idx_household_item_notes_household_item_id ON household_item_notes(household_item_id);
+
+-- ── household_item_budgets ──────────────────────────────────────────────────
+
+CREATE TABLE household_item_budgets (
+  id TEXT PRIMARY KEY,
+  household_item_id TEXT NOT NULL REFERENCES household_items(id) ON DELETE CASCADE,
+  description TEXT,
+  planned_amount REAL NOT NULL DEFAULT 0 CHECK(planned_amount >= 0),
+  confidence TEXT NOT NULL DEFAULT 'own_estimate'
+    CHECK(confidence IN ('own_estimate', 'professional_estimate', 'quote', 'invoice')),
+  budget_category_id TEXT REFERENCES budget_categories(id) ON DELETE SET NULL,
+  budget_source_id TEXT REFERENCES budget_sources(id) ON DELETE SET NULL,
+  vendor_id TEXT REFERENCES vendors(id) ON DELETE SET NULL,
+  created_by TEXT REFERENCES users(id) ON DELETE SET NULL,
+  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+CREATE INDEX idx_household_item_budgets_household_item_id ON household_item_budgets(household_item_id);
+CREATE INDEX idx_household_item_budgets_vendor_id ON household_item_budgets(vendor_id);
+CREATE INDEX idx_household_item_budgets_budget_category_id ON household_item_budgets(budget_category_id);
+CREATE INDEX idx_household_item_budgets_budget_source_id ON household_item_budgets(budget_source_id);
+
+-- ── household_item_work_items ───────────────────────────────────────────────
+
+CREATE TABLE household_item_work_items (
+  household_item_id TEXT NOT NULL REFERENCES household_items(id) ON DELETE CASCADE,
+  work_item_id TEXT NOT NULL REFERENCES work_items(id) ON DELETE CASCADE,
+  PRIMARY KEY (household_item_id, work_item_id)
+);
+
+CREATE INDEX idx_household_item_work_items_work_item_id ON household_item_work_items(work_item_id);
+
+-- ── household_item_subsidies ────────────────────────────────────────────────
+
+CREATE TABLE household_item_subsidies (
+  household_item_id TEXT NOT NULL REFERENCES household_items(id) ON DELETE CASCADE,
+  subsidy_program_id TEXT NOT NULL REFERENCES subsidy_programs(id) ON DELETE CASCADE,
+  PRIMARY KEY (household_item_id, subsidy_program_id)
+);
+
+CREATE INDEX idx_household_item_subsidies_subsidy_program_id ON household_item_subsidies(subsidy_program_id);
+```
+
+---
+
 ## Deviation Log
 
 | Date       | Page Section                                          | Deviation                                                                                                                                                                         | Resolution                                                                                                                                                                                                              |
