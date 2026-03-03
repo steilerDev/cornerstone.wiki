@@ -2102,6 +2102,64 @@ interface WorkItemSubsidyPaybackEntry {
 
 ---
 
+#### `GET /api/work-items/:workItemId/household-items`
+
+Returns all household items linked to a work item. This is the reverse direction of the `GET /api/household-items/:householdItemId/work-items` endpoint. Not paginated.
+
+**Auth required**: Yes
+
+**Path parameters:**
+
+| Parameter    | Type   | Description    |
+| ------------ | ------ | -------------- |
+| `workItemId` | string | Work item UUID |
+
+**Response** (200 OK):
+
+```json
+{
+  "householdItems": [
+    {
+      "id": "hi-001",
+      "name": "Kitchen Faucet",
+      "category": "fixtures",
+      "status": "ordered",
+      "expectedDeliveryDate": "2026-05-15"
+    }
+  ]
+}
+```
+
+**Response type definitions:**
+
+```typescript
+interface WorkItemLinkedHouseholdItemsResponse {
+  householdItems: WorkItemLinkedHouseholdItemSummary[];
+}
+
+interface WorkItemLinkedHouseholdItemSummary {
+  id: string;
+  name: string;
+  category: HouseholdItemCategory;
+  status: HouseholdItemStatus;
+  expectedDeliveryDate: string | null;
+}
+```
+
+**Error responses:**
+
+| HTTP Status | Error Code     | When                     |
+| ----------- | -------------- | ------------------------ |
+| 401         | `UNAUTHORIZED` | No valid session         |
+| 404         | `NOT_FOUND`    | Work item does not exist |
+
+**Notes:**
+
+- Returns an empty array when no household items are linked to the work item.
+- The response shape is a lightweight summary (no vendor, room, quantity, or budget info). Use `GET /api/household-items/:id` for full details on a specific household item.
+
+---
+
 ## EPIC-05: Budget Management
 
 Budget management endpoints for tracking construction costs, vendors, invoices, financing sources, and subsidy programs. All endpoints in this section require authentication. Both admin and member roles can perform all budget operations (no role restriction).
