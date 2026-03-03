@@ -33,6 +33,7 @@ This page documents all security findings for Cornerstone, maintained by the `se
 | [deleteLinkSchema params lacks additionalProperties: false](#informational-deletelinkschemalinkschema-params-lacks-additionalproperties-false) | Informational | Open | #363 |
 | [entityId field has no maxLength bound](#informational-entityid-field-has-no-maxlength-bound) | Informational | Open | #363 |
 | [searchHit.highlights HTML field must not be rendered without sanitization](#informational-searchhithighlights-html-field-must-not-be-rendered-without-sanitization) | Informational | Open | #364 |
+| [linkWorkItem POST body workItemId lacks minLength: 1](#informational-linkworkitem-post-body-workitemid-lacks-minlength-1) | Informational | Open | #402 |
 
 ---
 
@@ -857,6 +858,33 @@ If `highlights` is rendered without sanitization, a malicious or compromised Pap
 
 ---
 
+### [INFORMATIONAL] linkWorkItem POST Body workItemId Lacks minLength: 1
+
+**OWASP Category**: A05 — Security Misconfiguration (defense-in-depth gap)
+**Severity**: Informational
+**Status**: Open
+**Date Found**: 2026-03-03
+**PR**: #402
+
+**Description**:
+The POST body schema for `POST /api/household-items/:householdItemId/work-items` validates `workItemId` as `{ type: 'string' }` with no `minLength: 1` constraint. An empty string `""` passes schema validation and reaches the service layer, where `assertWorkItemExists` queries the database for a work item with `id = ""` and correctly returns a `NotFoundError` (404). There is no exploit path.
+
+This is consistent with the existing codebase pattern — no route in the application specifies `minLength` on ID body fields. Noted for completeness.
+
+**Affected Files**:
+
+- `server/src/routes/householdItemWorkItems.ts:21` — `linkWorkItemSchema.body.properties.workItemId` lacks `minLength: 1`
+
+**Remediation**:
+```typescript
+workItemId: { type: 'string', minLength: 1 },
+```
+
+**Risk if Unaddressed**:
+None. The service-layer existence check provides a correct 404 response for empty or non-existent IDs. No injection, authorization, or data integrity risk.
+
+---
+
 ## Design Review Phase
 
 _No separate design-phase findings; security was reviewed inline with each implementation PR._
@@ -889,3 +917,4 @@ _No separate design-phase findings; security was reviewed inline with each imple
 | 2026-03-01 | EPIC-08 PR #362 round 2 — remediation verification (SSRF, content-type allowlist, error sanitization, tags pattern) | security-engineer |
 | 2026-03-02 | EPIC-08 Story 8.2 — Document Links Schema & CRUD API (PR #363) | security-engineer |
 | 2026-03-02 | EPIC-08 Story 8.3 — Document Browser & Search UI (PR #364) | security-engineer |
+| 2026-03-03 | EPIC-04 Stories 4.1–4.7 — Household Items (PRs #396, #397, #398, #399, #400, #401, #402) | security-engineer |
