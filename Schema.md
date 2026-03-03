@@ -1470,6 +1470,8 @@ Main entity table for household items and furniture.
 | `order_date`             | TEXT    | nullable                                                                                                                 | Date ordered (YYYY-MM-DD)      |
 | `expected_delivery_date` | TEXT    | nullable                                                                                                                 | Expected delivery (YYYY-MM-DD) |
 | `actual_delivery_date`   | TEXT    | nullable                                                                                                                 | Actual delivery (YYYY-MM-DD)   |
+| `earliest_delivery_date` | TEXT    | nullable                                                                                                                 | Computed earliest delivery date (YYYY-MM-DD); set by scheduling engine based on dependencies |
+| `latest_delivery_date`   | TEXT    | nullable                                                                                                                 | Computed latest delivery date (YYYY-MM-DD); set by scheduling engine based on dependencies   |
 | `created_by`             | TEXT    | FK -> users(id) ON DELETE SET NULL                                                                                       | Creating user                  |
 | `created_at`             | TEXT    | NOT NULL                                                                                                                 | ISO 8601 timestamp             |
 | `updated_at`             | TEXT    | NOT NULL                                                                                                                 | ISO 8601 timestamp             |
@@ -1584,27 +1586,42 @@ Budget lines for household items. Mirrors `work_item_budgets` exactly.
 - Household item budget lines do **not** link to invoices. Invoice tracking is done through the vendor system (EPIC-05). The API response includes `actualCost`, `actualCostPaid`, `invoiceCount`, and `invoices` fields for shape consistency, but they are always zero/empty.
 - Household item budget lines contribute to the project-level budget overview alongside work item budget lines.
 
-### `household_item_work_items`
+### ~~`household_item_work_items`~~ (DROPPED -- Migration 0012)
 
-Junction table linking household items to work items for installation coordination.
+**This table was dropped in migration 0012.** The household item-to-work item relationship is now captured through `household_item_deps`, which supports full dependency types (FS/SS/FF/SF), lead/lag days, and milestone dependencies.
 
-| Column              | Type | Constraints                                           | Description    |
-| ------------------- | ---- | ----------------------------------------------------- | -------------- |
-| `household_item_id` | TEXT | NOT NULL FK -> household_items(id) ON DELETE CASCADE  | Household item |
-| `work_item_id`      | TEXT | NOT NULL FK -> work_items(id) ON DELETE CASCADE       | Work item      |
+Previously, this was a simple many-to-many junction table linking household items to work items. Existing rows were migrated to `household_item_deps` as `finish_to_start` dependencies with 0-day lag.
 
-**Primary key:** `(household_item_id, work_item_id)`
+### `household_item_deps`
+
+Dependency table linking household items to work items and milestones for delivery scheduling. Mirrors the `work_item_dependencies` structure but uses a polymorphic predecessor reference (work items or milestones). The scheduling engine uses these dependencies to compute `earliest_delivery_date` and `latest_delivery_date` on household items.
+
+| Column              | Type    | Constraints                                                                                                  | Description                                                     |
+| ------------------- | ------- | ------------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------- |
+| `household_item_id` | TEXT    | NOT NULL FK -> household_items(id) ON DELETE CASCADE                                                         | Household item (the dependent/successor)                        |
+| `predecessor_type`  | TEXT    | NOT NULL CHECK(predecessor_type IN ('work_item', 'milestone'))                                               | Type of predecessor entity                                      |
+| `predecessor_id`    | TEXT    | NOT NULL                                                                                                     | ID of the predecessor (work item UUID or milestone integer ID)  |
+| `dependency_type`   | TEXT    | NOT NULL DEFAULT 'finish_to_start' CHECK(dependency_type IN ('finish_to_start','start_to_start','finish_to_finish','start_to_finish')) | Scheduling dependency type |
+| `lead_lag_days`     | INTEGER | NOT NULL DEFAULT 0                                                                                           | Lead (negative) or lag (positive) days offset                   |
+
+**Primary key:** `(household_item_id, predecessor_type, predecessor_id)`
 
 **Indexes:**
 
-| Index                                         | Columns         | Rationale                               |
-| --------------------------------------------- | --------------- | --------------------------------------- |
-| `idx_household_item_work_items_work_item_id`  | `work_item_id`  | Reverse lookup: find items by work item |
+| Index                       | Columns                            | Rationale                                                        |
+| --------------------------- | ---------------------------------- | ---------------------------------------------------------------- |
+| `idx_hi_deps_predecessor`   | `predecessor_type, predecessor_id` | Reverse lookup: find household items by predecessor              |
+
+**Dependency types:** Same as `work_item_dependencies` (see EPIC-03 section).
 
 **Design rationale:**
 
-- Simple M:N junction without dependency types (no FS/SS/FF/SF). The relationship represents "this household item is needed for this work item" (e.g., kitchen cabinets must be delivered before "Install Kitchen Cabinets" can start).
-- The timeline visualization can use `expected_delivery_date` alongside the linked work item's dates to show coordination needs.
+- **Polymorphic predecessor reference**: Household items can depend on both work items and milestones. Using `predecessor_type` + `predecessor_id` avoids two separate junction tables. No DB-level FK on `predecessor_id` because SQLite cannot conditionally reference different tables.
+- **Full dependency types (FS/SS/FF/SF)**: Unlike the previous `household_item_work_items` junction, this table supports all four standard project management dependency types, enabling precise scheduling (e.g., "delivery must start when kitchen installation starts" = SS).
+- **`lead_lag_days`**: Allows time offsets between the predecessor's date and the household item delivery window (e.g., +3 = order 3 days after work item finishes).
+- **Cascade on `household_item_id`**: Deleting a household item removes all its dependencies.
+- **No cascade on predecessor**: `predecessor_id` has no DB-level FK. Application-layer cleanup is required when work items or milestones are deleted (delete orphaned `household_item_deps` rows where `predecessor_type` and `predecessor_id` match the deleted entity).
+- **Three-column composite PK**: A household item can depend on the same predecessor only once. The triple `(household_item_id, predecessor_type, predecessor_id)` is naturally unique.
 
 ### `household_item_subsidies`
 
@@ -1633,7 +1650,7 @@ Links household items to subsidy programs (M:N). Follows the `work_item_subsidie
 2. Creates `household_item_tags` junction table (reuses shared `tags` table)
 3. Creates `household_item_notes` table
 4. Creates `household_item_budgets` table (mirrors `work_item_budgets`)
-5. Creates `household_item_work_items` junction table
+5. Creates `household_item_work_items` junction table (**superseded by migration 0012**)
 6. Creates `household_item_subsidies` junction table
 
 ```sql
@@ -1752,6 +1769,65 @@ CREATE TABLE household_item_subsidies (
 CREATE INDEX idx_household_item_subsidies_subsidy_program_id ON household_item_subsidies(subsidy_program_id);
 ```
 
+### Migration File (0012 -- Household Item Dependencies)
+
+`server/src/db/migrations/0012_household_item_deps.sql`
+
+**Changes:**
+
+1. Adds `earliest_delivery_date` and `latest_delivery_date` columns to `household_items`
+2. Creates `household_item_deps` table (polymorphic predecessor references to work items and milestones)
+3. Migrates existing `household_item_work_items` rows as `finish_to_start` / 0-lag dependencies
+4. Drops `household_item_work_items` junction table
+
+```sql
+-- Migration 0012: Replace household_item_work_items with household_item_deps dependency model
+-- Adds CPM delivery date columns, creates deps table, migrates data, drops old table.
+
+-- 1. Add computed delivery date columns to household_items
+ALTER TABLE household_items ADD COLUMN earliest_delivery_date TEXT;
+ALTER TABLE household_items ADD COLUMN latest_delivery_date TEXT;
+
+-- 2. Create household_item_deps table
+CREATE TABLE household_item_deps (
+  household_item_id TEXT NOT NULL
+    REFERENCES household_items(id) ON DELETE CASCADE,
+  predecessor_type  TEXT NOT NULL CHECK (predecessor_type IN ('work_item', 'milestone')),
+  predecessor_id    TEXT NOT NULL,
+  dependency_type   TEXT NOT NULL DEFAULT 'finish_to_start'
+    CHECK (dependency_type IN ('finish_to_start','start_to_start','finish_to_finish','start_to_finish')),
+  lead_lag_days     INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY (household_item_id, predecessor_type, predecessor_id)
+);
+
+CREATE INDEX idx_hi_deps_predecessor ON household_item_deps(predecessor_type, predecessor_id);
+
+-- 3. Migrate existing household_item_work_items rows as FS/0-lag work_item deps
+INSERT INTO household_item_deps
+  (household_item_id, predecessor_type, predecessor_id, dependency_type, lead_lag_days)
+SELECT
+  household_item_id,
+  'work_item',
+  work_item_id,
+  'finish_to_start',
+  0
+FROM household_item_work_items;
+
+-- 4. Drop old junction table
+DROP TABLE household_item_work_items;
+
+-- ROLLBACK:
+--   ALTER TABLE household_items DROP COLUMN earliest_delivery_date;
+--   ALTER TABLE household_items DROP COLUMN latest_delivery_date;
+--   DROP TABLE IF EXISTS household_item_deps;
+--   CREATE TABLE household_item_work_items (
+--     household_item_id TEXT NOT NULL REFERENCES household_items(id) ON DELETE CASCADE,
+--     work_item_id TEXT NOT NULL REFERENCES work_items(id) ON DELETE CASCADE,
+--     PRIMARY KEY (household_item_id, work_item_id)
+--   );
+--   CREATE INDEX idx_household_item_work_items_work_item_id ON household_item_work_items(work_item_id);
+```
+
 ---
 
 ## Deviation Log
@@ -1759,3 +1835,4 @@ CREATE INDEX idx_household_item_subsidies_subsidy_program_id ON household_item_s
 | Date       | Page Section                                          | Deviation                                                                                                                                                                         | Resolution                                                                                                                                                                                                              |
 | ---------- | ----------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | 2026-02-27 | `work_items` table, Status values, Migration File     | PR #308 added `actual_start_date`/`actual_end_date` columns and removed `blocked` status. Wiki was not updated alongside the implementation.                                       | Updated `work_items` table to include new columns, updated status CHECK constraint and status values table, added auto-population documentation, added Migration 0008 section. |
+| 2026-03-03 | `household_items`, `household_item_work_items`, EPIC-04 | PR #416 replaced `household_item_work_items` with `household_item_deps`, added delivery date columns to `household_items`. Wiki was not updated alongside the implementation. | Added `earliest_delivery_date`/`latest_delivery_date` to `household_items` table, replaced `household_item_work_items` docs with `household_item_deps`, added Migration 0012 section. |

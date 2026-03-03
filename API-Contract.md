@@ -2102,9 +2102,9 @@ interface WorkItemSubsidyPaybackEntry {
 
 ---
 
-#### `GET /api/work-items/:workItemId/household-items`
+#### `GET /api/work-items/:workItemId/dependent-household-items`
 
-Returns all household items linked to a work item. This is the reverse direction of the `GET /api/household-items/:householdItemId/work-items` endpoint. Not paginated.
+Returns all household items that depend on this work item (via `household_item_deps`). This is the reverse direction of the `GET /api/household-items/:id/dependencies` endpoint. Not paginated.
 
 **Auth required**: Yes
 
@@ -2124,7 +2124,9 @@ Returns all household items linked to a work item. This is the reverse direction
       "name": "Kitchen Faucet",
       "category": "fixtures",
       "status": "ordered",
-      "expectedDeliveryDate": "2026-05-15"
+      "expectedDeliveryDate": "2026-05-15",
+      "earliestDeliveryDate": "2026-05-10",
+      "latestDeliveryDate": "2026-05-20"
     }
   ]
 }
@@ -2133,7 +2135,7 @@ Returns all household items linked to a work item. This is the reverse direction
 **Response type definitions:**
 
 ```typescript
-interface WorkItemLinkedHouseholdItemsResponse {
+interface WorkItemDependentHouseholdItemsResponse {
   householdItems: WorkItemLinkedHouseholdItemSummary[];
 }
 
@@ -2143,6 +2145,8 @@ interface WorkItemLinkedHouseholdItemSummary {
   category: HouseholdItemCategory;
   status: HouseholdItemStatus;
   expectedDeliveryDate: string | null;
+  earliestDeliveryDate: string | null;   // Computed by scheduling engine
+  latestDeliveryDate: string | null;     // Computed by scheduling engine
 }
 ```
 
@@ -2155,7 +2159,7 @@ interface WorkItemLinkedHouseholdItemSummary {
 
 **Notes:**
 
-- Returns an empty array when no household items are linked to the work item.
+- Returns an empty array when no household items depend on this work item.
 - The response shape is a lightweight summary (no vendor, room, quantity, or budget info). Use `GET /api/household-items/:id` for full details on a specific household item.
 
 ---
@@ -4098,6 +4102,22 @@ When `milestoneId` is provided, only work items linked to that milestone are ret
       "workItemIds": ["a1b2c3d4-e5f6-7890-abcd-ef1234567890"]
     }
   ],
+  "householdItems": [
+    {
+      "id": "hi-001",
+      "name": "Kitchen Faucet",
+      "category": "fixtures",
+      "status": "ordered",
+      "expectedDeliveryDate": "2026-05-15",
+      "earliestDeliveryDate": "2026-03-16",
+      "latestDeliveryDate": "2026-04-01",
+      "actualDeliveryDate": null,
+      "isLate": false,
+      "dependencyIds": [
+        { "predecessorType": "work_item", "predecessorId": "a1b2c3d4-e5f6-7890-abcd-ef1234567890" }
+      ]
+    }
+  ],
   "criticalPath": ["a1b2c3d4-e5f6-7890-abcd-ef1234567890"],
   "dateRange": {
     "earliest": "2026-03-01",
@@ -4113,6 +4133,7 @@ interface TimelineResponse {
   workItems: TimelineWorkItem[];
   dependencies: TimelineDependency[];
   milestones: TimelineMilestone[];
+  householdItems: TimelineHouseholdItem[];
   criticalPath: string[];  // Work item IDs on the critical path
   dateRange: TimelineDateRange | null;  // null when no work items have dates
 }
@@ -4153,6 +4174,25 @@ interface TimelineDateRange {
   earliest: string;  // ISO 8601 date — minimum start date across all work items
   latest: string;    // ISO 8601 date — maximum end date across all work items
 }
+
+/** Household item entry — zero-duration CPM node scheduled via work item/milestone dependencies. */
+interface TimelineHouseholdItem {
+  id: string;
+  name: string;
+  category: HouseholdItemCategory;
+  status: HouseholdItemStatus;
+  expectedDeliveryDate: string | null;   // User-set delivery date
+  earliestDeliveryDate: string | null;   // Computed by scheduling engine
+  latestDeliveryDate: string | null;     // Computed by scheduling engine
+  actualDeliveryDate: string | null;     // Actual delivery date
+  isLate: boolean;                       // True when scheduler floored earliestDeliveryDate to today
+  dependencyIds: HouseholdItemDepRef[];  // References to work item/milestone predecessors
+}
+
+interface HouseholdItemDepRef {
+  predecessorType: 'work_item' | 'milestone';
+  predecessorId: string;
+}
 ```
 
 **Error responses:**
@@ -4168,7 +4208,7 @@ interface TimelineDateRange {
 - The critical path is always computed over the full dataset using the CPM algorithm (same as `POST /api/schedule` but read-only). For the small dataset sizes expected (<200 items), this is performant. Filtering parameters affect which items are returned but not the critical path calculation.
 - `dateRange` is computed from the returned work items. If no work items have dates set, `dateRange` is `null`.
 - This endpoint does not include budget information -- it is purpose-built for the Gantt chart and calendar views. Use `GET /api/work-items/:id` for full work item details including budgets.
-- Household item delivery dates will be added to this endpoint when EPIC-04 is implemented. They will appear as a separate `householdItems` array with a visually distinct type.
+- The `householdItems` array contains household items with their computed delivery dates (`earliestDeliveryDate`, `latestDeliveryDate`) and dependency references. Household items are zero-duration CPM nodes positioned on the timeline based on their predecessor work items and milestones. The `isLate` flag is true when the computed earliest delivery date is in the past and was floored to today by the scheduler.
 
 ---
 
@@ -4850,28 +4890,47 @@ interface HouseholdItemSummary {
   url: string | null;
   room: string | null;
   quantity: number;
-  orderDate: string | null;        // YYYY-MM-DD
-  expectedDeliveryDate: string | null;  // YYYY-MM-DD
-  actualDeliveryDate: string | null;    // YYYY-MM-DD
+  orderDate: string | null;              // YYYY-MM-DD
+  expectedDeliveryDate: string | null;   // YYYY-MM-DD (user-set)
+  actualDeliveryDate: string | null;     // YYYY-MM-DD
+  earliestDeliveryDate: string | null;   // YYYY-MM-DD (computed by scheduling engine)
+  latestDeliveryDate: string | null;     // YYYY-MM-DD (computed by scheduling engine)
   createdBy: UserSummary | null;
-  createdAt: string;               // ISO 8601
-  updatedAt: string;               // ISO 8601
+  createdAt: string;                     // ISO 8601
+  updatedAt: string;                     // ISO 8601
   /** IDs of tags attached to this item. */
   tagIds: string[];
   /** Number of budget lines. */
   budgetLineCount: number;
   /** Sum of plannedAmount across all budget lines. */
   totalPlannedAmount: number;
+  /** Budget aggregates (planned, actual, subsidy, net). */
+  budgetSummary: HouseholdItemBudgetAggregate;
 }
 
 /** Returned in detail responses (GET /api/household-items/:id). */
 interface HouseholdItemDetail extends HouseholdItemSummary {
   /** Full tag objects. */
   tags: Tag[];
-  /** Linked work item summaries. */
-  workItems: WorkItemSummary[];
+  /** Dependencies on work items and milestones. */
+  dependencies: HouseholdItemDepDetail[];
   /** Linked subsidy program summaries. */
   subsidies: SubsidyProgramSummary[];
+}
+
+/** A single dependency row with predecessor details. */
+interface HouseholdItemDepDetail {
+  householdItemId: string;
+  predecessorType: 'work_item' | 'milestone';
+  predecessorId: string;
+  dependencyType: 'finish_to_start' | 'start_to_start' | 'finish_to_finish' | 'start_to_finish';
+  leadLagDays: number;
+  predecessor: {
+    id: string;
+    title: string;            // work item title or milestone title
+    status: string | null;    // work item status (null for milestones)
+    endDate: string | null;   // work item endDate or milestone targetDate
+  };
 }
 
 /** Lightweight subsidy reference embedded in detail response. */
@@ -4929,6 +4988,8 @@ Returns a paginated, filterable, sortable list of household items.
       "orderDate": "2026-03-01",
       "expectedDeliveryDate": "2026-04-15",
       "actualDeliveryDate": null,
+      "earliestDeliveryDate": "2026-04-10",
+      "latestDeliveryDate": "2026-04-20",
       "createdBy": {
         "id": "u1",
         "displayName": "Admin User",
@@ -4938,7 +4999,13 @@ Returns a paginated, filterable, sortable list of household items.
       "updatedAt": "2026-03-01T14:30:00.000Z",
       "tagIds": ["tag-kitchen", "tag-priority"],
       "budgetLineCount": 2,
-      "totalPlannedAmount": 3500.00
+      "totalPlannedAmount": 3500.00,
+      "budgetSummary": {
+        "totalPlanned": 3500.00,
+        "totalActual": 0,
+        "subsidyReduction": 0,
+        "netCost": 3500.00
+      }
     }
   ],
   "pagination": {
@@ -5541,34 +5608,52 @@ Deletes a budget line from a household item.
 
 ---
 
-### Household Item Work Item Link Endpoints
+### Household Item Dependency Endpoints
 
-Manages the M:N relationship between household items and work items. Links represent coordination needs (e.g., "this household item is needed for this work item"). Not paginated.
+Manages dependencies between household items and work items or milestones. Dependencies define scheduling relationships (e.g., "this household item delivery depends on this work item finishing") that the scheduling engine uses to compute `earliestDeliveryDate` and `latestDeliveryDate`. Not paginated.
 
-#### `GET /api/household-items/:householdItemId/work-items`
+#### `GET /api/household-items/:id/dependencies`
 
-Returns all work items linked to a household item.
+Returns all dependencies for a household item, with predecessor details.
 
 **Auth required**: Yes
 
 **Path parameters:**
 
-| Parameter          | Type   | Description         |
-| ------------------ | ------ | ------------------- |
-| `householdItemId`  | string | Household item UUID |
+| Parameter | Type   | Description         |
+| --------- | ------ | ------------------- |
+| `id`      | string | Household item UUID |
 
 **Response** (200 OK):
 
 ```json
 {
-  "workItems": [
+  "dependencies": [
     {
-      "id": "wi-001",
-      "title": "Install Kitchen Cabinets",
-      "status": "not_started",
-      "startDate": "2026-05-01",
-      "endDate": "2026-05-05",
-      "assignedUser": { "id": "u1", "displayName": "Admin User", "email": "admin@example.com" }
+      "householdItemId": "hi-001",
+      "predecessorType": "work_item",
+      "predecessorId": "wi-001",
+      "dependencyType": "finish_to_start",
+      "leadLagDays": 3,
+      "predecessor": {
+        "id": "wi-001",
+        "title": "Install Kitchen Cabinets",
+        "status": "not_started",
+        "endDate": "2026-05-05"
+      }
+    },
+    {
+      "householdItemId": "hi-001",
+      "predecessorType": "milestone",
+      "predecessorId": "1",
+      "dependencyType": "finish_to_start",
+      "leadLagDays": 0,
+      "predecessor": {
+        "id": "1",
+        "title": "Kitchen Complete",
+        "status": null,
+        "endDate": "2026-06-01"
+      }
     }
   ]
 }
@@ -5583,77 +5668,89 @@ Returns all work items linked to a household item.
 
 ---
 
-#### `POST /api/household-items/:householdItemId/work-items`
+#### `POST /api/household-items/:id/dependencies`
 
-Links a work item to a household item.
+Creates a dependency between a household item and a work item or milestone.
 
 **Auth required**: Yes
 
 **Path parameters:**
 
-| Parameter          | Type   | Description         |
-| ------------------ | ------ | ------------------- |
-| `householdItemId`  | string | Household item UUID |
+| Parameter | Type   | Description         |
+| --------- | ------ | ------------------- |
+| `id`      | string | Household item UUID |
 
 **Request body:**
 
 ```json
 {
-  "workItemId": "wi-001"
+  "predecessorType": "work_item",
+  "predecessorId": "wi-001",
+  "dependencyType": "finish_to_start",
+  "leadLagDays": 3
 }
 ```
 
-| Field        | Type   | Required | Validation                 |
-| ------------ | ------ | -------- | -------------------------- |
-| `workItemId` | string | Yes      | Must be a valid work item UUID |
+| Field            | Type   | Required | Validation                                                              |
+| ---------------- | ------ | -------- | ----------------------------------------------------------------------- |
+| `predecessorType`| string | Yes      | `"work_item"` or `"milestone"`                                          |
+| `predecessorId`  | string | Yes      | Must be a valid work item UUID or milestone ID                          |
+| `dependencyType` | string | No       | One of: `finish_to_start`, `start_to_start`, `finish_to_finish`, `start_to_finish`. Default: `finish_to_start` |
+| `leadLagDays`    | number | No       | Integer. Positive = lag, negative = lead. Default: 0                    |
 
 **Response** (201 Created):
 
 ```json
 {
-  "workItem": {
-    "id": "wi-001",
-    "title": "Install Kitchen Cabinets",
-    "status": "not_started",
-    "startDate": "2026-05-01",
-    "endDate": "2026-05-05",
-    "assignedUser": { "id": "u1", "displayName": "Admin User", "email": "admin@example.com" }
+  "dependency": {
+    "householdItemId": "hi-001",
+    "predecessorType": "work_item",
+    "predecessorId": "wi-001",
+    "dependencyType": "finish_to_start",
+    "leadLagDays": 3,
+    "predecessor": {
+      "id": "wi-001",
+      "title": "Install Kitchen Cabinets",
+      "status": "not_started",
+      "endDate": "2026-05-05"
+    }
   }
 }
 ```
 
 **Error responses:**
 
-| HTTP Status | Error Code         | When                                        |
-| ----------- | ------------------ | ------------------------------------------- |
-| 400         | `VALIDATION_ERROR` | Missing or invalid workItemId               |
-| 401         | `UNAUTHORIZED`     | No valid session                             |
-| 404         | `NOT_FOUND`        | Household item or work item ID not found     |
-| 409         | `CONFLICT`         | Link already exists                          |
+| HTTP Status | Error Code         | When                                                    |
+| ----------- | ------------------ | ------------------------------------------------------- |
+| 400         | `VALIDATION_ERROR` | Missing or invalid fields                               |
+| 401         | `UNAUTHORIZED`     | No valid session                                        |
+| 404         | `NOT_FOUND`        | Household item or predecessor not found                 |
+| 409         | `CONFLICT`         | Dependency already exists                               |
 
 ---
 
-#### `DELETE /api/household-items/:householdItemId/work-items/:workItemId`
+#### `DELETE /api/household-items/:id/dependencies/:predecessorType/:predecessorId`
 
-Removes a work item link from a household item.
+Removes a dependency from a household item.
 
 **Auth required**: Yes
 
 **Path parameters:**
 
-| Parameter          | Type   | Description         |
-| ------------------ | ------ | ------------------- |
-| `householdItemId`  | string | Household item UUID |
-| `workItemId`       | string | Work item UUID      |
+| Parameter          | Type   | Description                                    |
+| ------------------ | ------ | ---------------------------------------------- |
+| `id`               | string | Household item UUID                            |
+| `predecessorType`  | string | `work_item` or `milestone`                     |
+| `predecessorId`    | string | Work item UUID or milestone ID                 |
 
 **Response** (204 No Content)
 
 **Error responses:**
 
-| HTTP Status | Error Code     | When                                         |
-| ----------- | -------------- | -------------------------------------------- |
+| HTTP Status | Error Code     | When                                          |
+| ----------- | -------------- | --------------------------------------------- |
 | 401         | `UNAUTHORIZED` | No valid session                              |
-| 404         | `NOT_FOUND`    | Household item, work item, or link not found  |
+| 404         | `NOT_FOUND`    | Household item or dependency not found         |
 
 ---
 
@@ -5866,3 +5963,4 @@ The existing `GET /api/budget/overview` endpoint (EPIC-05) must be updated to in
 | ---------- | ---------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | 2026-02-23 | Invoice Response Shape, Invoice Endpoints | PR #203 added `vendorName` field to the `Invoice` interface and introduced standalone `GET /api/invoices` and `GET /api/invoices/:invoiceId` endpoints. Wiki was not updated alongside the implementation. | Updated Invoice Response Shape to include `vendorName: string`. Added "Standalone Invoice Endpoints" section documenting both new endpoints. Updated pagination notes. |
 | 2026-02-27 | Work Item Response Shapes, Work Item Endpoints, Timeline | PR #308 added `actualStartDate`/`actualEndDate` fields to work items and removed `blocked` from `WorkItemStatus`. Wiki was not updated alongside the implementation. | Updated `WorkItemSummary`, `WorkItemDetail`, and `TimelineWorkItem` types to include `actualStartDate`/`actualEndDate`. Updated `WorkItemStatus` to remove `blocked`. Updated POST/PATCH request bodies and validation. Added auto-population documentation. Updated JSON examples. |
+| 2026-03-03 | Household Item Response Shapes, Work Item Link Endpoints, Timeline | PR #416 replaced `household_item_work_items` with `household_item_deps` dependency model. Wiki was not updated alongside the implementation. | Replaced `workItems` with `dependencies` on `HouseholdItemDetail`. Added `earliestDeliveryDate`/`latestDeliveryDate`/`budgetSummary` to `HouseholdItemSummary`. Replaced "Work Item Link Endpoints" section with "Dependency Endpoints" (GET/POST/DELETE). Updated reverse endpoint from `/household-items` to `/dependent-household-items`. Added `householdItems` array and `TimelineHouseholdItem` type to `TimelineResponse`. |
