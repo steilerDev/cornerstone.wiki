@@ -1468,23 +1468,25 @@ Main entity table for household items and furniture.
 | `room`                   | TEXT    | nullable                                                                                                                 | Delivery location/room         |
 | `quantity`               | INTEGER | NOT NULL DEFAULT 1 CHECK(quantity >= 1)                                                                                  | Number of items                |
 | `order_date`             | TEXT    | nullable                                                                                                                 | Date ordered (YYYY-MM-DD)      |
-| `expected_delivery_date` | TEXT    | nullable                                                                                                                 | Expected delivery (YYYY-MM-DD) |
+| `earliest_delivery_date` | TEXT    | nullable                                                                                                                 | User-editable earliest delivery constraint (YYYY-MM-DD); used by scheduler to compute target_delivery_date |
+| `latest_delivery_date`   | TEXT    | nullable                                                                                                                 | User-editable latest delivery constraint (YYYY-MM-DD); used by scheduler as hard deadline |
+| `target_delivery_date`   | TEXT    | nullable                                                                                                                 | Computed target delivery date (YYYY-MM-DD); set by scheduling engine to balance dependencies and constraints |
 | `actual_delivery_date`   | TEXT    | nullable                                                                                                                 | Actual delivery (YYYY-MM-DD)   |
-| `earliest_delivery_date` | TEXT    | nullable                                                                                                                 | Computed earliest delivery date (YYYY-MM-DD); set by scheduling engine based on dependencies |
-| `latest_delivery_date`   | TEXT    | nullable                                                                                                                 | Computed latest delivery date (YYYY-MM-DD); set by scheduling engine based on dependencies   |
+| `is_late`                | INTEGER | NOT NULL DEFAULT 0                                                                                                       | Flag (0=on-time, 1=late); set when actual_delivery_date exceeds target_delivery_date |
 | `created_by`             | TEXT    | FK -> users(id) ON DELETE SET NULL                                                                                       | Creating user                  |
 | `created_at`             | TEXT    | NOT NULL                                                                                                                 | ISO 8601 timestamp             |
 | `updated_at`             | TEXT    | NOT NULL                                                                                                                 | ISO 8601 timestamp             |
 
 **Indexes:**
 
-| Index                             | Columns        | Rationale                               |
-| --------------------------------- | -------------- | --------------------------------------- |
-| `idx_household_items_category`    | `category`     | Filter by category                      |
-| `idx_household_items_status`      | `status`       | Filter by purchase status               |
-| `idx_household_items_room`        | `room`         | Filter by delivery room                 |
-| `idx_household_items_vendor_id`   | `vendor_id`    | Join to vendors                         |
-| `idx_household_items_created_at`  | `created_at`   | Sort by creation time                   |
+| Index                                   | Columns               | Rationale                               |
+| --------------------------------------- | --------------------- | --------------------------------------- |
+| `idx_household_items_category`          | `category`            | Filter by category                      |
+| `idx_household_items_status`            | `status`              | Filter by purchase status               |
+| `idx_household_items_room`              | `room`                | Filter by delivery room                 |
+| `idx_household_items_vendor_id`         | `vendor_id`           | Join to vendors                         |
+| `idx_household_items_created_at`        | `created_at`          | Sort by creation time                   |
+| `idx_household_items_target_delivery`   | `target_delivery_date`| Sort by target delivery date (Gantt timeline view) |
 
 **Category values:**
 
@@ -1516,6 +1518,11 @@ Main entity table for household items and furniture.
 - **`url` column**: Product page links for reference during purchasing.
 - **`vendor_id` reuses EPIC-05 vendors table**: Vendors serve as both contractors (work items) and suppliers (household items).
 - **No status transition enforcement**: Users can set any valid status at any time to correct mistakes. The application does not enforce a linear workflow.
+- **Delivery date redesign (Migration 0015)**: `expected_delivery_date` was replaced with a three-part model:
+  - `earliest_delivery_date` and `latest_delivery_date` are user-editable delivery constraints (e.g., "I want this by end of April, but not before March 15")
+  - `target_delivery_date` is computed by the scheduling engine to balance dependency chains with user constraints
+  - `is_late` flag indicates if `actual_delivery_date` exceeded `target_delivery_date`
+  - This enables the Gantt timeline to visualize household item delivery dates and detect late items alongside work items and milestones
 
 ### `household_item_tags`
 
@@ -1828,6 +1835,26 @@ DROP TABLE household_item_work_items;
 --   CREATE INDEX idx_household_item_work_items_work_item_id ON household_item_work_items(work_item_id);
 ```
 
+### Migration File (0015 -- Household Item Delivery Date Redesign)
+
+`server/src/db/migrations/0015_hi_delivery_date_redesign.sql`
+
+**Changes:**
+
+1. Adds `target_delivery_date` column (computed by scheduler from constraints and dependencies)
+2. Adds `is_late` boolean flag (set when actual delivery exceeds target)
+3. Migrates legacy `expected_delivery_date` values to `earliest_delivery_date`
+4. Rebuilds table to remove now-obsolete `expected_delivery_date` column
+
+**Rationale:**
+
+The single `expected_delivery_date` field was insufficient for scheduling household item delivery alongside work items and milestones. The new three-part model:
+- **`earliest_delivery_date`** & **`latest_delivery_date`**: User-editable constraints (e.g., "I want this by May 1, but not before April 15")
+- **`target_delivery_date`**: Scheduler computes this to honor dependencies and user constraints (e.g., "Installation work finishes April 30, so deliver May 2")
+- **`is_late`**: Flag set when actual delivery > target delivery, visible in Gantt chart
+
+Legacy `expected_delivery_date` values are migrated to `earliest_delivery_date` to preserve user intent during the upgrade.
+
 ---
 
 ## Deviation Log
@@ -1836,3 +1863,4 @@ DROP TABLE household_item_work_items;
 | ---------- | ----------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | 2026-02-27 | `work_items` table, Status values, Migration File     | PR #308 added `actual_start_date`/`actual_end_date` columns and removed `blocked` status. Wiki was not updated alongside the implementation.                                       | Updated `work_items` table to include new columns, updated status CHECK constraint and status values table, added auto-population documentation, added Migration 0008 section. |
 | 2026-03-03 | `household_items`, `household_item_work_items`, EPIC-04 | PR #416 replaced `household_item_work_items` with `household_item_deps`, added delivery date columns to `household_items`. Wiki was not updated alongside the implementation. | Added `earliest_delivery_date`/`latest_delivery_date` to `household_items` table, replaced `household_item_work_items` docs with `household_item_deps`, added Migration 0012 section. |
+| 2026-03-04 | `household_items` table, Delivery Date Columns        | PR #456 replaced `expected_delivery_date` with three-part model: `target_delivery_date` (computed), `earliest_delivery_date`/`latest_delivery_date` (user-editable constraints), and `is_late` flag. Wiki had outdated column docs and was missing Migration 0015. | Updated `household_items` table schema to reflect new columns, updated design rationale, added Migration 0015 section, updated indexes. |

@@ -2124,7 +2124,8 @@ Returns all household items that depend on this work item (via `household_item_d
       "name": "Kitchen Faucet",
       "category": "fixtures",
       "status": "ordered",
-      "expectedDeliveryDate": "2026-05-15",
+      "targetDeliveryDate": "2026-05-15",
+      "isLate": false,
       "earliestDeliveryDate": "2026-05-10",
       "latestDeliveryDate": "2026-05-20"
     }
@@ -2144,9 +2145,10 @@ interface WorkItemLinkedHouseholdItemSummary {
   name: string;
   category: HouseholdItemCategory;
   status: HouseholdItemStatus;
-  expectedDeliveryDate: string | null;
-  earliestDeliveryDate: string | null;   // Computed by scheduling engine
-  latestDeliveryDate: string | null;     // Computed by scheduling engine
+  targetDeliveryDate: string | null;     // Computed by scheduling engine from constraints & dependencies
+  isLate: boolean;                       // Set when actual_delivery_date > target_delivery_date
+  earliestDeliveryDate: string | null;   // User-editable constraint
+  latestDeliveryDate: string | null;     // User-editable constraint
 }
 ```
 
@@ -4108,11 +4110,11 @@ When `milestoneId` is provided, only work items linked to that milestone are ret
       "name": "Kitchen Faucet",
       "category": "fixtures",
       "status": "ordered",
-      "expectedDeliveryDate": "2026-05-15",
+      "targetDeliveryDate": "2026-05-15",
+      "isLate": false,
       "earliestDeliveryDate": "2026-03-16",
       "latestDeliveryDate": "2026-04-01",
       "actualDeliveryDate": null,
-      "isLate": false,
       "dependencyIds": [
         { "predecessorType": "work_item", "predecessorId": "a1b2c3d4-e5f6-7890-abcd-ef1234567890" }
       ]
@@ -4181,11 +4183,11 @@ interface TimelineHouseholdItem {
   name: string;
   category: HouseholdItemCategory;
   status: HouseholdItemStatus;
-  expectedDeliveryDate: string | null;   // User-set delivery date
-  earliestDeliveryDate: string | null;   // Computed by scheduling engine
-  latestDeliveryDate: string | null;     // Computed by scheduling engine
-  actualDeliveryDate: string | null;     // Actual delivery date
-  isLate: boolean;                       // True when scheduler floored earliestDeliveryDate to today
+  targetDeliveryDate: string | null;     // Computed by scheduling engine from constraints & dependencies
+  isLate: boolean;                       // True when actual_delivery_date > target_delivery_date
+  earliestDeliveryDate: string | null;   // User-editable constraint (minimum acceptable date)
+  latestDeliveryDate: string | null;     // User-editable constraint (hard deadline)
+  actualDeliveryDate: string | null;     // Actual delivery date (set when item arrives)
   dependencyIds: HouseholdItemDepRef[];  // References to work item/milestone predecessors
 }
 
@@ -4891,10 +4893,11 @@ interface HouseholdItemSummary {
   room: string | null;
   quantity: number;
   orderDate: string | null;              // YYYY-MM-DD
-  expectedDeliveryDate: string | null;   // YYYY-MM-DD (user-set)
+  targetDeliveryDate: string | null;     // YYYY-MM-DD (computed by scheduling engine)
+  isLate: boolean;                       // True when actual_delivery_date > target_delivery_date
   actualDeliveryDate: string | null;     // YYYY-MM-DD
-  earliestDeliveryDate: string | null;   // YYYY-MM-DD (computed by scheduling engine)
-  latestDeliveryDate: string | null;     // YYYY-MM-DD (computed by scheduling engine)
+  earliestDeliveryDate: string | null;   // YYYY-MM-DD (user-editable constraint)
+  latestDeliveryDate: string | null;     // YYYY-MM-DD (user-editable constraint)
   createdBy: UserSummary | null;
   createdAt: string;                     // ISO 8601
   updatedAt: string;                     // ISO 8601
@@ -4963,7 +4966,7 @@ Returns a paginated, filterable, sortable list of household items.
 | `room`     | string | (all)        | Filter by room (exact match)                                                     |
 | `tagId`    | string | (all)        | Filter by tag UUID (items that have this tag)                                    |
 | `q`        | string | (none)       | Full-text search across name, description, room                                  |
-| `sortBy`   | string | `created_at` | Sort field: `name`, `category`, `status`, `room`, `order_date`, `expected_delivery_date`, `created_at`, `updated_at` |
+| `sortBy`   | string | `created_at` | Sort field: `name`, `category`, `status`, `room`, `order_date`, `target_delivery_date`, `created_at`, `updated_at` |
 | `sortOrder`| string | `desc`       | Sort direction: `asc` or `desc`                                                  |
 
 **Response** (200 OK):
@@ -4986,7 +4989,8 @@ Returns a paginated, filterable, sortable list of household items.
       "room": "Kitchen",
       "quantity": 1,
       "orderDate": "2026-03-01",
-      "expectedDeliveryDate": "2026-04-15",
+      "targetDeliveryDate": "2026-04-15",
+      "isLate": false,
       "actualDeliveryDate": null,
       "earliestDeliveryDate": "2026-04-10",
       "latestDeliveryDate": "2026-04-20",
@@ -5045,7 +5049,8 @@ Creates a new household item. The `createdBy` is automatically set to the authen
   "room": "Kitchen",
   "quantity": 1,
   "orderDate": null,
-  "expectedDeliveryDate": "2026-04-15",
+  "earliestDeliveryDate": "2026-04-01",
+  "latestDeliveryDate": "2026-04-30",
   "actualDeliveryDate": null,
   "tagIds": ["tag-kitchen", "tag-priority"]
 }
@@ -5062,7 +5067,8 @@ Creates a new household item. The `createdBy` is automatically set to the authen
 | `room`                 | string \| null   | No       | Max 200 characters                                                                 |
 | `quantity`             | number           | No       | Integer >= 1. Default: 1                                                           |
 | `orderDate`            | string \| null   | No       | YYYY-MM-DD format                                                                  |
-| `expectedDeliveryDate` | string \| null   | No       | YYYY-MM-DD format                                                                  |
+| `earliestDeliveryDate` | string \| null   | No       | YYYY-MM-DD format; user-editable constraint (minimum acceptable date)               |
+| `latestDeliveryDate`   | string \| null   | No       | YYYY-MM-DD format; user-editable constraint (hard deadline)                        |
 | `actualDeliveryDate`   | string \| null   | No       | YYYY-MM-DD format                                                                  |
 | `tagIds`               | string[]         | No       | Array of valid tag UUIDs. Default: []                                              |
 
@@ -5115,8 +5121,11 @@ Returns the full detail of a household item, including tags, linked work items, 
     "room": "Kitchen",
     "quantity": 1,
     "orderDate": "2026-03-01",
-    "expectedDeliveryDate": "2026-04-15",
+    "targetDeliveryDate": "2026-04-15",
+    "isLate": false,
     "actualDeliveryDate": null,
+    "earliestDeliveryDate": "2026-04-10",
+    "latestDeliveryDate": "2026-04-20",
     "createdBy": { "id": "u1", "displayName": "Admin User", "email": "admin@example.com" },
     "createdAt": "2026-02-28T10:00:00.000Z",
     "updatedAt": "2026-03-01T14:30:00.000Z",
@@ -5185,7 +5194,8 @@ Updates an existing household item. All fields are optional; only provided field
 | `room`                 | string \| null   | No       | Max 200 characters                                               |
 | `quantity`             | number           | No       | Integer >= 1                                                     |
 | `orderDate`            | string \| null   | No       | YYYY-MM-DD format                                                |
-| `expectedDeliveryDate` | string \| null   | No       | YYYY-MM-DD format                                                |
+| `earliestDeliveryDate` | string \| null   | No       | YYYY-MM-DD format; user-editable constraint                      |
+| `latestDeliveryDate`   | string \| null   | No       | YYYY-MM-DD format; user-editable constraint                      |
 | `actualDeliveryDate`   | string \| null   | No       | YYYY-MM-DD format                                                |
 | `tagIds`               | string[]         | No       | Array of valid tag UUIDs (replaces entire tag set)               |
 
