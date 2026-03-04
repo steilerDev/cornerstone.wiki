@@ -4868,10 +4868,10 @@ type HouseholdItemCategory =
   | 'other';
 
 type HouseholdItemStatus =
-  | 'not_ordered'
-  | 'ordered'
-  | 'in_transit'
-  | 'delivered';
+  | 'planned'
+  | 'purchased'
+  | 'scheduled'
+  | 'arrived';
 
 interface VendorSummary {
   id: string;
@@ -4958,7 +4958,7 @@ Returns a paginated, filterable, sortable list of household items.
 | `page`     | number | 1            | Page number (1-indexed)                                                          |
 | `pageSize` | number | 25           | Items per page (max 100)                                                         |
 | `category` | string | (all)        | Filter by category (e.g., `furniture`, `appliances`)                             |
-| `status`   | string | (all)        | Filter by status (e.g., `not_ordered`, `ordered`)                                |
+| `status`   | string | (all)        | Filter by status (e.g., `planned`, `purchased`)                                  |
 | `vendorId` | string | (all)        | Filter by vendor UUID                                                            |
 | `room`     | string | (all)        | Filter by room (exact match)                                                     |
 | `tagId`    | string | (all)        | Filter by tag UUID (items that have this tag)                                    |
@@ -5039,7 +5039,7 @@ Creates a new household item. The `createdBy` is automatically set to the authen
   "name": "Kitchen Island",
   "description": "Custom maple kitchen island with granite top",
   "category": "furniture",
-  "status": "not_ordered",
+  "status": "planned",
   "vendorId": "v-ikea",
   "url": "https://example.com/kitchen-island",
   "room": "Kitchen",
@@ -5056,7 +5056,7 @@ Creates a new household item. The `createdBy` is automatically set to the authen
 | `name`                 | string           | Yes      | 1-500 characters                                                                   |
 | `description`          | string \| null   | No       | Max 5000 characters                                                                |
 | `category`             | string           | No       | One of: `furniture`, `appliances`, `fixtures`, `decor`, `electronics`, `outdoor`, `storage`, `other`. Default: `other` |
-| `status`               | string           | No       | One of: `not_ordered`, `ordered`, `in_transit`, `delivered`. Default: `not_ordered` |
+| `status`               | string           | No       | One of: `planned`, `purchased`, `scheduled`, `arrived`. Default: `planned`          |
 | `vendorId`             | string \| null   | No       | Must be a valid vendor UUID if provided                                            |
 | `url`                  | string \| null   | No       | Max 2000 characters                                                                |
 | `room`                 | string \| null   | No       | Max 200 characters                                                                 |
@@ -5169,7 +5169,7 @@ Updates an existing household item. All fields are optional; only provided field
 ```json
 {
   "name": "Updated Kitchen Island",
-  "status": "in_transit",
+  "status": "scheduled",
   "tagIds": ["tag-kitchen"]
 }
 ```

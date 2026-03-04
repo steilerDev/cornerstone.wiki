@@ -1462,7 +1462,7 @@ Main entity table for household items and furniture.
 | `name`                   | TEXT    | NOT NULL                                                                                                                 | Item name (1-500 chars)        |
 | `description`            | TEXT    | nullable                                                                                                                 | Detailed description/specs     |
 | `category`               | TEXT    | NOT NULL DEFAULT 'other' CHECK(category IN ('furniture','appliances','fixtures','decor','electronics','outdoor','storage','other')) | Item category    |
-| `status`                 | TEXT    | NOT NULL DEFAULT 'not_ordered' CHECK(status IN ('not_ordered','ordered','in_transit','delivered'))                        | Purchase status                |
+| `status`                 | TEXT    | NOT NULL DEFAULT 'planned' CHECK(status IN ('planned','purchased','scheduled','arrived'))                                | Lifecycle status               |
 | `vendor_id`              | TEXT    | FK -> vendors(id) ON DELETE SET NULL                                                                                     | Supplier/vendor                |
 | `url`                    | TEXT    | nullable                                                                                                                 | Product URL                    |
 | `room`                   | TEXT    | nullable                                                                                                                 | Delivery location/room         |
@@ -1503,10 +1503,10 @@ Main entity table for household items and furniture.
 
 | Value         | Description                                      |
 | ------------- | ------------------------------------------------ |
-| `not_ordered` | Item identified but not yet purchased/ordered    |
-| `ordered`     | Order placed with vendor/supplier                |
-| `in_transit`  | Item shipped, en route to delivery location      |
-| `delivered`   | Item received at the delivery location           |
+| `planned`     | Item identified but not yet purchased             |
+| `purchased`   | Order placed with vendor/supplier                 |
+| `scheduled`   | Delivery scheduled, en route or awaiting delivery |
+| `arrived`     | Item received at the delivery location            |
 
 **Design rationale:**
 
@@ -1683,8 +1683,8 @@ CREATE TABLE household_items (
   description TEXT,
   category TEXT NOT NULL DEFAULT 'other'
     CHECK(category IN ('furniture', 'appliances', 'fixtures', 'decor', 'electronics', 'outdoor', 'storage', 'other')),
-  status TEXT NOT NULL DEFAULT 'not_ordered'
-    CHECK(status IN ('not_ordered', 'ordered', 'in_transit', 'delivered')),
+  status TEXT NOT NULL DEFAULT 'planned'
+    CHECK(status IN ('planned', 'purchased', 'scheduled', 'arrived')),
   vendor_id TEXT REFERENCES vendors(id) ON DELETE SET NULL,
   url TEXT,
   room TEXT,
