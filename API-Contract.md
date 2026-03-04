@@ -5196,7 +5196,7 @@ Updates an existing household item. All fields are optional; only provided field
 | `orderDate`            | string \| null   | No       | YYYY-MM-DD format                                                |
 | `earliestDeliveryDate` | string \| null   | No       | YYYY-MM-DD format; user-editable constraint                      |
 | `latestDeliveryDate`   | string \| null   | No       | YYYY-MM-DD format; user-editable constraint                      |
-| `actualDeliveryDate`   | string \| null   | No       | YYYY-MM-DD format                                                |
+| `actualDeliveryDate`   | string \| null   | No       | YYYY-MM-DD format. Auto-set to today when `status` changes to "arrived" if not already set. |
 | `tagIds`               | string[]         | No       | Array of valid tag UUIDs (replaces entire tag set)               |
 
 **Response** (200 OK):
@@ -5208,6 +5208,11 @@ Updates an existing household item. All fields are optional; only provided field
   }
 }
 ```
+
+**Notes:**
+
+- When `status` is changed to "arrived" and `actualDeliveryDate` is not provided in the request and is currently null, the server auto-populates `actualDeliveryDate` with today's date (YYYY-MM-DD).
+- Explicit `actualDeliveryDate` values in the request body are always respected (auto-set does not override).
 
 **Error responses:**
 
