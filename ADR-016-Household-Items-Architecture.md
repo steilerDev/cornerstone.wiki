@@ -24,7 +24,7 @@ Cons: Many nullable columns, confusing semantics (what does "status = in_progres
 Create a dedicated `household_items` table with its own supporting tables (`household_item_tags`, `household_item_notes`, `household_item_budgets`, `household_item_work_items`, `household_item_subsidies`) that mirror the work item structure.
 
 Pros: Clean separation of concerns, no impact on existing work item code, each entity has only relevant columns, no confusion in the scheduling engine.
-Cons: More tables, some structural duplication between work_item_* and household_item_* tables.
+Cons: More tables, some structural duplication between work*item*_ and household*item*_ tables.
 
 **Option C: EAV (Entity-Attribute-Value) or JSON columns**
 

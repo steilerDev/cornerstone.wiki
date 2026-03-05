@@ -585,8 +585,8 @@ interface WorkItemSummary {
   status: WorkItemStatus;
   startDate: string | null;
   endDate: string | null;
-  actualStartDate: string | null;  // Actual start date (YYYY-MM-DD)
-  actualEndDate: string | null;    // Actual end date (YYYY-MM-DD)
+  actualStartDate: string | null; // Actual start date (YYYY-MM-DD)
+  actualEndDate: string | null; // Actual end date (YYYY-MM-DD)
   durationDays: number | null;
   assignedUser: UserSummary | null;
   tags: TagResponse[];
@@ -605,8 +605,8 @@ interface WorkItemDetail {
   status: WorkItemStatus;
   startDate: string | null;
   endDate: string | null;
-  actualStartDate: string | null;  // Actual start date (YYYY-MM-DD)
-  actualEndDate: string | null;    // Actual end date (YYYY-MM-DD)
+  actualStartDate: string | null; // Actual start date (YYYY-MM-DD)
+  actualEndDate: string | null; // Actual end date (YYYY-MM-DD)
   durationDays: number | null;
   startAfter: string | null;
   startBefore: string | null;
@@ -785,20 +785,20 @@ Creates a new work item.
 }
 ```
 
-| Field            | Type     | Required | Validation                                                                           |
-| ---------------- | -------- | -------- | ------------------------------------------------------------------------------------ |
-| `title`          | string   | Yes      | 1-500 characters                                                                     |
-| `description`    | string   | No       | Max 10000 characters                                                                 |
-| `status`           | string   | No       | One of: `not_started`, `in_progress`, `completed`. Default: `not_started`            |
-| `startDate`        | string   | No       | ISO 8601 date (YYYY-MM-DD)                                                           |
-| `endDate`          | string   | No       | ISO 8601 date (YYYY-MM-DD). Must be >= `startDate` if both provided                  |
-| `actualStartDate`  | string   | No       | ISO 8601 date (YYYY-MM-DD) or null. Overrides auto-population on status transition.  |
-| `actualEndDate`    | string   | No       | ISO 8601 date (YYYY-MM-DD) or null. Overrides auto-population on status transition.  |
-| `durationDays`     | integer  | No       | >= 0                                                                                 |
-| `startAfter`       | string   | No       | ISO 8601 date (YYYY-MM-DD)                                                           |
-| `startBefore`      | string   | No       | ISO 8601 date (YYYY-MM-DD). Must be >= `startAfter` if both provided                 |
-| `assignedUserId`   | string   | No       | Must be a valid, active user UUID                                                    |
-| `tagIds`           | string[] | No       | Array of existing tag UUIDs                                                          |
+| Field             | Type     | Required | Validation                                                                          |
+| ----------------- | -------- | -------- | ----------------------------------------------------------------------------------- |
+| `title`           | string   | Yes      | 1-500 characters                                                                    |
+| `description`     | string   | No       | Max 10000 characters                                                                |
+| `status`          | string   | No       | One of: `not_started`, `in_progress`, `completed`. Default: `not_started`           |
+| `startDate`       | string   | No       | ISO 8601 date (YYYY-MM-DD)                                                          |
+| `endDate`         | string   | No       | ISO 8601 date (YYYY-MM-DD). Must be >= `startDate` if both provided                 |
+| `actualStartDate` | string   | No       | ISO 8601 date (YYYY-MM-DD) or null. Overrides auto-population on status transition. |
+| `actualEndDate`   | string   | No       | ISO 8601 date (YYYY-MM-DD) or null. Overrides auto-population on status transition. |
+| `durationDays`    | integer  | No       | >= 0                                                                                |
+| `startAfter`      | string   | No       | ISO 8601 date (YYYY-MM-DD)                                                          |
+| `startBefore`     | string   | No       | ISO 8601 date (YYYY-MM-DD). Must be >= `startAfter` if both provided                |
+| `assignedUserId`  | string   | No       | Must be a valid, active user UUID                                                   |
+| `tagIds`          | string[] | No       | Array of existing tag UUIDs                                                         |
 
 The `createdBy` field is automatically set to the authenticated user's ID.
 
@@ -978,20 +978,20 @@ Updates a work item. All fields are optional; only provided fields are updated. 
 }
 ```
 
-| Field              | Type            | Validation                                                                                   |
-| ------------------ | --------------- | -------------------------------------------------------------------------------------------- |
-| `title`            | string          | 1-500 characters                                                                             |
-| `description`      | string \| null  | Max 10000 characters; null clears the description                                            |
-| `status`           | string          | One of: `not_started`, `in_progress`, `completed`                                            |
-| `startDate`        | string \| null  | ISO 8601 date or null to clear                                                               |
-| `endDate`          | string \| null  | ISO 8601 date or null to clear. Must be >= `startDate` if both are set                       |
-| `actualStartDate`  | string \| null  | ISO 8601 date or null to clear. Overrides auto-population on status transition.              |
-| `actualEndDate`    | string \| null  | ISO 8601 date or null to clear. Overrides auto-population on status transition.              |
-| `durationDays`     | integer \| null | >= 0 or null to clear                                                                        |
-| `startAfter`       | string \| null  | ISO 8601 date or null to clear                                                               |
-| `startBefore`      | string \| null  | ISO 8601 date or null to clear. Must be >= `startAfter` if both are set                      |
-| `assignedUserId`   | string \| null  | Valid active user UUID or null to unassign                                                   |
-| `tagIds`           | string[]        | Array of tag UUIDs. Replaces all current tags (set-semantics). Pass `[]` to remove all tags. |
+| Field             | Type            | Validation                                                                                   |
+| ----------------- | --------------- | -------------------------------------------------------------------------------------------- |
+| `title`           | string          | 1-500 characters                                                                             |
+| `description`     | string \| null  | Max 10000 characters; null clears the description                                            |
+| `status`          | string          | One of: `not_started`, `in_progress`, `completed`                                            |
+| `startDate`       | string \| null  | ISO 8601 date or null to clear                                                               |
+| `endDate`         | string \| null  | ISO 8601 date or null to clear. Must be >= `startDate` if both are set                       |
+| `actualStartDate` | string \| null  | ISO 8601 date or null to clear. Overrides auto-population on status transition.              |
+| `actualEndDate`   | string \| null  | ISO 8601 date or null to clear. Overrides auto-population on status transition.              |
+| `durationDays`    | integer \| null | >= 0 or null to clear                                                                        |
+| `startAfter`      | string \| null  | ISO 8601 date or null to clear                                                               |
+| `startBefore`     | string \| null  | ISO 8601 date or null to clear. Must be >= `startAfter` if both are set                      |
+| `assignedUserId`  | string \| null  | Valid active user UUID or null to unassign                                                   |
+| `tagIds`          | string[]        | Array of tag UUIDs. Replaces all current tags (set-semantics). Pass `[]` to remove all tags. |
 
 **Notes:**
 
@@ -1706,10 +1706,10 @@ Updates a dependency's properties (dependency type and/or lead/lag days).
 
 **Path parameters:**
 
-| Parameter       | Type   | Description                                                         |
-| --------------- | ------ | ------------------------------------------------------------------- |
-| `id`            | string | Successor work item UUID                                            |
-| `predecessorId` | string | Predecessor work item UUID                                          |
+| Parameter       | Type   | Description                |
+| --------------- | ------ | -------------------------- |
+| `id`            | string | Successor work item UUID   |
+| `predecessorId` | string | Predecessor work item UUID |
 
 **Request body** (at least one field required):
 
@@ -1720,10 +1720,10 @@ Updates a dependency's properties (dependency type and/or lead/lag days).
 }
 ```
 
-| Field            | Type    | Validation                                                                        |
-| ---------------- | ------- | --------------------------------------------------------------------------------- |
+| Field            | Type    | Validation                                                                         |
+| ---------------- | ------- | ---------------------------------------------------------------------------------- |
 | `dependencyType` | string  | One of: `finish_to_start`, `start_to_start`, `finish_to_finish`, `start_to_finish` |
-| `leadLagDays`    | integer | Lead (negative) or lag (positive) offset in days                                  |
+| `leadLagDays`    | integer | Lead (negative) or lag (positive) offset in days                                   |
 
 **Response** (200 OK):
 
@@ -2087,10 +2087,10 @@ interface WorkItemSubsidyPaybackEntry {
 
 **Error responses:**
 
-| HTTP Status | Error Code     | When                                  |
-| ----------- | -------------- | ------------------------------------- |
-| 401         | `UNAUTHORIZED` | No valid session                      |
-| 404         | `NOT_FOUND`    | Work item does not exist              |
+| HTTP Status | Error Code     | When                     |
+| ----------- | -------------- | ------------------------ |
+| 401         | `UNAUTHORIZED` | No valid session         |
+| 404         | `NOT_FOUND`    | Work item does not exist |
 
 **Notes:**
 
@@ -2145,10 +2145,10 @@ interface WorkItemLinkedHouseholdItemSummary {
   name: string;
   category: HouseholdItemCategory;
   status: HouseholdItemStatus;
-  targetDeliveryDate: string | null;     // Computed by scheduling engine from constraints & dependencies
-  isLate: boolean;                       // Set when actual_delivery_date > target_delivery_date
-  earliestDeliveryDate: string | null;   // User-editable constraint
-  latestDeliveryDate: string | null;     // User-editable constraint
+  targetDeliveryDate: string | null; // Computed by scheduling engine from constraints & dependencies
+  isLate: boolean; // Set when actual_delivery_date > target_delivery_date
+  earliestDeliveryDate: string | null; // User-editable constraint
+  latestDeliveryDate: string | null; // User-editable constraint
 }
 ```
 
@@ -3001,15 +3001,15 @@ Returns a paginated list of all invoices across all vendors. Supports filtering 
 
 **Query parameters:**
 
-| Parameter   | Type                                             | Default | Constraints | Description                              |
-| ----------- | ------------------------------------------------ | ------- | ----------- | ---------------------------------------- |
-| `page`      | integer                                          | `1`     | >= 1        | Page number (1-indexed)                  |
-| `pageSize`  | integer                                          | `25`    | 1-100       | Items per page                           |
-| `q`         | string                                           | --      | Max 200     | Search in invoice number (case-insensitive) |
-| `status`    | `pending` \| `paid` \| `claimed`                 | --      | --          | Filter by invoice status                 |
-| `vendorId`  | string                                           | --      | --          | Filter by vendor UUID                    |
-| `sortBy`    | `date` \| `amount` \| `status` \| `vendor_name` \| `due_date` | `date`  | --          | Sort field                               |
-| `sortOrder` | `asc` \| `desc`                                  | `desc`  | --          | Sort direction                           |
+| Parameter   | Type                                                          | Default | Constraints | Description                                 |
+| ----------- | ------------------------------------------------------------- | ------- | ----------- | ------------------------------------------- |
+| `page`      | integer                                                       | `1`     | >= 1        | Page number (1-indexed)                     |
+| `pageSize`  | integer                                                       | `25`    | 1-100       | Items per page                              |
+| `q`         | string                                                        | --      | Max 200     | Search in invoice number (case-insensitive) |
+| `status`    | `pending` \| `paid` \| `claimed`                              | --      | --          | Filter by invoice status                    |
+| `vendorId`  | string                                                        | --      | --          | Filter by vendor UUID                       |
+| `sortBy`    | `date` \| `amount` \| `status` \| `vendor_name` \| `due_date` | `date`  | --          | Sort field                                  |
+| `sortOrder` | `asc` \| `desc`                                               | `desc`  | --          | Sort direction                              |
 
 **Response** (200 OK):
 
@@ -3022,7 +3022,7 @@ Returns a paginated list of all invoices across all vendors. Supports filtering 
       "vendorName": "ABC Construction",
       "workItemBudgetId": "b1",
       "invoiceNumber": "INV-2026-001",
-      "amount": 2500.00,
+      "amount": 2500.0,
       "date": "2026-03-15",
       "dueDate": "2026-04-15",
       "status": "pending",
@@ -3043,9 +3043,9 @@ Returns a paginated list of all invoices across all vendors. Supports filtering 
     "totalPages": 2
   },
   "summary": {
-    "pending": { "count": 5, "totalAmount": 12500.00 },
-    "paid": { "count": 30, "totalAmount": 75000.00 },
-    "claimed": { "count": 7, "totalAmount": 17500.00 }
+    "pending": { "count": 5, "totalAmount": 12500.0 },
+    "paid": { "count": 30, "totalAmount": 75000.0 },
+    "claimed": { "count": 7, "totalAmount": 17500.0 }
   }
 }
 ```
@@ -3058,10 +3058,10 @@ Returns a paginated list of all invoices across all vendors. Supports filtering 
 
 **Error responses:**
 
-| HTTP Status | Error Code         | When                                                                 |
-| ----------- | ------------------ | -------------------------------------------------------------------- |
-| 400         | `VALIDATION_ERROR` | Invalid query parameters (page < 1, pageSize out of range, etc.)     |
-| 401         | `UNAUTHORIZED`     | No valid session                                                     |
+| HTTP Status | Error Code         | When                                                             |
+| ----------- | ------------------ | ---------------------------------------------------------------- |
+| 400         | `VALIDATION_ERROR` | Invalid query parameters (page < 1, pageSize out of range, etc.) |
+| 401         | `UNAUTHORIZED`     | No valid session                                                 |
 
 ---
 
@@ -3087,7 +3087,7 @@ Returns a single invoice by ID, regardless of which vendor it belongs to.
     "vendorName": "ABC Construction",
     "workItemBudgetId": "b1",
     "invoiceNumber": "INV-2026-001",
-    "amount": 2500.00,
+    "amount": 2500.0,
     "date": "2026-03-15",
     "dueDate": "2026-04-15",
     "status": "pending",
@@ -3105,10 +3105,10 @@ Returns a single invoice by ID, regardless of which vendor it belongs to.
 
 **Error responses:**
 
-| HTTP Status | Error Code     | When                         |
-| ----------- | -------------- | ---------------------------- |
-| 401         | `UNAUTHORIZED` | No valid session             |
-| 404         | `NOT_FOUND`    | Invoice ID does not exist    |
+| HTTP Status | Error Code     | When                      |
+| ----------- | -------------- | ------------------------- |
+| 401         | `UNAUTHORIZED` | No valid session          |
+| 404         | `NOT_FOUND`    | Invoice ID does not exist |
 
 ---
 
@@ -3570,6 +3570,232 @@ Returns aggregated project-level budget data for the dashboard. This endpoint co
 
 ---
 
+### Budget Breakdown Response Shape
+
+The budget breakdown provides an itemized cost breakdown grouped by category, with individual budget lines per item. Used by the expandable cost breakdown table on the budget dashboard.
+
+```typescript
+type CostDisplay = 'actual' | 'projected' | 'mixed';
+// - 'actual': all budget lines have invoices (display actualCost only)
+// - 'projected': no budget lines have invoices (display projectedMin–projectedMax range)
+// - 'mixed': some lines invoiced, some not (display both actual and projected)
+
+interface BreakdownBudgetLine {
+  id: string;
+  description: string | null;
+  plannedAmount: number;
+  confidence: ConfidenceLevel; // 'own_estimate' | 'professional_estimate' | 'quote' | 'invoice'
+  actualCost: number;
+  hasInvoice: boolean;
+}
+
+interface BreakdownWorkItem {
+  workItemId: string;
+  title: string;
+  projectedMin: number;
+  projectedMax: number;
+  actualCost: number;
+  subsidyPayback: number;
+  costDisplay: CostDisplay;
+  budgetLines: BreakdownBudgetLine[];
+}
+
+interface BreakdownWorkItemCategory {
+  categoryId: string | null; // null for "Uncategorized" virtual category
+  categoryName: string;
+  categoryColor: string | null;
+  projectedMin: number;
+  projectedMax: number;
+  actualCost: number;
+  subsidyPayback: number;
+  items: BreakdownWorkItem[];
+}
+
+type HouseholdItemCategory =
+  | 'furniture' | 'appliances' | 'fixtures' | 'decor'
+  | 'electronics' | 'outdoor' | 'storage' | 'other';
+
+interface BreakdownHouseholdItem {
+  householdItemId: string;
+  name: string;
+  projectedMin: number;
+  projectedMax: number;
+  actualCost: number;
+  subsidyPayback: number;
+  costDisplay: CostDisplay;
+  budgetLines: BreakdownBudgetLine[];
+}
+
+interface BreakdownHouseholdItemCategory {
+  hiCategory: HouseholdItemCategory;
+  projectedMin: number;
+  projectedMax: number;
+  actualCost: number;
+  subsidyPayback: number;
+  items: BreakdownHouseholdItem[];
+}
+
+interface BreakdownTotals {
+  projectedMin: number;
+  projectedMax: number;
+  actualCost: number;
+  subsidyPayback: number;
+}
+
+interface BudgetBreakdown {
+  workItems: {
+    categories: BreakdownWorkItemCategory[];
+    totals: BreakdownTotals;
+  };
+  householdItems: {
+    categories: BreakdownHouseholdItemCategory[];
+    totals: BreakdownTotals;
+  };
+}
+```
+
+**Notes on `costDisplay`:**
+
+- Determined per item based on its budget lines. If all lines have invoices, the cost is fully `'actual'`. If none have invoices, it is `'projected'`. If a mix exists, it is `'mixed'`.
+- The frontend uses this field to decide which cost columns to render in the breakdown table.
+
+**Notes on `subsidyPayback`:**
+
+- Reflects the expected subsidy reimbursement for each item/category/total.
+- Uses the same blended calculation as the budget overview: invoiced lines use actual cost, non-invoiced lines use confidence-adjusted planned amounts.
+
+---
+
+### Budget Breakdown Endpoint
+
+#### `GET /api/budget/breakdown`
+
+Returns an itemized cost breakdown of all work items and household items, grouped by category. Each item includes its individual budget lines with planned amounts, confidence levels, and actual costs.
+
+**Auth required**: Yes
+
+**Response** (200 OK):
+
+```json
+{
+  "breakdown": {
+    "workItems": {
+      "categories": [
+        {
+          "categoryId": "bc-materials",
+          "categoryName": "Materials",
+          "categoryColor": "#3B82F6",
+          "projectedMin": 110000.0,
+          "projectedMax": 145000.0,
+          "actualCost": 45000.0,
+          "subsidyPayback": 5000.0,
+          "items": [
+            {
+              "workItemId": "wi-foundation",
+              "title": "Foundation Work",
+              "projectedMin": 80000.0,
+              "projectedMax": 105000.0,
+              "actualCost": 45000.0,
+              "subsidyPayback": 5000.0,
+              "costDisplay": "mixed",
+              "budgetLines": [
+                {
+                  "id": "bl-1",
+                  "description": "Concrete supply",
+                  "plannedAmount": 50000.0,
+                  "confidence": "invoice",
+                  "actualCost": 45000.0,
+                  "hasInvoice": true
+                },
+                {
+                  "id": "bl-2",
+                  "description": "Rebar and forms",
+                  "plannedAmount": 30000.0,
+                  "confidence": "professional_estimate",
+                  "actualCost": 0,
+                  "hasInvoice": false
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "categoryId": null,
+          "categoryName": "Uncategorized",
+          "categoryColor": null,
+          "projectedMin": 5000.0,
+          "projectedMax": 7000.0,
+          "actualCost": 0,
+          "subsidyPayback": 0,
+          "items": []
+        }
+      ],
+      "totals": {
+        "projectedMin": 115000.0,
+        "projectedMax": 152000.0,
+        "actualCost": 45000.0,
+        "subsidyPayback": 5000.0
+      }
+    },
+    "householdItems": {
+      "categories": [
+        {
+          "hiCategory": "appliances",
+          "projectedMin": 8000.0,
+          "projectedMax": 9600.0,
+          "actualCost": 3500.0,
+          "subsidyPayback": 0,
+          "items": [
+            {
+              "householdItemId": "hi-dishwasher",
+              "name": "Dishwasher",
+              "projectedMin": 3500.0,
+              "projectedMax": 3500.0,
+              "actualCost": 3500.0,
+              "subsidyPayback": 0,
+              "costDisplay": "actual",
+              "budgetLines": [
+                {
+                  "id": "hbl-1",
+                  "description": "Bosch dishwasher",
+                  "plannedAmount": 3200.0,
+                  "confidence": "invoice",
+                  "actualCost": 3500.0,
+                  "hasInvoice": true
+                }
+              ]
+            }
+          ]
+        }
+      ],
+      "totals": {
+        "projectedMin": 8000.0,
+        "projectedMax": 9600.0,
+        "actualCost": 3500.0,
+        "subsidyPayback": 0
+      }
+    }
+  }
+}
+```
+
+**Error responses:**
+
+| HTTP Status | Error Code     | When             |
+| ----------- | -------------- | ---------------- |
+| 401         | `UNAUTHORIZED` | No valid session |
+
+**Notes:**
+
+- Work item categories are sorted by `sortOrder` then `name`. If any budget lines have no category, a virtual `"Uncategorized"` entry is appended with `categoryId: null` and `categoryColor: null`.
+- Household item categories use the `HouseholdItemCategory` enum values directly (no separate category entity).
+- Items within each category are sorted by title/name.
+- Budget lines within each item are sorted by description.
+- Returns empty category arrays and zero totals when no budget data exists.
+- The breakdown endpoint has no query parameters -- it always returns the full itemized breakdown.
+
+---
+
 ## EPIC-06: Timeline, Gantt Chart & Dependency Management
 
 Timeline and scheduling endpoints for milestones, auto-scheduling, and aggregated timeline data. All endpoints in this section require authentication. Both admin and member roles can perform all timeline operations (no role restriction).
@@ -3706,10 +3932,10 @@ Creates a new milestone. The `createdBy` is automatically set to the authenticat
 
 **Error responses:**
 
-| HTTP Status | Error Code         | When                                                             |
-| ----------- | ------------------ | ---------------------------------------------------------------- |
+| HTTP Status | Error Code         | When                                                                                       |
+| ----------- | ------------------ | ------------------------------------------------------------------------------------------ |
 | 400         | `VALIDATION_ERROR` | Empty title, title too long, missing targetDate, invalid date format, invalid color format |
-| 401         | `UNAUTHORIZED`     | No valid session                                                 |
+| 401         | `UNAUTHORIZED`     | No valid session                                                                           |
 
 ---
 
@@ -3721,8 +3947,8 @@ Returns a single milestone with its linked work items (full summary).
 
 **Path parameters:**
 
-| Parameter | Type    | Description       |
-| --------- | ------- | ----------------- |
+| Parameter | Type    | Description          |
+| --------- | ------- | -------------------- |
 | `id`      | integer | Milestone integer ID |
 
 **Response** (200 OK):
@@ -3764,10 +3990,10 @@ Returns a single milestone with its linked work items (full summary).
 
 **Error responses:**
 
-| HTTP Status | Error Code     | When                          |
-| ----------- | -------------- | ----------------------------- |
-| 401         | `UNAUTHORIZED` | No valid session              |
-| 404         | `NOT_FOUND`    | Milestone ID does not exist   |
+| HTTP Status | Error Code     | When                        |
+| ----------- | -------------- | --------------------------- |
+| 401         | `UNAUTHORIZED` | No valid session            |
+| 404         | `NOT_FOUND`    | Milestone ID does not exist |
 
 ---
 
@@ -3779,8 +4005,8 @@ Updates a milestone. All fields are optional; only provided fields are updated. 
 
 **Path parameters:**
 
-| Parameter | Type    | Description       |
-| --------- | ------- | ----------------- |
+| Parameter | Type    | Description          |
+| --------- | ------- | -------------------- |
 | `id`      | integer | Milestone integer ID |
 
 **Request body** (all fields optional, at least one required):
@@ -3795,13 +4021,13 @@ Updates a milestone. All fields are optional; only provided fields are updated. 
 }
 ```
 
-| Field         | Type           | Validation                                               |
-| ------------- | -------------- | -------------------------------------------------------- |
-| `title`       | string         | 1-200 characters                                         |
-| `description` | string \| null | Max 2000 characters; null clears the description         |
-| `targetDate`  | string         | ISO 8601 date (YYYY-MM-DD)                               |
-| `isCompleted` | boolean        | true or false; setting to true auto-sets `completedAt`   |
-| `color`       | string \| null | Hex color code or null to clear                          |
+| Field         | Type           | Validation                                             |
+| ------------- | -------------- | ------------------------------------------------------ |
+| `title`       | string         | 1-200 characters                                       |
+| `description` | string \| null | Max 2000 characters; null clears the description       |
+| `targetDate`  | string         | ISO 8601 date (YYYY-MM-DD)                             |
+| `isCompleted` | boolean        | true or false; setting to true auto-sets `completedAt` |
+| `color`       | string \| null | Hex color code or null to clear                        |
 
 **Notes:**
 
@@ -3814,11 +4040,11 @@ Returns the updated `MilestoneDetail` object.
 
 **Error responses:**
 
-| HTTP Status | Error Code         | When                                        |
-| ----------- | ------------------ | ------------------------------------------- |
-| 400         | `VALIDATION_ERROR` | Invalid fields or no fields provided        |
-| 401         | `UNAUTHORIZED`     | No valid session                            |
-| 404         | `NOT_FOUND`        | Milestone ID does not exist                 |
+| HTTP Status | Error Code         | When                                 |
+| ----------- | ------------------ | ------------------------------------ |
+| 400         | `VALIDATION_ERROR` | Invalid fields or no fields provided |
+| 401         | `UNAUTHORIZED`     | No valid session                     |
+| 404         | `NOT_FOUND`        | Milestone ID does not exist          |
 
 ---
 
@@ -3830,8 +4056,8 @@ Deletes a milestone. Cascades to milestone-work-item associations (the work item
 
 **Path parameters:**
 
-| Parameter | Type    | Description       |
-| --------- | ------- | ----------------- |
+| Parameter | Type    | Description          |
+| --------- | ------- | -------------------- |
 | `id`      | integer | Milestone integer ID |
 
 **Response** (204 No Content): Empty body.
@@ -3855,8 +4081,8 @@ Links a work item to a milestone.
 
 **Path parameters:**
 
-| Parameter | Type    | Description       |
-| --------- | ------- | ----------------- |
+| Parameter | Type    | Description          |
+| --------- | ------- | -------------------- |
 | `id`      | integer | Milestone integer ID |
 
 **Request body:**
@@ -3867,9 +4093,9 @@ Links a work item to a milestone.
 }
 ```
 
-| Field        | Type   | Required | Validation                        |
-| ------------ | ------ | -------- | --------------------------------- |
-| `workItemId` | string | Yes      | Must be a valid work item UUID    |
+| Field        | Type   | Required | Validation                     |
+| ------------ | ------ | -------- | ------------------------------ |
+| `workItemId` | string | Yes      | Must be a valid work item UUID |
 
 **Response** (201 Created):
 
@@ -3882,12 +4108,12 @@ Links a work item to a milestone.
 
 **Error responses:**
 
-| HTTP Status | Error Code         | When                                                     |
-| ----------- | ------------------ | -------------------------------------------------------- |
-| 400         | `VALIDATION_ERROR` | Missing workItemId                                       |
-| 401         | `UNAUTHORIZED`     | No valid session                                         |
-| 404         | `NOT_FOUND`        | Milestone or work item does not exist                    |
-| 409         | `CONFLICT`         | Work item is already linked to this milestone            |
+| HTTP Status | Error Code         | When                                          |
+| ----------- | ------------------ | --------------------------------------------- |
+| 400         | `VALIDATION_ERROR` | Missing workItemId                            |
+| 401         | `UNAUTHORIZED`     | No valid session                              |
+| 404         | `NOT_FOUND`        | Milestone or work item does not exist         |
+| 409         | `CONFLICT`         | Work item is already linked to this milestone |
 
 ---
 
@@ -3908,10 +4134,10 @@ Unlinks a work item from a milestone.
 
 **Error responses:**
 
-| HTTP Status | Error Code     | When                                                              |
-| ----------- | -------------- | ----------------------------------------------------------------- |
-| 401         | `UNAUTHORIZED` | No valid session                                                  |
-| 404         | `NOT_FOUND`    | Milestone, work item, or the link between them does not exist     |
+| HTTP Status | Error Code     | When                                                          |
+| ----------- | -------------- | ------------------------------------------------------------- |
+| 401         | `UNAUTHORIZED` | No valid session                                              |
+| 404         | `NOT_FOUND`    | Milestone, work item, or the link between them does not exist |
 
 ---
 
@@ -3934,17 +4160,17 @@ The endpoint is **read-only** — it returns the computed schedule without persi
 }
 ```
 
-| Field              | Type           | Required | Validation                                                                              |
-| ------------------ | -------------- | -------- | --------------------------------------------------------------------------------------- |
-| `mode`             | string         | Yes      | One of: `full`, `cascade`                                                               |
-| `anchorWorkItemId` | string \| null | No       | Work item UUID. Required when `mode` is `cascade`; ignored when `mode` is `full`.       |
+| Field              | Type           | Required | Validation                                                                        |
+| ------------------ | -------------- | -------- | --------------------------------------------------------------------------------- |
+| `mode`             | string         | Yes      | One of: `full`, `cascade`                                                         |
+| `anchorWorkItemId` | string \| null | No       | Work item UUID. Required when `mode` is `cascade`; ignored when `mode` is `full`. |
 
 **Scheduling modes:**
 
-| Mode      | Description                                                                                      |
-| --------- | ------------------------------------------------------------------------------------------------ |
-| `full`    | Schedules all work items from scratch based on dependencies, constraints, and the current date   |
-| `cascade` | Starting from the anchor work item, propagates date changes only to downstream successors        |
+| Mode      | Description                                                                                    |
+| --------- | ---------------------------------------------------------------------------------------------- |
+| `full`    | Schedules all work items from scratch based on dependencies, constraints, and the current date |
+| `cascade` | Starting from the anchor work item, propagates date changes only to downstream successors      |
 
 **Response** (200 OK):
 
@@ -3995,21 +4221,21 @@ The endpoint is **read-only** — it returns the computed schedule without persi
 ```typescript
 interface ScheduleResponse {
   scheduledItems: ScheduledItem[];
-  criticalPath: string[];  // Array of work item IDs on the critical path (zero float)
+  criticalPath: string[]; // Array of work item IDs on the critical path (zero float)
   warnings: ScheduleWarning[];
 }
 
 interface ScheduledItem {
   workItemId: string;
-  previousStartDate: string | null;  // Current start_date before scheduling
-  previousEndDate: string | null;    // Current end_date before scheduling
-  scheduledStartDate: string;        // Earliest start (ES) - ISO 8601 date
-  scheduledEndDate: string;          // Earliest finish (EF) - ISO 8601 date
-  latestStartDate: string;           // Latest start (LS) - ISO 8601 date
-  latestFinishDate: string;          // Latest finish (LF) - ISO 8601 date
-  totalFloat: number;                // Days of slack: LS - ES (0 = critical)
-  isCritical: boolean;               // true if on the critical path
-  isLate: boolean;                   // true when dates were clamped to today (behind schedule)
+  previousStartDate: string | null; // Current start_date before scheduling
+  previousEndDate: string | null; // Current end_date before scheduling
+  scheduledStartDate: string; // Earliest start (ES) - ISO 8601 date
+  scheduledEndDate: string; // Earliest finish (EF) - ISO 8601 date
+  latestStartDate: string; // Latest start (LS) - ISO 8601 date
+  latestFinishDate: string; // Latest finish (LF) - ISO 8601 date
+  totalFloat: number; // Days of slack: LS - ES (0 = critical)
+  isCritical: boolean; // true if on the critical path
+  isLate: boolean; // true when dates were clamped to today (behind schedule)
 }
 
 type ScheduleWarningType = 'start_before_violated' | 'no_duration' | 'already_completed';
@@ -4051,11 +4277,11 @@ Returns an aggregated timeline view combining work items (with dates, dependenci
 
 **Query parameters:**
 
-| Parameter     | Type   | Required | Validation                                         |
-| ------------- | ------ | -------- | -------------------------------------------------- |
-| `from`        | string | No       | ISO 8601 date (YYYY-MM-DD). Filters to work items overlapping this start date. |
+| Parameter     | Type   | Required | Validation                                                                                                       |
+| ------------- | ------ | -------- | ---------------------------------------------------------------------------------------------------------------- |
+| `from`        | string | No       | ISO 8601 date (YYYY-MM-DD). Filters to work items overlapping this start date.                                   |
 | `to`          | string | No       | ISO 8601 date (YYYY-MM-DD). Filters to work items overlapping this end date. Must be >= `from` if both provided. |
-| `milestoneId` | number | No       | Milestone ID. Filters to work items linked to this milestone (plus their inter-dependencies). |
+| `milestoneId` | number | No       | Milestone ID. Filters to work items linked to this milestone (plus their inter-dependencies).                    |
 
 When `from`/`to` are provided, only work items whose date range overlaps `[from, to]` are returned (i.e., `startDate <= to AND endDate >= from`). Work items with only one date set are included if that date falls within the range. Dependencies are filtered to only those between returned work items. Milestones are filtered to those with at least one linked work item in the result set (or all milestones if no date filter is applied). The critical path is recomputed over the full dataset regardless of filters (since filtering could break the path).
 
@@ -4136,8 +4362,8 @@ interface TimelineResponse {
   dependencies: TimelineDependency[];
   milestones: TimelineMilestone[];
   householdItems: TimelineHouseholdItem[];
-  criticalPath: string[];  // Work item IDs on the critical path
-  dateRange: TimelineDateRange | null;  // null when no work items have dates
+  criticalPath: string[]; // Work item IDs on the critical path
+  dateRange: TimelineDateRange | null; // null when no work items have dates
 }
 
 interface TimelineWorkItem {
@@ -4146,11 +4372,11 @@ interface TimelineWorkItem {
   status: WorkItemStatus;
   startDate: string | null;
   endDate: string | null;
-  actualStartDate: string | null;  // Actual start date for delay tracking
-  actualEndDate: string | null;    // Actual end date for delay tracking
+  actualStartDate: string | null; // Actual start date for delay tracking
+  actualEndDate: string | null; // Actual end date for delay tracking
   durationDays: number | null;
-  startAfter: string | null;   // Earliest start constraint (scheduling)
-  startBefore: string | null;  // Latest start constraint (scheduling)
+  startAfter: string | null; // Earliest start constraint (scheduling)
+  startBefore: string | null; // Latest start constraint (scheduling)
   assignedUser: UserSummary | null;
   tags: TagResponse[];
 }
@@ -4167,14 +4393,14 @@ interface TimelineMilestone {
   title: string;
   targetDate: string;
   isCompleted: boolean;
-  completedAt: string | null;  // ISO 8601 timestamp when completed
+  completedAt: string | null; // ISO 8601 timestamp when completed
   color: string | null;
-  workItemIds: string[];  // IDs of linked work items
+  workItemIds: string[]; // IDs of linked work items
 }
 
 interface TimelineDateRange {
-  earliest: string;  // ISO 8601 date — minimum start date across all work items
-  latest: string;    // ISO 8601 date — maximum end date across all work items
+  earliest: string; // ISO 8601 date — minimum start date across all work items
+  latest: string; // ISO 8601 date — maximum end date across all work items
 }
 
 /** Household item entry — zero-duration CPM node scheduled via work item/milestone dependencies. */
@@ -4183,12 +4409,12 @@ interface TimelineHouseholdItem {
   name: string;
   category: HouseholdItemCategory;
   status: HouseholdItemStatus;
-  targetDeliveryDate: string | null;     // Computed by scheduling engine from constraints & dependencies
-  isLate: boolean;                       // True when actual_delivery_date > target_delivery_date
-  earliestDeliveryDate: string | null;   // User-editable constraint (minimum acceptable date)
-  latestDeliveryDate: string | null;     // User-editable constraint (hard deadline)
-  actualDeliveryDate: string | null;     // Actual delivery date (set when item arrives)
-  dependencyIds: HouseholdItemDepRef[];  // References to work item/milestone predecessors
+  targetDeliveryDate: string | null; // Computed by scheduling engine from constraints & dependencies
+  isLate: boolean; // True when actual_delivery_date > target_delivery_date
+  earliestDeliveryDate: string | null; // User-editable constraint (minimum acceptable date)
+  latestDeliveryDate: string | null; // User-editable constraint (hard deadline)
+  actualDeliveryDate: string | null; // Actual delivery date (set when item arrives)
+  dependencyIds: HouseholdItemDepRef[]; // References to work item/milestone predecessors
 }
 
 interface HouseholdItemDepRef {
@@ -4199,10 +4425,10 @@ interface HouseholdItemDepRef {
 
 **Error responses:**
 
-| HTTP Status | Error Code         | When                                                                           |
-| ----------- | ------------------ | ------------------------------------------------------------------------------ |
+| HTTP Status | Error Code         | When                                                                                                                            |
+| ----------- | ------------------ | ------------------------------------------------------------------------------------------------------------------------------- |
 | 400         | `VALIDATION_ERROR` | Invalid query parameters (bad date format, `from` > `to`, non-existent `milestoneId`, combining `milestoneId` with `from`/`to`) |
-| 401         | `UNAUTHORIZED`     | No valid session                                                               |
+| 401         | `UNAUTHORIZED`     | No valid session                                                                                                                |
 
 **Notes:**
 
@@ -4428,10 +4654,10 @@ Both groups require authentication. All proxy endpoints return `503 SERVICE_UNAV
 
 ### Environment Variables
 
-| Variable              | Default | Description                                                 |
-| --------------------- | ------- | ----------------------------------------------------------- |
-| `PAPERLESS_URL`       | (none)  | Base URL of the Paperless-ngx instance                      |
-| `PAPERLESS_API_TOKEN` | (none)  | API authentication token for Paperless-ngx                  |
+| Variable              | Default | Description                                |
+| --------------------- | ------- | ------------------------------------------ |
+| `PAPERLESS_URL`       | (none)  | Base URL of the Paperless-ngx instance     |
+| `PAPERLESS_API_TOKEN` | (none)  | API authentication token for Paperless-ngx |
 
 See [ADR-015](ADR-015-Paperless-ngx-Integration-Architecture) for design rationale.
 
@@ -4491,16 +4717,16 @@ Search and browse documents in Paperless-ngx.
 
 **Query parameters:**
 
-| Parameter      | Type   | Default | Description                                           |
-| -------------- | ------ | ------- | ----------------------------------------------------- |
-| `query`        | string | (none)  | Full-text search query                                |
-| `tags`         | string | (none)  | Comma-separated Paperless-ngx tag IDs to filter by    |
-| `correspondent`| number | (none)  | Filter by Paperless-ngx correspondent ID              |
-| `documentType` | number | (none)  | Filter by Paperless-ngx document type ID              |
-| `page`         | number | 1       | Page number (1-indexed)                               |
-| `pageSize`     | number | 25      | Items per page (max 100)                              |
-| `sortBy`       | string | `created` | Sort field: `created`, `added`, `modified`, `title`, `archive_serial_number` |
-| `sortOrder`    | string | `desc`  | Sort direction: `asc` or `desc`                       |
+| Parameter       | Type   | Default   | Description                                                                  |
+| --------------- | ------ | --------- | ---------------------------------------------------------------------------- |
+| `query`         | string | (none)    | Full-text search query                                                       |
+| `tags`          | string | (none)    | Comma-separated Paperless-ngx tag IDs to filter by                           |
+| `correspondent` | number | (none)    | Filter by Paperless-ngx correspondent ID                                     |
+| `documentType`  | number | (none)    | Filter by Paperless-ngx document type ID                                     |
+| `page`          | number | 1         | Page number (1-indexed)                                                      |
+| `pageSize`      | number | 25        | Items per page (max 100)                                                     |
+| `sortBy`        | string | `created` | Sort field: `created`, `added`, `modified`, `title`, `archive_serial_number` |
+| `sortOrder`     | string | `desc`    | Sort direction: `asc` or `desc`                                              |
 
 **Response** (200 OK):
 
@@ -4551,11 +4777,11 @@ Search and browse documents in Paperless-ngx.
 
 **Error responses:**
 
-| HTTP Status | Error Code                  | When                                |
-| ----------- | --------------------------- | ----------------------------------- |
-| 503         | `PAPERLESS_NOT_CONFIGURED`  | Paperless-ngx integration not set up |
-| 502         | `PAPERLESS_UNREACHABLE`     | Cannot connect to Paperless-ngx     |
-| 502         | `PAPERLESS_ERROR`           | Paperless-ngx returned an error     |
+| HTTP Status | Error Code                 | When                                 |
+| ----------- | -------------------------- | ------------------------------------ |
+| 503         | `PAPERLESS_NOT_CONFIGURED` | Paperless-ngx integration not set up |
+| 502         | `PAPERLESS_UNREACHABLE`    | Cannot connect to Paperless-ngx      |
+| 502         | `PAPERLESS_ERROR`          | Paperless-ngx returned an error      |
 
 ---
 
@@ -4567,9 +4793,9 @@ Fetch metadata for a single Paperless-ngx document.
 
 **URL parameters:**
 
-| Parameter | Type   | Description                |
-| --------- | ------ | -------------------------- |
-| `id`      | number | Paperless-ngx document ID  |
+| Parameter | Type   | Description               |
+| --------- | ------ | ------------------------- |
+| `id`      | number | Paperless-ngx document ID |
 
 **Response** (200 OK):
 
@@ -4601,12 +4827,12 @@ Fetch metadata for a single Paperless-ngx document.
 
 **Error responses:**
 
-| HTTP Status | Error Code                  | When                                |
-| ----------- | --------------------------- | ----------------------------------- |
-| 404         | `NOT_FOUND`                 | Document not found in Paperless-ngx |
-| 503         | `PAPERLESS_NOT_CONFIGURED`  | Paperless-ngx integration not set up |
-| 502         | `PAPERLESS_UNREACHABLE`     | Cannot connect to Paperless-ngx     |
-| 502         | `PAPERLESS_ERROR`           | Paperless-ngx returned an error     |
+| HTTP Status | Error Code                 | When                                 |
+| ----------- | -------------------------- | ------------------------------------ |
+| 404         | `NOT_FOUND`                | Document not found in Paperless-ngx  |
+| 503         | `PAPERLESS_NOT_CONFIGURED` | Paperless-ngx integration not set up |
+| 502         | `PAPERLESS_UNREACHABLE`    | Cannot connect to Paperless-ngx      |
+| 502         | `PAPERLESS_ERROR`          | Paperless-ngx returned an error      |
 
 ---
 
@@ -4618,9 +4844,9 @@ Fetch the thumbnail image for a Paperless-ngx document. Returns a binary image r
 
 **URL parameters:**
 
-| Parameter | Type   | Description                |
-| --------- | ------ | -------------------------- |
-| `id`      | number | Paperless-ngx document ID  |
+| Parameter | Type   | Description               |
+| --------- | ------ | ------------------------- |
+| `id`      | number | Paperless-ngx document ID |
 
 **Response** (200 OK):
 
@@ -4629,11 +4855,11 @@ Fetch the thumbnail image for a Paperless-ngx document. Returns a binary image r
 
 **Error responses:**
 
-| HTTP Status | Error Code                  | When                                |
-| ----------- | --------------------------- | ----------------------------------- |
-| 404         | `NOT_FOUND`                 | Document not found in Paperless-ngx |
-| 503         | `PAPERLESS_NOT_CONFIGURED`  | Paperless-ngx integration not set up |
-| 502         | `PAPERLESS_UNREACHABLE`     | Cannot connect to Paperless-ngx     |
+| HTTP Status | Error Code                 | When                                 |
+| ----------- | -------------------------- | ------------------------------------ |
+| 404         | `NOT_FOUND`                | Document not found in Paperless-ngx  |
+| 503         | `PAPERLESS_NOT_CONFIGURED` | Paperless-ngx integration not set up |
+| 502         | `PAPERLESS_UNREACHABLE`    | Cannot connect to Paperless-ngx      |
 
 ---
 
@@ -4645,9 +4871,9 @@ Fetch the preview PDF or original document for viewing. Returns a binary respons
 
 **URL parameters:**
 
-| Parameter | Type   | Description                |
-| --------- | ------ | -------------------------- |
-| `id`      | number | Paperless-ngx document ID  |
+| Parameter | Type   | Description               |
+| --------- | ------ | ------------------------- |
+| `id`      | number | Paperless-ngx document ID |
 
 **Response** (200 OK):
 
@@ -4656,11 +4882,11 @@ Fetch the preview PDF or original document for viewing. Returns a binary respons
 
 **Error responses:**
 
-| HTTP Status | Error Code                  | When                                |
-| ----------- | --------------------------- | ----------------------------------- |
-| 404         | `NOT_FOUND`                 | Document not found in Paperless-ngx |
-| 503         | `PAPERLESS_NOT_CONFIGURED`  | Paperless-ngx integration not set up |
-| 502         | `PAPERLESS_UNREACHABLE`     | Cannot connect to Paperless-ngx     |
+| HTTP Status | Error Code                 | When                                 |
+| ----------- | -------------------------- | ------------------------------------ |
+| 404         | `NOT_FOUND`                | Document not found in Paperless-ngx  |
+| 503         | `PAPERLESS_NOT_CONFIGURED` | Paperless-ngx integration not set up |
+| 502         | `PAPERLESS_UNREACHABLE`    | Cannot connect to Paperless-ngx      |
 
 ---
 
@@ -4698,11 +4924,11 @@ List all tags from Paperless-ngx.
 
 **Error responses:**
 
-| HTTP Status | Error Code                  | When                                |
-| ----------- | --------------------------- | ----------------------------------- |
-| 503         | `PAPERLESS_NOT_CONFIGURED`  | Paperless-ngx integration not set up |
-| 502         | `PAPERLESS_UNREACHABLE`     | Cannot connect to Paperless-ngx     |
-| 502         | `PAPERLESS_ERROR`           | Paperless-ngx returned an error     |
+| HTTP Status | Error Code                 | When                                 |
+| ----------- | -------------------------- | ------------------------------------ |
+| 503         | `PAPERLESS_NOT_CONFIGURED` | Paperless-ngx integration not set up |
+| 502         | `PAPERLESS_UNREACHABLE`    | Cannot connect to Paperless-ngx      |
+| 502         | `PAPERLESS_ERROR`          | Paperless-ngx returned an error      |
 
 ---
 
@@ -4752,11 +4978,11 @@ Create a link between a Cornerstone entity and a Paperless-ngx document.
 
 **Error responses:**
 
-| HTTP Status | Error Code               | When                                                    |
-| ----------- | ------------------------ | ------------------------------------------------------- |
-| 400         | `VALIDATION_ERROR`       | Invalid entity type, missing fields, or invalid ID format |
-| 404         | `NOT_FOUND`              | Referenced entity does not exist                        |
-| 409         | `DUPLICATE_DOCUMENT_LINK`| This exact link already exists                          |
+| HTTP Status | Error Code                | When                                                      |
+| ----------- | ------------------------- | --------------------------------------------------------- |
+| 400         | `VALIDATION_ERROR`        | Invalid entity type, missing fields, or invalid ID format |
+| 404         | `NOT_FOUND`               | Referenced entity does not exist                          |
+| 409         | `DUPLICATE_DOCUMENT_LINK` | This exact link already exists                            |
 
 ---
 
@@ -4768,10 +4994,10 @@ List all document links for a given entity, enriched with Paperless-ngx document
 
 **Query parameters:**
 
-| Parameter   | Type   | Required | Description                                        |
-| ----------- | ------ | -------- | -------------------------------------------------- |
-| `entityType`| string | Yes      | One of: `work_item`, `household_item`, `invoice`   |
-| `entityId`  | string | Yes      | ID of the entity to get links for                  |
+| Parameter    | Type   | Required | Description                                      |
+| ------------ | ------ | -------- | ------------------------------------------------ |
+| `entityType` | string | Yes      | One of: `work_item`, `household_item`, `invoice` |
+| `entityId`   | string | Yes      | ID of the entity to get links for                |
 
 **Response** (200 OK):
 
@@ -4824,9 +5050,9 @@ List all document links for a given entity, enriched with Paperless-ngx document
 
 **Error responses:**
 
-| HTTP Status | Error Code         | When                                             |
-| ----------- | ------------------ | ------------------------------------------------ |
-| 400         | `VALIDATION_ERROR` | Missing or invalid `entityType` or `entityId`    |
+| HTTP Status | Error Code         | When                                          |
+| ----------- | ------------------ | --------------------------------------------- |
+| 400         | `VALIDATION_ERROR` | Missing or invalid `entityType` or `entityId` |
 
 ---
 
@@ -4838,17 +5064,17 @@ Remove a link between a Cornerstone entity and a Paperless-ngx document.
 
 **URL parameters:**
 
-| Parameter | Type   | Description       |
-| --------- | ------ | ----------------- |
-| `id`      | string | Document link ID  |
+| Parameter | Type   | Description      |
+| --------- | ------ | ---------------- |
+| `id`      | string | Document link ID |
 
 **Response** (204 No Content)
 
 **Error responses:**
 
-| HTTP Status | Error Code   | When                     |
-| ----------- | ------------ | ------------------------ |
-| 404         | `NOT_FOUND`  | Document link not found  |
+| HTTP Status | Error Code  | When                    |
+| ----------- | ----------- | ----------------------- |
+| 404         | `NOT_FOUND` | Document link not found |
 
 ---
 
@@ -4869,11 +5095,7 @@ type HouseholdItemCategory =
   | 'storage'
   | 'other';
 
-type HouseholdItemStatus =
-  | 'planned'
-  | 'purchased'
-  | 'scheduled'
-  | 'arrived';
+type HouseholdItemStatus = 'planned' | 'purchased' | 'scheduled' | 'arrived';
 
 interface VendorSummary {
   id: string;
@@ -4892,15 +5114,15 @@ interface HouseholdItemSummary {
   url: string | null;
   room: string | null;
   quantity: number;
-  orderDate: string | null;              // YYYY-MM-DD
-  targetDeliveryDate: string | null;     // YYYY-MM-DD (computed by scheduling engine)
-  isLate: boolean;                       // True when actual_delivery_date > target_delivery_date
-  actualDeliveryDate: string | null;     // YYYY-MM-DD
-  earliestDeliveryDate: string | null;   // YYYY-MM-DD (user-editable constraint)
-  latestDeliveryDate: string | null;     // YYYY-MM-DD (user-editable constraint)
+  orderDate: string | null; // YYYY-MM-DD
+  targetDeliveryDate: string | null; // YYYY-MM-DD (computed by scheduling engine)
+  isLate: boolean; // True when actual_delivery_date > target_delivery_date
+  actualDeliveryDate: string | null; // YYYY-MM-DD
+  earliestDeliveryDate: string | null; // YYYY-MM-DD (user-editable constraint)
+  latestDeliveryDate: string | null; // YYYY-MM-DD (user-editable constraint)
   createdBy: UserSummary | null;
-  createdAt: string;                     // ISO 8601
-  updatedAt: string;                     // ISO 8601
+  createdAt: string; // ISO 8601
+  updatedAt: string; // ISO 8601
   /** IDs of tags attached to this item. */
   tagIds: string[];
   /** Number of budget lines. */
@@ -4930,9 +5152,9 @@ interface HouseholdItemDepDetail {
   leadLagDays: number;
   predecessor: {
     id: string;
-    title: string;            // work item title or milestone title
-    status: string | null;    // work item status (null for milestones)
-    endDate: string | null;   // work item endDate or milestone targetDate
+    title: string; // work item title or milestone title
+    status: string | null; // work item status (null for milestones)
+    endDate: string | null; // work item endDate or milestone targetDate
   };
 }
 
@@ -4956,18 +5178,18 @@ Returns a paginated, filterable, sortable list of household items.
 
 **Query parameters:**
 
-| Parameter  | Type   | Default      | Description                                                                      |
-| ---------- | ------ | ------------ | -------------------------------------------------------------------------------- |
-| `page`     | number | 1            | Page number (1-indexed)                                                          |
-| `pageSize` | number | 25           | Items per page (max 100)                                                         |
-| `category` | string | (all)        | Filter by category (e.g., `furniture`, `appliances`)                             |
-| `status`   | string | (all)        | Filter by status (e.g., `planned`, `purchased`)                                  |
-| `vendorId` | string | (all)        | Filter by vendor UUID                                                            |
-| `room`     | string | (all)        | Filter by room (exact match)                                                     |
-| `tagId`    | string | (all)        | Filter by tag UUID (items that have this tag)                                    |
-| `q`        | string | (none)       | Full-text search across name, description, room                                  |
-| `sortBy`   | string | `created_at` | Sort field: `name`, `category`, `status`, `room`, `order_date`, `target_delivery_date`, `created_at`, `updated_at` |
-| `sortOrder`| string | `desc`       | Sort direction: `asc` or `desc`                                                  |
+| Parameter   | Type   | Default      | Description                                                                                                        |
+| ----------- | ------ | ------------ | ------------------------------------------------------------------------------------------------------------------ |
+| `page`      | number | 1            | Page number (1-indexed)                                                                                            |
+| `pageSize`  | number | 25           | Items per page (max 100)                                                                                           |
+| `category`  | string | (all)        | Filter by category (e.g., `furniture`, `appliances`)                                                               |
+| `status`    | string | (all)        | Filter by status (e.g., `planned`, `purchased`)                                                                    |
+| `vendorId`  | string | (all)        | Filter by vendor UUID                                                                                              |
+| `room`      | string | (all)        | Filter by room (exact match)                                                                                       |
+| `tagId`     | string | (all)        | Filter by tag UUID (items that have this tag)                                                                      |
+| `q`         | string | (none)       | Full-text search across name, description, room                                                                    |
+| `sortBy`    | string | `created_at` | Sort field: `name`, `category`, `status`, `room`, `order_date`, `target_delivery_date`, `created_at`, `updated_at` |
+| `sortOrder` | string | `desc`       | Sort direction: `asc` or `desc`                                                                                    |
 
 **Response** (200 OK):
 
@@ -5003,12 +5225,12 @@ Returns a paginated, filterable, sortable list of household items.
       "updatedAt": "2026-03-01T14:30:00.000Z",
       "tagIds": ["tag-kitchen", "tag-priority"],
       "budgetLineCount": 2,
-      "totalPlannedAmount": 3500.00,
+      "totalPlannedAmount": 3500.0,
       "budgetSummary": {
-        "totalPlanned": 3500.00,
+        "totalPlanned": 3500.0,
         "totalActual": 0,
         "subsidyReduction": 0,
-        "netCost": 3500.00
+        "netCost": 3500.0
       }
     }
   ],
@@ -5023,10 +5245,10 @@ Returns a paginated, filterable, sortable list of household items.
 
 **Error responses:**
 
-| HTTP Status | Error Code        | When                                                    |
-| ----------- | ----------------- | ------------------------------------------------------- |
-| 400         | `VALIDATION_ERROR`| Invalid query parameters                                |
-| 401         | `UNAUTHORIZED`    | No valid session                                        |
+| HTTP Status | Error Code         | When                     |
+| ----------- | ------------------ | ------------------------ |
+| 400         | `VALIDATION_ERROR` | Invalid query parameters |
+| 401         | `UNAUTHORIZED`     | No valid session         |
 
 ---
 
@@ -5056,21 +5278,21 @@ Creates a new household item. The `createdBy` is automatically set to the authen
 }
 ```
 
-| Field                  | Type             | Required | Validation                                                                         |
-| ---------------------- | ---------------- | -------- | ---------------------------------------------------------------------------------- |
-| `name`                 | string           | Yes      | 1-500 characters                                                                   |
-| `description`          | string \| null   | No       | Max 5000 characters                                                                |
-| `category`             | string           | No       | One of: `furniture`, `appliances`, `fixtures`, `decor`, `electronics`, `outdoor`, `storage`, `other`. Default: `other` |
-| `status`               | string           | No       | One of: `planned`, `purchased`, `scheduled`, `arrived`. Default: `planned`          |
-| `vendorId`             | string \| null   | No       | Must be a valid vendor UUID if provided                                            |
-| `url`                  | string \| null   | No       | Max 2000 characters                                                                |
-| `room`                 | string \| null   | No       | Max 200 characters                                                                 |
-| `quantity`             | number           | No       | Integer >= 1. Default: 1                                                           |
-| `orderDate`            | string \| null   | No       | YYYY-MM-DD format                                                                  |
-| `earliestDeliveryDate` | string \| null   | No       | YYYY-MM-DD format; user-editable constraint (minimum acceptable date)               |
-| `latestDeliveryDate`   | string \| null   | No       | YYYY-MM-DD format; user-editable constraint (hard deadline)                        |
-| `actualDeliveryDate`   | string \| null   | No       | YYYY-MM-DD format                                                                  |
-| `tagIds`               | string[]         | No       | Array of valid tag UUIDs. Default: []                                              |
+| Field                  | Type           | Required | Validation                                                                                                             |
+| ---------------------- | -------------- | -------- | ---------------------------------------------------------------------------------------------------------------------- |
+| `name`                 | string         | Yes      | 1-500 characters                                                                                                       |
+| `description`          | string \| null | No       | Max 5000 characters                                                                                                    |
+| `category`             | string         | No       | One of: `furniture`, `appliances`, `fixtures`, `decor`, `electronics`, `outdoor`, `storage`, `other`. Default: `other` |
+| `status`               | string         | No       | One of: `planned`, `purchased`, `scheduled`, `arrived`. Default: `planned`                                             |
+| `vendorId`             | string \| null | No       | Must be a valid vendor UUID if provided                                                                                |
+| `url`                  | string \| null | No       | Max 2000 characters                                                                                                    |
+| `room`                 | string \| null | No       | Max 200 characters                                                                                                     |
+| `quantity`             | number         | No       | Integer >= 1. Default: 1                                                                                               |
+| `orderDate`            | string \| null | No       | YYYY-MM-DD format                                                                                                      |
+| `earliestDeliveryDate` | string \| null | No       | YYYY-MM-DD format; user-editable constraint (minimum acceptable date)                                                  |
+| `latestDeliveryDate`   | string \| null | No       | YYYY-MM-DD format; user-editable constraint (hard deadline)                                                            |
+| `actualDeliveryDate`   | string \| null | No       | YYYY-MM-DD format                                                                                                      |
+| `tagIds`               | string[]       | No       | Array of valid tag UUIDs. Default: []                                                                                  |
 
 **Response** (201 Created):
 
@@ -5086,11 +5308,11 @@ Creates a new household item. The `createdBy` is automatically set to the authen
 
 **Error responses:**
 
-| HTTP Status | Error Code         | When                                                 |
-| ----------- | ------------------ | ---------------------------------------------------- |
-| 400         | `VALIDATION_ERROR` | Invalid or missing fields                            |
-| 401         | `UNAUTHORIZED`     | No valid session                                     |
-| 404         | `NOT_FOUND`        | Referenced vendorId or tagId does not exist           |
+| HTTP Status | Error Code         | When                                        |
+| ----------- | ------------------ | ------------------------------------------- |
+| 400         | `VALIDATION_ERROR` | Invalid or missing fields                   |
+| 401         | `UNAUTHORIZED`     | No valid session                            |
+| 404         | `NOT_FOUND`        | Referenced vendorId or tagId does not exist |
 
 ---
 
@@ -5102,8 +5324,8 @@ Returns the full detail of a household item, including tags, linked work items, 
 
 **URL parameters:**
 
-| Parameter | Type   | Description        |
-| --------- | ------ | ------------------ |
+| Parameter | Type   | Description         |
+| --------- | ------ | ------------------- |
 | `id`      | string | Household item UUID |
 
 **Response** (200 OK):
@@ -5131,14 +5353,12 @@ Returns the full detail of a household item, including tags, linked work items, 
     "updatedAt": "2026-03-01T14:30:00.000Z",
     "tagIds": ["tag-kitchen", "tag-priority"],
     "budgetLineCount": 2,
-    "totalPlannedAmount": 3500.00,
+    "totalPlannedAmount": 3500.0,
     "tags": [
       { "id": "tag-kitchen", "name": "Kitchen", "color": "#E57373" },
       { "id": "tag-priority", "name": "Priority", "color": "#FFB74D" }
     ],
-    "workItems": [
-      { "id": "wi-001", "title": "Install Kitchen Cabinets", "status": "not_started" }
-    ],
+    "workItems": [{ "id": "wi-001", "title": "Install Kitchen Cabinets", "status": "not_started" }],
     "subsidies": [
       {
         "id": "sp-001",
@@ -5154,10 +5374,10 @@ Returns the full detail of a household item, including tags, linked work items, 
 
 **Error responses:**
 
-| HTTP Status | Error Code     | When                         |
-| ----------- | -------------- | ---------------------------- |
-| 401         | `UNAUTHORIZED` | No valid session             |
-| 404         | `NOT_FOUND`    | Household item ID not found  |
+| HTTP Status | Error Code     | When                        |
+| ----------- | -------------- | --------------------------- |
+| 401         | `UNAUTHORIZED` | No valid session            |
+| 404         | `NOT_FOUND`    | Household item ID not found |
 
 ---
 
@@ -5169,8 +5389,8 @@ Updates an existing household item. All fields are optional; only provided field
 
 **URL parameters:**
 
-| Parameter | Type   | Description        |
-| --------- | ------ | ------------------ |
+| Parameter | Type   | Description         |
+| --------- | ------ | ------------------- |
 | `id`      | string | Household item UUID |
 
 **Request body:**
@@ -5183,21 +5403,21 @@ Updates an existing household item. All fields are optional; only provided field
 }
 ```
 
-| Field                  | Type             | Required | Validation                                                       |
-| ---------------------- | ---------------- | -------- | ---------------------------------------------------------------- |
-| `name`                 | string           | No       | 1-500 characters                                                 |
-| `description`          | string \| null   | No       | Max 5000 characters                                              |
-| `category`             | string           | No       | One of the valid categories                                      |
-| `status`               | string           | No       | One of the valid statuses                                        |
-| `vendorId`             | string \| null   | No       | Must be a valid vendor UUID if provided; null clears the vendor  |
-| `url`                  | string \| null   | No       | Max 2000 characters                                              |
-| `room`                 | string \| null   | No       | Max 200 characters                                               |
-| `quantity`             | number           | No       | Integer >= 1                                                     |
-| `orderDate`            | string \| null   | No       | YYYY-MM-DD format                                                |
-| `earliestDeliveryDate` | string \| null   | No       | YYYY-MM-DD format; user-editable constraint                      |
-| `latestDeliveryDate`   | string \| null   | No       | YYYY-MM-DD format; user-editable constraint                      |
-| `actualDeliveryDate`   | string \| null   | No       | YYYY-MM-DD format. Auto-set to today when `status` changes to "arrived" if not already set. |
-| `tagIds`               | string[]         | No       | Array of valid tag UUIDs (replaces entire tag set)               |
+| Field                  | Type           | Required | Validation                                                                                  |
+| ---------------------- | -------------- | -------- | ------------------------------------------------------------------------------------------- |
+| `name`                 | string         | No       | 1-500 characters                                                                            |
+| `description`          | string \| null | No       | Max 5000 characters                                                                         |
+| `category`             | string         | No       | One of the valid categories                                                                 |
+| `status`               | string         | No       | One of the valid statuses                                                                   |
+| `vendorId`             | string \| null | No       | Must be a valid vendor UUID if provided; null clears the vendor                             |
+| `url`                  | string \| null | No       | Max 2000 characters                                                                         |
+| `room`                 | string \| null | No       | Max 200 characters                                                                          |
+| `quantity`             | number         | No       | Integer >= 1                                                                                |
+| `orderDate`            | string \| null | No       | YYYY-MM-DD format                                                                           |
+| `earliestDeliveryDate` | string \| null | No       | YYYY-MM-DD format; user-editable constraint                                                 |
+| `latestDeliveryDate`   | string \| null | No       | YYYY-MM-DD format; user-editable constraint                                                 |
+| `actualDeliveryDate`   | string \| null | No       | YYYY-MM-DD format. Auto-set to today when `status` changes to "arrived" if not already set. |
+| `tagIds`               | string[]       | No       | Array of valid tag UUIDs (replaces entire tag set)                                          |
 
 **Response** (200 OK):
 
@@ -5216,10 +5436,10 @@ Updates an existing household item. All fields are optional; only provided field
 
 **Error responses:**
 
-| HTTP Status | Error Code         | When                                            |
-| ----------- | ------------------ | ----------------------------------------------- |
-| 400         | `VALIDATION_ERROR` | Invalid fields or no fields provided             |
-| 401         | `UNAUTHORIZED`     | No valid session                                 |
+| HTTP Status | Error Code         | When                                              |
+| ----------- | ------------------ | ------------------------------------------------- |
+| 400         | `VALIDATION_ERROR` | Invalid fields or no fields provided              |
+| 401         | `UNAUTHORIZED`     | No valid session                                  |
 | 404         | `NOT_FOUND`        | Household item or referenced vendor/tag not found |
 
 ---
@@ -5232,8 +5452,8 @@ Deletes a household item and all associated data (tags, notes, budget lines, wor
 
 **URL parameters:**
 
-| Parameter | Type   | Description        |
-| --------- | ------ | ------------------ |
+| Parameter | Type   | Description         |
+| --------- | ------ | ------------------- |
 | `id`      | string | Household item UUID |
 
 **Response** (204 No Content)
@@ -5264,9 +5484,9 @@ Returns all notes for a household item, ordered by creation date (newest first).
 
 **Path parameters:**
 
-| Parameter          | Type   | Description         |
-| ------------------ | ------ | ------------------- |
-| `householdItemId`  | string | Household item UUID |
+| Parameter         | Type   | Description         |
+| ----------------- | ------ | ------------------- |
+| `householdItemId` | string | Household item UUID |
 
 **Response** (200 OK):
 
@@ -5291,10 +5511,10 @@ Returns all notes for a household item, ordered by creation date (newest first).
 
 **Error responses:**
 
-| HTTP Status | Error Code     | When                         |
-| ----------- | -------------- | ---------------------------- |
-| 401         | `UNAUTHORIZED` | No valid session             |
-| 404         | `NOT_FOUND`    | Household item ID not found  |
+| HTTP Status | Error Code     | When                        |
+| ----------- | -------------- | --------------------------- |
+| 401         | `UNAUTHORIZED` | No valid session            |
+| 404         | `NOT_FOUND`    | Household item ID not found |
 
 ---
 
@@ -5306,9 +5526,9 @@ Creates a new note on a household item. The `createdBy` is automatically set to 
 
 **Path parameters:**
 
-| Parameter          | Type   | Description         |
-| ------------------ | ------ | ------------------- |
-| `householdItemId`  | string | Household item UUID |
+| Parameter         | Type   | Description         |
+| ----------------- | ------ | ------------------- |
+| `householdItemId` | string | Household item UUID |
 
 **Request body:**
 
@@ -5318,9 +5538,9 @@ Creates a new note on a household item. The `createdBy` is automatically set to 
 }
 ```
 
-| Field     | Type   | Required | Validation                  |
-| --------- | ------ | -------- | --------------------------- |
-| `content` | string | Yes      | 1-10000 characters          |
+| Field     | Type   | Required | Validation         |
+| --------- | ------ | -------- | ------------------ |
+| `content` | string | Yes      | 1-10000 characters |
 
 **Response** (201 Created):
 
@@ -5339,11 +5559,11 @@ Creates a new note on a household item. The `createdBy` is automatically set to 
 
 **Error responses:**
 
-| HTTP Status | Error Code         | When                                            |
-| ----------- | ------------------ | ----------------------------------------------- |
-| 400         | `VALIDATION_ERROR` | Invalid or missing content                       |
-| 401         | `UNAUTHORIZED`     | No valid session                                 |
-| 404         | `NOT_FOUND`        | Household item ID not found                      |
+| HTTP Status | Error Code         | When                        |
+| ----------- | ------------------ | --------------------------- |
+| 400         | `VALIDATION_ERROR` | Invalid or missing content  |
+| 401         | `UNAUTHORIZED`     | No valid session            |
+| 404         | `NOT_FOUND`        | Household item ID not found |
 
 ---
 
@@ -5355,10 +5575,10 @@ Updates an existing note. Only the note author or an admin can update a note.
 
 **Path parameters:**
 
-| Parameter          | Type   | Description         |
-| ------------------ | ------ | ------------------- |
-| `householdItemId`  | string | Household item UUID |
-| `noteId`           | string | Note UUID           |
+| Parameter         | Type   | Description         |
+| ----------------- | ------ | ------------------- |
+| `householdItemId` | string | Household item UUID |
+| `noteId`          | string | Note UUID           |
 
 **Request body:**
 
@@ -5368,9 +5588,9 @@ Updates an existing note. Only the note author or an admin can update a note.
 }
 ```
 
-| Field     | Type   | Required | Validation                  |
-| --------- | ------ | -------- | --------------------------- |
-| `content` | string | Yes      | 1-10000 characters          |
+| Field     | Type   | Required | Validation         |
+| --------- | ------ | -------- | ------------------ |
+| `content` | string | Yes      | 1-10000 characters |
 
 **Response** (200 OK):
 
@@ -5384,12 +5604,12 @@ Updates an existing note. Only the note author or an admin can update a note.
 
 **Error responses:**
 
-| HTTP Status | Error Code         | When                                               |
-| ----------- | ------------------ | -------------------------------------------------- |
-| 400         | `VALIDATION_ERROR` | Invalid content                                     |
-| 401         | `UNAUTHORIZED`     | No valid session                                    |
-| 403         | `FORBIDDEN`        | User is not the author and not an admin             |
-| 404         | `NOT_FOUND`        | Household item or note ID not found                 |
+| HTTP Status | Error Code         | When                                    |
+| ----------- | ------------------ | --------------------------------------- |
+| 400         | `VALIDATION_ERROR` | Invalid content                         |
+| 401         | `UNAUTHORIZED`     | No valid session                        |
+| 403         | `FORBIDDEN`        | User is not the author and not an admin |
+| 404         | `NOT_FOUND`        | Household item or note ID not found     |
 
 ---
 
@@ -5401,20 +5621,20 @@ Deletes a note. Only the note author or an admin can delete a note.
 
 **Path parameters:**
 
-| Parameter          | Type   | Description         |
-| ------------------ | ------ | ------------------- |
-| `householdItemId`  | string | Household item UUID |
-| `noteId`           | string | Note UUID           |
+| Parameter         | Type   | Description         |
+| ----------------- | ------ | ------------------- |
+| `householdItemId` | string | Household item UUID |
+| `noteId`          | string | Note UUID           |
 
 **Response** (204 No Content)
 
 **Error responses:**
 
-| HTTP Status | Error Code     | When                                               |
-| ----------- | -------------- | -------------------------------------------------- |
-| 401         | `UNAUTHORIZED` | No valid session                                    |
-| 403         | `FORBIDDEN`    | User is not the author and not an admin             |
-| 404         | `NOT_FOUND`    | Household item or note ID not found                 |
+| HTTP Status | Error Code     | When                                    |
+| ----------- | -------------- | --------------------------------------- |
+| 401         | `UNAUTHORIZED` | No valid session                        |
+| 403         | `FORBIDDEN`    | User is not the author and not an admin |
+| 404         | `NOT_FOUND`    | Household item or note ID not found     |
 
 ---
 
@@ -5430,9 +5650,9 @@ Returns all budget lines for a household item.
 
 **Path parameters:**
 
-| Parameter          | Type   | Description         |
-| ------------------ | ------ | ------------------- |
-| `householdItemId`  | string | Household item UUID |
+| Parameter         | Type   | Description         |
+| ----------------- | ------ | ------------------- |
+| `householdItemId` | string | Household item UUID |
 
 **Response** (200 OK):
 
@@ -5443,7 +5663,7 @@ Returns all budget lines for a household item.
       "id": "hb-001",
       "householdItemId": "hi-001",
       "description": "Kitchen island base unit",
-      "plannedAmount": 2500.00,
+      "plannedAmount": 2500.0,
       "confidence": "quote",
       "confidenceMargin": 0.05,
       "budgetCategory": {
@@ -5487,10 +5707,10 @@ Returns all budget lines for a household item.
 
 **Error responses:**
 
-| HTTP Status | Error Code     | When                         |
-| ----------- | -------------- | ---------------------------- |
-| 401         | `UNAUTHORIZED` | No valid session             |
-| 404         | `NOT_FOUND`    | Household item ID not found  |
+| HTTP Status | Error Code     | When                        |
+| ----------- | -------------- | --------------------------- |
+| 401         | `UNAUTHORIZED` | No valid session            |
+| 404         | `NOT_FOUND`    | Household item ID not found |
 
 ---
 
@@ -5502,16 +5722,16 @@ Creates a new budget line for a household item. The `createdBy` is automatically
 
 **Path parameters:**
 
-| Parameter          | Type   | Description         |
-| ------------------ | ------ | ------------------- |
-| `householdItemId`  | string | Household item UUID |
+| Parameter         | Type   | Description         |
+| ----------------- | ------ | ------------------- |
+| `householdItemId` | string | Household item UUID |
 
 **Request body:**
 
 ```json
 {
   "description": "Kitchen island base unit",
-  "plannedAmount": 2500.00,
+  "plannedAmount": 2500.0,
   "confidence": "quote",
   "budgetCategoryId": "bc-furniture",
   "budgetSourceId": "bs-1",
@@ -5540,10 +5760,10 @@ Creates a new budget line for a household item. The `createdBy` is automatically
 
 **Error responses:**
 
-| HTTP Status | Error Code         | When                                                            |
-| ----------- | ------------------ | --------------------------------------------------------------- |
-| 400         | `VALIDATION_ERROR` | Invalid or missing fields                                        |
-| 401         | `UNAUTHORIZED`     | No valid session                                                 |
+| HTTP Status | Error Code         | When                                                                |
+| ----------- | ------------------ | ------------------------------------------------------------------- |
+| 400         | `VALIDATION_ERROR` | Invalid or missing fields                                           |
+| 401         | `UNAUTHORIZED`     | No valid session                                                    |
 | 404         | `NOT_FOUND`        | Household item, budget category, budget source, or vendor not found |
 
 ---
@@ -5556,28 +5776,28 @@ Updates an existing budget line.
 
 **Path parameters:**
 
-| Parameter          | Type   | Description         |
-| ------------------ | ------ | ------------------- |
-| `householdItemId`  | string | Household item UUID |
-| `budgetId`         | string | Budget line UUID    |
+| Parameter         | Type   | Description         |
+| ----------------- | ------ | ------------------- |
+| `householdItemId` | string | Household item UUID |
+| `budgetId`        | string | Budget line UUID    |
 
 **Request body:**
 
 ```json
 {
-  "plannedAmount": 2800.00,
+  "plannedAmount": 2800.0,
   "confidence": "invoice"
 }
 ```
 
-| Field              | Type           | Required | Validation                                                        |
-| ------------------ | -------------- | -------- | ----------------------------------------------------------------- |
-| `description`      | string \| null | No       | Max 500 characters                                                |
-| `plannedAmount`    | number         | No       | Must be >= 0                                                      |
+| Field              | Type           | Required | Validation                                                          |
+| ------------------ | -------------- | -------- | ------------------------------------------------------------------- |
+| `description`      | string \| null | No       | Max 500 characters                                                  |
+| `plannedAmount`    | number         | No       | Must be >= 0                                                        |
 | `confidence`       | string         | No       | One of: `own_estimate`, `professional_estimate`, `quote`, `invoice` |
-| `budgetCategoryId` | string \| null | No       | Valid budget category UUID or null to clear                        |
-| `budgetSourceId`   | string \| null | No       | Valid budget source UUID or null to clear                          |
-| `vendorId`         | string \| null | No       | Valid vendor UUID or null to clear                                 |
+| `budgetCategoryId` | string \| null | No       | Valid budget category UUID or null to clear                         |
+| `budgetSourceId`   | string \| null | No       | Valid budget source UUID or null to clear                           |
+| `vendorId`         | string \| null | No       | Valid vendor UUID or null to clear                                  |
 
 **Response** (200 OK):
 
@@ -5591,10 +5811,10 @@ Updates an existing budget line.
 
 **Error responses:**
 
-| HTTP Status | Error Code         | When                                                 |
-| ----------- | ------------------ | ---------------------------------------------------- |
-| 400         | `VALIDATION_ERROR` | Invalid fields or no fields provided                  |
-| 401         | `UNAUTHORIZED`     | No valid session                                      |
+| HTTP Status | Error Code         | When                                                   |
+| ----------- | ------------------ | ------------------------------------------------------ |
+| 400         | `VALIDATION_ERROR` | Invalid fields or no fields provided                   |
+| 401         | `UNAUTHORIZED`     | No valid session                                       |
 | 404         | `NOT_FOUND`        | Household item, budget line, or reference ID not found |
 
 ---
@@ -5607,18 +5827,18 @@ Deletes a budget line from a household item.
 
 **Path parameters:**
 
-| Parameter          | Type   | Description         |
-| ------------------ | ------ | ------------------- |
-| `householdItemId`  | string | Household item UUID |
-| `budgetId`         | string | Budget line UUID    |
+| Parameter         | Type   | Description         |
+| ----------------- | ------ | ------------------- |
+| `householdItemId` | string | Household item UUID |
+| `budgetId`        | string | Budget line UUID    |
 
 **Response** (204 No Content)
 
 **Error responses:**
 
-| HTTP Status | Error Code     | When                                      |
-| ----------- | -------------- | ----------------------------------------- |
-| 401         | `UNAUTHORIZED` | No valid session                          |
+| HTTP Status | Error Code     | When                                       |
+| ----------- | -------------- | ------------------------------------------ |
+| 401         | `UNAUTHORIZED` | No valid session                           |
 | 404         | `NOT_FOUND`    | Household item or budget line ID not found |
 
 ---
@@ -5676,10 +5896,10 @@ Returns all dependencies for a household item, with predecessor details.
 
 **Error responses:**
 
-| HTTP Status | Error Code     | When                         |
-| ----------- | -------------- | ---------------------------- |
-| 401         | `UNAUTHORIZED` | No valid session             |
-| 404         | `NOT_FOUND`    | Household item ID not found  |
+| HTTP Status | Error Code     | When                        |
+| ----------- | -------------- | --------------------------- |
+| 401         | `UNAUTHORIZED` | No valid session            |
+| 404         | `NOT_FOUND`    | Household item ID not found |
 
 ---
 
@@ -5706,12 +5926,12 @@ Creates a dependency between a household item and a work item or milestone.
 }
 ```
 
-| Field            | Type   | Required | Validation                                                              |
-| ---------------- | ------ | -------- | ----------------------------------------------------------------------- |
-| `predecessorType`| string | Yes      | `"work_item"` or `"milestone"`                                          |
-| `predecessorId`  | string | Yes      | Must be a valid work item UUID or milestone ID                          |
-| `dependencyType` | string | No       | One of: `finish_to_start`, `start_to_start`, `finish_to_finish`, `start_to_finish`. Default: `finish_to_start` |
-| `leadLagDays`    | number | No       | Integer. Positive = lag, negative = lead. Default: 0                    |
+| Field             | Type   | Required | Validation                                                                                                     |
+| ----------------- | ------ | -------- | -------------------------------------------------------------------------------------------------------------- |
+| `predecessorType` | string | Yes      | `"work_item"` or `"milestone"`                                                                                 |
+| `predecessorId`   | string | Yes      | Must be a valid work item UUID or milestone ID                                                                 |
+| `dependencyType`  | string | No       | One of: `finish_to_start`, `start_to_start`, `finish_to_finish`, `start_to_finish`. Default: `finish_to_start` |
+| `leadLagDays`     | number | No       | Integer. Positive = lag, negative = lead. Default: 0                                                           |
 
 **Response** (201 Created):
 
@@ -5735,12 +5955,12 @@ Creates a dependency between a household item and a work item or milestone.
 
 **Error responses:**
 
-| HTTP Status | Error Code         | When                                                    |
-| ----------- | ------------------ | ------------------------------------------------------- |
-| 400         | `VALIDATION_ERROR` | Missing or invalid fields                               |
-| 401         | `UNAUTHORIZED`     | No valid session                                        |
-| 404         | `NOT_FOUND`        | Household item or predecessor not found                 |
-| 409         | `CONFLICT`         | Dependency already exists                               |
+| HTTP Status | Error Code         | When                                    |
+| ----------- | ------------------ | --------------------------------------- |
+| 400         | `VALIDATION_ERROR` | Missing or invalid fields               |
+| 401         | `UNAUTHORIZED`     | No valid session                        |
+| 404         | `NOT_FOUND`        | Household item or predecessor not found |
+| 409         | `CONFLICT`         | Dependency already exists               |
 
 ---
 
@@ -5752,20 +5972,20 @@ Removes a dependency from a household item.
 
 **Path parameters:**
 
-| Parameter          | Type   | Description                                    |
-| ------------------ | ------ | ---------------------------------------------- |
-| `id`               | string | Household item UUID                            |
-| `predecessorType`  | string | `work_item` or `milestone`                     |
-| `predecessorId`    | string | Work item UUID or milestone ID                 |
+| Parameter         | Type   | Description                    |
+| ----------------- | ------ | ------------------------------ |
+| `id`              | string | Household item UUID            |
+| `predecessorType` | string | `work_item` or `milestone`     |
+| `predecessorId`   | string | Work item UUID or milestone ID |
 
 **Response** (204 No Content)
 
 **Error responses:**
 
-| HTTP Status | Error Code     | When                                          |
-| ----------- | -------------- | --------------------------------------------- |
-| 401         | `UNAUTHORIZED` | No valid session                              |
-| 404         | `NOT_FOUND`    | Household item or dependency not found         |
+| HTTP Status | Error Code     | When                                   |
+| ----------- | -------------- | -------------------------------------- |
+| 401         | `UNAUTHORIZED` | No valid session                       |
+| 404         | `NOT_FOUND`    | Household item or dependency not found |
 
 ---
 
@@ -5781,9 +6001,9 @@ Returns all subsidy programs linked to a household item.
 
 **Path parameters:**
 
-| Parameter          | Type   | Description         |
-| ------------------ | ------ | ------------------- |
-| `householdItemId`  | string | Household item UUID |
+| Parameter         | Type   | Description         |
+| ----------------- | ------ | ------------------- |
+| `householdItemId` | string | Household item UUID |
 
 **Response** (200 OK):
 
@@ -5803,10 +6023,10 @@ Returns all subsidy programs linked to a household item.
 
 **Error responses:**
 
-| HTTP Status | Error Code     | When                         |
-| ----------- | -------------- | ---------------------------- |
-| 401         | `UNAUTHORIZED` | No valid session             |
-| 404         | `NOT_FOUND`    | Household item ID not found  |
+| HTTP Status | Error Code     | When                        |
+| ----------- | -------------- | --------------------------- |
+| 401         | `UNAUTHORIZED` | No valid session            |
+| 404         | `NOT_FOUND`    | Household item ID not found |
 
 ---
 
@@ -5818,9 +6038,9 @@ Links a subsidy program to a household item.
 
 **Path parameters:**
 
-| Parameter          | Type   | Description         |
-| ------------------ | ------ | ------------------- |
-| `householdItemId`  | string | Household item UUID |
+| Parameter         | Type   | Description         |
+| ----------------- | ------ | ------------------- |
+| `householdItemId` | string | Household item UUID |
 
 **Request body:**
 
@@ -5830,8 +6050,8 @@ Links a subsidy program to a household item.
 }
 ```
 
-| Field              | Type   | Required | Validation                          |
-| ------------------ | ------ | -------- | ----------------------------------- |
+| Field              | Type   | Required | Validation                           |
+| ------------------ | ------ | -------- | ------------------------------------ |
 | `subsidyProgramId` | string | Yes      | Must be a valid subsidy program UUID |
 
 **Response** (201 Created):
@@ -5852,10 +6072,10 @@ Links a subsidy program to a household item.
 
 | HTTP Status | Error Code         | When                                           |
 | ----------- | ------------------ | ---------------------------------------------- |
-| 400         | `VALIDATION_ERROR` | Missing or invalid subsidyProgramId             |
-| 401         | `UNAUTHORIZED`     | No valid session                                |
-| 404         | `NOT_FOUND`        | Household item or subsidy program ID not found  |
-| 409         | `CONFLICT`         | Link already exists                             |
+| 400         | `VALIDATION_ERROR` | Missing or invalid subsidyProgramId            |
+| 401         | `UNAUTHORIZED`     | No valid session                               |
+| 404         | `NOT_FOUND`        | Household item or subsidy program ID not found |
+| 409         | `CONFLICT`         | Link already exists                            |
 
 ---
 
@@ -5867,19 +6087,19 @@ Removes a subsidy program link from a household item.
 
 **Path parameters:**
 
-| Parameter          | Type   | Description           |
-| ------------------ | ------ | --------------------- |
-| `householdItemId`  | string | Household item UUID   |
-| `subsidyProgramId` | string | Subsidy program UUID  |
+| Parameter          | Type   | Description          |
+| ------------------ | ------ | -------------------- |
+| `householdItemId`  | string | Household item UUID  |
+| `subsidyProgramId` | string | Subsidy program UUID |
 
 **Response** (204 No Content)
 
 **Error responses:**
 
-| HTTP Status | Error Code     | When                                                |
-| ----------- | -------------- | --------------------------------------------------- |
-| 401         | `UNAUTHORIZED` | No valid session                                     |
-| 404         | `NOT_FOUND`    | Household item, subsidy program, or link not found   |
+| HTTP Status | Error Code     | When                                               |
+| ----------- | -------------- | -------------------------------------------------- |
+| 401         | `UNAUTHORIZED` | No valid session                                   |
+| 404         | `NOT_FOUND`    | Household item, subsidy program, or link not found |
 
 ---
 
@@ -5893,25 +6113,25 @@ Calculates the expected subsidy payback range for a household item. Returns the 
 
 **Path parameters:**
 
-| Parameter          | Type   | Description         |
-| ------------------ | ------ | ------------------- |
-| `householdItemId`  | string | Household item UUID |
+| Parameter         | Type   | Description         |
+| ----------------- | ------ | ------------------- |
+| `householdItemId` | string | Household item UUID |
 
 **Response** (200 OK):
 
 ```json
 {
   "householdItemId": "hi-001",
-  "minTotalPayback": 375.00,
-  "maxTotalPayback": 525.00,
+  "minTotalPayback": 375.0,
+  "maxTotalPayback": 525.0,
   "subsidies": [
     {
       "subsidyProgramId": "sp-001",
       "name": "Energy Efficiency Grant",
       "reductionType": "percentage",
       "reductionValue": 15,
-      "minPayback": 375.00,
-      "maxPayback": 525.00
+      "minPayback": 375.0,
+      "maxPayback": 525.0
     }
   ]
 }
@@ -5945,10 +6165,10 @@ interface SubsidyPaybackEntry {
 
 **Error responses:**
 
-| HTTP Status | Error Code     | When                         |
-| ----------- | -------------- | ---------------------------- |
-| 401         | `UNAUTHORIZED` | No valid session             |
-| 404         | `NOT_FOUND`    | Household item ID not found  |
+| HTTP Status | Error Code     | When                        |
+| ----------- | -------------- | --------------------------- |
+| 401         | `UNAUTHORIZED` | No valid session            |
+| 404         | `NOT_FOUND`    | Household item ID not found |
 
 **Notes:**
 
@@ -5974,8 +6194,8 @@ The existing `GET /api/budget/overview` endpoint (EPIC-05) must be updated to in
 
 ## Deviation Log
 
-| Date       | Page Section                             | Deviation                                                                                                                                                   | Resolution                                                                                                                                                                  |
-| ---------- | ---------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 2026-02-23 | Invoice Response Shape, Invoice Endpoints | PR #203 added `vendorName` field to the `Invoice` interface and introduced standalone `GET /api/invoices` and `GET /api/invoices/:invoiceId` endpoints. Wiki was not updated alongside the implementation. | Updated Invoice Response Shape to include `vendorName: string`. Added "Standalone Invoice Endpoints" section documenting both new endpoints. Updated pagination notes. |
-| 2026-02-27 | Work Item Response Shapes, Work Item Endpoints, Timeline | PR #308 added `actualStartDate`/`actualEndDate` fields to work items and removed `blocked` from `WorkItemStatus`. Wiki was not updated alongside the implementation. | Updated `WorkItemSummary`, `WorkItemDetail`, and `TimelineWorkItem` types to include `actualStartDate`/`actualEndDate`. Updated `WorkItemStatus` to remove `blocked`. Updated POST/PATCH request bodies and validation. Added auto-population documentation. Updated JSON examples. |
-| 2026-03-03 | Household Item Response Shapes, Work Item Link Endpoints, Timeline | PR #416 replaced `household_item_work_items` with `household_item_deps` dependency model. Wiki was not updated alongside the implementation. | Replaced `workItems` with `dependencies` on `HouseholdItemDetail`. Added `earliestDeliveryDate`/`latestDeliveryDate`/`budgetSummary` to `HouseholdItemSummary`. Replaced "Work Item Link Endpoints" section with "Dependency Endpoints" (GET/POST/DELETE). Updated reverse endpoint from `/household-items` to `/dependent-household-items`. Added `householdItems` array and `TimelineHouseholdItem` type to `TimelineResponse`. |
+| Date       | Page Section                                                       | Deviation                                                                                                                                                                                                  | Resolution                                                                                                                                                                                                                                                                                                                                                                                                                        |
+| ---------- | ------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 2026-02-23 | Invoice Response Shape, Invoice Endpoints                          | PR #203 added `vendorName` field to the `Invoice` interface and introduced standalone `GET /api/invoices` and `GET /api/invoices/:invoiceId` endpoints. Wiki was not updated alongside the implementation. | Updated Invoice Response Shape to include `vendorName: string`. Added "Standalone Invoice Endpoints" section documenting both new endpoints. Updated pagination notes.                                                                                                                                                                                                                                                            |
+| 2026-02-27 | Work Item Response Shapes, Work Item Endpoints, Timeline           | PR #308 added `actualStartDate`/`actualEndDate` fields to work items and removed `blocked` from `WorkItemStatus`. Wiki was not updated alongside the implementation.                                       | Updated `WorkItemSummary`, `WorkItemDetail`, and `TimelineWorkItem` types to include `actualStartDate`/`actualEndDate`. Updated `WorkItemStatus` to remove `blocked`. Updated POST/PATCH request bodies and validation. Added auto-population documentation. Updated JSON examples.                                                                                                                                               |
+| 2026-03-03 | Household Item Response Shapes, Work Item Link Endpoints, Timeline | PR #416 replaced `household_item_work_items` with `household_item_deps` dependency model. Wiki was not updated alongside the implementation.                                                               | Replaced `workItems` with `dependencies` on `HouseholdItemDetail`. Added `earliestDeliveryDate`/`latestDeliveryDate`/`budgetSummary` to `HouseholdItemSummary`. Replaced "Work Item Link Endpoints" section with "Dependency Endpoints" (GET/POST/DELETE). Updated reverse endpoint from `/household-items` to `/dependent-household-items`. Added `householdItems` array and `TimelineHouseholdItem` type to `TimelineResponse`. |

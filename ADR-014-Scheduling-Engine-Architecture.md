@@ -24,11 +24,11 @@ Key requirements from the REQUIREMENTS.md:
 
 ### Alternatives Considered
 
-| Approach | Description | Pros | Cons |
-|----------|-------------|------|------|
-| **Client-side scheduling** | Run the algorithm in the browser | No server round-trip; instant feedback | Risks data inconsistency if browser state diverges from DB; complex to implement in React; harder to test |
-| **Server-side on-demand** | POST endpoint runs scheduling, returns proposed changes | Data integrity guaranteed; single source of truth; easy to test; user reviews before committing | Requires server round-trip; slight latency (acceptable for 50--200 items) |
-| **Server-side automatic** | Scheduling runs automatically on every work item save | Always up-to-date | Unexpected date changes surprise users; harder to debug; performance concern if triggered on every edit |
+| Approach                   | Description                                             | Pros                                                                                            | Cons                                                                                                      |
+| -------------------------- | ------------------------------------------------------- | ----------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------- |
+| **Client-side scheduling** | Run the algorithm in the browser                        | No server round-trip; instant feedback                                                          | Risks data inconsistency if browser state diverges from DB; complex to implement in React; harder to test |
+| **Server-side on-demand**  | POST endpoint runs scheduling, returns proposed changes | Data integrity guaranteed; single source of truth; easy to test; user reviews before committing | Requires server round-trip; slight latency (acceptable for 50--200 items)                                 |
+| **Server-side automatic**  | Scheduling runs automatically on every work item save   | Always up-to-date                                                                               | Unexpected date changes surprise users; harder to debug; performance concern if triggered on every edit   |
 
 ## Decision
 
@@ -55,12 +55,12 @@ The CPM algorithm operates in phases:
 
 Each dependency type determines how predecessor and successor dates relate:
 
-| Type | Abbreviation | Forward Pass Rule | Backward Pass Rule |
-|------|-------------|------------------|-------------------|
-| Finish-to-Start | FS | Successor ES >= Predecessor EF + lead/lag | Predecessor LF <= Successor LS - lead/lag |
-| Start-to-Start | SS | Successor ES >= Predecessor ES + lead/lag | Predecessor LS <= Successor LS - lead/lag |
-| Finish-to-Finish | FF | Successor EF >= Predecessor EF + lead/lag | Predecessor LF <= Successor LF - lead/lag |
-| Start-to-Finish | SF | Successor EF >= Predecessor ES + lead/lag | Predecessor LS <= Successor LF - lead/lag |
+| Type             | Abbreviation | Forward Pass Rule                         | Backward Pass Rule                        |
+| ---------------- | ------------ | ----------------------------------------- | ----------------------------------------- |
+| Finish-to-Start  | FS           | Successor ES >= Predecessor EF + lead/lag | Predecessor LF <= Successor LS - lead/lag |
+| Start-to-Start   | SS           | Successor ES >= Predecessor ES + lead/lag | Predecessor LS <= Successor LS - lead/lag |
+| Finish-to-Finish | FF           | Successor EF >= Predecessor EF + lead/lag | Predecessor LF <= Successor LF - lead/lag |
+| Start-to-Finish  | SF           | Successor EF >= Predecessor ES + lead/lag | Predecessor LS <= Successor LF - lead/lag |
 
 ### Lead/Lag Days
 
@@ -73,17 +73,17 @@ The `lead_lag_days` column on `work_item_dependencies` adds an offset to the dep
 
 The API endpoint (`POST /api/schedule`) supports two modes:
 
-| Mode | Description | Use Case |
-|------|-------------|----------|
-| `full` | Schedules all work items from scratch based on dependencies, constraints, and the current date | Initial planning; major replanning after scope changes |
-| `cascade` | Starting from an anchor work item, propagates date changes only to downstream successors | A single task was delayed; user wants to see the ripple effect |
+| Mode      | Description                                                                                    | Use Case                                                       |
+| --------- | ---------------------------------------------------------------------------------------------- | -------------------------------------------------------------- |
+| `full`    | Schedules all work items from scratch based on dependencies, constraints, and the current date | Initial planning; major replanning after scope changes         |
+| `cascade` | Starting from an anchor work item, propagates date changes only to downstream successors       | A single task was delayed; user wants to see the ripple effect |
 
 ### Constraints Respected
 
-| Constraint | Type | Behavior |
-|------------|------|----------|
-| `start_after` | Hard | Item cannot start before this date. The scheduling engine sets ES = max(dependency-derived ES, start_after). |
-| `start_before` | Soft | Item should start before this date. If the scheduled start exceeds `start_before`, a warning is included in the response but the schedule is not rejected. |
+| Constraint      | Type        | Behavior                                                                                                                                                            |
+| --------------- | ----------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `start_after`   | Hard        | Item cannot start before this date. The scheduling engine sets ES = max(dependency-derived ES, start_after).                                                        |
+| `start_before`  | Soft        | Item should start before this date. If the scheduled start exceeds `start_before`, a warning is included in the response but the schedule is not rejected.          |
 | `duration_days` | Calculation | Used to compute end date from start date (EF = ES + duration_days). Items without `duration_days` are scheduled as zero-duration (milestones or unestimated items). |
 
 ### Response Shape
@@ -93,7 +93,7 @@ The scheduling endpoint is **read-only** — it returns the computed schedule wi
 ```typescript
 interface ScheduleResponse {
   scheduledItems: ScheduledItem[];
-  criticalPath: string[];  // Array of work item IDs on the critical path
+  criticalPath: string[]; // Array of work item IDs on the critical path
   warnings: ScheduleWarning[];
 }
 
@@ -101,11 +101,11 @@ interface ScheduledItem {
   workItemId: string;
   previousStartDate: string | null;
   previousEndDate: string | null;
-  scheduledStartDate: string;   // Earliest start (ES)
-  scheduledEndDate: string;     // Earliest finish (EF)
-  latestStartDate: string;      // Latest start (LS)
-  latestFinishDate: string;     // Latest finish (LF)
-  totalFloat: number;           // Days of slack: LS - ES
+  scheduledStartDate: string; // Earliest start (ES)
+  scheduledEndDate: string; // Earliest finish (EF)
+  latestStartDate: string; // Latest start (LS)
+  latestFinishDate: string; // Latest finish (LF)
+  totalFloat: number; // Days of slack: LS - ES
   isCritical: boolean;
 }
 
@@ -126,7 +126,7 @@ The scheduling engine is a service module with this interface:
 interface SchedulingEngine {
   schedule(params: {
     mode: 'full' | 'cascade';
-    anchorWorkItemId?: string;  // Required for cascade mode
+    anchorWorkItemId?: string; // Required for cascade mode
   }): ScheduleResult;
 }
 

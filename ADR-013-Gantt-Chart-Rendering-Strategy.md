@@ -19,12 +19,12 @@ The key constraints are:
 
 ### Alternatives Considered
 
-| Library | License | React 19 | Native Deps | CSS Modules | Bundle Size | Notes |
-|---------|---------|----------|-------------|-------------|-------------|-------|
-| **dhtmlxGantt** | Commercial (GPL for FOSS) | Unknown | No | Limited (uses own CSS) | ~200 KB min | Feature-rich but heavy; commercial license for production use; opinionated styling makes CSS Modules integration difficult |
-| **frappe-gantt** | MIT | No (jQuery-era API) | No | No (manipulates DOM directly) | ~50 KB min | Lightweight but no React wrapper; no dependency type support beyond FS; no critical path |
-| **Bryntum Gantt** | Commercial | Yes | No | Limited | ~500 KB min | Most feature-complete; expensive commercial license ($2,000+); overkill for <5 users |
-| **Custom SVG** | N/A | Yes | No | Yes | 0 (custom) | Full control over rendering, interactions, and accessibility; requires more implementation effort |
+| Library           | License                   | React 19            | Native Deps | CSS Modules                   | Bundle Size | Notes                                                                                                                      |
+| ----------------- | ------------------------- | ------------------- | ----------- | ----------------------------- | ----------- | -------------------------------------------------------------------------------------------------------------------------- |
+| **dhtmlxGantt**   | Commercial (GPL for FOSS) | Unknown             | No          | Limited (uses own CSS)        | ~200 KB min | Feature-rich but heavy; commercial license for production use; opinionated styling makes CSS Modules integration difficult |
+| **frappe-gantt**  | MIT                       | No (jQuery-era API) | No          | No (manipulates DOM directly) | ~50 KB min  | Lightweight but no React wrapper; no dependency type support beyond FS; no critical path                                   |
+| **Bryntum Gantt** | Commercial                | Yes                 | No          | Limited                       | ~500 KB min | Most feature-complete; expensive commercial license ($2,000+); overkill for <5 users                                       |
+| **Custom SVG**    | N/A                       | Yes                 | No          | Yes                           | 0 (custom)  | Full control over rendering, interactions, and accessibility; requires more implementation effort                          |
 
 ## Decision
 

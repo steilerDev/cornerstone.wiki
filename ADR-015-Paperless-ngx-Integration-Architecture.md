@@ -60,10 +60,10 @@ For the initial implementation, there is no caching layer. Each proxy request to
 
 Paperless-ngx connection is configured via two environment variables:
 
-| Variable               | Default | Description                                              |
-| ---------------------- | ------- | -------------------------------------------------------- |
-| `PAPERLESS_URL`        | (none)  | Base URL of the Paperless-ngx instance (e.g., `http://paperless:8000`) |
-| `PAPERLESS_API_TOKEN`  | (none)  | API authentication token for Paperless-ngx               |
+| Variable              | Default | Description                                                            |
+| --------------------- | ------- | ---------------------------------------------------------------------- |
+| `PAPERLESS_URL`       | (none)  | Base URL of the Paperless-ngx instance (e.g., `http://paperless:8000`) |
+| `PAPERLESS_API_TOKEN` | (none)  | API authentication token for Paperless-ngx                             |
 
 The integration is **enabled** when both variables are set. If either is missing, all `/api/paperless/*` endpoints return `503 SERVICE_UNAVAILABLE` with error code `PAPERLESS_NOT_CONFIGURED`.
 

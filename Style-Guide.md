@@ -698,12 +698,12 @@ When adding a new semantic token that needs a dark mode override:
 
 Source files live in `logo/` at the project root. Each asset has a light variant (black strokes, for light backgrounds) and a dark variant (white strokes, for dark backgrounds):
 
-| File | Type | Use Case |
-|------|------|----------|
-| `logo/icon_light.svg` | Icon only | Favicon, sidebar logo, docs navbar — light mode |
-| `logo/icon_dark.svg` | Icon only | Sidebar logo, docs navbar — dark mode |
-| `logo/logo_light.svg` | Full logo + text | README hero, docs intro — light mode |
-| `logo/logo_dark.svg` | Full logo + text | README hero, docs intro — dark mode |
+| File                  | Type             | Use Case                                        |
+| --------------------- | ---------------- | ----------------------------------------------- |
+| `logo/icon_light.svg` | Icon only        | Favicon, sidebar logo, docs navbar — light mode |
+| `logo/icon_dark.svg`  | Icon only        | Sidebar logo, docs navbar — dark mode           |
+| `logo/logo_light.svg` | Full logo + text | README hero, docs intro — light mode            |
+| `logo/logo_dark.svg`  | Full logo + text | README hero, docs intro — dark mode             |
 
 All variants share `rgb(59,130,246)` (blue-500) as the accent color and `rgb(209,213,219)` gray fills. The difference between light and dark variants is **stroke color**: black strokes for light backgrounds, white strokes for dark backgrounds.
 

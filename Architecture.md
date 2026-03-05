@@ -249,10 +249,10 @@ See [ADR-015: Paperless-ngx Integration Architecture](ADR-015-Paperless-ngx-Inte
 
 **Configuration:** Two environment variables control the integration:
 
-| Variable              | Default | Description                                                 |
-| --------------------- | ------- | ----------------------------------------------------------- |
-| `PAPERLESS_URL`       | (none)  | Base URL of the Paperless-ngx instance                      |
-| `PAPERLESS_API_TOKEN` | (none)  | API authentication token for Paperless-ngx                  |
+| Variable              | Default | Description                                |
+| --------------------- | ------- | ------------------------------------------ |
+| `PAPERLESS_URL`       | (none)  | Base URL of the Paperless-ngx instance     |
+| `PAPERLESS_API_TOKEN` | (none)  | API authentication token for Paperless-ngx |
 
 The integration is enabled when both variables are set. If either is missing, proxy endpoints return `503 SERVICE_UNAVAILABLE`.
 
@@ -295,10 +295,10 @@ OIDC is enabled when all four OIDC variables are set.
 
 ### Paperless-ngx
 
-| Variable              | Default | Description                                                                         |
-| --------------------- | ------- | ----------------------------------------------------------------------------------- |
-| `PAPERLESS_URL`       | (none)  | Base URL of the Paperless-ngx instance (e.g., `http://paperless:8000`)              |
-| `PAPERLESS_API_TOKEN` | (none)  | API authentication token for Paperless-ngx (obtain from Paperless-ngx admin panel)  |
+| Variable              | Default | Description                                                                        |
+| --------------------- | ------- | ---------------------------------------------------------------------------------- |
+| `PAPERLESS_URL`       | (none)  | Base URL of the Paperless-ngx instance (e.g., `http://paperless:8000`)             |
+| `PAPERLESS_API_TOKEN` | (none)  | API authentication token for Paperless-ngx (obtain from Paperless-ngx admin panel) |
 
 Paperless-ngx integration is enabled when both `PAPERLESS_URL` and `PAPERLESS_API_TOKEN` are set. If either is missing, all `/api/paperless/*` endpoints return 503.
 
