@@ -20,3 +20,4 @@ Architectural Decision Records for the Cornerstone project. Each ADR documents a
 | [ADR-014](ADR-014-Scheduling-Engine-Architecture)           | Scheduling Engine Architecture: Server-side CPM                          | Accepted |
 | [ADR-015](ADR-015-Paperless-ngx-Integration-Architecture)   | Paperless-ngx Integration Architecture: Server Proxy + Polymorphic Links | Accepted |
 | [ADR-016](ADR-016-Household-Items-Architecture)             | Household Items Architecture: Separate Entity with Parallel Structure    | Accepted |
+| [ADR-017](ADR-017-Chart-Library)                            | Chart Library: Recharts                                                  | Accepted |

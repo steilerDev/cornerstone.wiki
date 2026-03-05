@@ -6192,6 +6192,142 @@ The existing `GET /api/budget/overview` endpoint (EPIC-05) must be updated to in
 
 ---
 
+## EPIC-09: Dashboard & Project Health Center
+
+### User Preferences
+
+User preferences store per-user UI settings as key-value pairs. Values are always strings; complex data (arrays, objects) is JSON-encoded by the client before storage.
+
+#### Shared Types
+
+```typescript
+/** A single user preference */
+interface UserPreference {
+  key: string;
+  value: string;
+  updatedAt: string;
+}
+
+/** Well-known preference keys */
+type PreferenceKey =
+  | 'dashboard.hiddenCards'  // JSON array of card IDs to hide
+  | 'theme';                 // 'light' | 'dark' | 'system'
+```
+
+**Notes on preference keys:**
+- Keys use dot-notation namespacing (e.g., `dashboard.hiddenCards`)
+- Unknown keys are accepted and stored -- the API does not validate key names, allowing the client to evolve preference keys without backend changes
+- Values are opaque strings from the API perspective; the client is responsible for encoding/decoding
+
+---
+
+#### `GET /api/users/me/preferences`
+
+Returns all preferences for the current user.
+
+**Auth required**: Yes
+
+**Response** (200 OK):
+
+```json
+{
+  "preferences": [
+    {
+      "key": "dashboard.hiddenCards",
+      "value": "[\"budget-variance\",\"vendor-summary\"]",
+      "updatedAt": "2026-03-05T10:00:00.000Z"
+    },
+    {
+      "key": "theme",
+      "value": "dark",
+      "updatedAt": "2026-03-05T09:30:00.000Z"
+    }
+  ]
+}
+```
+
+**Notes:**
+- Returns an empty `preferences` array if the user has no saved preferences
+- Not paginated (preference count is inherently small per user)
+
+**Error responses:**
+
+| HTTP Status | Error Code     | When             |
+| ----------- | -------------- | ---------------- |
+| 401         | `UNAUTHORIZED` | No valid session |
+
+---
+
+#### `PATCH /api/users/me/preferences`
+
+Upsert a single preference. Creates the preference if it does not exist, or updates the value if it does.
+
+**Auth required**: Yes
+
+**Request body:**
+
+```json
+{
+  "key": "dashboard.hiddenCards",
+  "value": "[\"budget-variance\"]"
+}
+```
+
+**Validation:**
+- `key`: Required, non-empty string, max 100 characters
+- `value`: Required, string, max 4096 characters
+
+**Response** (200 OK):
+
+```json
+{
+  "key": "dashboard.hiddenCards",
+  "value": "[\"budget-variance\"]",
+  "updatedAt": "2026-03-05T10:30:00.000Z"
+}
+```
+
+**Error responses:**
+
+| HTTP Status | Error Code          | When                                          |
+| ----------- | ------------------- | --------------------------------------------- |
+| 400         | `VALIDATION_ERROR`  | Missing or invalid `key` or `value`           |
+| 401         | `UNAUTHORIZED`      | No valid session                              |
+
+---
+
+#### `DELETE /api/users/me/preferences/:key`
+
+Deletes a single preference by key.
+
+**Auth required**: Yes
+
+**Response** (204 No Content): Empty body.
+
+**Error responses:**
+
+| HTTP Status | Error Code     | When                                 |
+| ----------- | -------------- | ------------------------------------ |
+| 401         | `UNAUTHORIZED` | No valid session                     |
+| 404         | `NOT_FOUND`    | No preference with the given key exists for this user |
+
+---
+
+### Dashboard Data Sources
+
+The dashboard does **not** introduce new data endpoints. It aggregates data from existing endpoints:
+
+| Dashboard Section          | Data Source                              | Existing Endpoint                    |
+| -------------------------- | ---------------------------------------- | ------------------------------------ |
+| Budget Overview            | Budget aggregation                       | `GET /api/budget/overview`           |
+| Budget by Source           | Budget source breakdown                  | `GET /api/budget-sources`            |
+| Subsidy Status             | Subsidy program summaries                | `GET /api/subsidy-programs`          |
+| Timeline / Upcoming        | Timeline data (milestones, work items)   | `GET /api/timeline`                  |
+| Pending Invoices           | Invoice list filtered by status          | `GET /api/invoices?status=pending`   |
+| Work Item Progress         | Status counts derived from timeline data | `GET /api/timeline` (client-side aggregation of `workItems[].status`) |
+
+---
+
 ## Deviation Log
 
 | Date       | Page Section                                                       | Deviation                                                                                                                                                                                                  | Resolution                                                                                                                                                                                                                                                                                                                                                                                                                        |

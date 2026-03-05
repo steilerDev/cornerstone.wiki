@@ -1858,6 +1858,66 @@ Legacy `expected_delivery_date` values are migrated to `earliest_delivery_date` 
 
 ---
 
+## EPIC-09: Dashboard & Project Health Center
+
+### `user_preferences`
+
+Stores per-user UI preferences as key-value pairs. Used for dashboard customization (e.g., hidden cards, theme selection) and any future user-specific settings.
+
+| Column       | Type    | Constraints                                     | Description                                       |
+| ------------ | ------- | ----------------------------------------------- | ------------------------------------------------- |
+| `id`         | INTEGER | PRIMARY KEY AUTOINCREMENT                       | Auto-incrementing integer ID                      |
+| `user_id`    | TEXT    | NOT NULL REFERENCES users(id) ON DELETE CASCADE | Owning user                                       |
+| `key`        | TEXT    | NOT NULL                                        | Preference key (e.g., `dashboard.hiddenCards`)    |
+| `value`      | TEXT    | NOT NULL                                        | Preference value (JSON-encoded for complex types) |
+| `created_at` | TEXT    | NOT NULL                                        | ISO 8601 timestamp, set on insert                 |
+| `updated_at` | TEXT    | NOT NULL                                        | ISO 8601 timestamp, updated on every modification |
+
+**Constraints:**
+
+| Constraint                         | Type   | Columns        | Description                           |
+| ---------------------------------- | ------ | -------------- | ------------------------------------- |
+| `sqlite_autoindex_user_preferences_1` | UNIQUE | `user_id, key` | Each user can have at most one value per key |
+
+**Indexes:**
+
+| Index                              | Columns   | Type  | Rationale                                            |
+| ---------------------------------- | --------- | ----- | ---------------------------------------------------- |
+| `idx_user_preferences_user_id`     | `user_id` | INDEX | Fast lookup of all preferences for a specific user   |
+
+**Design rationale:**
+
+- **INTEGER PRIMARY KEY (AUTOINCREMENT)**: Unlike most other tables that use TEXT UUIDs, preferences are internal records that don't need globally unique identifiers or appear in URLs. Auto-increment is simpler and more efficient for a high-write key-value table.
+- **Key-value design**: A flexible schema that accommodates any preference without schema migrations. New preference keys can be added at the application layer without database changes.
+- **TEXT `value`**: All values are stored as TEXT. Complex values (arrays, objects) are JSON-encoded by the application layer. This avoids the need for multiple typed columns.
+- **UNIQUE(user_id, key)**: Enforces at most one value per preference key per user. Upsert operations use `INSERT ... ON CONFLICT ... DO UPDATE`.
+- **ON DELETE CASCADE**: When a user is deleted, all their preferences are automatically cleaned up.
+- **No `deactivated_at`**: Preferences are hard-deleted when removed. There is no audit trail for preference changes.
+
+### Migration File
+
+`server/src/db/migrations/0016_user_preferences.sql`
+
+```sql
+-- EPIC-09: Dashboard & Project Health Center
+-- Creates the user_preferences table for storing per-user UI preferences
+-- (e.g., hidden dashboard cards, theme selection).
+
+CREATE TABLE user_preferences (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  key TEXT NOT NULL,
+  value TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  UNIQUE(user_id, key)
+);
+
+CREATE INDEX idx_user_preferences_user_id ON user_preferences(user_id);
+```
+
+---
+
 ## Deviation Log
 
 | Date       | Page Section                                            | Deviation                                                                                                                                                                                                                                                          | Resolution                                                                                                                                                                            |
