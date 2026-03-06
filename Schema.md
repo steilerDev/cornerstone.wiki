@@ -1452,54 +1452,81 @@ CREATE INDEX idx_document_links_paperless_doc
 
 Household items and furniture purchases tracked alongside the construction project. A distinct entity from work items (see [ADR-016](ADR-016-Household-Items-Architecture)), with its own purchase status workflow, category system, delivery tracking, and budget integration.
 
+### `household_item_categories`
+
+Lookup table for household item categories. Replaces the previous hard-coded CHECK constraint enum on `household_items.category`. Categories are user-manageable via CRUD API endpoints.
+
+| Column       | Type    | Constraints       | Description                             |
+| ------------ | ------- | ----------------- | --------------------------------------- |
+| `id`         | TEXT    | PRIMARY KEY       | Stable slug ID (e.g., `hic-furniture`)  |
+| `name`       | TEXT    | UNIQUE NOT NULL   | Display name (1-100 chars)              |
+| `color`      | TEXT    | nullable          | Hex color code (`#RRGGBB`) for UI      |
+| `sort_order` | INTEGER | NOT NULL DEFAULT 0 | Display ordering (ascending)           |
+| `created_at` | TEXT    | NOT NULL          | ISO 8601 timestamp                      |
+| `updated_at` | TEXT    | NOT NULL          | ISO 8601 timestamp                      |
+
+**Indexes:**
+
+| Index                                        | Columns      | Rationale                   |
+| -------------------------------------------- | ------------ | --------------------------- |
+| `idx_household_item_categories_sort_order`   | `sort_order` | Ordered category listing    |
+| `sqlite_autoindex_household_item_categories` | `name`       | Enforced by UNIQUE constraint |
+
+**Seeded values (migration 0016):**
+
+| ID               | Name          | Color     | Sort Order | Description                                      |
+| ---------------- | ------------- | --------- | ---------- | ------------------------------------------------ |
+| `hic-furniture`  | Furniture     | `#8B5CF6` | 0          | Tables, chairs, beds, sofas, shelving, etc.      |
+| `hic-appliances` | Appliances    | `#3B82F6` | 1          | Kitchen appliances, HVAC, washer/dryer, etc.     |
+| `hic-fixtures`   | Fixtures      | `#06B6D4` | 2          | Faucets, lighting, door hardware, etc.           |
+| `hic-decor`      | Decor         | `#EC4899` | 3          | Art, rugs, curtains, decorative accessories      |
+| `hic-electronics`| Electronics   | `#F59E0B` | 4          | TVs, speakers, networking equipment, etc.        |
+| `hic-outdoor`    | Outdoor       | `#22C55E` | 5          | Patio furniture, garden tools, outdoor equipment |
+| `hic-storage`    | Storage       | `#F97316` | 6          | Closet systems, shelving units, bins, etc.       |
+| `hic-other`      | Other         | `#6B7280` | 7          | Items that do not fit other categories           |
+
+**Design rationale:**
+
+- **Lookup table instead of CHECK constraint**: Allows users to add, rename, recolor, and reorder categories without database migrations. The original 8 enum values are seeded as default rows.
+- **`ON DELETE RESTRICT` on FK**: Categories cannot be deleted while household items reference them. The API returns `409 CATEGORY_IN_USE` with a count of referencing items.
+- **`name` UNIQUE**: Prevents duplicate category names. Uniqueness is checked case-insensitively at the application layer.
+- **Slug-style IDs**: Seeded categories use `hic-` prefixed slugs (e.g., `hic-furniture`). User-created categories use UUIDs.
+
 ### `household_items`
 
 Main entity table for household items and furniture.
 
-| Column                   | Type    | Constraints                                                                                                                         | Description                                                                                                  |
-| ------------------------ | ------- | ----------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------ |
-| `id`                     | TEXT    | PRIMARY KEY                                                                                                                         | UUID v4                                                                                                      |
-| `name`                   | TEXT    | NOT NULL                                                                                                                            | Item name (1-500 chars)                                                                                      |
-| `description`            | TEXT    | nullable                                                                                                                            | Detailed description/specs                                                                                   |
-| `category`               | TEXT    | NOT NULL DEFAULT 'other' CHECK(category IN ('furniture','appliances','fixtures','decor','electronics','outdoor','storage','other')) | Item category                                                                                                |
-| `status`                 | TEXT    | NOT NULL DEFAULT 'planned' CHECK(status IN ('planned','purchased','scheduled','arrived'))                                           | Lifecycle status                                                                                             |
-| `vendor_id`              | TEXT    | FK -> vendors(id) ON DELETE SET NULL                                                                                                | Supplier/vendor                                                                                              |
-| `url`                    | TEXT    | nullable                                                                                                                            | Product URL                                                                                                  |
-| `room`                   | TEXT    | nullable                                                                                                                            | Delivery location/room                                                                                       |
-| `quantity`               | INTEGER | NOT NULL DEFAULT 1 CHECK(quantity >= 1)                                                                                             | Number of items                                                                                              |
-| `order_date`             | TEXT    | nullable                                                                                                                            | Date ordered (YYYY-MM-DD)                                                                                    |
-| `earliest_delivery_date` | TEXT    | nullable                                                                                                                            | User-editable earliest delivery constraint (YYYY-MM-DD); used by scheduler to compute target_delivery_date   |
-| `latest_delivery_date`   | TEXT    | nullable                                                                                                                            | User-editable latest delivery constraint (YYYY-MM-DD); used by scheduler as hard deadline                    |
-| `target_delivery_date`   | TEXT    | nullable                                                                                                                            | Computed target delivery date (YYYY-MM-DD); set by scheduling engine to balance dependencies and constraints |
-| `actual_delivery_date`   | TEXT    | nullable                                                                                                                            | Actual delivery (YYYY-MM-DD)                                                                                 |
-| `is_late`                | INTEGER | NOT NULL DEFAULT 0                                                                                                                  | Flag (0=on-time, 1=late); set when actual_delivery_date exceeds target_delivery_date                         |
-| `created_by`             | TEXT    | FK -> users(id) ON DELETE SET NULL                                                                                                  | Creating user                                                                                                |
-| `created_at`             | TEXT    | NOT NULL                                                                                                                            | ISO 8601 timestamp                                                                                           |
-| `updated_at`             | TEXT    | NOT NULL                                                                                                                            | ISO 8601 timestamp                                                                                           |
+| Column                   | Type    | Constraints                                                                               | Description                                                                                                  |
+| ------------------------ | ------- | ----------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------ |
+| `id`                     | TEXT    | PRIMARY KEY                                                                               | UUID v4                                                                                                      |
+| `name`                   | TEXT    | NOT NULL                                                                                  | Item name (1-500 chars)                                                                                      |
+| `description`            | TEXT    | nullable                                                                                  | Detailed description/specs                                                                                   |
+| `category_id`            | TEXT    | NOT NULL REFERENCES household_item_categories(id) ON DELETE RESTRICT                      | FK to household item category                                                                                |
+| `status`                 | TEXT    | NOT NULL DEFAULT 'planned' CHECK(status IN ('planned','purchased','scheduled','arrived')) | Lifecycle status                                                                                             |
+| `vendor_id`              | TEXT    | FK -> vendors(id) ON DELETE SET NULL                                                      | Supplier/vendor                                                                                              |
+| `url`                    | TEXT    | nullable                                                                                  | Product URL                                                                                                  |
+| `room`                   | TEXT    | nullable                                                                                  | Delivery location/room                                                                                       |
+| `quantity`               | INTEGER | NOT NULL DEFAULT 1 CHECK(quantity >= 1)                                                   | Number of items                                                                                              |
+| `order_date`             | TEXT    | nullable                                                                                  | Date ordered (YYYY-MM-DD)                                                                                    |
+| `earliest_delivery_date` | TEXT    | nullable                                                                                  | User-editable earliest delivery constraint (YYYY-MM-DD); used by scheduler to compute target_delivery_date   |
+| `latest_delivery_date`   | TEXT    | nullable                                                                                  | User-editable latest delivery constraint (YYYY-MM-DD); used by scheduler as hard deadline                    |
+| `target_delivery_date`   | TEXT    | nullable                                                                                  | Computed target delivery date (YYYY-MM-DD); set by scheduling engine to balance dependencies and constraints |
+| `actual_delivery_date`   | TEXT    | nullable                                                                                  | Actual delivery (YYYY-MM-DD)                                                                                 |
+| `is_late`                | INTEGER | NOT NULL DEFAULT 0                                                                        | Flag (0=on-time, 1=late); set when actual_delivery_date exceeds target_delivery_date                         |
+| `created_by`             | TEXT    | FK -> users(id) ON DELETE SET NULL                                                        | Creating user                                                                                                |
+| `created_at`             | TEXT    | NOT NULL                                                                                  | ISO 8601 timestamp                                                                                           |
+| `updated_at`             | TEXT    | NOT NULL                                                                                  | ISO 8601 timestamp                                                                                           |
 
 **Indexes:**
 
 | Index                                 | Columns                | Rationale                                          |
 | ------------------------------------- | ---------------------- | -------------------------------------------------- |
-| `idx_household_items_category`        | `category`             | Filter by category                                 |
+| `idx_household_items_category_id`     | `category_id`          | Filter by category (FK join)                       |
 | `idx_household_items_status`          | `status`               | Filter by purchase status                          |
 | `idx_household_items_room`            | `room`                 | Filter by delivery room                            |
 | `idx_household_items_vendor_id`       | `vendor_id`            | Join to vendors                                    |
 | `idx_household_items_created_at`      | `created_at`           | Sort by creation time                              |
 | `idx_household_items_target_delivery` | `target_delivery_date` | Sort by target delivery date (Gantt timeline view) |
-
-**Category values:**
-
-| Value         | Description                                      |
-| ------------- | ------------------------------------------------ |
-| `furniture`   | Tables, chairs, beds, sofas, shelving, etc.      |
-| `appliances`  | Kitchen appliances, HVAC, washer/dryer, etc.     |
-| `fixtures`    | Faucets, lighting, door hardware, etc.           |
-| `decor`       | Art, rugs, curtains, decorative accessories      |
-| `electronics` | TVs, speakers, networking equipment, etc.        |
-| `outdoor`     | Patio furniture, garden tools, outdoor equipment |
-| `storage`     | Closet systems, shelving units, bins, etc.       |
-| `other`       | Items that do not fit other categories           |
 
 **Status values:**
 
@@ -1512,7 +1539,7 @@ Main entity table for household items and furniture.
 
 **Design rationale:**
 
-- **`category` as CHECK-constrained TEXT**: The category set is small (8 values) and relatively stable. A separate lookup table would add join complexity without benefit at this scale. New categories can be added via migration.
+- **`category_id` FK to `household_item_categories`**: Replaced the previous `category` CHECK constraint enum (migration 0016). Categories are now user-manageable via CRUD API, with `ON DELETE RESTRICT` preventing deletion of in-use categories.
 - **`room` as free text**: Rooms vary greatly between homes (e.g., "Kitchen", "Master Bedroom", "Garage", "Guest Bathroom 2"). An enum would be too restrictive.
 - **`quantity` column**: Allows tracking multiples (e.g., "6x dining chairs") without creating separate rows. Defaults to 1.
 - **`url` column**: Product page links for reference during purchasing.
@@ -1653,7 +1680,7 @@ Links household items to subsidy programs (M:N). Follows the `work_item_subsidie
 
 **Changes:**
 
-1. Creates the `household_items` table with category/status CHECK constraints
+1. Creates the `household_items` table with category/status CHECK constraints (**category CHECK superseded by migration 0016 which replaces it with `category_id` FK**)
 2. Creates `household_item_tags` junction table (reuses shared `tags` table)
 3. Creates `household_item_notes` table
 4. Creates `household_item_budgets` table (mirrors `work_item_budgets`)
@@ -1894,9 +1921,85 @@ Stores per-user UI preferences as key-value pairs. Used for dashboard customizat
 - **ON DELETE CASCADE**: When a user is deleted, all their preferences are automatically cleaned up.
 - **No `deactivated_at`**: Preferences are hard-deleted when removed. There is no audit trail for preference changes.
 
-### Migration File
+### Migration File (0016 -- Household Item Categories)
 
-`server/src/db/migrations/0016_user_preferences.sql`
+`server/src/db/migrations/0016_household_item_categories.sql`
+
+**Changes:**
+
+1. Creates the `household_item_categories` lookup table
+2. Seeds the 8 original enum values as default categories (`hic-furniture`, `hic-appliances`, etc.)
+3. Adds `category_id` FK column to `household_items`
+4. Backfills `category_id` from the old `category` string values
+5. Drops the old `category` column and its index (`idx_household_items_category`)
+6. Seeds `bc-household-items` budget category in `budget_categories`
+7. Migrates all existing `household_item_budgets` to use `bc-household-items` as their `budget_category_id`
+8. Creates indexes on `household_item_categories(sort_order)` and `household_items(category_id)`
+
+```sql
+-- EPIC-09: Create household_item_categories lookup table
+-- Story #509: Unified Tags & Categories Management Page
+-- Migrates household_items.category from hard-coded enum to foreign key
+
+-- Create household_item_categories lookup table
+CREATE TABLE household_item_categories (
+  id TEXT PRIMARY KEY,
+  name TEXT UNIQUE NOT NULL,
+  color TEXT,
+  sort_order INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+
+-- Seed the 8 original enum values
+INSERT INTO household_item_categories (id, name, color, sort_order, created_at, updated_at) VALUES
+  ('hic-furniture',    'Furniture',    '#8B5CF6', 0, datetime('now'), datetime('now')),
+  ('hic-appliances',   'Appliances',   '#3B82F6', 1, datetime('now'), datetime('now')),
+  ('hic-fixtures',     'Fixtures',     '#06B6D4', 2, datetime('now'), datetime('now')),
+  ('hic-decor',        'Decor',        '#EC4899', 3, datetime('now'), datetime('now')),
+  ('hic-electronics',  'Electronics',  '#F59E0B', 4, datetime('now'), datetime('now')),
+  ('hic-outdoor',      'Outdoor',      '#22C55E', 5, datetime('now'), datetime('now')),
+  ('hic-storage',      'Storage',      '#F97316', 6, datetime('now'), datetime('now')),
+  ('hic-other',        'Other',        '#6B7280', 7, datetime('now'), datetime('now'));
+
+-- Add new column category_id (nullable initially for migration)
+ALTER TABLE household_items ADD COLUMN category_id TEXT REFERENCES household_item_categories(id) ON DELETE RESTRICT;
+
+-- Backfill category_id from category string value
+UPDATE household_items SET category_id = 'hic-furniture'   WHERE category = 'furniture';
+UPDATE household_items SET category_id = 'hic-appliances'  WHERE category = 'appliances';
+UPDATE household_items SET category_id = 'hic-fixtures'    WHERE category = 'fixtures';
+UPDATE household_items SET category_id = 'hic-decor'       WHERE category = 'decor';
+UPDATE household_items SET category_id = 'hic-electronics' WHERE category = 'electronics';
+UPDATE household_items SET category_id = 'hic-outdoor'     WHERE category = 'outdoor';
+UPDATE household_items SET category_id = 'hic-storage'     WHERE category = 'storage';
+UPDATE household_items SET category_id = 'hic-other'       WHERE category = 'other';
+
+-- Set default for category_id (backfill any nulls to 'hic-other')
+UPDATE household_items SET category_id = 'hic-other' WHERE category_id IS NULL;
+
+-- Drop old category column (SQLite 3.35.0+ supports DROP COLUMN)
+-- Must drop the index first since SQLite cannot drop a column that has an index
+DROP INDEX IF EXISTS idx_household_items_category;
+ALTER TABLE household_items DROP COLUMN category;
+
+-- Seed "Household Items" budget category
+INSERT INTO budget_categories (id, name, description, color, sort_order, created_at, updated_at) VALUES
+  ('bc-household-items', 'Household Items', 'Furniture, appliances, and other household purchases', '#8B5CF6', 10, datetime('now'), datetime('now'));
+
+-- Migrate ALL existing household_item_budgets to bc-household-items
+UPDATE household_item_budgets SET budget_category_id = 'bc-household-items';
+
+-- Indexes
+CREATE INDEX idx_household_item_categories_sort_order ON household_item_categories(sort_order);
+CREATE INDEX idx_household_items_category_id ON household_items(category_id);
+```
+
+### Migration File (0017 -- User Preferences)
+
+`server/src/db/migrations/0017_user_preferences.sql`
+
+**Note:** This migration has not been implemented yet. The number was previously documented as 0016 but was displaced by the household item categories migration.
 
 ```sql
 -- EPIC-09: Dashboard & Project Health Center
@@ -1925,3 +2028,4 @@ CREATE INDEX idx_user_preferences_user_id ON user_preferences(user_id);
 | 2026-02-27 | `work_items` table, Status values, Migration File       | PR #308 added `actual_start_date`/`actual_end_date` columns and removed `blocked` status. Wiki was not updated alongside the implementation.                                                                                                                       | Updated `work_items` table to include new columns, updated status CHECK constraint and status values table, added auto-population documentation, added Migration 0008 section.        |
 | 2026-03-03 | `household_items`, `household_item_work_items`, EPIC-04 | PR #416 replaced `household_item_work_items` with `household_item_deps`, added delivery date columns to `household_items`. Wiki was not updated alongside the implementation.                                                                                      | Added `earliest_delivery_date`/`latest_delivery_date` to `household_items` table, replaced `household_item_work_items` docs with `household_item_deps`, added Migration 0012 section. |
 | 2026-03-04 | `household_items` table, Delivery Date Columns          | PR #456 replaced `expected_delivery_date` with three-part model: `target_delivery_date` (computed), `earliest_delivery_date`/`latest_delivery_date` (user-editable constraints), and `is_late` flag. Wiki had outdated column docs and was missing Migration 0015. | Updated `household_items` table schema to reflect new columns, updated design rationale, added Migration 0015 section, updated indexes.                                               |
+| 2026-03-06 | `household_items` table, Migration 0016, EPIC-09        | PR #516 (Issue #509) replaced `household_items.category` CHECK constraint enum with `category_id` FK to new `household_item_categories` lookup table. Migration 0016 was previously documented as `user_preferences` but the actual 0016 is `household_item_categories`. Also seeds `bc-household-items` budget category. Wiki was not updated alongside the implementation. | Added `household_item_categories` table, updated `household_items` to show `category_id` instead of `category`, replaced migration 0016 with `household_item_categories`, renumbered `user_preferences` to 0017 (not yet implemented). Added HI category CRUD endpoints to API Contract. |

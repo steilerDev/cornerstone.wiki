@@ -5100,15 +5100,23 @@ Household items and furniture management endpoints. Household items are a distin
 ### Household Item Response Shapes
 
 ```typescript
-type HouseholdItemCategory =
-  | 'furniture'
-  | 'appliances'
-  | 'fixtures'
-  | 'decor'
-  | 'electronics'
-  | 'outdoor'
-  | 'storage'
-  | 'other';
+/**
+ * Household item category is a string ID referencing the household_item_categories table.
+ * No longer a fixed enum — categories are user-manageable via CRUD endpoints.
+ * Default seeded values: 'hic-furniture', 'hic-appliances', 'hic-fixtures',
+ * 'hic-decor', 'hic-electronics', 'hic-outdoor', 'hic-storage', 'hic-other'.
+ */
+type HouseholdItemCategory = string;
+
+/** Household item category entity (from household_item_categories table). */
+interface HouseholdItemCategoryEntity {
+  id: string;
+  name: string;
+  color: string | null;
+  sortOrder: number;
+  createdAt: string; // ISO 8601
+  updatedAt: string; // ISO 8601
+}
 
 type HouseholdItemStatus = 'planned' | 'purchased' | 'scheduled' | 'arrived';
 
@@ -5197,7 +5205,7 @@ Returns a paginated, filterable, sortable list of household items.
 | ----------- | ------ | ------------ | ------------------------------------------------------------------------------------------------------------------ |
 | `page`      | number | 1            | Page number (1-indexed)                                                                                            |
 | `pageSize`  | number | 25           | Items per page (max 100)                                                                                           |
-| `category`  | string | (all)        | Filter by category (e.g., `furniture`, `appliances`)                                                               |
+| `category`  | string | (all)        | Filter by category ID (e.g., `hic-furniture`, `hic-appliances`). Must be a valid `household_item_categories.id`.   |
 | `status`    | string | (all)        | Filter by status (e.g., `planned`, `purchased`)                                                                    |
 | `vendorId`  | string | (all)        | Filter by vendor UUID                                                                                              |
 | `room`      | string | (all)        | Filter by room (exact match)                                                                                       |
@@ -5215,8 +5223,8 @@ Returns a paginated, filterable, sortable list of household items.
       "id": "hi-001",
       "name": "Kitchen Island",
       "description": "Custom maple kitchen island with granite top",
-      "category": "furniture",
-      "status": "ordered",
+      "category": "hic-furniture",
+      "status": "purchased",
       "vendor": {
         "id": "v-ikea",
         "name": "IKEA",
@@ -5279,7 +5287,7 @@ Creates a new household item. The `createdBy` is automatically set to the authen
 {
   "name": "Kitchen Island",
   "description": "Custom maple kitchen island with granite top",
-  "category": "furniture",
+  "category": "hic-furniture",
   "status": "planned",
   "vendorId": "v-ikea",
   "url": "https://example.com/kitchen-island",
@@ -5297,7 +5305,7 @@ Creates a new household item. The `createdBy` is automatically set to the authen
 | ---------------------- | -------------- | -------- | ---------------------------------------------------------------------------------------------------------------------- |
 | `name`                 | string         | Yes      | 1-500 characters                                                                                                       |
 | `description`          | string \| null | No       | Max 5000 characters                                                                                                    |
-| `category`             | string         | No       | One of: `furniture`, `appliances`, `fixtures`, `decor`, `electronics`, `outdoor`, `storage`, `other`. Default: `other` |
+| `category`             | string         | No       | A valid `household_item_categories.id`. Default: `hic-other`                                                           |
 | `status`               | string         | No       | One of: `planned`, `purchased`, `scheduled`, `arrived`. Default: `planned`                                             |
 | `vendorId`             | string \| null | No       | Must be a valid vendor UUID if provided                                                                                |
 | `url`                  | string \| null | No       | Max 2000 characters                                                                                                    |
@@ -5351,8 +5359,8 @@ Returns the full detail of a household item, including tags, linked work items, 
     "id": "hi-001",
     "name": "Kitchen Island",
     "description": "Custom maple kitchen island with granite top",
-    "category": "furniture",
-    "status": "ordered",
+    "category": "hic-furniture",
+    "status": "purchased",
     "vendor": { "id": "v-ikea", "name": "IKEA", "specialty": "Furniture" },
     "url": "https://example.com/kitchen-island",
     "room": "Kitchen",
@@ -5422,7 +5430,7 @@ Updates an existing household item. All fields are optional; only provided field
 | ---------------------- | -------------- | -------- | ------------------------------------------------------------------------------------------- |
 | `name`                 | string         | No       | 1-500 characters                                                                            |
 | `description`          | string \| null | No       | Max 5000 characters                                                                         |
-| `category`             | string         | No       | One of the valid categories                                                                 |
+| `category`             | string         | No       | A valid `household_item_categories.id`                                                      |
 | `status`               | string         | No       | One of the valid statuses                                                                   |
 | `vendorId`             | string \| null | No       | Must be a valid vendor UUID if provided; null clears the vendor                             |
 | `url`                  | string \| null | No       | Max 2000 characters                                                                         |
@@ -5759,7 +5767,7 @@ Creates a new budget line for a household item. The `createdBy` is automatically
 | `description`      | string \| null | No       | Max 500 characters                                                                           |
 | `plannedAmount`    | number         | Yes      | Must be >= 0                                                                                 |
 | `confidence`       | string         | No       | One of: `own_estimate`, `professional_estimate`, `quote`, `invoice`. Default: `own_estimate` |
-| `budgetCategoryId` | string \| null | No       | Must be a valid budget category UUID if provided                                             |
+| `budgetCategoryId` | string \| null | No       | Ignored -- automatically set to `bc-household-items`                                         |
 | `budgetSourceId`   | string \| null | No       | Must be a valid budget source UUID if provided                                               |
 | `vendorId`         | string \| null | No       | Must be a valid vendor UUID if provided                                                      |
 
@@ -5773,13 +5781,17 @@ Creates a new budget line for a household item. The `createdBy` is automatically
 }
 ```
 
+**Notes:**
+
+- `budgetCategoryId` is automatically assigned to `bc-household-items` (seeded by migration 0016). Any user-supplied value is silently ignored. This ensures all household item budget lines are grouped under the "Household Items" budget category for reporting.
+
 **Error responses:**
 
 | HTTP Status | Error Code         | When                                                                |
 | ----------- | ------------------ | ------------------------------------------------------------------- |
 | 400         | `VALIDATION_ERROR` | Invalid or missing fields                                           |
 | 401         | `UNAUTHORIZED`     | No valid session                                                    |
-| 404         | `NOT_FOUND`        | Household item, budget category, budget source, or vendor not found |
+| 404         | `NOT_FOUND`        | Household item, budget source, or vendor not found                  |
 
 ---
 
@@ -6195,6 +6207,208 @@ interface SubsidyPaybackEntry {
 
 ---
 
+### Household Item Category Endpoints
+
+Household item categories are user-manageable lookup values. Categories are not paginated (expected to remain a small set). All endpoints require authentication; both admin and member roles have access.
+
+#### `GET /api/household-item-categories`
+
+Returns all household item categories, sorted by `sortOrder` ascending.
+
+**Auth required**: Yes
+
+**Response** (200 OK):
+
+```json
+{
+  "categories": [
+    {
+      "id": "hic-furniture",
+      "name": "Furniture",
+      "color": "#8B5CF6",
+      "sortOrder": 0,
+      "createdAt": "2026-03-06T10:00:00.000Z",
+      "updatedAt": "2026-03-06T10:00:00.000Z"
+    },
+    {
+      "id": "hic-appliances",
+      "name": "Appliances",
+      "color": "#3B82F6",
+      "sortOrder": 1,
+      "createdAt": "2026-03-06T10:00:00.000Z",
+      "updatedAt": "2026-03-06T10:00:00.000Z"
+    }
+  ]
+}
+```
+
+**Error responses:**
+
+| HTTP Status | Error Code     | When             |
+| ----------- | -------------- | ---------------- |
+| 401         | `UNAUTHORIZED` | No valid session |
+
+---
+
+#### `POST /api/household-item-categories`
+
+Creates a new household item category.
+
+**Auth required**: Yes
+
+**Request body:**
+
+```json
+{
+  "name": "Smart Home",
+  "color": "#10B981",
+  "sortOrder": 8
+}
+```
+
+| Field       | Type           | Required | Validation                                        |
+| ----------- | -------------- | -------- | ------------------------------------------------- |
+| `name`      | string         | Yes      | 1-100 characters; must be unique (case-insensitive) |
+| `color`     | string \| null | No       | Hex color code `#RRGGBB` format. Default: null    |
+| `sortOrder` | number         | No       | Non-negative integer. Default: 0                  |
+
+**Response** (201 Created):
+
+```json
+{
+  "id": "a1b2c3d4-...",
+  "name": "Smart Home",
+  "color": "#10B981",
+  "sortOrder": 8,
+  "createdAt": "2026-03-06T12:00:00.000Z",
+  "updatedAt": "2026-03-06T12:00:00.000Z"
+}
+```
+
+**Error responses:**
+
+| HTTP Status | Error Code         | When                                                  |
+| ----------- | ------------------ | ----------------------------------------------------- |
+| 400         | `VALIDATION_ERROR` | Invalid or missing fields                             |
+| 401         | `UNAUTHORIZED`     | No valid session                                      |
+| 409         | `CONFLICT`         | A category with the same name already exists (case-insensitive) |
+
+---
+
+#### `GET /api/household-item-categories/:id`
+
+Returns a single household item category by ID.
+
+**Auth required**: Yes
+
+**URL parameters:**
+
+| Parameter | Type   | Description         |
+| --------- | ------ | ------------------- |
+| `id`      | string | Category ID         |
+
+**Response** (200 OK):
+
+```json
+{
+  "id": "hic-furniture",
+  "name": "Furniture",
+  "color": "#8B5CF6",
+  "sortOrder": 0,
+  "createdAt": "2026-03-06T10:00:00.000Z",
+  "updatedAt": "2026-03-06T10:00:00.000Z"
+}
+```
+
+**Error responses:**
+
+| HTTP Status | Error Code     | When                |
+| ----------- | -------------- | ------------------- |
+| 401         | `UNAUTHORIZED` | No valid session    |
+| 404         | `NOT_FOUND`    | Category not found  |
+
+---
+
+#### `PATCH /api/household-item-categories/:id`
+
+Updates a household item category. All fields are optional; at least one must be provided.
+
+**Auth required**: Yes
+
+**URL parameters:**
+
+| Parameter | Type   | Description |
+| --------- | ------ | ----------- |
+| `id`      | string | Category ID |
+
+**Request body:**
+
+```json
+{
+  "name": "Updated Name",
+  "color": "#EF4444",
+  "sortOrder": 5
+}
+```
+
+| Field       | Type           | Required | Validation                                          |
+| ----------- | -------------- | -------- | --------------------------------------------------- |
+| `name`      | string         | No       | 1-100 characters; must be unique (case-insensitive) |
+| `color`     | string \| null | No       | Hex color code `#RRGGBB` format; null clears color  |
+| `sortOrder` | number         | No       | Non-negative integer                                |
+
+**Response** (200 OK):
+
+```json
+{
+  "id": "hic-furniture",
+  "name": "Updated Name",
+  "color": "#EF4444",
+  "sortOrder": 5,
+  "createdAt": "2026-03-06T10:00:00.000Z",
+  "updatedAt": "2026-03-06T14:00:00.000Z"
+}
+```
+
+**Error responses:**
+
+| HTTP Status | Error Code         | When                                                    |
+| ----------- | ------------------ | ------------------------------------------------------- |
+| 400         | `VALIDATION_ERROR` | No fields provided, or invalid field values             |
+| 401         | `UNAUTHORIZED`     | No valid session                                        |
+| 404         | `NOT_FOUND`        | Category not found                                      |
+| 409         | `CONFLICT`         | A category with the new name already exists (case-insensitive) |
+
+---
+
+#### `DELETE /api/household-item-categories/:id`
+
+Deletes a household item category. Fails if any household items reference this category.
+
+**Auth required**: Yes
+
+**URL parameters:**
+
+| Parameter | Type   | Description |
+| --------- | ------ | ----------- |
+| `id`      | string | Category ID |
+
+**Response** (204 No Content)
+
+**Error responses:**
+
+| HTTP Status | Error Code        | When                                               |
+| ----------- | ----------------- | -------------------------------------------------- |
+| 401         | `UNAUTHORIZED`    | No valid session                                   |
+| 404         | `NOT_FOUND`       | Category not found                                 |
+| 409         | `CATEGORY_IN_USE` | Category is referenced by one or more household items |
+
+**Notes:**
+
+- The `CATEGORY_IN_USE` error includes `details.householdItemCount` indicating how many household items reference the category.
+
+---
+
 ### Budget Overview Update
 
 The existing `GET /api/budget/overview` endpoint (EPIC-05) must be updated to include household item budget lines in its aggregation. The following changes apply:
@@ -6350,3 +6564,4 @@ The dashboard does **not** introduce new data endpoints. It aggregates data from
 | 2026-02-23 | Invoice Response Shape, Invoice Endpoints                          | PR #203 added `vendorName` field to the `Invoice` interface and introduced standalone `GET /api/invoices` and `GET /api/invoices/:invoiceId` endpoints. Wiki was not updated alongside the implementation. | Updated Invoice Response Shape to include `vendorName: string`. Added "Standalone Invoice Endpoints" section documenting both new endpoints. Updated pagination notes.                                                                                                                                                                                                                                                            |
 | 2026-02-27 | Work Item Response Shapes, Work Item Endpoints, Timeline           | PR #308 added `actualStartDate`/`actualEndDate` fields to work items and removed `blocked` from `WorkItemStatus`. Wiki was not updated alongside the implementation.                                       | Updated `WorkItemSummary`, `WorkItemDetail`, and `TimelineWorkItem` types to include `actualStartDate`/`actualEndDate`. Updated `WorkItemStatus` to remove `blocked`. Updated POST/PATCH request bodies and validation. Added auto-population documentation. Updated JSON examples.                                                                                                                                               |
 | 2026-03-03 | Household Item Response Shapes, Work Item Link Endpoints, Timeline | PR #416 replaced `household_item_work_items` with `household_item_deps` dependency model. Wiki was not updated alongside the implementation.                                                               | Replaced `workItems` with `dependencies` on `HouseholdItemDetail`. Added `earliestDeliveryDate`/`latestDeliveryDate`/`budgetSummary` to `HouseholdItemSummary`. Replaced "Work Item Link Endpoints" section with "Dependency Endpoints" (GET/POST/DELETE). Updated reverse endpoint from `/household-items` to `/dependent-household-items`. Added `householdItems` array and `TimelineHouseholdItem` type to `TimelineResponse`. |
+| 2026-03-06 | Household Item Response Shapes, Household Item Endpoints, Budget Endpoints | PR #516 (Issue #509) replaced `HouseholdItemCategory` enum with string type (FK to `household_item_categories` table). Added 5 CRUD endpoints for `/api/household-item-categories`. Updated category field docs in GET/POST/PATCH to reference category IDs. Added `budgetCategoryId` auto-assign note to HI budget POST. Wiki was not updated alongside the implementation. | Updated `HouseholdItemCategory` type from enum to string. Added `HouseholdItemCategoryEntity` interface. Added "Household Item Category Endpoints" section. Updated category filter, POST, and PATCH field docs to reference category IDs. Updated JSON examples. Added `budgetCategoryId` auto-assign note to HI budget POST endpoint. |
