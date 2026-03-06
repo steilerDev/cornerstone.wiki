@@ -3594,8 +3594,11 @@ interface BreakdownWorkItem {
   title: string;
   projectedMin: number;
   projectedMax: number;
+  rawProjectedMin: number;   // gross projected min (no subsidy deduction)
+  rawProjectedMax: number;   // gross projected max (no subsidy deduction)
   actualCost: number;
   subsidyPayback: number;
+  minSubsidyPayback: number; // min expected payback (using confidence margin lows)
   costDisplay: CostDisplay;
   budgetLines: BreakdownBudgetLine[];
 }
@@ -3606,8 +3609,11 @@ interface BreakdownWorkItemCategory {
   categoryColor: string | null;
   projectedMin: number;
   projectedMax: number;
+  rawProjectedMin: number;
+  rawProjectedMax: number;
   actualCost: number;
   subsidyPayback: number;
+  minSubsidyPayback: number;
   items: BreakdownWorkItem[];
 }
 
@@ -3620,8 +3626,11 @@ interface BreakdownHouseholdItem {
   name: string;
   projectedMin: number;
   projectedMax: number;
+  rawProjectedMin: number;
+  rawProjectedMax: number;
   actualCost: number;
   subsidyPayback: number;
+  minSubsidyPayback: number;
   costDisplay: CostDisplay;
   budgetLines: BreakdownBudgetLine[];
 }
@@ -3630,16 +3639,22 @@ interface BreakdownHouseholdItemCategory {
   hiCategory: HouseholdItemCategory;
   projectedMin: number;
   projectedMax: number;
+  rawProjectedMin: number;
+  rawProjectedMax: number;
   actualCost: number;
   subsidyPayback: number;
+  minSubsidyPayback: number;
   items: BreakdownHouseholdItem[];
 }
 
 interface BreakdownTotals {
   projectedMin: number;
   projectedMax: number;
+  rawProjectedMin: number;
+  rawProjectedMax: number;
   actualCost: number;
   subsidyPayback: number;
+  minSubsidyPayback: number;
 }
 
 interface BudgetBreakdown {
