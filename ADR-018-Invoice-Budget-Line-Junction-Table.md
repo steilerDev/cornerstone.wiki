@@ -29,8 +29,8 @@ Replace the direct FK columns (`invoices.work_item_budget_id` and `invoices.hous
 CREATE TABLE invoice_budget_lines (
   id TEXT PRIMARY KEY,
   invoice_id TEXT NOT NULL REFERENCES invoices(id) ON DELETE CASCADE,
-  work_item_budget_id TEXT REFERENCES work_item_budgets(id) ON DELETE SET NULL,
-  household_item_budget_id TEXT REFERENCES household_item_budgets(id) ON DELETE SET NULL,
+  work_item_budget_id TEXT REFERENCES work_item_budgets(id) ON DELETE CASCADE,
+  household_item_budget_id TEXT REFERENCES household_item_budgets(id) ON DELETE CASCADE,
   itemized_amount REAL NOT NULL CHECK(itemized_amount > 0),
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL,
@@ -55,7 +55,7 @@ CREATE TABLE invoice_budget_lines (
 
 4. **ON DELETE CASCADE from invoice**: When an invoice is deleted, all its budget line links are removed. This is the natural lifecycle -- the links exist only because of the invoice.
 
-5. **ON DELETE SET NULL from budget lines**: When a budget line is deleted, the junction row survives with the FK cleared to NULL. This prevents data loss but creates an orphaned row. The application layer should clean up these rows (delete junction rows where both budget FKs are NULL). This approach was chosen over CASCADE because an invoice may still need to track that it had budget line allocations even if the budget lines themselves are reorganized.
+5. **ON DELETE CASCADE from budget lines**: When a budget line is deleted, its junction rows are also deleted. Originally ON DELETE SET NULL was planned, but SQLite enforces CHECK constraints during FK SET NULL actions — clearing a budget FK to NULL violates the XOR CHECK constraint (both FKs become NULL). CASCADE is simpler and consistent with the invoice→junction CASCADE pattern. If budget lines are reorganized, the invoice's itemized breakdown is reset and the user re-links as needed.
 
 6. **Itemized amount validation**: The sum of all `itemized_amount` values for an invoice must not exceed the invoice's `amount`. This is enforced at the application layer (not as a database constraint) because cross-row aggregate constraints are not expressible as CHECK constraints in SQLite. The API returns `400 ITEMIZED_SUM_EXCEEDS_INVOICE` when this rule is violated.
 
