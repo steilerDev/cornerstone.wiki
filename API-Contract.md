@@ -2727,22 +2727,40 @@ Deletes a vendor. Fails with 409 Conflict if the vendor has invoices or is refer
 ```typescript
 type InvoiceStatus = 'pending' | 'paid' | 'claimed';
 
+interface InvoiceBudgetLineSummary {
+  id: string; // invoice_budget_lines.id
+  workItemBudgetId: string | null;
+  householdItemBudgetId: string | null;
+  itemizedAmount: number;
+  budgetLineDescription: string | null; // from the linked budget line
+  categoryName: string | null; // from the linked budget line's category
+  categoryColor: string | null;
+  plannedAmount: number; // from the linked budget line
+}
+
 interface InvoiceResponse {
   id: string;
   vendorId: string;
   vendorName: string; // Resolved from vendors table
-  workItemBudgetId: string | null;
   invoiceNumber: string | null;
   amount: number;
   date: string; // ISO 8601 date (YYYY-MM-DD)
   dueDate: string | null; // ISO 8601 date
   status: InvoiceStatus;
   notes: string | null;
+  budgetLines: InvoiceBudgetLineSummary[]; // Linked budget lines with itemized amounts
+  remainingAmount: number; // amount - SUM(budgetLines[].itemizedAmount)
   createdBy: UserSummary | null;
   createdAt: string; // ISO 8601
   updatedAt: string; // ISO 8601
 }
 ```
+
+**Notes on `budgetLines` and `remainingAmount`:**
+
+- `budgetLines` is always included in invoice responses (empty array if no budget lines are linked).
+- `remainingAmount` is computed server-side: `invoice.amount - SUM(budgetLines[].itemizedAmount)`. It represents the portion of the invoice not yet attributed to any budget line.
+- The previous `workItemBudgetId` field has been removed from the invoice response (EPIC-15). Budget line linkage is now exclusively managed through the `invoice_budget_lines` junction table.
 
 **Notes on invoice status:**
 
@@ -2781,13 +2799,25 @@ Returns all invoices for a vendor, sorted by `date` descending (newest first).
       "id": "inv-1",
       "vendorId": "v1",
       "vendorName": "ABC Construction",
-      "workItemBudgetId": "b1",
       "invoiceNumber": "INV-2026-001",
       "amount": 2500.0,
       "date": "2026-03-15",
       "dueDate": "2026-04-15",
       "status": "pending",
       "notes": "First payment for foundation work",
+      "budgetLines": [
+        {
+          "id": "ibl-1",
+          "workItemBudgetId": "b1",
+          "householdItemBudgetId": null,
+          "itemizedAmount": 2500.0,
+          "budgetLineDescription": "Foundation concrete materials",
+          "categoryName": "Materials",
+          "categoryColor": "#3B82F6",
+          "plannedAmount": 8500.0
+        }
+      ],
+      "remainingAmount": 0,
       "createdBy": {
         "id": "550e8400-e29b-41d4-a716-446655440000",
         "displayName": "Admin User",
@@ -2811,7 +2841,7 @@ Returns all invoices for a vendor, sorted by `date` descending (newest first).
 
 #### `POST /api/vendors/:vendorId/invoices`
 
-Creates a new invoice for a vendor. The `createdBy` is automatically set to the authenticated user.
+Creates a new invoice for a vendor. The `createdBy` is automatically set to the authenticated user. Budget line linking is done separately via the `POST /api/invoices/:invoiceId/budget-lines` endpoint (EPIC-15).
 
 **Auth required**: Yes
 
@@ -2830,20 +2860,18 @@ Creates a new invoice for a vendor. The `createdBy` is automatically set to the 
   "date": "2026-03-15",
   "dueDate": "2026-04-15",
   "status": "pending",
-  "notes": "First payment for foundation work",
-  "workItemBudgetId": "b1"
+  "notes": "First payment for foundation work"
 }
 ```
 
-| Field              | Type           | Required | Validation                                                                              |
-| ------------------ | -------------- | -------- | --------------------------------------------------------------------------------------- |
-| `invoiceNumber`    | string         | No       | Max 100 characters                                                                      |
-| `amount`           | number         | Yes      | Must be > 0                                                                             |
-| `date`             | string         | Yes      | ISO 8601 date (YYYY-MM-DD)                                                              |
-| `dueDate`          | string         | No       | ISO 8601 date (YYYY-MM-DD). Must be >= `date` if provided.                              |
-| `status`           | string         | No       | One of: `pending`, `paid`, `claimed`. Default: `pending`                                |
-| `notes`            | string         | No       | Max 2000 characters                                                                     |
-| `workItemBudgetId` | string \| null | No       | Must be a valid work item budget line UUID if provided. null or omitted means unlinked. |
+| Field           | Type   | Required | Validation                                                 |
+| --------------- | ------ | -------- | ---------------------------------------------------------- |
+| `invoiceNumber` | string | No       | Max 100 characters                                         |
+| `amount`        | number | Yes      | Must be > 0                                                |
+| `date`          | string | Yes      | ISO 8601 date (YYYY-MM-DD)                                 |
+| `dueDate`       | string | No       | ISO 8601 date (YYYY-MM-DD). Must be >= `date` if provided. |
+| `status`        | string | No       | One of: `pending`, `paid`, `claimed`. Default: `pending`   |
+| `notes`         | string | No       | Max 2000 characters                                        |
 
 **Response** (201 Created):
 
@@ -2853,13 +2881,14 @@ Creates a new invoice for a vendor. The `createdBy` is automatically set to the 
     "id": "inv-1",
     "vendorId": "v1",
     "vendorName": "ABC Construction",
-    "workItemBudgetId": "b1",
     "invoiceNumber": "INV-2026-001",
     "amount": 2500.0,
     "date": "2026-03-15",
     "dueDate": "2026-04-15",
     "status": "pending",
     "notes": "First payment for foundation work",
+    "budgetLines": [],
+    "remainingAmount": 2500.0,
     "createdBy": {
       "id": "550e8400-e29b-41d4-a716-446655440000",
       "displayName": "Admin User",
@@ -2873,11 +2902,11 @@ Creates a new invoice for a vendor. The `createdBy` is automatically set to the 
 
 **Error responses:**
 
-| HTTP Status | Error Code         | When                                                                                                                                             |
-| ----------- | ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------ |
-| 400         | `VALIDATION_ERROR` | Missing amount or date, amount <= 0, invalid date format, dueDate < date, invalid status, field length violations, non-existent workItemBudgetId |
-| 401         | `UNAUTHORIZED`     | No valid session                                                                                                                                 |
-| 404         | `NOT_FOUND`        | Vendor ID does not exist                                                                                                                         |
+| HTTP Status | Error Code         | When                                                                                       |
+| ----------- | ------------------ | ------------------------------------------------------------------------------------------ |
+| 400         | `VALIDATION_ERROR` | Missing amount or date, amount <= 0, invalid date format, dueDate < date, invalid status   |
+| 401         | `UNAUTHORIZED`     | No valid session                                                                           |
+| 404         | `NOT_FOUND`        | Vendor ID does not exist                                                                   |
 
 ---
 
@@ -2903,20 +2932,18 @@ Updates an invoice. All fields are optional; only provided fields are updated. T
   "date": "2026-03-16",
   "dueDate": "2026-04-16",
   "status": "paid",
-  "notes": "Updated after revision",
-  "workItemBudgetId": "b1"
+  "notes": "Updated after revision"
 }
 ```
 
-| Field              | Type           | Validation                                                                                                                      |
-| ------------------ | -------------- | ------------------------------------------------------------------------------------------------------------------------------- |
-| `invoiceNumber`    | string \| null | Max 100 characters; null clears the field                                                                                       |
-| `amount`           | number         | Must be > 0                                                                                                                     |
-| `date`             | string         | ISO 8601 date (YYYY-MM-DD)                                                                                                      |
-| `dueDate`          | string \| null | ISO 8601 date (YYYY-MM-DD); null clears the field. Must be >= `date` if both are set (uses existing date if not being updated). |
-| `status`           | string         | One of: `pending`, `paid`, `claimed`                                                                                            |
-| `notes`            | string \| null | Max 2000 characters; null clears the field                                                                                      |
-| `workItemBudgetId` | string \| null | Valid work item budget line UUID or null to unlink                                                                              |
+| Field           | Type           | Validation                                                                                                                      |
+| --------------- | -------------- | ------------------------------------------------------------------------------------------------------------------------------- |
+| `invoiceNumber` | string \| null | Max 100 characters; null clears the field                                                                                       |
+| `amount`        | number         | Must be > 0. If updated, the sum of linked `itemizedAmount` values must not exceed the new amount.                              |
+| `date`          | string         | ISO 8601 date (YYYY-MM-DD)                                                                                                      |
+| `dueDate`       | string \| null | ISO 8601 date (YYYY-MM-DD); null clears the field. Must be >= `date` if both are set (uses existing date if not being updated). |
+| `status`        | string         | One of: `pending`, `paid`, `claimed`                                                                                            |
+| `notes`         | string \| null | Max 2000 characters; null clears the field                                                                                      |
 
 **Response** (200 OK):
 
@@ -2926,13 +2953,25 @@ Updates an invoice. All fields are optional; only provided fields are updated. T
     "id": "inv-1",
     "vendorId": "v1",
     "vendorName": "ABC Construction",
-    "workItemBudgetId": "b1",
     "invoiceNumber": "INV-2026-001-REV",
     "amount": 2750.0,
     "date": "2026-03-16",
     "dueDate": "2026-04-16",
     "status": "paid",
     "notes": "Updated after revision",
+    "budgetLines": [
+      {
+        "id": "ibl-1",
+        "workItemBudgetId": "b1",
+        "householdItemBudgetId": null,
+        "itemizedAmount": 2500.0,
+        "budgetLineDescription": "Foundation concrete materials",
+        "categoryName": "Materials",
+        "categoryColor": "#3B82F6",
+        "plannedAmount": 8500.0
+      }
+    ],
+    "remainingAmount": 250.0,
     "createdBy": {
       "id": "550e8400-e29b-41d4-a716-446655440000",
       "displayName": "Admin User",
@@ -2946,11 +2985,12 @@ Updates an invoice. All fields are optional; only provided fields are updated. T
 
 **Error responses:**
 
-| HTTP Status | Error Code         | When                                                                                                                                         |
-| ----------- | ------------------ | -------------------------------------------------------------------------------------------------------------------------------------------- |
-| 400         | `VALIDATION_ERROR` | No fields provided, amount <= 0, invalid date format, dueDate < date, invalid status, field length violations, non-existent workItemBudgetId |
-| 401         | `UNAUTHORIZED`     | No valid session                                                                                                                             |
-| 404         | `NOT_FOUND`        | Vendor ID or invoice ID does not exist, or invoice does not belong to this vendor                                                            |
+| HTTP Status | Error Code                      | When                                                                                   |
+| ----------- | ------------------------------- | -------------------------------------------------------------------------------------- |
+| 400         | `VALIDATION_ERROR`              | No fields provided, amount <= 0, invalid date format, dueDate < date, invalid status   |
+| 400         | `ITEMIZED_SUM_EXCEEDS_INVOICE`  | Reducing amount would cause linked itemized amounts to exceed the new invoice total     |
+| 401         | `UNAUTHORIZED`                  | No valid session                                                                       |
+| 404         | `NOT_FOUND`                     | Vendor ID or invoice ID does not exist, or invoice does not belong to this vendor       |
 
 **Notes:**
 
@@ -3020,13 +3060,25 @@ Returns a paginated list of all invoices across all vendors. Supports filtering 
       "id": "inv-1",
       "vendorId": "v1",
       "vendorName": "ABC Construction",
-      "workItemBudgetId": "b1",
       "invoiceNumber": "INV-2026-001",
       "amount": 2500.0,
       "date": "2026-03-15",
       "dueDate": "2026-04-15",
       "status": "pending",
       "notes": "First payment for foundation work",
+      "budgetLines": [
+        {
+          "id": "ibl-1",
+          "workItemBudgetId": "b1",
+          "householdItemBudgetId": null,
+          "itemizedAmount": 2500.0,
+          "budgetLineDescription": "Foundation concrete materials",
+          "categoryName": "Materials",
+          "categoryColor": "#3B82F6",
+          "plannedAmount": 8500.0
+        }
+      ],
+      "remainingAmount": 0,
       "createdBy": {
         "id": "550e8400-e29b-41d4-a716-446655440000",
         "displayName": "Admin User",
@@ -3085,13 +3137,25 @@ Returns a single invoice by ID, regardless of which vendor it belongs to.
     "id": "inv-1",
     "vendorId": "v1",
     "vendorName": "ABC Construction",
-    "workItemBudgetId": "b1",
     "invoiceNumber": "INV-2026-001",
     "amount": 2500.0,
     "date": "2026-03-15",
     "dueDate": "2026-04-15",
     "status": "pending",
     "notes": "First payment for foundation work",
+    "budgetLines": [
+      {
+        "id": "ibl-1",
+        "workItemBudgetId": "b1",
+        "householdItemBudgetId": null,
+        "itemizedAmount": 2500.0,
+        "budgetLineDescription": "Foundation concrete materials",
+        "categoryName": "Materials",
+        "categoryColor": "#3B82F6",
+        "plannedAmount": 8500.0
+      }
+    ],
+    "remainingAmount": 0,
     "createdBy": {
       "id": "550e8400-e29b-41d4-a716-446655440000",
       "displayName": "Admin User",
@@ -5663,7 +5727,7 @@ Deletes a note. Only the note author or an admin can delete a note.
 
 ### Household Item Budget Line Endpoints
 
-Budget lines are nested under household items. Each budget line represents a cost estimate or allocation with its own confidence level, optional vendor, budget category, and budget source. Budget lines are NOT paginated. The structure mirrors work item budget lines exactly, except household item budget lines do **not** link to invoices.
+Budget lines are nested under household items. Each budget line represents a cost estimate or allocation with its own confidence level, optional vendor, budget category, and budget source. Budget lines are NOT paginated. The structure mirrors work item budget lines exactly. As of EPIC-15, household item budget lines **can** be linked to invoices via the `invoice_budget_lines` junction table (same model as work item budget lines).
 
 #### `GET /api/household-items/:householdItemId/budgets`
 
@@ -5725,7 +5789,7 @@ Returns all budget lines for a household item.
 
 **Notes:**
 
-- `actualCost`, `actualCostPaid`, and `invoiceCount` are always `0` for household item budget lines (invoices are not tracked through household items). These fields are included for shape consistency with work item budget lines.
+- As of EPIC-15, `actualCost`, `actualCostPaid`, and `invoiceCount` are computed from `invoice_budget_lines` for household item budget lines, using the same logic as work item budget lines. The `invoiceLink` field is also populated when a link exists.
 - `confidenceMargin` is a computed field: `own_estimate` = 0.20, `professional_estimate` = 0.10, `quote` = 0.05, `invoice` = 0.
 
 **Error responses:**
@@ -6554,6 +6618,339 @@ The dashboard does **not** introduce new data endpoints. It aggregates data from
 | Timeline / Upcoming        | Timeline data (milestones, work items)   | `GET /api/timeline`                  |
 | Pending Invoices           | Invoice list filtered by status          | `GET /api/invoices?status=pending`   |
 | Work Item Progress         | Status counts derived from timeline data | `GET /api/timeline` (client-side aggregation of `workItems[].status`) |
+
+---
+
+## EPIC-15: Budget-Line Invoice Linking Rework
+
+EPIC-15 replaces the 1:1 FK model between invoices and budget lines with a many-to-many junction table. See [ADR-018](ADR-018-Invoice-Budget-Line-Junction-Table) for the architectural rationale.
+
+### Invoice Budget Line Response Shape
+
+```typescript
+interface InvoiceBudgetLineResponse {
+  id: string;
+  invoiceId: string;
+  workItemBudgetId: string | null;
+  householdItemBudgetId: string | null;
+  itemizedAmount: number;
+
+  // Resolved from the linked budget line
+  budgetLineDescription: string | null;
+  plannedAmount: number;
+  confidence: ConfidenceLevel;
+
+  // Resolved from the linked budget line's category
+  categoryId: string | null;
+  categoryName: string | null;
+  categoryColor: string | null;
+
+  // Resolved from the linked budget line's parent item
+  parentItemId: string; // work item ID or household item ID
+  parentItemTitle: string; // work item title or household item name
+  parentItemType: 'work_item' | 'household_item';
+
+  createdAt: string;
+  updatedAt: string;
+}
+```
+
+### Invoice Budget Line Endpoints
+
+Budget lines are nested under invoices. These endpoints manage the many-to-many relationship between invoices and budget lines (work item or household item). All endpoints require authentication.
+
+#### `GET /api/invoices/:invoiceId/budget-lines`
+
+Returns all budget lines linked to an invoice, with resolved details and the computed remaining amount.
+
+**Auth required**: Yes
+
+**Path parameters:**
+
+| Parameter   | Type   | Description  |
+| ----------- | ------ | ------------ |
+| `invoiceId` | string | Invoice UUID |
+
+**Response** (200 OK):
+
+```json
+{
+  "budgetLines": [
+    {
+      "id": "ibl-1",
+      "invoiceId": "inv-1",
+      "workItemBudgetId": "b1",
+      "householdItemBudgetId": null,
+      "itemizedAmount": 1500.0,
+      "budgetLineDescription": "Foundation concrete materials",
+      "plannedAmount": 8500.0,
+      "confidence": "quote",
+      "categoryId": "bc-materials",
+      "categoryName": "Materials",
+      "categoryColor": "#3B82F6",
+      "parentItemId": "wi-1",
+      "parentItemTitle": "Foundation Work",
+      "parentItemType": "work_item",
+      "createdAt": "2026-03-15T10:00:00.000Z",
+      "updatedAt": "2026-03-15T10:00:00.000Z"
+    },
+    {
+      "id": "ibl-2",
+      "invoiceId": "inv-1",
+      "workItemBudgetId": "b2",
+      "householdItemBudgetId": null,
+      "itemizedAmount": 1000.0,
+      "budgetLineDescription": "Foundation labor",
+      "plannedAmount": 5000.0,
+      "confidence": "professional_estimate",
+      "categoryId": "bc-labor",
+      "categoryName": "Labor",
+      "categoryColor": "#EF4444",
+      "parentItemId": "wi-1",
+      "parentItemTitle": "Foundation Work",
+      "parentItemType": "work_item",
+      "createdAt": "2026-03-15T10:00:00.000Z",
+      "updatedAt": "2026-03-15T10:00:00.000Z"
+    }
+  ],
+  "remainingAmount": 0
+}
+```
+
+**Notes:**
+
+- `remainingAmount` is computed: `invoice.amount - SUM(budgetLines[].itemizedAmount)`.
+- Budget lines are sorted by `created_at` ascending (oldest first).
+- If the linked budget line has been deleted (both budget FKs are NULL), the row is excluded from the response and should be cleaned up.
+
+**Error responses:**
+
+| HTTP Status | Error Code     | When                      |
+| ----------- | -------------- | ------------------------- |
+| 401         | `UNAUTHORIZED` | No valid session          |
+| 404         | `NOT_FOUND`    | Invoice ID does not exist |
+
+---
+
+#### `POST /api/invoices/:invoiceId/budget-lines`
+
+Links a budget line to an invoice with an itemized amount.
+
+**Auth required**: Yes
+
+**Path parameters:**
+
+| Parameter   | Type   | Description  |
+| ----------- | ------ | ------------ |
+| `invoiceId` | string | Invoice UUID |
+
+**Request body:**
+
+```json
+{
+  "workItemBudgetId": "b1",
+  "itemizedAmount": 1500.0
+}
+```
+
+| Field                  | Type           | Required | Validation                                                                  |
+| ---------------------- | -------------- | -------- | --------------------------------------------------------------------------- |
+| `workItemBudgetId`     | string \| null | No       | Must be a valid work item budget line UUID. XOR with `householdItemBudgetId` |
+| `householdItemBudgetId`| string \| null | No       | Must be a valid HI budget line UUID. XOR with `workItemBudgetId`             |
+| `itemizedAmount`       | number         | Yes      | Must be > 0                                                                 |
+
+**Response** (201 Created):
+
+```json
+{
+  "budgetLine": {
+    "id": "ibl-1",
+    "invoiceId": "inv-1",
+    "workItemBudgetId": "b1",
+    "householdItemBudgetId": null,
+    "itemizedAmount": 1500.0,
+    "budgetLineDescription": "Foundation concrete materials",
+    "plannedAmount": 8500.0,
+    "confidence": "quote",
+    "categoryId": "bc-materials",
+    "categoryName": "Materials",
+    "categoryColor": "#3B82F6",
+    "parentItemId": "wi-1",
+    "parentItemTitle": "Foundation Work",
+    "parentItemType": "work_item",
+    "createdAt": "2026-03-15T10:00:00.000Z",
+    "updatedAt": "2026-03-15T10:00:00.000Z"
+  },
+  "remainingAmount": 1000.0
+}
+```
+
+**Error responses:**
+
+| HTTP Status | Error Code                     | When                                                                                         |
+| ----------- | ------------------------------ | -------------------------------------------------------------------------------------------- |
+| 400         | `VALIDATION_ERROR`             | Missing or invalid fields, itemizedAmount <= 0, neither or both budget IDs provided          |
+| 400         | `ITEMIZED_SUM_EXCEEDS_INVOICE` | Adding this link would cause the sum of itemized amounts to exceed the invoice total          |
+| 401         | `UNAUTHORIZED`                 | No valid session                                                                             |
+| 404         | `NOT_FOUND`                    | Invoice ID or budget line ID does not exist                                                  |
+| 409         | `BUDGET_LINE_ALREADY_LINKED`   | The specified budget line is already linked to a different invoice (exclusive linking)        |
+
+---
+
+#### `PUT /api/invoices/:invoiceId/budget-lines/:id`
+
+Updates the itemized amount for an existing invoice-budget-line link.
+
+**Auth required**: Yes
+
+**Path parameters:**
+
+| Parameter   | Type   | Description               |
+| ----------- | ------ | ------------------------- |
+| `invoiceId` | string | Invoice UUID              |
+| `id`        | string | Invoice budget line UUID  |
+
+**Request body:**
+
+```json
+{
+  "itemizedAmount": 2000.0
+}
+```
+
+| Field           | Type   | Required | Validation  |
+| --------------- | ------ | -------- | ----------- |
+| `itemizedAmount`| number | Yes      | Must be > 0 |
+
+**Response** (200 OK):
+
+```json
+{
+  "budgetLine": {
+    "...": "full InvoiceBudgetLineResponse shape"
+  },
+  "remainingAmount": 500.0
+}
+```
+
+**Error responses:**
+
+| HTTP Status | Error Code                     | When                                                                                           |
+| ----------- | ------------------------------ | ---------------------------------------------------------------------------------------------- |
+| 400         | `VALIDATION_ERROR`             | Missing or invalid itemizedAmount                                                              |
+| 400         | `ITEMIZED_SUM_EXCEEDS_INVOICE` | Updating this amount would cause the sum of itemized amounts to exceed the invoice total        |
+| 401         | `UNAUTHORIZED`                 | No valid session                                                                               |
+| 404         | `NOT_FOUND`                    | Invoice ID or budget line link ID does not exist, or link does not belong to this invoice       |
+
+---
+
+#### `DELETE /api/invoices/:invoiceId/budget-lines/:id`
+
+Removes a budget line link from an invoice. This unlinks the budget line -- it does not delete the budget line itself.
+
+**Auth required**: Yes
+
+**Path parameters:**
+
+| Parameter   | Type   | Description               |
+| ----------- | ------ | ------------------------- |
+| `invoiceId` | string | Invoice UUID              |
+| `id`        | string | Invoice budget line UUID  |
+
+**Response** (204 No Content): Empty body.
+
+**Error responses:**
+
+| HTTP Status | Error Code     | When                                                                                     |
+| ----------- | -------------- | ---------------------------------------------------------------------------------------- |
+| 401         | `UNAUTHORIZED` | No valid session                                                                         |
+| 404         | `NOT_FOUND`    | Invoice ID or budget line link ID does not exist, or link does not belong to this invoice |
+
+---
+
+### Budget Line Response Shape Changes (EPIC-15)
+
+The existing budget line response shapes for both work item and household item budget lines are updated to include linked invoice information.
+
+**New fields added to the budget line response:**
+
+```typescript
+interface BudgetLineInvoiceLink {
+  invoiceBudgetLineId: string; // invoice_budget_lines.id
+  invoiceId: string;
+  invoiceNumber: string | null;
+  invoiceDate: string;
+  invoiceStatus: InvoiceStatus;
+  itemizedAmount: number;
+}
+
+// Added to the existing budget line response shape:
+interface WorkItemBudgetLineResponse {
+  // ... existing fields ...
+  actualCost: number; // NOW: SUM(itemized_amount) from invoice_budget_lines
+  actualCostPaid: number; // SUM(itemized_amount) where invoice status IN ('paid','claimed')
+  invoiceCount: number; // COUNT of distinct invoices linked via invoice_budget_lines
+  invoiceLink: BudgetLineInvoiceLink | null; // The linked invoice (null if unlinked)
+}
+```
+
+**Notes:**
+
+- `invoiceLink` is `null` when the budget line is not linked to any invoice.
+- Since each budget line can be linked to at most one invoice (exclusive linking), `invoiceLink` is a single object (not an array).
+- `actualCost` and `actualCostPaid` are now computed from `invoice_budget_lines.itemized_amount` instead of the full `invoices.amount`. This is a behavioral change: previously the full invoice amount was attributed to the linked budget line. Now only the itemized portion is attributed.
+- `invoiceCount` remains the count of distinct linked invoices (always 0 or 1 under the exclusive linking constraint, but kept as a count for forward compatibility).
+
+### actualCost Computation Changes (EPIC-15)
+
+**Previous behavior (1:1 model):**
+
+```sql
+SELECT COALESCE(SUM(amount), 0) AS actualCost
+FROM invoices WHERE work_item_budget_id = ?
+```
+
+**New behavior (junction table model):**
+
+```sql
+SELECT COALESCE(SUM(ibl.itemized_amount), 0) AS actualCost
+FROM invoice_budget_lines ibl
+JOIN invoices i ON ibl.invoice_id = i.id
+WHERE ibl.work_item_budget_id = ?
+```
+
+For paid/claimed filtering:
+
+```sql
+SELECT COALESCE(SUM(ibl.itemized_amount), 0) AS actualCostPaid
+FROM invoice_budget_lines ibl
+JOIN invoices i ON ibl.invoice_id = i.id
+WHERE ibl.work_item_budget_id = ?
+AND i.status IN ('paid', 'claimed')
+```
+
+The same pattern applies to `household_item_budget_id`.
+
+### Budget Overview Changes (EPIC-15)
+
+The `GET /api/budget/overview` and `GET /api/budget/breakdown` endpoints update their aggregation to use `invoice_budget_lines`:
+
+- **`actualCost` per category**: `SUM(ibl.itemized_amount)` where the linked budget line's `budget_category_id` matches, joined with invoices.
+- **`actualCostPaid`**: Same, but filtered to invoices with status `'paid'` or `'claimed'`.
+- **`projectedMin`/`projectedMax` (blended)**: For budget lines with an `invoice_budget_lines` row, the `itemized_amount` is used as actual cost. For lines without, the confidence-adjusted planned amount is used.
+- **Subsidy calculations**: When a budget line is linked to an invoice, the `itemized_amount` is used as the cost basis for subsidy reduction calculation (not the `plannedAmount`). When unlinked, `plannedAmount` is still used.
+
+The response shapes do not change -- only the underlying aggregation queries are updated.
+
+### Subsidy Recalculation (EPIC-15)
+
+The subsidy calculation engine is updated to use itemized amounts as the cost basis when available:
+
+- **Budget line linked to invoice**: cost basis = `itemized_amount` from `invoice_budget_lines`
+- **Budget line NOT linked to invoice**: cost basis = `plannedAmount` from the budget line (unchanged)
+- **Percentage subsidy**: reduction = `reductionValue * costBasis / 100`
+- **Fixed subsidy**: reduction = `min(reductionValue, costBasis)` (capped at cost basis)
+- Subsidy matching is still based on `budgetCategoryId` -- only subsidies whose applicable categories include the budget line's category are applied.
 
 ---
 

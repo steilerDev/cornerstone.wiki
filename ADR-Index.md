@@ -21,3 +21,4 @@ Architectural Decision Records for the Cornerstone project. Each ADR documents a
 | [ADR-015](ADR-015-Paperless-ngx-Integration-Architecture)   | Paperless-ngx Integration Architecture: Server Proxy + Polymorphic Links | Accepted |
 | [ADR-016](ADR-016-Household-Items-Architecture)             | Household Items Architecture: Separate Entity with Parallel Structure    | Accepted |
 | [ADR-017](ADR-017-Chart-Library)                            | Chart Library: Recharts                                                  | Accepted |
+| [ADR-018](ADR-018-Invoice-Budget-Line-Junction-Table)       | Invoice-Budget-Line Junction Table: Many-to-Many with Itemized Amounts   | Accepted |
