@@ -260,6 +260,29 @@ The integration is enabled when both variables are set. If either is missing, pr
 
 **Caching:** No server-side cache in the initial implementation. With fewer than 5 users, request volume is minimal. An in-memory LRU cache can be added later without changing the API contract.
 
+### Dashboard & User Preferences
+
+See [ADR-017: Chart Library](ADR-017-Chart-Library) for the chart library decision.
+
+**Dashboard architecture:**
+
+The dashboard (`/`) is the default landing page for authenticated users. It aggregates data from existing API endpoints into a grid of health cards. No dedicated dashboard data endpoint exists -- the client fetches data in parallel from existing endpoints (`GET /api/budget/overview`, `GET /api/timeline`, `GET /api/budget-sources`, `GET /api/subsidy-programs`, `GET /api/invoices?status=pending`) and renders each card independently.
+
+**Design rationale:**
+
+- **Client-side aggregation**: Each dashboard card fetches from an existing endpoint. This avoids introducing a new server-side aggregation endpoint that would couple all card data into a single request. Individual fetches enable parallel loading, independent error states per card, and reuse of existing API infrastructure.
+- **Recharts for charts**: SVG-based charting library (donut charts, bar charts) consistent with the existing custom SVG Gantt chart approach. See ADR-017.
+- **Card visibility**: Users can show/hide individual dashboard cards. Visibility state is persisted via the user preferences API (`dashboard.hiddenCards` preference key).
+
+**User preferences architecture:**
+
+Per-user key-value storage for UI settings (theme, dashboard card visibility, future preferences). Stored in the `user_preferences` SQLite table with a `UNIQUE(user_id, key)` constraint for upsert semantics.
+
+- **Key format**: Dot-notation namespacing (e.g., `dashboard.hiddenCards`, `theme`)
+- **Value format**: Opaque strings; complex values (arrays, objects) are JSON-encoded by the client
+- **Open schema**: The API accepts any string key without server-side validation, allowing the client to evolve preference keys without backend changes
+- **ThemeContext migration**: On first load, `ThemeContext` checks for a `theme` preference via the API. If none exists but `localStorage` has a legacy theme value, it migrates the value to the preferences API and clears `localStorage`.
+
 ### Static Asset Serving
 
 - In production, Fastify serves the Webpack-built client from `client/dist/`
