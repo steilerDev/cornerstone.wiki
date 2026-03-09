@@ -34,6 +34,8 @@ This page documents all security findings for Cornerstone, maintained by the `se
 | [entityId field has no maxLength bound](#informational-entityid-field-has-no-maxlength-bound)                                                                        | Informational | Open     | #363                |
 | [searchHit.highlights HTML field must not be rendered without sanitization](#informational-searchhithighlights-html-field-must-not-be-rendered-without-sanitization) | Informational | Open     | #364                |
 | [linkWorkItem POST body workItemId lacks minLength: 1](#informational-linkworkitem-post-body-workitemid-lacks-minlength-1)                                           | Informational | Open     | #402                |
+| [preferences value field lacks server-side maxLength](#informational-preferences-value-field-lacks-server-side-maxlength)                                           | Informational | Open     | #708                |
+| [DELETE preferences key param lacks minLength and maxLength](#informational-delete-preferences-key-param-lacks-minlength-and-maxlength)                             | Informational | Open     | #708                |
 
 ---
 
@@ -899,6 +901,62 @@ None. The service-layer existence check provides a correct 404 response for empt
 
 ---
 
+### [INFORMATIONAL] Preferences value Field Lacks Server-Side maxLength
+
+**OWASP Category**: A05 — Security Misconfiguration (defense-in-depth gap)
+**Severity**: Informational
+**Status**: Open
+**Date Found**: 2026-03-09
+**PR**: #708
+
+**Description**:
+The `upsertPreferenceSchema` in `server/src/routes/preferences.ts` constrains the `key` field with `minLength: 1, maxLength: 100`, but the `value` field has no length constraint (`{ type: 'string' }`). An authenticated user could submit an arbitrarily large string value for any preference key and it would be stored and returned on every page load.
+
+In the current deployment model (single-tenant SQLite), storage-level DoS is negligible. The primary risk is that future preference consumers may not re-validate the value before use. The `ThemeContext.tsx` consumer correctly validates the `theme` preference value against a closed enum (`'light' | 'dark' | 'system'`) before applying it, which prevents XSS from a tampered value. However, the `dashboard.hiddenCards` preference (JSON array) and any future keys added by new stories rely on the absence of a size contract, which complicates downstream validation reasoning.
+
+**Affected Files**:
+
+- `server/src/routes/preferences.ts:24` — `value: { type: 'string' }` with no `maxLength`
+
+**Remediation**:
+Add a `maxLength` appropriate for the largest expected preference payload. For example, `dashboard.hiddenCards` is a JSON array of up to 8 card IDs (each ~30 characters), so `maxLength: 10000` provides a generous bound with no practical impact on legitimate users:
+
+```typescript
+value: { type: 'string', maxLength: 10000 },
+```
+
+**Risk if Unaddressed**:
+No current exploit path. Future consumers that do not re-validate preference values before use may be vulnerable to oversized or malformed payloads.
+
+---
+
+### [INFORMATIONAL] DELETE Preferences Key Param Lacks minLength and maxLength
+
+**OWASP Category**: A05 — Security Misconfiguration (defense-in-depth gap)
+**Severity**: Informational
+**Status**: Open
+**Date Found**: 2026-03-09
+**PR**: #708
+
+**Description**:
+The `deletePreferenceSchema` params schema declares `key` as `{ type: 'string' }` with no length constraints, inconsistent with the PATCH body schema which correctly applies `minLength: 1, maxLength: 100` to the same field. An empty-string key cannot match any stored record (keys are created non-empty via PATCH), so the result is always a 404. There is no exploitable vector.
+
+**Affected Files**:
+
+- `server/src/routes/preferences.ts:31` — `key: { type: 'string' }` in `deletePreferenceSchema.params` (no `minLength`, no `maxLength`)
+
+**Remediation**:
+Mirror the PATCH schema constraints on the DELETE param:
+
+```typescript
+key: { type: 'string', minLength: 1, maxLength: 100 },
+```
+
+**Risk if Unaddressed**:
+None. The `preferencesService.deletePreference()` query correctly filters by both `userId` (session-bound) and `key`, so an empty-string key returns false (not found) and a 404 response. No authorization, injection, or data integrity risk.
+
+---
+
 ## Design Review Phase
 
 _No separate design-phase findings; security was reviewed inline with each implementation PR._
@@ -932,3 +990,4 @@ _No separate design-phase findings; security was reviewed inline with each imple
 | 2026-03-02 | EPIC-08 Story 8.2 — Document Links Schema & CRUD API (PR #363)                                                      | security-engineer |
 | 2026-03-02 | EPIC-08 Story 8.3 — Document Browser & Search UI (PR #364)                                                          | security-engineer |
 | 2026-03-03 | EPIC-04 Stories 4.1–4.7 — Household Items (PRs #396, #397, #398, #399, #400, #401, #402)                            | security-engineer |
+| 2026-03-09 | EPIC-09 Story #470 — User Preferences Infrastructure (PR #708)                                                      | security-engineer |
