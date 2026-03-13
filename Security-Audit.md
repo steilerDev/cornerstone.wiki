@@ -36,6 +36,9 @@ This page documents all security findings for Cornerstone, maintained by the `se
 | [linkWorkItem POST body workItemId lacks minLength: 1](#informational-linkworkitem-post-body-workitemid-lacks-minlength-1)                                           | Informational | Open     | #402                |
 | [preferences value field lacks server-side maxLength](#informational-preferences-value-field-lacks-server-side-maxlength)                                           | Informational | Open     | #708                |
 | [DELETE preferences key param lacks minLength and maxLength](#informational-delete-preferences-key-param-lacks-minlength-and-maxlength)                             | Informational | Open     | #708                |
+| [Feed endpoints expose all project data without access control](#high-feed-endpoints-expose-all-project-data-without-access-control)                                | High          | Open     | #783                |
+| [Cache-Control: public on private data feeds](#medium-cache-control-public-on-private-data-feeds)                                                                   | Medium        | Open     | #783                |
+| [Feed ETag stability guarantee is weak](#low-feed-etag-stability-guarantee-is-weak)                                                                                 | Low           | Open     | #783                |
 
 ---
 
@@ -957,6 +960,96 @@ None. The `preferencesService.deletePreference()` query correctly filters by bot
 
 ---
 
+### [HIGH] Feed Endpoints Expose All Project Data Without Access Control
+
+**OWASP Category**: A01 — Broken Access Control
+**Severity**: High
+**Status**: Open
+**Date Found**: 2026-03-13
+
+**Description**:
+`GET /feeds/cal.ics` and `GET /feeds/contacts.vcf` are registered outside the authenticated route tree with no authentication, no secret token, and no network-level restriction. Any actor who can reach the server receives full work item titles and dates, milestone titles and completion dates, household item names and delivery dates, and all vendor contact details (name, email, phone, address, specialty, notes). The intent is calendar/contact subscription for household members, but there is no mechanism to limit which callers may subscribe.
+
+**Affected Files**:
+
+- `server/src/routes/feeds.ts:46` — `/cal.ics` handler registered with no auth check
+- `server/src/routes/feeds.ts:111` — `/contacts.vcf` handler registered with no auth check
+- `server/src/app.ts:196` — feeds plugin registered outside authenticated route group with no `preHandler`
+
+**Proof of Concept**:
+```
+curl http://<server>/feeds/cal.ics
+curl http://<server>/feeds/contacts.vcf
+```
+Both return full data with HTTP 200 without any session cookie or token.
+
+**Remediation**:
+Generate a random 32-byte opaque token at first run, persist it in a `settings` table row, and require it as a query parameter. The URL becomes `/feeds/cal.ics?token=<hex>`. This is the model used by Fastmail, Google Calendar, and Proton Calendar for anonymous subscription URLs. Display the subscription URLs (with embedded token) in the application UI.
+
+```typescript
+// Validate token in both handlers before processing
+const { token } = request.query as { token?: string };
+const expectedToken = getFeedToken(fastify.db); // read from settings table
+if (!token || token !== expectedToken) {
+  return reply.status(401).send({ error: { code: 'UNAUTHORIZED', message: 'Invalid feed token' } });
+}
+```
+
+**Risk if Unaddressed**:
+In a cloud-hosted or port-forwarded deployment, any person who discovers the URL receives all project scheduling data and all vendor PII without authentication. This constitutes a data breach of business-critical information.
+
+---
+
+### [MEDIUM] Cache-Control: public on Private Data Feeds
+
+**OWASP Category**: A02 — Cryptographic Failures / Sensitive Data Exposure
+**Severity**: Medium
+**Status**: Open
+**Date Found**: 2026-03-13
+
+**Description**:
+Both feed endpoints set `Cache-Control: public, max-age=3600`. The `public` directive explicitly authorises shared caches (CDNs, reverse proxies, ISP transparent caches) to store and re-serve the response to any downstream requester. The feeds contain vendor PII and full project schedule data, making `public` caching inappropriate regardless of the intentional lack of auth.
+
+**Affected Files**:
+
+- `server/src/routes/feeds.ts:159` — `Cache-Control: public, max-age=3600` on `/cal.ics`
+- `server/src/routes/feeds.ts:193` — `Cache-Control: public, max-age=3600` on `/contacts.vcf`
+
+**Remediation**:
+Change to `Cache-Control: private, max-age=3600`. If a feed-token scheme is added (see HIGH finding above), `private` is mandatory — a CDN caching one token-bearer's response and returning it to a different caller would constitute a cache-poisoning vulnerability.
+
+**Risk if Unaddressed**:
+Any CDN, reverse proxy, or ISP transparent cache between the client and server may cache the full vendor/schedule feed and serve it to unrelated callers.
+
+---
+
+### [LOW] Feed ETag Stability Guarantee Is Weak
+
+**OWASP Category**: A02 — Data Integrity
+**Severity**: Low
+**Status**: Open
+**Date Found**: 2026-03-13
+
+**Description**:
+Both feed handlers compute their ETag as the first 16 hex chars of `SHA256(MAX(updated_at))`. SQLite stores `updated_at` as text with second-level precision. Two updates within the same second produce the same ETag, causing the second caller to receive a stale 304 response. Additionally, a database restore to an earlier snapshot replays old `updated_at` values, producing the same ETag for different content.
+
+**Affected Files**:
+
+- `server/src/routes/feeds.ts:107` — ETag computed from `MAX(updated_at)` only for `/cal.ics`
+- `server/src/routes/feeds.ts:138` — ETag computed from `MAX(updated_at)` only for `/contacts.vcf`
+
+**Remediation**:
+Include the row count in the ETag hash to cover same-second updates:
+
+```typescript
+const etag = computeETag([String(rowCount), maxUpdatedAt]);
+```
+
+**Risk if Unaddressed**:
+Stale schedule or vendor data delivered to calendar/contact apps after same-second updates or DB restores. No security exploit path; a data integrity concern.
+
+---
+
 ## Design Review Phase
 
 _No separate design-phase findings; security was reviewed inline with each implementation PR._
@@ -991,3 +1084,4 @@ _No separate design-phase findings; security was reviewed inline with each imple
 | 2026-03-02 | EPIC-08 Story 8.3 — Document Browser & Search UI (PR #364)                                                          | security-engineer |
 | 2026-03-03 | EPIC-04 Stories 4.1–4.7 — Household Items (PRs #396, #397, #398, #399, #400, #401, #402)                            | security-engineer |
 | 2026-03-09 | EPIC-09 Story #470 — User Preferences Infrastructure (PR #708)                                                      | security-engineer |
+| 2026-03-13 | EPIC-17 Story #747 — CalDAV/CardDAV Feed Endpoints (PR #783)                                                        | security-engineer |
