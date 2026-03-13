@@ -22,3 +22,4 @@ Architectural Decision Records for the Cornerstone project. Each ADR documents a
 | [ADR-016](ADR-016-Household-Items-Architecture)             | Household Items Architecture: Separate Entity with Parallel Structure    | Accepted |
 | [ADR-017](ADR-017-Chart-Library)                            | Chart Library: Recharts                                                  | Accepted |
 | [ADR-018](ADR-018-Invoice-Budget-Line-Junction-Table)       | Invoice-Budget-Line Junction Table: Many-to-Many with Itemized Amounts   | Accepted |
+| [ADR-019](ADR-019-Discretionary-Funding)                    | Discretionary Funding Budget Source: System-Managed Sentinel Row         | Accepted |

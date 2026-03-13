@@ -3179,7 +3179,7 @@ Returns a single invoice by ID, regardless of which vendor it belongs to.
 ### Budget Source Response Shape
 
 ```typescript
-type BudgetSourceType = 'bank_loan' | 'credit_line' | 'savings' | 'other';
+type BudgetSourceType = 'bank_loan' | 'credit_line' | 'savings' | 'other' | 'discretionary';
 type BudgetSourceStatus = 'active' | 'exhausted' | 'closed';
 
 interface BudgetSourceResponse {
@@ -3191,6 +3191,9 @@ interface BudgetSourceResponse {
   availableAmount: number; // Computed: totalAmount - usedAmount (planned perspective)
   claimedAmount: number; // Computed: SUM(amount) of claimed invoices on linked budget lines (actual drawdown perspective)
   actualAvailableAmount: number; // Computed: totalAmount - claimedAmount (actual perspective)
+  paidAmount: number; // Computed: SUM(amount) of paid invoices on linked budget lines
+  projectedAmount: number; // Computed: blended projection using confidence margins for non-invoiced lines
+  isDiscretionary: boolean; // true for the system-managed Discretionary Funding source
   interestRate: number | null;
   terms: string | null;
   notes: string | null;
@@ -3207,6 +3210,9 @@ interface BudgetSourceResponse {
 - `availableAmount` is `totalAmount - usedAmount`, showing how much planned capacity remains.
 - `claimedAmount` represents the **actual drawdown perspective** -- the sum of `amount` from invoices with status `claimed` that are linked (via `work_item_budget_id`) to budget lines referencing this source. It reflects how much has actually been drawn down from the financing source.
 - `actualAvailableAmount` is `totalAmount - claimedAmount`, showing how much of the source's funds remain after actual drawdowns.
+- `paidAmount` represents the sum of invoice amounts with status `paid` that are linked to budget lines referencing this source.
+- `projectedAmount` is a blended projection: invoiced budget lines use actual cost, non-invoiced lines apply confidence margins to `planned_amount`.
+- `isDiscretionary` is `true` only for the system-managed "Discretionary Funding" source (seeded by migration 0021). This source captures invoice remainder amounts and budget lines with no assigned source. It cannot be deleted or have its `sourceType` changed.
 
 ---
 
@@ -3216,7 +3222,7 @@ Budget sources represent financing sources for the construction project (e.g., b
 
 #### `GET /api/budget-sources`
 
-Returns all budget sources, sorted by name ascending.
+Returns all budget sources. Non-discretionary sources are sorted alphabetically by name first, followed by the discretionary source last.
 
 **Auth required**: Yes
 
@@ -3234,6 +3240,9 @@ Returns all budget sources, sorted by name ascending.
       "availableAmount": 225000.0,
       "claimedAmount": 45000.0,
       "actualAvailableAmount": 305000.0,
+      "paidAmount": 30000.0,
+      "projectedAmount": 140000.0,
+      "isDiscretionary": false,
       "interestRate": 3.5,
       "terms": "30-year fixed, monthly payments",
       "notes": "Primary financing source",
@@ -3281,14 +3290,14 @@ Creates a new budget source.
 | Field          | Type           | Required | Validation                                                 |
 | -------------- | -------------- | -------- | ---------------------------------------------------------- |
 | `name`         | string         | Yes      | 1-200 characters                                           |
-| `sourceType`   | string         | Yes      | One of: `bank_loan`, `credit_line`, `savings`, `other`     |
+| `sourceType`   | string         | Yes      | One of: `bank_loan`, `credit_line`, `savings`, `other` (note: `discretionary` is not allowed) |
 | `totalAmount`  | number         | Yes      | Must be > 0                                                |
 | `interestRate` | number \| null | No       | 0-100 if provided                                          |
 | `terms`        | string \| null | No       | Free text                                                  |
 | `notes`        | string \| null | No       | Free text                                                  |
 | `status`       | string         | No       | One of: `active`, `exhausted`, `closed`. Default: `active` |
 
-The `createdBy` field is automatically set to the authenticated user's ID.
+The `createdBy` field is automatically set to the authenticated user's ID. The `discretionary` source type is reserved for the system-seeded Discretionary Funding source and cannot be used in create requests.
 
 **Response** (201 Created):
 
@@ -3303,6 +3312,9 @@ The `createdBy` field is automatically set to the authenticated user's ID.
     "availableAmount": 350000.0,
     "claimedAmount": 0,
     "actualAvailableAmount": 350000.0,
+    "paidAmount": 0,
+    "projectedAmount": 0,
+    "isDiscretionary": false,
     "interestRate": 3.5,
     "terms": "30-year fixed, monthly payments",
     "notes": "Primary financing source",
@@ -3352,6 +3364,9 @@ Returns a single budget source with computed allocation and drawdown fields.
     "availableAmount": 225000.0,
     "claimedAmount": 45000.0,
     "actualAvailableAmount": 305000.0,
+    "paidAmount": 30000.0,
+    "projectedAmount": 140000.0,
+    "isDiscretionary": false,
     "interestRate": 3.5,
     "terms": "30-year fixed, monthly payments",
     "notes": "Primary financing source",
@@ -3405,7 +3420,7 @@ Updates a budget source's fields. All fields are optional; only provided fields 
 | Field          | Type           | Validation                                             |
 | -------------- | -------------- | ------------------------------------------------------ |
 | `name`         | string         | 1-200 characters                                       |
-| `sourceType`   | string         | One of: `bank_loan`, `credit_line`, `savings`, `other` |
+| `sourceType`   | string         | One of: `bank_loan`, `credit_line`, `savings`, `other` (note: `discretionary` is not allowed) |
 | `totalAmount`  | number         | Must be > 0                                            |
 | `interestRate` | number \| null | 0-100 if provided; null clears the field               |
 | `terms`        | string \| null | null clears the field                                  |
@@ -3428,7 +3443,7 @@ Returns the updated `BudgetSourceResponse` object wrapped in `{ "budgetSource": 
 
 #### `DELETE /api/budget-sources/:id`
 
-Deletes a budget source. Fails with 409 Conflict if the source is referenced by work item budget lines (via `work_item_budgets.budget_source_id`).
+Deletes a budget source. Fails with 409 Conflict if the source is referenced by budget lines (via `work_item_budgets.budget_source_id` or `household_item_budgets.budget_source_id`), or if the source is the system-managed discretionary source.
 
 **Auth required**: Yes
 
@@ -3444,12 +3459,22 @@ Deletes a budget source. Fails with 409 Conflict if the source is referenced by 
 
 | HTTP Status | Error Code             | When                                                              |
 | ----------- | ---------------------- | ----------------------------------------------------------------- |
-| 401         | `UNAUTHORIZED`         | No valid session                                                  |
-| 404         | `NOT_FOUND`            | Budget source ID does not exist                                   |
-| 409         | `BUDGET_SOURCE_IN_USE` | Budget source is referenced by budget lines and cannot be deleted |
+| 401         | `UNAUTHORIZED`          | No valid session                                                  |
+| 404         | `NOT_FOUND`             | Budget source ID does not exist                                   |
+| 409         | `BUDGET_SOURCE_IN_USE`  | Budget source is referenced by budget lines and cannot be deleted |
+| 409         | `DISCRETIONARY_SOURCE`  | The discretionary funding source cannot be deleted                |
 
 **Notes:**
 
+- The `DISCRETIONARY_SOURCE` error is returned when attempting to delete the system-managed Discretionary Funding source:
+  ```json
+  {
+    "error": {
+      "code": "DISCRETIONARY_SOURCE",
+      "message": "The discretionary funding source cannot be deleted"
+    }
+  }
+  ```
 - The `BUDGET_SOURCE_IN_USE` error response includes a `details` field indicating the number of referencing budget lines:
   ```json
   {
