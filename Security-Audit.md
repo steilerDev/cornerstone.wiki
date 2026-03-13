@@ -8,12 +8,12 @@ This page documents all security findings for Cornerstone, maintained by the `se
 
 | Finding                                                                                                                                                              | Severity      | Status   | PR                  |
 | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------- | -------- | ------------------- |
-| [Rate limiting missing on auth endpoints](#medium-rate-limiting-missing-on-auth-endpoints)                                                                           | Medium        | Open     | —                   |
-| [Security headers not configured](#low-security-headers-not-configured)                                                                                              | Low           | Open     | —                   |
-| [Account lockout not implemented](#low-account-lockout-not-implemented)                                                                                              | Low           | Open     | —                   |
-| [budget_categories.name case-sensitive DB constraint](#low-budget_categoriesname-db-unique-constraint-is-case-sensitive)                                             | Low           | Open     | #150                |
-| [409 error details expose internal counts](#low-409-error-details-expose-internal-counts)                                                                            | Low           | Open     | #150 #151 #152 #187 |
-| [Vendor email field lacks format validation](#low-vendor-email-field-lacks-format-validation)                                                                        | Low           | Open     | #151                |
+| [Rate limiting missing on auth endpoints](#medium-rate-limiting-missing-on-auth-endpoints)                                                                           | Medium        | Resolved | #784                |
+| [Security headers not configured](#low-security-headers-not-configured)                                                                                              | Low           | Resolved | #784                |
+| [Account lockout not implemented](#low-account-lockout-not-implemented)                                                                                              | Low           | Resolved | #784                |
+| [budget_categories.name case-sensitive DB constraint](#low-budget_categoriesname-db-unique-constraint-is-case-sensitive)                                             | Low           | Resolved | #784                |
+| [409 error details expose internal counts](#low-409-error-details-expose-internal-counts)                                                                            | Low           | Resolved | #784                |
+| [Vendor email field lacks format validation](#low-vendor-email-field-lacks-format-validation)                                                                        | Low           | Resolved | #784                |
 | [Missing server-side maxLength on text fields](#low-missing-server-side-maxlength-on-text-fields)                                                                    | Low           | Open     | #151 #152           |
 | [workItemBudgetId cross-vendor boundary not enforced](#low-workitembudgetid-cross-vendor-boundary-not-enforced)                                                      | Low           | Open     | #187                |
 | [Swallowed promise rejection in budget line fetch](#low-swallowed-promise-rejection-in-budget-line-fetch)                                                            | Low           | Open     | #193                |
@@ -48,8 +48,9 @@ This page documents all security findings for Cornerstone, maintained by the `se
 
 **OWASP Category**: A07 — Identification & Authentication Failures
 **Severity**: Medium
-**Status**: Open
+**Status**: Resolved
 **Date Found**: 2026-02-16
+**Date Resolved**: 2026-03-13
 
 **Description**:
 The `/api/auth/login`, `/api/auth/setup`, and password-change endpoints have no rate limiting. An attacker could attempt credential stuffing or brute-force attacks at unlimited speed.
@@ -83,8 +84,9 @@ Credential brute-force is technically possible, though mitigated by bcrypt/Argon
 
 **OWASP Category**: A05 — Security Misconfiguration
 **Severity**: Low
-**Status**: Open
+**Status**: Resolved
 **Date Found**: 2026-02-16
+**Date Resolved**: 2026-03-13
 
 **Description**:
 No `Content-Security-Policy`, `Strict-Transport-Security`, `X-Frame-Options`, or `X-Content-Type-Options` headers are set. These are defense-in-depth headers.
@@ -118,8 +120,9 @@ Clickjacking and MIME-sniffing risks remain. Low impact given self-hosted deploy
 
 **OWASP Category**: A07 — Identification & Authentication Failures
 **Severity**: Low
-**Status**: Open
+**Status**: Resolved
 **Date Found**: 2026-02-16
+**Date Resolved**: 2026-03-13
 
 **Description**:
 No account lockout after repeated failed login attempts. Combined with the rate limiting gap, this allows unlimited password attempts per account.
@@ -140,8 +143,9 @@ Brute-force remains theoretically possible. Argon2id hashing significantly limit
 
 **OWASP Category**: A04 — Insecure Design
 **Severity**: Low
-**Status**: Open
+**Status**: Resolved
 **Date Found**: 2026-02-20
+**Date Resolved**: 2026-03-13
 **PR**: #150
 
 **Description**:
@@ -168,8 +172,9 @@ Very low. Only reachable via direct DB access, which requires physical server ac
 
 **OWASP Category**: A05 — Security Misconfiguration
 **Severity**: Low
-**Status**: Open
+**Status**: Resolved
 **Date Found**: 2026-02-20
+**Date Resolved**: 2026-03-13
 **PRs**: #150, #151, #152, #187
 
 **Description**:
@@ -194,8 +199,9 @@ Information disclosure to authenticated users. Low risk given authenticated-only
 
 **OWASP Category**: A03 — Injection (stored XSS vector, low severity)
 **Severity**: Low
-**Status**: Open
+**Status**: Resolved
 **Date Found**: 2026-02-20
+**Date Resolved**: 2026-03-13
 **PR**: #151
 
 **Description**:
