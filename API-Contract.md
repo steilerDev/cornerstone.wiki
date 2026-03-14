@@ -6979,6 +6979,270 @@ The subsidy calculation engine is updated to use itemized amounts as the cost ba
 
 ---
 
+## EPIC-13: Construction Diary (Bautagebuch)
+
+The construction diary provides a timeline of manual entries and automatic system events. See [ADR-020](ADR-020-Construction-Diary-Architecture) for architectural rationale.
+
+### Diary Entry Response Shapes
+
+```typescript
+interface DiaryEntrySummary {
+  id: string;
+  entryType: DiaryEntryType;
+  entryDate: string;          // ISO 8601 date (YYYY-MM-DD)
+  title: string | null;
+  body: string;
+  metadata: DiaryEntryMetadata | null;
+  isAutomatic: boolean;
+  sourceEntityType: string | null;
+  sourceEntityId: string | null;
+  photoCount: number;
+  createdBy: { id: string; displayName: string } | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+// DiaryEntryDetail is identical to DiaryEntrySummary (reserved for future expansion)
+type DiaryEntryDetail = DiaryEntrySummary;
+
+type DiaryEntryType =
+  | 'daily_log' | 'site_visit' | 'delivery' | 'issue' | 'general_note'
+  | 'work_item_status' | 'invoice_status' | 'milestone_delay'
+  | 'budget_breach' | 'auto_reschedule' | 'subsidy_status';
+```
+
+### Diary Endpoints
+
+#### `GET /api/diary-entries`
+
+List diary entries with pagination, filtering, and search. Results ordered by `entry_date` DESC, `created_at` DESC.
+
+**Auth required**: Yes
+
+**Query parameters:**
+
+| Parameter  | Type    | Default | Description                                              |
+| ---------- | ------- | ------- | -------------------------------------------------------- |
+| `page`     | integer | `1`     | Page number (1-indexed)                                  |
+| `pageSize` | integer | `50`    | Items per page (max 100)                                 |
+| `type`     | string  | (all)   | Comma-separated entry types to include                   |
+| `dateFrom` | string  | (none)  | ISO date — include entries on or after this date         |
+| `dateTo`   | string  | (none)  | ISO date — include entries on or before this date        |
+| `automatic`| boolean | (all)   | `true` = only automatic, `false` = only manual           |
+| `q`        | string  | (none)  | Full-text search on title and body (case-insensitive)    |
+
+**Response** (200 OK):
+
+```json
+{
+  "items": [
+    {
+      "id": "550e8400-e29b-41d4-a716-446655440000",
+      "entryType": "daily_log",
+      "entryDate": "2026-03-15",
+      "title": "Foundation work day 3",
+      "body": "Concrete pour completed for south wall...",
+      "metadata": {
+        "weather": "sunny",
+        "temperatureCelsius": 18,
+        "workersOnSite": 5,
+        "hasSignature": true
+      },
+      "isAutomatic": false,
+      "sourceEntityType": null,
+      "sourceEntityId": null,
+      "photoCount": 3,
+      "createdBy": { "id": "user-1", "displayName": "Frank" },
+      "createdAt": "2026-03-15T17:30:00.000Z",
+      "updatedAt": "2026-03-15T17:30:00.000Z"
+    }
+  ],
+  "pagination": {
+    "page": 1,
+    "pageSize": 50,
+    "totalItems": 42,
+    "totalPages": 1
+  }
+}
+```
+
+---
+
+#### `POST /api/diary-entries`
+
+Create a new manual diary entry. Only manual entry types are accepted.
+
+**Auth required**: Yes
+
+**Request body:**
+
+```json
+{
+  "entryType": "daily_log",
+  "entryDate": "2026-03-15",
+  "title": "Foundation work day 3",
+  "body": "Concrete pour completed for south wall...",
+  "metadata": {
+    "weather": "sunny",
+    "temperatureCelsius": 18,
+    "workersOnSite": 5
+  }
+}
+```
+
+| Field       | Type   | Required | Description                                         |
+| ----------- | ------ | -------- | --------------------------------------------------- |
+| `entryType` | string | Yes      | Must be a manual type: daily_log, site_visit, delivery, issue, general_note |
+| `entryDate` | string | Yes      | ISO 8601 date (YYYY-MM-DD)                          |
+| `title`     | string | No       | Optional short title                                |
+| `body`      | string | Yes      | Free-text content                                   |
+| `metadata`  | object | No       | Type-specific structured fields (validated per type) |
+
+**Response** (201 Created): `DiaryEntryDetail`
+
+**Error responses:**
+
+| Status | Code                    | When                                              |
+| ------ | ----------------------- | ------------------------------------------------- |
+| 400    | `VALIDATION_ERROR`      | Missing required fields or invalid field values    |
+| 400    | `INVALID_METADATA`      | Metadata does not match schema for the entry type  |
+| 400    | `INVALID_ENTRY_TYPE`    | Entry type is an automatic type (not manual)       |
+
+---
+
+#### `GET /api/diary-entries/:id`
+
+Get a single diary entry by ID.
+
+**Auth required**: Yes
+
+**Response** (200 OK): `DiaryEntryDetail`
+
+**Error responses:**
+
+| Status | Code              | When                        |
+| ------ | ----------------- | --------------------------- |
+| 404    | `NOT_FOUND`       | Diary entry does not exist  |
+
+---
+
+#### `PUT /api/diary-entries/:id`
+
+Update a manual diary entry. Automatic entries cannot be updated.
+
+**Auth required**: Yes
+
+**Request body:**
+
+```json
+{
+  "entryDate": "2026-03-15",
+  "title": "Foundation work day 3 (updated)",
+  "body": "Updated description...",
+  "metadata": {
+    "weather": "cloudy",
+    "temperatureCelsius": 15,
+    "workersOnSite": 4
+  }
+}
+```
+
+| Field       | Type   | Required | Description                                         |
+| ----------- | ------ | -------- | --------------------------------------------------- |
+| `entryDate` | string | No       | ISO 8601 date (YYYY-MM-DD)                          |
+| `title`     | string | No       | Short title (set to `null` to clear)                |
+| `body`      | string | No       | Free-text content                                   |
+| `metadata`  | object | No       | Type-specific structured fields (validated per type) |
+
+**Response** (200 OK): `DiaryEntryDetail`
+
+**Error responses:**
+
+| Status | Code                    | When                                              |
+| ------ | ----------------------- | ------------------------------------------------- |
+| 400    | `VALIDATION_ERROR`      | Invalid field values                               |
+| 400    | `INVALID_METADATA`      | Metadata does not match schema for the entry type  |
+| 400    | `IMMUTABLE_ENTRY`       | Cannot update an automatic entry                   |
+| 404    | `NOT_FOUND`             | Diary entry does not exist                         |
+
+---
+
+#### `DELETE /api/diary-entries/:id`
+
+Delete a manual diary entry and its associated photos. Automatic entries cannot be deleted.
+
+**Auth required**: Yes
+
+**Response** (204 No Content)
+
+**Error responses:**
+
+| Status | Code                    | When                                              |
+| ------ | ----------------------- | ------------------------------------------------- |
+| 400    | `IMMUTABLE_ENTRY`       | Cannot delete an automatic entry                   |
+| 404    | `NOT_FOUND`             | Diary entry does not exist                         |
+
+---
+
+#### `GET /api/diary-entries/export`
+
+Export diary entries as a PDF document. Includes all entry types within the date range, with embedded photo thumbnails and signatures.
+
+**Auth required**: Yes
+
+**Query parameters:**
+
+| Parameter  | Type   | Default | Description                                        |
+| ---------- | ------ | ------- | -------------------------------------------------- |
+| `dateFrom` | string | (none)  | ISO date — include entries on or after this date   |
+| `dateTo`   | string | (none)  | ISO date — include entries on or before this date  |
+
+**Response** (200 OK):
+
+- Content-Type: `application/pdf`
+- Content-Disposition: `attachment; filename="diary-export-{dateFrom}-{dateTo}.pdf"` (or `diary-export.pdf` if no date range specified)
+- Body: PDF binary
+
+**Error responses:**
+
+| Status | Code               | When                                               |
+| ------ | ------------------ | -------------------------------------------------- |
+| 400    | `VALIDATION_ERROR` | Invalid date format                                |
+
+---
+
+### Photo Attachments for Diary Entries
+
+Photos are attached to diary entries using the existing photo API (`/api/photos`). Use `entity_type = 'diary_entry'` and `entity_id = <diary entry ID>`.
+
+| Operation      | Endpoint                                                             | Notes                                       |
+| -------------- | -------------------------------------------------------------------- | ------------------------------------------- |
+| Upload photo   | `POST /api/photos` (multipart, `entityType=diary_entry`, `entityId`) | Existing photo upload endpoint              |
+| List photos    | `GET /api/photos?entityType=diary_entry&entityId=<id>`               | Returns photos for a specific diary entry   |
+| Delete photo   | `DELETE /api/photos/:photoId`                                        | Existing photo delete endpoint              |
+| Reorder photos | `POST /api/photos/reorder`                                           | Existing reorder endpoint                   |
+
+No new endpoints are needed for diary photo management.
+
+### Automatic System Event Creation (Internal)
+
+Automatic diary entries are created internally by the `diaryEventService`. These are not exposed as API endpoints — they are generated by existing services when state changes occur. The diary entry list endpoint returns both manual and automatic entries.
+
+**Events that trigger automatic diary entries:**
+
+| Event                        | Source Service        | Entry Type          | Source Entity Type |
+| ---------------------------- | --------------------- | ------------------- | ------------------ |
+| Work item status change      | `workItemService`     | `work_item_status`  | `work_item`        |
+| Invoice status change        | `invoiceService`      | `invoice_status`    | `invoice`          |
+| Milestone target date change | `milestoneService`    | `milestone_delay`   | `milestone`        |
+| Budget threshold exceeded    | `budgetOverviewService` | `budget_breach`   | `budget_source`    |
+| Auto-reschedule executed     | `schedulingEngine`    | `auto_reschedule`   | `work_item`        |
+| Subsidy status change        | `subsidyProgramService` | `subsidy_status`  | `subsidy_program`  |
+
+**Fire-and-forget pattern**: Auto event creation never throws or blocks the triggering operation. Errors are logged at `warn` level.
+
+---
+
 ## Deviation Log
 
 | Date       | Page Section                                                       | Deviation                                                                                                                                                                                                  | Resolution                                                                                                                                                                                                                                                                                                                                                                                                                        |

@@ -283,6 +283,20 @@ Per-user key-value storage for UI settings (theme, dashboard card visibility, fu
 - **Open schema**: The API accepts any string key without server-side validation, allowing the client to evolve preference keys without backend changes
 - **ThemeContext migration**: On first load, `ThemeContext` checks for a `theme` preference via the API. If none exists but `localStorage` has a legacy theme value, it migrates the value to the preferences API and clears `localStorage`.
 
+### Construction Diary (Bautagebuch)
+
+See [ADR-020: Construction Diary Architecture](ADR-020-Construction-Diary-Architecture) for detailed rationale.
+
+The construction diary is a project-level documentation tool that combines manual entries (daily logs, site visits, deliveries, issues, notes) with automatic system events (status changes, budget breaches, schedule impacts). Key design decisions:
+
+- **Single `diary_entries` table** with a JSON `metadata` column for type-specific fields. 11 entry types (5 manual + 6 automatic) share one table. Metadata validated at the application layer via TypeScript type guards.
+- **Polymorphic source references**: Automatic entries link to their source entity via `source_entity_type` + `source_entity_id` (same pattern as `document_links` and `photos`). No FK constraint — diary entries intentionally survive source entity deletion.
+- **Fire-and-forget auto events**: The `diaryEventService` is called from existing services after state changes. It never throws or blocks the caller. This ensures diary logging never breaks core functionality.
+- **Signatures stored inline**: Base64 data URLs in the metadata JSON (max 500 KB). Simple storage for small, write-once artifacts.
+- **Photo attachments via existing infrastructure**: Uses the `photos` table with `entity_type = 'diary_entry'`. No new photo endpoints.
+- **Immutability rules**: Manual entries are editable; automatic entries are completely immutable (cannot be updated or deleted).
+- **PDF export**: Server-side PDF generation with embedded photos and signatures. Pure JavaScript library (no native dependencies).
+
 ### Static Asset Serving
 
 - In production, Fastify serves the Webpack-built client from `client/dist/`
