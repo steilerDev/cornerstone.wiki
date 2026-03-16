@@ -7280,6 +7280,88 @@ Automatic diary entries are created internally by the `diaryEventService`. These
 
 ---
 
+## EPIC-17: CalDAV/CardDAV Feed Endpoints
+
+Feed endpoints provide calendar and contact data in standard formats for external calendar and address book applications. These endpoints are registered under the `/feeds` prefix (outside the `/api/` namespace) and require no authentication.
+
+**Important**: These endpoints are **not** under `/api/` — they are served directly at `/feeds/cal.ics` and `/feeds/contacts.vcf`.
+
+### Caching & Conditional Requests
+
+Both feed endpoints support ETag-based conditional requests:
+
+- **ETag**: A SHA-256 hash (truncated to 16 hex chars) of the latest `updated_at` timestamp across the relevant tables
+- **If-None-Match**: Clients may send this header with a previously received ETag value. If the data has not changed, the server returns `304 Not Modified` with no body.
+- **Cache-Control**: `private, max-age=3600` — clients may cache for up to 1 hour
+
+### Rate Limiting
+
+Both endpoints are rate-limited to **60 requests per minute** per client.
+
+---
+
+### `GET /feeds/cal.ics`
+
+Returns an iCalendar (.ics) file containing all work items, milestones, and household item deliveries as calendar events.
+
+**Auth required**: No
+
+**Content-Type**: `text/calendar; charset=utf-8`
+
+**Response** (200 OK): An iCalendar document conforming to RFC 5545. Events are structured as follows:
+
+| Entity Type     | Event UID Pattern              | Summary Format            | Date Logic                                                                                                                                     | All-Day |
+| --------------- | ------------------------------ | ------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- | ------- |
+| Work Item       | `wi-{id}@cornerstone`         | Work item title           | Uses `actualStartDate`/`actualEndDate` if available, otherwise `startDate`/`endDate`. Skipped if no dates are set.                             | Yes     |
+| Milestone       | `milestone-{id}@cornerstone`  | Milestone title           | Uses `completedAt` date if set, otherwise `targetDate`. Skipped if neither is set.                                                             | Yes     |
+| Household Item  | `hi-{id}@cornerstone`         | `{name} (Delivery)`      | Uses `actualDeliveryDate` if set. Otherwise uses `earliestDeliveryDate`–`latestDeliveryDate` range, falling back to `targetDeliveryDate`. Skipped if no delivery dates are set. | Yes     |
+
+**Calendar metadata**:
+
+| Property | Value                              |
+| -------- | ---------------------------------- |
+| Name     | `Cornerstone Project`              |
+| PRODID   | `//Cornerstone//Project Calendar//EN` |
+
+**Side effect**: Triggers the daily auto-reschedule check (via `ensureDailyReschedule`) before generating the calendar.
+
+**Error responses**:
+
+| Status | Condition                             |
+| ------ | ------------------------------------- |
+| 304    | `If-None-Match` header matches ETag   |
+| 429    | Rate limit exceeded                   |
+
+---
+
+### `GET /feeds/contacts.vcf`
+
+Returns a vCard (.vcf) file containing all vendors as contacts.
+
+**Auth required**: No
+
+**Content-Type**: `text/vcard; charset=utf-8`
+
+**Response** (200 OK): A concatenated vCard 3.0 document with one vCard per vendor. Fields mapped:
+
+| Vendor Field | vCard Property | Notes                              |
+| ------------ | -------------- | ---------------------------------- |
+| `name`       | `FN` / `N`     | Full name                          |
+| `email`      | `EMAIL`        | Omitted if null                    |
+| `phone`      | `TEL;WORK`     | Work phone number; omitted if null |
+| `address`    | `ADR`          | Street address; omitted if null    |
+| `specialty`  | `TITLE`        | Job title; omitted if null         |
+| `notes`      | `NOTE`         | Free-text notes; omitted if null   |
+
+**Error responses**:
+
+| Status | Condition                             |
+| ------ | ------------------------------------- |
+| 304    | `If-None-Match` header matches ETag   |
+| 429    | Rate limit exceeded                   |
+
+---
+
 ## Deviation Log
 
 | Date       | Page Section                                                       | Deviation                                                                                                                                                                                                  | Resolution                                                                                                                                                                                                                                                                                                                                                                                                                        |
