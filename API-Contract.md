@@ -23,6 +23,42 @@ GET /api/health
 
 ---
 
+### Application Configuration
+
+```
+GET /api/config
+```
+
+**Auth required**: No
+
+Returns deployment-level configuration that the client needs for rendering. This endpoint is public because the client needs configuration (e.g., display currency) before authentication.
+
+**Response** (200 OK):
+
+```json
+{
+  "currency": "EUR"
+}
+```
+
+| Field      | Type   | Description                                                                 |
+| ---------- | ------ | --------------------------------------------------------------------------- |
+| `currency` | string | ISO 4217 currency code configured via the `CURRENCY` environment variable. |
+
+**Environment variable:**
+
+| Variable   | Default | Description                                                            |
+| ---------- | ------- | ---------------------------------------------------------------------- |
+| `CURRENCY` | `EUR`   | ISO 4217 currency code for display formatting (e.g., `EUR`, `USD`, `CHF`). |
+
+**Notes:**
+
+- This endpoint always returns 200. It cannot fail.
+- The currency value is set at deployment time and applies to all users in the instance.
+- The client fetches this once at startup and uses the value for all `Intl.NumberFormat` currency formatting.
+
+---
+
 ## EPIC-01: Authentication & User Management
 
 ### Authentication Flow Overview
@@ -559,6 +595,7 @@ All `/api/*` routes are protected by a Fastify `preHandler` hook except:
 
 | Unprotected Routes            | Reason                                          |
 | ----------------------------- | ----------------------------------------------- |
+| `GET /api/config`             | Client needs currency config before auth        |
 | `GET /api/health`             | Health check for Docker/monitoring              |
 | `GET /api/auth/me`            | Must work without auth to detect setup state    |
 | `POST /api/auth/setup`        | Must work without auth (no users exist yet)     |

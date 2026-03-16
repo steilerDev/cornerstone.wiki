@@ -297,6 +297,58 @@ The construction diary is a project-level documentation tool that combines manua
 - **Immutability rules**: Manual entries are editable; automatic entries are completely immutable (cannot be updated or deleted).
 - **PDF export**: Server-side PDF generation with embedded photos and signatures. Pure JavaScript library (no native dependencies).
 
+### Internationalization (i18n)
+
+See [ADR-021: Internationalization Architecture](ADR-021-Internationalization-Architecture) for detailed rationale.
+
+**Library:** react-i18next (client-side only). Translations are statically bundled -- no runtime HTTP fetches for translation files.
+
+**Supported locales:** `en` (English), `de` (German). Fallback language: `en`.
+
+**Locale detection order:**
+1. Server preference (user_preferences API, key `locale`)
+2. localStorage key `locale` (instant hydration)
+3. Browser `navigator.language` (mapped: `de*` -> `de`, else -> `en`)
+4. Fallback: `en`
+
+**Locale preference values:** `'en'` | `'de'` | `'system'` (same tri-state pattern as theme preference).
+
+**Translation file structure:**
+```
+client/src/i18n/
+  index.ts              # i18next initialization
+  en/                   # One JSON file per namespace
+    common.json, auth.json, dashboard.json, workItems.json,
+    householdItems.json, budget.json, schedule.json, diary.json,
+    documents.json, settings.json, errors.json
+  de/                   # Same structure
+```
+
+**Key conventions:** Flat dot-notation within each namespace. Prefixes: `nav.*`, `button.*`, `label.*`, `placeholder.*`, `status.*`, `toast.*`, `heading.*`, `empty.*`, `confirm.*`.
+
+**Currency:** Deployment-level setting via `CURRENCY` environment variable (default: `EUR`). Exposed to the client via `GET /api/config` (public, no auth). All users in one instance share the same currency.
+
+**Formatter localization:** All formatters in `client/src/lib/formatters.ts` accept locale and currency parameters. A `useFormatters()` hook wraps them with the current locale and currency from `LocaleContext`.
+
+**Error translation:** Server error messages remain English. The client translates `ErrorCode` values to display messages using the `errors` translation namespace.
+
+**Context tree:**
+```
+<BrowserRouter>
+  <ThemeProvider>
+    <LocaleProvider>     <!-- new: mirrors ThemeProvider pattern -->
+      <ToastProvider>
+        <AuthProvider>
+          <ThemeServerSync />
+          <LocaleServerSync />  <!-- new: syncs locale on auth -->
+          <Routes>...</Routes>
+        </AuthProvider>
+      </ToastProvider>
+    </LocaleProvider>
+  </ThemeProvider>
+</BrowserRouter>
+```
+
 ### Static Asset Serving
 
 - In production, Fastify serves the Webpack-built client from `client/dist/`
@@ -309,13 +361,14 @@ All configuration is via environment variables:
 
 ### Core
 
-| Variable       | Default                    | Description                          |
-| -------------- | -------------------------- | ------------------------------------ |
-| `PORT`         | `3000`                     | Server port                          |
-| `HOST`         | `0.0.0.0`                  | Server bind address                  |
-| `DATABASE_URL` | `/app/data/cornerstone.db` | SQLite database file path            |
-| `LOG_LEVEL`    | `info`                     | Pino log level                       |
-| `NODE_ENV`     | `production`               | Environment (production/development) |
+| Variable       | Default                    | Description                                            |
+| -------------- | -------------------------- | ------------------------------------------------------ |
+| `PORT`         | `3000`                     | Server port                                            |
+| `HOST`         | `0.0.0.0`                  | Server bind address                                    |
+| `DATABASE_URL` | `/app/data/cornerstone.db` | SQLite database file path                              |
+| `LOG_LEVEL`    | `info`                     | Pino log level                                         |
+| `NODE_ENV`     | `production`               | Environment (production/development)                   |
+| `CURRENCY`     | `EUR`                      | ISO 4217 currency code for display (e.g., EUR, USD, CHF) |
 
 ### Authentication & Sessions
 
