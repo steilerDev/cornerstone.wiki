@@ -19,8 +19,9 @@ This page is the canonical reference for the Cornerstone design system. It docum
 8. [Transitions](#transitions)
 9. [Z-Index Scale](#z-index-scale)
 10. [Component Patterns](#component-patterns)
-11. [Dark Mode Implementation Guide](#dark-mode-implementation-guide)
-12. [Brand Identity](#brand-identity)
+11. [Shared Components](#shared-components)
+12. [Dark Mode Implementation Guide](#dark-mode-implementation-guide)
+13. [Brand Identity](#brand-identity)
 
 ---
 
@@ -582,6 +583,334 @@ React Router does not add a literal `active` class when using CSS Modules. Use t
 
 ---
 
+## Shared Components
+
+These components are the **required building blocks** for all new UI work. Before creating a new component, verify that none of these existing shared components already cover the use case. Using them ensures consistent tokens, accessibility behavior, and dark mode support without additional effort.
+
+> **Policy**: Any new UI that resembles one of these components MUST use it instead of creating a parallel implementation. Extending an existing component with new props is always preferred over duplication.
+
+---
+
+### Badge
+
+**File**: `client/src/components/Badge/Badge.tsx`
+**Import**: `import { Badge } from '../components/Badge/Badge.js'`
+
+A parameterized pill badge driven by a variant map. Replaces the previous `StatusBadge`, `HouseholdItemStatusBadge`, `DiaryOutcomeBadge`, and `DiarySeverityBadge` components — all badge needs should go through this one component.
+
+**Props**:
+
+| Prop        | Type             | Required | Description                                                      |
+| ----------- | ---------------- | -------- | ---------------------------------------------------------------- |
+| `variants`  | `BadgeVariantMap` | Yes      | Maps string values to `{ label, className }` display configs     |
+| `value`     | `string`         | Yes      | The current value — looked up in `variants`; falls back to raw value if not found |
+| `ariaLabel` | `string`         | No       | Override the accessible label (use when label text alone is insufficient) |
+| `testId`    | `string`         | No       | `data-testid` for test selectors                                 |
+| `className` | `string`         | No       | Additional CSS class for positioning/sizing overrides            |
+
+**Types**:
+
+```ts
+interface BadgeVariant {
+  label: string;      // human-readable display label
+  className: string;  // CSS Module class that sets bg + text color
+}
+
+type BadgeVariantMap = Record<string, BadgeVariant>;
+```
+
+**Usage**:
+
+Define the variant map once (typically in the domain component file) then pass it to every `Badge` instance:
+
+```tsx
+import { Badge, type BadgeVariantMap } from '../components/Badge/Badge.js';
+import badgeStyles from '../components/Badge/Badge.module.css';
+
+const WORK_ITEM_STATUS_VARIANTS: BadgeVariantMap = {
+  not_started: { label: 'Not Started', className: badgeStyles.not_started },
+  in_progress: { label: 'In Progress', className: badgeStyles.in_progress },
+  completed:   { label: 'Completed',   className: badgeStyles.completed   },
+};
+
+// In JSX:
+<Badge variants={WORK_ITEM_STATUS_VARIANTS} value={workItem.status} />
+```
+
+**Built-in variant classes** in `Badge.module.css` (reference by importing the CSS module):
+
+| Class name    | Token family used            | Domain                  |
+| ------------- | ---------------------------- | ----------------------- |
+| `not_started` | `--color-status-not-started-*` | Work item status        |
+| `in_progress` | `--color-status-in-progress-*` | Work item status        |
+| `completed`   | `--color-status-completed-*`   | Work item status        |
+| `planned`     | `--color-hi-status-planned-*`  | Household item status   |
+| `purchased`   | `--color-hi-status-purchased-*`| Household item status   |
+| `scheduled`   | `--color-hi-status-scheduled-*`| Household item status   |
+| `arrived`     | `--color-hi-status-arrived-*`  | Household item status   |
+| `pass`        | `--color-diary-outcome-pass-*` | Diary inspection outcome|
+| `fail`        | `--color-diary-outcome-fail-*` | Diary inspection outcome|
+| `conditional` | `--color-diary-outcome-conditional-*` | Diary inspection outcome |
+| `low`         | `--color-diary-severity-low-*` | Diary issue severity    |
+| `medium`      | `--color-diary-severity-medium-*` | Diary issue severity |
+| `high`        | `--color-diary-severity-high-*`| Diary issue severity    |
+| `critical`    | `--color-diary-severity-critical-*` | Diary issue severity |
+
+For a new badge domain, add variant classes to `Badge.module.css` using the appropriate `--color-*` token family. Do not inline colors or create a separate CSS module.
+
+---
+
+### SearchPicker
+
+**File**: `client/src/components/SearchPicker/SearchPicker.tsx`
+**Import**: `import { SearchPicker } from '../components/SearchPicker/SearchPicker.js'`
+
+A generic, search-as-you-type entity picker with a controlled text input, debounced search, a `role="listbox"` dropdown, and a clear button. Use this for any "select an entity from a searched list" interaction — work items, household items, users, invoices, etc.
+
+**Props**:
+
+| Prop                | Type                                          | Required | Default                        | Description                                                   |
+| ------------------- | --------------------------------------------- | -------- | ------------------------------ | ------------------------------------------------------------- |
+| `searchFn`          | `(query: string, excludeIds: string[]) => Promise<T[]>` | Yes | — | Async search function called on each debounced keystroke      |
+| `renderItem`        | `(item: T) => { id: string; label: string }` | Yes      | —                              | Maps a result item to its display label and stable ID         |
+| `value`             | `string`                                      | Yes      | —                              | Currently selected ID; `''` means no selection                |
+| `onChange`          | `(id: string) => void`                        | Yes      | —                              | Called with the selected item's ID (or `''` on clear)         |
+| `excludeIds`        | `string[]`                                    | Yes      | —                              | Item IDs to omit from results (e.g. already-linked items)     |
+| `onSelectItem`      | `(item: { id: string; label: string }) => void` | No     | —                              | Optional callback with both ID and label on selection         |
+| `disabled`          | `boolean`                                     | No       | `false`                        | Disables all interaction                                      |
+| `placeholder`       | `string`                                      | No       | `'Search items...'`            | Input placeholder text                                        |
+| `getStatusBorderColor` | `(item: T) => string \| undefined`         | No       | —                              | Returns a CSS color string for the selected-item left border accent |
+| `specialOptions`    | `SpecialOption[]`                             | No       | —                              | Fixed options shown above the search results (e.g. "None")    |
+| `showItemsOnFocus`  | `boolean`                                     | No       | —                              | When `true`, loads and shows all results on input focus       |
+| `initialTitle`      | `string`                                      | No       | —                              | Pre-populate the selected display when `value` is already set but the full item object is not yet loaded |
+| `emptyHint`         | `string`                                      | No       | `'Type to search items'`       | Message shown when the dropdown is open but no query entered  |
+| `noResultsMessage`  | `string`                                      | No       | `'No matching items found'`    | Message shown when a search returns no results                |
+| `loadErrorMessage`  | `string`                                      | No       | `'Failed to load items'`       | Error shown when initial load fails                           |
+| `searchErrorMessage`| `string`                                      | No       | `'Failed to search items'`     | Error shown when a search query fails                         |
+
+**Usage**:
+
+```tsx
+import { SearchPicker } from '../components/SearchPicker/SearchPicker.js';
+
+<SearchPicker<WorkItem>
+  value={selectedWorkItemId}
+  onChange={(id) => setSelectedWorkItemId(id)}
+  excludeIds={[]}
+  searchFn={(query, excludeIds) => api.searchWorkItems(query, excludeIds)}
+  renderItem={(item) => ({ id: item.id, label: item.name })}
+  placeholder="Search work items..."
+  showItemsOnFocus
+/>
+```
+
+With `specialOptions` (e.g. a "None / unassigned" choice):
+
+```tsx
+<SearchPicker<User>
+  value={assigneeId}
+  onChange={setAssigneeId}
+  excludeIds={[]}
+  searchFn={searchUsers}
+  renderItem={(u) => ({ id: u.id, label: u.name })}
+  specialOptions={[{ id: 'none', label: 'Unassigned' }]}
+/>
+```
+
+**Behavior notes**:
+- Debounce delay is 300ms.
+- Calling `onChange('')` from the clear button resets the picker to its empty state.
+- When `value` is externally reset to `''`, the component self-clears.
+- `showItemsOnFocus` triggers a full list load on input focus (useful when the dataset is small enough to show all items without filtering first).
+
+---
+
+### Modal
+
+**File**: `client/src/components/Modal/Modal.tsx`
+**Import**: `import { Modal } from '../components/Modal/index.js'`
+
+A dialog overlay rendered via `createPortal` into `document.body`. Handles all standard modal behaviors: backdrop dismiss, Escape key close, focus management (auto-focuses first focusable child on mount), and correct ARIA attributes.
+
+**Props**:
+
+| Prop        | Type              | Required | Description                                               |
+| ----------- | ----------------- | -------- | --------------------------------------------------------- |
+| `title`     | `string`          | Yes      | Modal heading — announced by screen readers via `aria-labelledby` |
+| `onClose`   | `() => void`      | Yes      | Called on backdrop click, Escape key, or close button press |
+| `children`  | `React.ReactNode` | Yes      | Modal body content                                        |
+| `footer`    | `React.ReactNode` | No       | Action buttons rendered in the footer strip               |
+| `className` | `string`          | No       | Additional CSS class applied to the content panel (use for width overrides) |
+
+**Usage**:
+
+```tsx
+import { Modal } from '../components/Modal/index.js';
+
+{isOpen && (
+  <Modal
+    title="Confirm Deletion"
+    onClose={() => setIsOpen(false)}
+    footer={
+      <>
+        <button className={sharedStyles.btnSecondary} onClick={() => setIsOpen(false)}>
+          Cancel
+        </button>
+        <button className={sharedStyles.btnDanger} onClick={handleDelete}>
+          Delete
+        </button>
+      </>
+    }
+  >
+    <p>Are you sure you want to delete this item? This action cannot be undone.</p>
+  </Modal>
+)}
+```
+
+**Sizing**: The default modal width is set by `shared.module.css → .modalContent`. Override for wide modals (e.g. pickers) by passing a `className` with a `max-width` rule:
+
+```css
+/* In the consuming component's CSS Module */
+.wideModal {
+  max-width: min(860px, calc(100vw - 2rem));
+}
+```
+
+```tsx
+<Modal title="Select Document" onClose={onClose} className={styles.wideModal}>
+  ...
+</Modal>
+```
+
+**Accessibility**: The modal root element carries `role="dialog" aria-modal="true" aria-labelledby={titleId}`. The title element has the matching `id`. Focus is moved to the first interactive child on mount. Escape key always closes.
+
+---
+
+### Skeleton
+
+**File**: `client/src/components/Skeleton/Skeleton.tsx`
+**Import**: `import { Skeleton } from '../components/Skeleton/index.js'`
+
+A shimmer placeholder shown during data loading. Renders a configurable number of lines with staggered widths. Use instead of spinner-plus-text loading states for content regions.
+
+**Props**:
+
+| Prop           | Type       | Required | Default     | Description                                                         |
+| -------------- | ---------- | -------- | ----------- | ------------------------------------------------------------------- |
+| `lines`        | `number`   | No       | `3`         | Number of skeleton lines to render                                  |
+| `widths`       | `string[]` | No       | —           | Width per line (e.g. `['100%', '75%', '50%']`); cycles `100/80/60%` when omitted |
+| `loadingLabel` | `string`   | No       | `'Loading'` | `aria-label` for the container; customize to describe the specific content loading |
+| `className`    | `string`   | No       | —           | Additional CSS class for layout positioning                         |
+
+**Usage**:
+
+```tsx
+import { Skeleton } from '../components/Skeleton/index.js';
+
+// Basic 3-line loading placeholder
+{isLoading && <Skeleton />}
+
+// Custom count with explicit widths
+{isLoading && (
+  <Skeleton
+    lines={4}
+    widths={['100%', '100%', '70%', '40%']}
+    loadingLabel="Loading work item details"
+  />
+)}
+```
+
+**Accessibility**: The container has `role="status" aria-busy="true"` and an `aria-label` that describes what is loading. Individual line elements are `aria-hidden="true"`.
+
+**Animation**: The shimmer animation uses `--color-bg-tertiary` and `--color-bg-hover` as gradient stops. The animation is automatically disabled for users with `prefers-reduced-motion: reduce` — the lines render as static placeholders without the sweep effect.
+
+---
+
+### EmptyState
+
+**File**: `client/src/components/EmptyState/EmptyState.tsx`
+**Import**: `import { EmptyState } from '../components/EmptyState/index.js'`
+
+A centered empty-content display with an optional icon, main message, supporting description, and an action button or link. Use whenever a list, table, or content region has no items to show.
+
+**Props**:
+
+| Prop          | Type                  | Required | Description                                                              |
+| ------------- | --------------------- | -------- | ------------------------------------------------------------------------ |
+| `message`     | `string`              | Yes      | Primary empty-state message (e.g. "No work items yet")                   |
+| `icon`        | `ReactNode`           | No       | Icon to display above the message — emoji string or React element; always `aria-hidden` |
+| `description` | `string`              | No       | Secondary helper text beneath the message                                |
+| `action`      | `EmptyStateAction`    | No       | Optional CTA; renders an `<a>` when `href` is set, a `<button>` otherwise |
+| `className`   | `string`              | No       | Additional CSS class for layout positioning                              |
+
+**`EmptyStateAction` shape**:
+
+```ts
+interface EmptyStateAction {
+  label: string;
+  href?: string;     // renders an <a> link
+  onClick?: () => void; // renders a <button>; href takes precedence
+}
+```
+
+**Usage**:
+
+```tsx
+import { EmptyState } from '../components/EmptyState/index.js';
+
+// List has no items
+<EmptyState
+  icon="📋"
+  message="No work items yet"
+  description="Add your first work item to start tracking progress."
+  action={{ label: 'Add Work Item', onClick: () => setShowForm(true) }}
+/>
+
+// Filter produced no results (no icon, no CTA)
+<EmptyState
+  message="No items match your filters"
+  description="Try adjusting or clearing your filters."
+  action={{ label: 'Clear filters', onClick: clearFilters }}
+/>
+```
+
+**Pattern guidance**: Use the full form (icon + message + description + action) for the "resource does not exist yet" state. Use the minimal form (message + optional description + text action) for "filter returned no results" — omit the icon in filtered-empty states so the two cases are visually distinct.
+
+---
+
+### FormError
+
+**File**: `client/src/components/FormError/FormError.tsx`
+**Import**: `import { FormError } from '../components/FormError/index.js'`
+
+Displays validation or API error messages in forms. Returns `null` when `message` is falsy — safe to always render without conditional wrapping. Two visual variants: a full-width banner for form-level errors and a small inline message for field-level errors.
+
+**Props**:
+
+| Prop        | Type                   | Required | Default     | Description                                                    |
+| ----------- | ---------------------- | -------- | ----------- | -------------------------------------------------------------- |
+| `message`   | `string \| null`       | No       | —           | Error text to display; component renders nothing when absent   |
+| `variant`   | `'banner' \| 'field'`  | No       | `'banner'`  | `banner` = full-width error panel; `field` = inline field hint |
+| `className` | `string`               | No       | —           | Additional CSS class                                           |
+
+**Usage**:
+
+```tsx
+import { FormError } from '../components/FormError/index.js';
+
+// Form-level (banner variant — default)
+<FormError message={submitError} />
+
+// Field-level inline error
+<label htmlFor="email">Email</label>
+<input id="email" className={emailError ? styles.inputError : undefined} />
+<FormError message={emailError} variant="field" />
+```
+
+**Accessibility**: The `banner` variant renders with `role="alert"`, which causes screen readers to announce the error immediately when it appears. The `field` variant omits the role — it is associated with its input through the label/input relationship and does not need live-region behavior.
+
+---
+
 ## Dark Mode Implementation Guide
 
 ### How the 3-Layer System Works
@@ -761,5 +1090,5 @@ The brand primary color is **blue-500 (`rgb(59,130,246)` / `#3b82f6`)**. This ap
 
 ---
 
-_Last updated: Logo v2 — Light/Dark Variant Integration_
+_Last updated: Shared Components — Badge, SearchPicker, Modal, Skeleton, EmptyState, FormError_
 _Managed by the `ux-designer` agent_
