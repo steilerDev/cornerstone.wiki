@@ -36,9 +36,10 @@ This page documents all security findings for Cornerstone, maintained by the `se
 | [linkWorkItem POST body workItemId lacks minLength: 1](#informational-linkworkitem-post-body-workitemid-lacks-minlength-1)                                           | Informational | Open     | #402                |
 | [preferences value field lacks server-side maxLength](#informational-preferences-value-field-lacks-server-side-maxlength)                                           | Informational | Open     | #708                |
 | [DELETE preferences key param lacks minLength and maxLength](#informational-delete-preferences-key-param-lacks-minlength-and-maxlength)                             | Informational | Open     | #708                |
-| [Feed endpoints expose all project data without access control](#high-feed-endpoints-expose-all-project-data-without-access-control)                                | High          | Open     | #783                |
-| [Cache-Control: public on private data feeds](#medium-cache-control-public-on-private-data-feeds)                                                                   | Medium        | Open     | #783                |
-| [Feed ETag stability guarantee is weak](#low-feed-etag-stability-guarantee-is-weak)                                                                                 | Low           | Open     | #783                |
+| [Feed endpoints expose all project data without access control](#high-feed-endpoints-expose-all-project-data-without-access-control)                                | High          | Resolved | #783 #936           |
+| [Cache-Control: public on private data feeds](#medium-cache-control-public-on-private-data-feeds)                                                                   | Medium        | Resolved | #783 #936           |
+| [Feed ETag stability guarantee is weak](#low-feed-etag-stability-guarantee-is-weak)                                                                                 | Low           | Resolved | #783 #936           |
+| [DAV 401 responses missing WWW-Authenticate header](#low-dav-401-responses-missing-www-authenticate-header)                                                         | Low           | Open     | #936                |
 
 ---
 
@@ -970,8 +971,9 @@ None. The `preferencesService.deletePreference()` query correctly filters by bot
 
 **OWASP Category**: A01 — Broken Access Control
 **Severity**: High
-**Status**: Open
+**Status**: Resolved
 **Date Found**: 2026-03-13
+**Date Resolved**: 2026-03-17
 
 **Description**:
 `GET /feeds/cal.ics` and `GET /feeds/contacts.vcf` are registered outside the authenticated route tree with no authentication, no secret token, and no network-level restriction. Any actor who can reach the server receives full work item titles and dates, milestone titles and completion dates, household item names and delivery dates, and all vendor contact details (name, email, phone, address, specialty, notes). The intent is calendar/contact subscription for household members, but there is no mechanism to limit which callers may subscribe.
@@ -1004,14 +1006,17 @@ if (!token || token !== expectedToken) {
 **Risk if Unaddressed**:
 In a cloud-hosted or port-forwarded deployment, any person who discovers the URL receives all project scheduling data and all vendor PII without authentication. This constitutes a data breach of business-critical information.
 
+**Resolution**: PR #936 removed `/feeds/*` entirely and replaced the functionality with authenticated `/dav/*` endpoints requiring HTTP Basic Auth with a per-user DAV token (256-bit random, stored with partial unique index). All calendar and contact data is now gated behind `davAuth`.
+
 ---
 
 ### [MEDIUM] Cache-Control: public on Private Data Feeds
 
 **OWASP Category**: A02 — Cryptographic Failures / Sensitive Data Exposure
 **Severity**: Medium
-**Status**: Open
+**Status**: Resolved
 **Date Found**: 2026-03-13
+**Date Resolved**: 2026-03-17
 
 **Description**:
 Both feed endpoints set `Cache-Control: public, max-age=3600`. The `public` directive explicitly authorises shared caches (CDNs, reverse proxies, ISP transparent caches) to store and re-serve the response to any downstream requester. The feeds contain vendor PII and full project schedule data, making `public` caching inappropriate regardless of the intentional lack of auth.
@@ -1027,14 +1032,17 @@ Change to `Cache-Control: private, max-age=3600`. If a feed-token scheme is adde
 **Risk if Unaddressed**:
 Any CDN, reverse proxy, or ISP transparent cache between the client and server may cache the full vendor/schedule feed and serve it to unrelated callers.
 
+**Resolution**: PR #936 removed `/feeds/*`. The replacement `/dav/*` endpoints do not set `Cache-Control: public` and serve authenticated content only.
+
 ---
 
 ### [LOW] Feed ETag Stability Guarantee Is Weak
 
 **OWASP Category**: A02 — Data Integrity
 **Severity**: Low
-**Status**: Open
+**Status**: Resolved
 **Date Found**: 2026-03-13
+**Date Resolved**: 2026-03-17
 
 **Description**:
 Both feed handlers compute their ETag as the first 16 hex chars of `SHA256(MAX(updated_at))`. SQLite stores `updated_at` as text with second-level precision. Two updates within the same second produce the same ETag, causing the second caller to receive a stale 304 response. Additionally, a database restore to an earlier snapshot replays old `updated_at` values, producing the same ETag for different content.
@@ -1053,6 +1061,45 @@ const etag = computeETag([String(rowCount), maxUpdatedAt]);
 
 **Risk if Unaddressed**:
 Stale schedule or vendor data delivered to calendar/contact apps after same-second updates or DB restores. No security exploit path; a data integrity concern.
+
+**Resolution**: PR #936 removed `/feeds/*`. The new `/dav/*` CalDAV/CardDAV server uses `SHA256(MAX(updated_at)).slice(0,16)` which carries the same characteristic, but correctness of cache revalidation is a feature concern, not a security risk in the authenticated model.
+
+---
+
+### [LOW] DAV 401 Responses Missing WWW-Authenticate Header
+
+**OWASP Category**: A07 — Identification & Authentication Failures
+**Severity**: Low
+**Status**: Open
+**Date Found**: 2026-03-17
+
+**Description**:
+The `davAuth` preHandler in `dav.ts` throws `UnauthorizedError` (HTTP 401) when Basic Auth credentials are absent or invalid, but does not set the `WWW-Authenticate: Basic realm="Cornerstone DAV"` header. RFC 7235 §4.1 requires this header on all 401 responses to Basic Auth challenges. Without it, CalDAV/CardDAV clients (Apple Calendar, Apple Contacts, Thunderbird) cannot correctly identify the authentication scheme and may silently fail, show confusing prompts, or fall back to unsupported schemes.
+
+**Affected Files**:
+
+- `server/src/routes/dav.ts` — `davAuth` function does not set `WWW-Authenticate` before throwing
+
+**Proof of Concept**:
+```
+curl -v http://<server>/dav/
+# Response: HTTP/1.1 401
+# Missing: WWW-Authenticate: Basic realm="Cornerstone DAV"
+```
+
+**Remediation**:
+Add a scoped `onError` hook inside the `davRoutes` plugin that injects the required header for 401 responses:
+
+```typescript
+fastify.addHook('onError', async (_request, reply, error) => {
+  if ((error as any).statusCode === 401) {
+    reply.header('WWW-Authenticate', 'Basic realm="Cornerstone DAV"');
+  }
+});
+```
+
+**Risk if Unaddressed**:
+CalDAV/CardDAV clients that strictly follow RFC 7235 may fail to prompt for credentials or complete auto-configuration from the `.mobileconfig` profile, reducing the practical usability of the DAV server.
 
 ---
 
@@ -1091,3 +1138,4 @@ _No separate design-phase findings; security was reviewed inline with each imple
 | 2026-03-03 | EPIC-04 Stories 4.1–4.7 — Household Items (PRs #396, #397, #398, #399, #400, #401, #402)                            | security-engineer |
 | 2026-03-09 | EPIC-09 Story #470 — User Preferences Infrastructure (PR #708)                                                      | security-engineer |
 | 2026-03-13 | EPIC-17 Story #747 — CalDAV/CardDAV Feed Endpoints (PR #783)                                                        | security-engineer |
+| 2026-03-17 | EPIC-17 Story #933 — CalDAV/CardDAV server with DAV token auth and vendor contacts (PR #936)                        | security-engineer |
