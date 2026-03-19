@@ -306,6 +306,7 @@ See [ADR-021: Internationalization Architecture](ADR-021-Internationalization-Ar
 **Supported locales:** `en` (English), `de` (German). Fallback language: `en`.
 
 **Locale detection order:**
+
 1. Server preference (user_preferences API, key `locale`)
 2. localStorage key `locale` (instant hydration)
 3. Browser `navigator.language` (mapped: `de*` -> `de`, else -> `en`)
@@ -314,6 +315,7 @@ See [ADR-021: Internationalization Architecture](ADR-021-Internationalization-Ar
 **Locale preference values:** `'en'` | `'de'` | `'system'` (same tri-state pattern as theme preference).
 
 **Translation file structure:**
+
 ```
 client/src/i18n/
   index.ts              # i18next initialization
@@ -333,6 +335,7 @@ client/src/i18n/
 **Error translation:** Server error messages remain English. The client translates `ErrorCode` values to display messages using the `errors` translation namespace.
 
 **Context tree:**
+
 ```
 <BrowserRouter>
   <ThemeProvider>
@@ -349,6 +352,20 @@ client/src/i18n/
 </BrowserRouter>
 ```
 
+### Areas & Trades (Structured Dimensions)
+
+See [ADR-028: Areas & Trades](ADR-028-Areas-Trades-Structured-Dimensions) for detailed rationale.
+
+EPIC-18 replaces the generic tagging system with two purpose-built dimensions:
+
+**Areas** — hierarchical spatial organization of the construction project. Areas represent physical locations (e.g., "Ground Floor > Kitchen > Island") using a self-referencing `parent_id` with arbitrary nesting depth. Each work item and household item belongs to at most one area (M:1, nullable). Areas enable cost breakdowns by location ("how much did the kitchen cost?").
+
+**Trades** — flat craft/skill classification. Trades represent the kind of work performed (e.g., "Plumbing", "Electrical"). Trades are assigned to vendors (not directly to work items). A work item's trade is derived transitively via `work_items.assigned_vendor_id -> vendors.trade_id`. This avoids denormalization while enabling trade-based cost analysis.
+
+**Vendor assignment**: Work items support direct vendor assignment via `assigned_vendor_id`, mutually exclusive with `assigned_user_id` (enforced by CHECK constraint). This models the distinction: either you do the work yourself, or a contractor does.
+
+**Removed**: `tags`, `work_item_tags`, `household_item_tags` tables. The `vendors.specialty` free-text field is replaced by `vendors.trade_id` FK. The `household_items.room` free-text field is replaced by `household_items.area_id` FK.
+
 ### Static Asset Serving
 
 - In production, Fastify serves the Webpack-built client from `client/dist/`
@@ -361,13 +378,13 @@ All configuration is via environment variables:
 
 ### Core
 
-| Variable       | Default                    | Description                                            |
-| -------------- | -------------------------- | ------------------------------------------------------ |
-| `PORT`         | `3000`                     | Server port                                            |
-| `HOST`         | `0.0.0.0`                  | Server bind address                                    |
-| `DATABASE_URL` | `/app/data/cornerstone.db` | SQLite database file path                              |
-| `LOG_LEVEL`    | `info`                     | Pino log level                                         |
-| `NODE_ENV`     | `production`               | Environment (production/development)                   |
+| Variable       | Default                    | Description                                              |
+| -------------- | -------------------------- | -------------------------------------------------------- |
+| `PORT`         | `3000`                     | Server port                                              |
+| `HOST`         | `0.0.0.0`                  | Server bind address                                      |
+| `DATABASE_URL` | `/app/data/cornerstone.db` | SQLite database file path                                |
+| `LOG_LEVEL`    | `info`                     | Pino log level                                           |
+| `NODE_ENV`     | `production`               | Environment (production/development)                     |
 | `CURRENCY`     | `EUR`                      | ISO 4217 currency code for display (e.g., EUR, USD, CHF) |
 
 ### Authentication & Sessions
