@@ -2575,7 +2575,7 @@ interface WorkItemLinkedHouseholdItemSummary {
 **Notes:**
 
 - Returns an empty array when no household items depend on this work item.
-- The response shape is a lightweight summary (no vendor, room, quantity, or budget info). Use `GET /api/household-items/:id` for full details on a specific household item.
+- The response shape is a lightweight summary (no vendor, area, quantity, or budget info). Use `GET /api/household-items/:id` for full details on a specific household item.
 
 ---
 
