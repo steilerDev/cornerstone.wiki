@@ -1139,3 +1139,4 @@ _No separate design-phase findings; security was reviewed inline with each imple
 | 2026-03-09 | EPIC-09 Story #470 — User Preferences Infrastructure (PR #708)                                                      | security-engineer |
 | 2026-03-13 | EPIC-17 Story #747 — CalDAV/CardDAV Feed Endpoints (PR #783)                                                        | security-engineer |
 | 2026-03-17 | EPIC-17 Story #933 — CalDAV/CardDAV server with DAV token auth and vendor contacts (PR #936)                        | security-engineer |
+| 2026-03-22 | EPIC-19 Story #1146 — Backup & Restore (PR #1150)                                                                   | security-engineer |
