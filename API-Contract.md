@@ -765,6 +765,8 @@ Returns a paginated, filterable, sortable list of work items.
 | `assignedVendorId` | string  | (none)       | Filter by assigned vendor UUID                                                              |
 | `areaId`           | string  | (none)       | Filter by area UUID                                                                         |
 | `q`                | string  | (none)       | Search title and description (case-insensitive substring match)                             |
+| `budgetLinesMin` | number  | (none)       | Filter: minimum budget line count (inclusive)                                                |
+| `budgetLinesMax` | number  | (none)       | Filter: maximum budget line count (inclusive)                                                |
 | `sortBy`         | string  | `created_at` | Sort field. One of: `title`, `status`, `start_date`, `end_date`, `created_at`, `updated_at` |
 | `sortOrder`      | string  | `desc`       | Sort direction: `asc` or `desc`                                                             |
 
@@ -798,9 +800,14 @@ Returns a paginated, filterable, sortable list of work items.
     "pageSize": 25,
     "totalItems": 1,
     "totalPages": 1
+  },
+  "filterMeta": {
+    "budgetLines": { "min": 0, "max": 5 }
   }
 }
 ```
+
+The `filterMeta` object contains min/max bounds for each numeric filterable column, computed from all rows matching the current non-numeric filters. Used by the frontend to set appropriate slider ranges on number filters. Returns `{ "min": 0, "max": 0 }` per column when no rows match.
 
 **Error responses:**
 
@@ -3462,6 +3469,12 @@ Returns a paginated list of all invoices across all vendors. Supports filtering 
 | `q`         | string                                                        | --      | Max 200     | Search in invoice number (case-insensitive) |
 | `status`    | `pending` \| `paid` \| `claimed`                              | --      | --          | Filter by invoice status                    |
 | `vendorId`  | string                                                        | --      | --          | Filter by vendor UUID                       |
+| `amountMin` | number                                                         | --      | --          | Filter: minimum invoice amount (inclusive)   |
+| `amountMax` | number                                                         | --      | --          | Filter: maximum invoice amount (inclusive)   |
+| `dateFrom`  | string (YYYY-MM-DD)                                            | --      | --          | Filter: earliest invoice date (inclusive)     |
+| `dateTo`    | string (YYYY-MM-DD)                                            | --      | --          | Filter: latest invoice date (inclusive)       |
+| `dueDateFrom` | string (YYYY-MM-DD)                                          | --      | --          | Filter: earliest due date (inclusive)         |
+| `dueDateTo`   | string (YYYY-MM-DD)                                          | --      | --          | Filter: latest due date (inclusive)           |
 | `sortBy`    | `date` \| `amount` \| `status` \| `vendor_name` \| `due_date` | `date`  | --          | Sort field                                  |
 | `sortOrder` | `asc` \| `desc`                                               | `desc`  | --          | Sort direction                              |
 
@@ -3512,6 +3525,9 @@ Returns a paginated list of all invoices across all vendors. Supports filtering 
     "pending": { "count": 5, "totalAmount": 12500.0 },
     "paid": { "count": 30, "totalAmount": 75000.0 },
     "claimed": { "count": 7, "totalAmount": 17500.0 }
+  },
+  "filterMeta": {
+    "amount": { "min": 150.0, "max": 25000.0 }
   }
 }
 ```
@@ -5711,6 +5727,12 @@ Returns a paginated, filterable, sortable list of household items.
 | `vendorId`  | string | (all)        | Filter by vendor UUID                                                                                              |
 | `areaId`    | string | (all)        | Filter by area UUID                                                                                                |
 | `q`         | string | (none)       | Full-text search across name, description                                                                          |
+| `plannedCostMin` | number | (none)       | Filter: minimum total planned cost (inclusive)                                                                      |
+| `plannedCostMax` | number | (none)       | Filter: maximum total planned cost (inclusive)                                                                      |
+| `actualCostMin`  | number | (none)       | Filter: minimum total actual cost (inclusive)                                                                       |
+| `actualCostMax`  | number | (none)       | Filter: maximum total actual cost (inclusive)                                                                       |
+| `budgetLinesMin` | number | (none)       | Filter: minimum budget line count (inclusive)                                                                       |
+| `budgetLinesMax` | number | (none)       | Filter: maximum budget line count (inclusive)                                                                       |
 | `sortBy`    | string | `created_at` | Sort field: `name`, `category`, `status`, `order_date`, `target_delivery_date`, `created_at`, `updated_at`         |
 | `sortOrder` | string | `desc`       | Sort direction: `asc` or `desc`                                                                                    |
 
@@ -5761,6 +5783,11 @@ Returns a paginated, filterable, sortable list of household items.
     "pageSize": 25,
     "totalItems": 12,
     "totalPages": 1
+  },
+  "filterMeta": {
+    "plannedCost": { "min": 0, "max": 3500.0 },
+    "actualCost": { "min": 0, "max": 0 },
+    "budgetLines": { "min": 0, "max": 2 }
   }
 }
 ```
