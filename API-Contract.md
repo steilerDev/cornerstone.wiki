@@ -7737,6 +7737,160 @@ Returns a vCard (.vcf) file containing all vendors as contacts.
 
 ---
 
+## Backup & Restore Endpoints
+
+All backup endpoints require admin role. Returns `503 BACKUP_NOT_CONFIGURED` when `BACKUP_DIR` environment variable is not set.
+
+### `POST /api/backups`
+
+Create a manual backup of the application data.
+
+**Auth required**: Yes (admin only)
+
+**Request body**: None
+
+**Response** (201 Created):
+
+```json
+{
+  "backup": {
+    "filename": "cornerstone-backup-2026-03-22T020000Z.tar.gz",
+    "createdAt": "2026-03-22T02:00:00.000Z",
+    "sizeBytes": 1234567
+  }
+}
+```
+
+**Backup process**: Uses SQLite `backup()` API for database consistency, then creates a `.tar.gz` archive of the entire app data directory (database + assets + sub-folders). Applies retention policy if `BACKUP_RETENTION` is configured.
+
+**Error responses**:
+
+| Status | Code                   | Condition                               |
+| ------ | ---------------------- | --------------------------------------- |
+| 403    | `FORBIDDEN`            | Non-admin user                          |
+| 409    | `BACKUP_IN_PROGRESS`   | Another backup/restore is running       |
+| 503    | `BACKUP_NOT_CONFIGURED`| `BACKUP_DIR` not set                    |
+
+---
+
+### `GET /api/backups`
+
+List all available backup archives, sorted newest-first.
+
+**Auth required**: Yes (admin only)
+
+**Response** (200 OK):
+
+```json
+{
+  "backups": [
+    {
+      "filename": "cornerstone-backup-2026-03-22T020000Z.tar.gz",
+      "createdAt": "2026-03-22T02:00:00.000Z",
+      "sizeBytes": 1234567
+    }
+  ]
+}
+```
+
+**Error responses**:
+
+| Status | Code                   | Condition                               |
+| ------ | ---------------------- | --------------------------------------- |
+| 403    | `FORBIDDEN`            | Non-admin user                          |
+| 503    | `BACKUP_NOT_CONFIGURED`| `BACKUP_DIR` not set                    |
+
+---
+
+### `POST /api/backups/:filename/restore`
+
+Restore application data from a backup archive. The server will restart after initiating the restore.
+
+**Auth required**: Yes (admin only)
+
+**Path parameters**:
+
+| Parameter  | Type   | Description                          |
+| ---------- | ------ | ------------------------------------ |
+| `filename` | string | Backup archive filename              |
+
+**Response** (202 Accepted):
+
+```json
+{
+  "message": "Restore initiated. Server is restarting."
+}
+```
+
+**Restore process**: Extracts the archive to a temp directory, closes the database connection, replaces the app data directory contents, then exits the process. Docker restart policy brings the application back up with restored data.
+
+**Error responses**:
+
+| Status | Code                   | Condition                               |
+| ------ | ---------------------- | --------------------------------------- |
+| 403    | `FORBIDDEN`            | Non-admin user                          |
+| 404    | `BACKUP_NOT_FOUND`     | Archive file does not exist             |
+| 409    | `BACKUP_IN_PROGRESS`   | Another backup/restore is running       |
+| 503    | `BACKUP_NOT_CONFIGURED`| `BACKUP_DIR` not set                    |
+
+---
+
+### `DELETE /api/backups/:filename`
+
+Delete a specific backup archive.
+
+**Auth required**: Yes (admin only)
+
+**Path parameters**:
+
+| Parameter  | Type   | Description                          |
+| ---------- | ------ | ------------------------------------ |
+| `filename` | string | Backup archive filename              |
+
+**Response**: 204 No Content
+
+**Error responses**:
+
+| Status | Code                   | Condition                               |
+| ------ | ---------------------- | --------------------------------------- |
+| 403    | `FORBIDDEN`            | Non-admin user                          |
+| 404    | `BACKUP_NOT_FOUND`     | Archive file does not exist or invalid  |
+| 503    | `BACKUP_NOT_CONFIGURED`| `BACKUP_DIR` not set                    |
+
+---
+
+### Backup Type Definitions
+
+```typescript
+interface BackupMeta {
+  filename: string;    // e.g., "cornerstone-backup-2026-03-22T020000Z.tar.gz"
+  createdAt: string;   // ISO 8601 UTC timestamp
+  sizeBytes: number;   // Archive file size in bytes
+}
+
+interface BackupResponse {
+  backup: BackupMeta;
+}
+
+interface BackupListResponse {
+  backups: BackupMeta[];
+}
+
+interface RestoreInitiatedResponse {
+  message: string;
+}
+```
+
+### Configuration
+
+| Variable           | Default | Description                                                              |
+| ------------------ | ------- | ------------------------------------------------------------------------ |
+| `BACKUP_DIR`       | (none)  | Backup destination directory (must not be app data dir or subdirectory)  |
+| `BACKUP_CADENCE`   | (none)  | Cron expression for automatic backups (e.g., `0 2 * * *`)              |
+| `BACKUP_RETENTION` | (none)  | Maximum number of backup archives to retain                             |
+
+---
+
 ## Deviation Log
 
 | Date       | Page Section                                                               | Deviation                                                                                                                                                                                                                                                                                                                                                                    | Resolution                                                                                                                                                                                                                                                                                                                                                                                                                        |

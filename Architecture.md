@@ -409,6 +409,16 @@ OIDC is enabled when all four OIDC variables are set.
 
 Paperless-ngx integration is enabled when both `PAPERLESS_URL` and `PAPERLESS_API_TOKEN` are set. If either is missing, all `/api/paperless/*` endpoints return 503.
 
+### Backup & Restore
+
+| Variable           | Default | Description                                                                         |
+| ------------------ | ------- | ----------------------------------------------------------------------------------- |
+| `BACKUP_DIR`       | (none)  | Backup destination directory (must not be app data directory or its subdirectory)    |
+| `BACKUP_CADENCE`   | (none)  | Cron expression for automatic backups (e.g., `0 2 * * *` for daily at 2 AM)       |
+| `BACKUP_RETENTION` | (none)  | Maximum number of backup archives to retain (oldest deleted when exceeded)          |
+
+Backup functionality is enabled when `BACKUP_DIR` is set. If unset, all `/api/backups/*` endpoints return 503. Backups are `.tar.gz` archives of the entire app data directory, using SQLite's `backup()` API for database consistency. Automatic scheduling uses `node-cron` (in-process, no external cron dependency). Restore replaces the app data directory and exits the process; Docker's restart policy brings it back up.
+
 ## Deployment
 
 - Single Docker container built from a multi-stage Dockerfile
