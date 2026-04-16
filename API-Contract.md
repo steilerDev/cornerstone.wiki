@@ -3937,6 +3937,130 @@ Deletes a budget source. Fails with 409 Conflict if the source is referenced by 
 
 ---
 
+#### `GET /api/budget-sources/:sourceId/budget-lines`
+
+Retrieves all budget lines allocated to a specific budget source, grouped by parent entity type (work item vs household item).
+
+**Auth required**: Yes
+
+**Path parameters:**
+
+| Parameter | Type   | Description          |
+| --------- | ------ | -------------------- |
+| `sourceId` | string | Budget source UUID  |
+
+**Response** (200 OK):
+
+```typescript
+interface BudgetSourceBudgetLine extends BaseBudgetLine {
+  parentId: string;
+  parentName: string;
+  area: AreaSummary | null;
+  hasClaimedInvoice: boolean;
+}
+
+interface BudgetSourceBudgetLinesResponse {
+  workItemLines: BudgetSourceBudgetLine[];
+  householdItemLines: BudgetSourceBudgetLine[];
+}
+```
+
+**Response shape** (JSON):
+
+```json
+{
+  "workItemLines": [
+    {
+      "id": "budget-line-uuid",
+      "description": "Optional description",
+      "plannedAmount": 1500.00,
+      "confidence": "quote",
+      "confidenceMargin": 0.05,
+      "budgetCategory": {
+        "id": "cat-uuid",
+        "name": "Materials",
+        "description": "Building materials",
+        "color": "#FF5733",
+        "translationKey": "category.materials",
+        "sortOrder": 1,
+        "createdAt": "2026-02-07T12:00:00.000Z",
+        "updatedAt": "2026-02-07T12:00:00.000Z"
+      },
+      "budgetSource": {
+        "id": "source-uuid",
+        "name": "Bank Loan",
+        "sourceType": "bank_loan"
+      },
+      "vendor": {
+        "id": "vendor-uuid",
+        "name": "Home Depot",
+        "trade": null
+      },
+      "actualCost": 500.00,
+      "actualCostPaid": 250.00,
+      "invoiceCount": 2,
+      "invoiceLink": {
+        "invoiceBudgetLineId": "ibl-uuid",
+        "invoiceId": "invoice-uuid",
+        "invoiceNumber": "INV-001",
+        "invoiceDate": "2026-02-05T00:00:00.000Z",
+        "invoiceStatus": "claimed",
+        "itemizedAmount": 250.00
+      },
+      "quantity": 10,
+      "unit": "pieces",
+      "unitPrice": 150.00,
+      "includesVat": true,
+      "createdBy": {
+        "id": "user-uuid",
+        "displayName": "John Doe",
+        "email": "john@example.com"
+      },
+      "createdAt": "2026-02-07T12:00:00.000Z",
+      "updatedAt": "2026-02-07T12:00:00.000Z",
+      "parentId": "work-item-uuid",
+      "parentName": "Foundation Work",
+      "area": {
+        "id": "area-uuid",
+        "name": "Foundation",
+        "color": "#FF5733"
+      },
+      "hasClaimedInvoice": true
+    }
+  ],
+  "householdItemLines": []
+}
+```
+
+**Field notes:**
+
+- `BaseBudgetLine` extends with four additional fields:
+  - `parentId`: The work item or household item ID that owns this budget line
+  - `parentName`: The title (work item) or name (household item) of the parent entity
+  - `area`: The area that the parent entity is assigned to (null if parent has no area)
+  - `hasClaimedInvoice`: Boolean indicating whether any linked invoice has status `'claimed'`
+- `actualCost`: Sum of all linked invoice itemized amounts (any status)
+- `actualCostPaid`: Sum of linked invoices with status `'paid'` or `'claimed'`
+- `invoiceLink`: The first linked invoice summary (null if no invoices linked); reflects the primary invoice for the budget line
+- The `area` field in the response is null if the parent work item/household item has no area assignment
+- All invoice and related data is computed at query time (not stored)
+
+**Sorting:**
+
+Lines within each group (`workItemLines`, `householdItemLines`) are sorted by:
+1. **Area name** (ascending, nulls last)
+2. **Parent item name** (ascending)
+3. **Created at** (ascending)
+
+**Error responses:**
+
+| HTTP Status | Error Code    | When                                |
+| ----------- | ------------- | ----------------------------------- |
+| 401         | `UNAUTHORIZED` | No valid session                   |
+| 404         | `NOT_FOUND`    | Budget source ID does not exist    |
+
+---
+
 ### Budget Overview Response Shape
 
 The budget overview provides aggregated project-level budget data for the dashboard. All fields are **computed** (not stored in the database).
