@@ -676,10 +676,18 @@ interface UserSummary {
   email: string;
 }
 
+interface AreaAncestor {
+  id: string;
+  name: string;
+  color: string | null;
+}
+
 interface AreaSummary {
   id: string;
   name: string;
   color: string | null;
+  /** Root-first ancestor chain. Does NOT include the area itself. Empty array for root-level areas. */
+  ancestors: AreaAncestor[];
 }
 
 interface SubtaskResponse {
@@ -790,7 +798,15 @@ Returns a paginated, filterable, sortable list of work items.
         "email": "admin@example.com"
       },
       "assignedVendor": null,
-      "area": { "id": "area-kitchen", "name": "Kitchen", "color": "#F59E0B" },
+      "area": {
+        "id": "area-kitchen",
+        "name": "Kitchen",
+        "color": "#F59E0B",
+        "ancestors": [
+          { "id": "area-ground-floor", "name": "Ground Floor", "color": "#3B82F6" },
+          { "id": "area-living-spaces", "name": "Living Spaces", "color": "#10B981" }
+        ]
+      },
       "createdAt": "2026-02-15T10:00:00.000Z",
       "updatedAt": "2026-02-15T10:00:00.000Z"
     }
@@ -905,7 +921,7 @@ Returns a single work item with full detail including tags, subtasks, and depend
     "email": "admin@example.com"
   },
   "assignedVendor": null,
-  "area": { "id": "area-kitchen", "name": "Kitchen", "color": "#F59E0B" },
+  "area": { "id": "area-kitchen", "name": "Kitchen", "color": "#F59E0B", "ancestors": [] },
   "createdBy": {
     "id": "550e8400-e29b-41d4-a716-446655440000",
     "displayName": "Admin User",
@@ -4849,7 +4865,7 @@ When `milestoneId` is provided, only work items linked to that milestone are ret
         "displayName": "Admin User",
         "email": "admin@example.com"
       },
-      "area": { "id": "area-kitchen", "name": "Kitchen", "color": "#F59E0B" }
+      "area": { "id": "area-kitchen", "name": "Kitchen", "color": "#F59E0B", "ancestors": [] }
     }
   ],
   "dependencies": [
@@ -5753,7 +5769,7 @@ Returns a paginated, filterable, sortable list of household items.
         "trade": null
       },
       "url": "https://example.com/kitchen-island",
-      "area": { "id": "area-kitchen", "name": "Kitchen", "color": "#F59E0B" },
+      "area": { "id": "area-kitchen", "name": "Kitchen", "color": "#F59E0B", "ancestors": [] },
       "quantity": 1,
       "orderDate": "2026-03-01",
       "targetDeliveryDate": "2026-04-15",
@@ -5887,7 +5903,7 @@ Returns the full detail of a household item, including tags, linked work items, 
     "status": "purchased",
     "vendor": { "id": "v-ikea", "name": "IKEA", "trade": null },
     "url": "https://example.com/kitchen-island",
-    "area": { "id": "area-kitchen", "name": "Kitchen", "color": "#F59E0B" },
+    "area": { "id": "area-kitchen", "name": "Kitchen", "color": "#F59E0B", "ancestors": [] },
     "quantity": 1,
     "orderDate": "2026-03-01",
     "targetDeliveryDate": "2026-04-15",
