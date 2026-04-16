@@ -771,7 +771,7 @@ Returns a paginated, filterable, sortable list of work items.
 | `status`         | string  | (none)       | Filter by status. One of: `not_started`, `in_progress`, `completed`                         |
 | `assignedUserId`   | string  | (none)       | Filter by assigned user UUID                                                                |
 | `assignedVendorId` | string  | (none)       | Filter by assigned vendor UUID                                                              |
-| `areaId`           | string  | (none)       | Filter by area UUID                                                                         |
+| `areaId`           | string  | (none)       | Filter by area UUID or comma-separated list of area UUIDs. For each supplied ID the server expands descendants server-side; results are the union of all matching subtrees. |
 | `q`                | string  | (none)       | Search title and description (case-insensitive substring match)                             |
 | `budgetLinesMin` | number  | (none)       | Filter: minimum budget line count (inclusive)                                                |
 | `budgetLinesMax` | number  | (none)       | Filter: maximum budget line count (inclusive)                                                |
