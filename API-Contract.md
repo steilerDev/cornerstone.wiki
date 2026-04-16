@@ -4112,12 +4112,29 @@ interface BudgetOverview {
 
   categorySummaries: CategoryBudgetSummary[];
 
+  areaSummaries: AreaBudgetSummary[];
+
+  unassignedSummary: { planned: number; actual: number; variance: number } | null;
+
   subsidySummary: {
     totalReductions: number; // Total subsidy reductions across all budget lines
     activeSubsidyCount: number; // Count of non-rejected subsidy programs
     minTotalPayback: number; // Sum of min expected payback across all work items with linked subsidies
     maxTotalPayback: number; // Sum of max expected payback across all work items with linked subsidies
   };
+}
+```
+
+**Notes on `AreaBudgetSummary`:**
+
+```typescript
+interface AreaBudgetSummary {
+  areaId: string;
+  name: string;
+  parentId: string | null;
+  planned: number; // Raw sum of work_item_budgets.planned_amount for all work items in this area's subtree (no confidence-margin transformation)
+  actual: number; // Sum of non-quotation invoice amounts linked to those work items' budget lines
+  variance: number; // planned - actual
 }
 ```
 
@@ -4205,6 +4222,29 @@ Returns aggregated project-level budget data for the dashboard. This endpoint co
         "budgetLineCount": 1
       }
     ],
+    "areaSummaries": [
+      {
+        "areaId": "area-kitchen",
+        "name": "Kitchen",
+        "parentId": null,
+        "planned": 50000.0,
+        "actual": 12000.0,
+        "variance": 38000.0
+      },
+      {
+        "areaId": "area-kitchen-cabinets",
+        "name": "Kitchen Cabinets",
+        "parentId": "area-kitchen",
+        "planned": 20000.0,
+        "actual": 5000.0,
+        "variance": 15000.0
+      }
+    ],
+    "unassignedSummary": {
+      "planned": 5000.0,
+      "actual": 0.0,
+      "variance": 5000.0
+    },
     "subsidySummary": {
       "totalReductions": 15000.0,
       "activeSubsidyCount": 2,
@@ -4225,6 +4265,9 @@ Returns aggregated project-level budget data for the dashboard. This endpoint co
 
 - Returns zero-valued fields when there is no budget data (no sources, no budget lines, no invoices). The response shape is always the same regardless of whether data exists.
 - `categorySummaries` is an empty array when there are no budget lines.
+- `areaSummaries` is a flat list of all area nodes, ordered by `sortOrder` ASC then `name` ASC. Each node's `planned` and `actual` totals roll up all work items in its subtree (the area itself plus all descendants). `planned` is the raw sum of `work_item_budgets.planned_amount` (no confidence-margin transformation). `actual` is the sum of non-quotation invoice amounts linked to those work items' budget lines. `variance = planned - actual`.
+- `areaSummaries` is an empty array when no areas exist.
+- `unassignedSummary` is an object when one or more work items have no area assignment (`area_id IS NULL`). It is `null` when all work items are assigned to an area (or there are no work items).
 - The overview endpoint has no query parameters -- it always returns the full project-level summary.
 
 ---
