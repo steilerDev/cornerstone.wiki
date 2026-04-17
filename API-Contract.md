@@ -4061,6 +4061,79 @@ Lines within each group (`workItemLines`, `householdItemLines`) are sorted by:
 
 ---
 
+#### `PATCH /api/budget-sources/:sourceId/budget-lines/move`
+
+Move budget lines from the current budget source to a target budget source.
+
+**Auth required**: Yes
+
+**Path parameters:**
+
+| Parameter | Type   | Description          |
+| --------- | ------ | -------------------- |
+| `sourceId` | string | Source budget UUID  |
+
+**Request body:**
+
+```typescript
+interface MoveBudgetLinesRequest {
+  workItemBudgetIds: string[];
+  householdItemBudgetIds: string[];
+  targetSourceId: string;
+}
+```
+
+```json
+{
+  "workItemBudgetIds": ["budget-line-uuid-1", "budget-line-uuid-2"],
+  "householdItemBudgetIds": ["household-budget-line-uuid"],
+  "targetSourceId": "target-source-uuid"
+}
+```
+
+**Response** (200 OK):
+
+```typescript
+interface MoveBudgetLinesResponse {
+  movedWorkItemLines: number;
+  movedHouseholdItemLines: number;
+}
+```
+
+```json
+{
+  "movedWorkItemLines": 2,
+  "movedHouseholdItemLines": 1
+}
+```
+
+**Validation order:**
+
+The endpoint validates in this specific order:
+1. Source budget source exists (404 if missing)
+2. Target source ID is different from source ID (400 SAME_SOURCE if equal)
+3. Target budget source exists (404 if missing)
+4. At least one budget line ID is provided (400 EMPTY_SELECTION if both arrays empty)
+5. All budget line IDs belong to the source (409 STALE_OWNERSHIP if any missing or belong to different source)
+
+**Error responses:**
+
+| HTTP Status | Error Code    | When                                                                   |
+| ----------- | ------------- | ---------------------------------------------------------------------- |
+| 400         | `SAME_SOURCE` | targetSourceId equals sourceId                                        |
+| 400         | `EMPTY_SELECTION` | Both workItemBudgetIds and householdItemBudgetIds are empty arrays |
+| 401         | `UNAUTHORIZED` | No valid session                                                       |
+| 404         | `NOT_FOUND`    | Source or target budget source does not exist                          |
+| 409         | `STALE_OWNERSHIP` | Any budget line ID is missing or belongs to a different source        |
+
+**Behavior:**
+
+- The operation is atomic: either all budget lines are moved or none are (wrapped in a transaction).
+- Budget lines retain all their properties (planned amount, category, vendor, etc.) and only their `budget_source_id` and `updated_at` are changed.
+- Both empty arrays are allowed only if at least one is non-empty; providing two empty arrays triggers EMPTY_SELECTION.
+
+---
+
 ### Budget Overview Response Shape
 
 The budget overview provides aggregated project-level budget data for the dashboard. All fields are **computed** (not stored in the database).
