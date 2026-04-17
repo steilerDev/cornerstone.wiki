@@ -4071,20 +4071,6 @@ type ConfidenceLevel = 'own_estimate' | 'professional_estimate' | 'quote' | 'inv
 // Margin factors: own_estimate=0.20, professional_estimate=0.10, quote=0.05, invoice=0.00
 const CONFIDENCE_MARGINS: Record<ConfidenceLevel, number>;
 
-interface CategoryBudgetSummary {
-  categoryId: string | null; // null for "Uncategorized" virtual category
-  categoryName: string;
-  categoryColor: string | null;
-  minPlanned: number; // SUM of per-line: max(0, plannedAmount*(1-margin) - subsidyReduction)
-  maxPlanned: number; // SUM of per-line: max(0, plannedAmount*(1+margin) - subsidyReduction)
-  projectedMin: number; // Blended: invoiced lines use actualCost, non-invoiced use minPlanned
-  projectedMax: number; // Blended: invoiced lines use actualCost, non-invoiced use maxPlanned
-  actualCost: number; // SUM of all invoice amounts linked to budget lines in this category
-  actualCostPaid: number; // SUM of paid/claimed invoice amounts linked to budget lines in this category
-  actualCostClaimed: number; // SUM of claimed invoice amounts linked to budget lines in this category (subset of actualCostPaid)
-  budgetLineCount: number;
-}
-
 interface BudgetOverview {
   availableFunds: number; // SUM(total_amount) of active budget sources
   sourceCount: number; // Count of active budget sources
@@ -4109,8 +4095,6 @@ interface BudgetOverview {
 
   remainingVsMinPlannedWithPayback: number; // availableFunds + minTotalPayback - minPlanned
   remainingVsMaxPlannedWithPayback: number; // availableFunds + maxTotalPayback - maxPlanned
-
-  categorySummaries: CategoryBudgetSummary[];
 
   areaSummaries: AreaBudgetSummary[];
 
@@ -4156,11 +4140,6 @@ interface AreaBudgetSummary {
 - `remainingVsMinPlannedWithPayback` and `remainingVsMaxPlannedWithPayback` account for expected subsidy payback amounts. Formula: `availableFunds + totalPayback - totalPlanned`. This answers the question "how much remains if we receive the expected subsidy reimbursements?"
 - `subsidySummary.minTotalPayback` and `subsidySummary.maxTotalPayback` aggregate payback calculations across all work items that have linked, non-rejected subsidies. The min/max range reflects confidence margins on non-invoiced budget lines (same rules as the per-work-item `GET /api/work-items/:workItemId/subsidy-payback` endpoint).
 
-**Notes on the `categorySummaries` array:**
-
-- Each real budget category appears as one entry, sorted by `sortOrder` then `name`.
-- If any budget lines have no category (`budget_category_id IS NULL`), a virtual `"Uncategorized"` entry is appended at the end with `categoryId: null` and `categoryColor: null`.
-
 ---
 
 ### Budget Overview Endpoint
@@ -4194,34 +4173,6 @@ Returns aggregated project-level budget data for the dashboard. This endpoint co
     "remainingVsActualClaimed": 475000.0,
     "remainingVsMinPlannedWithPayback": 235000.0,
     "remainingVsMaxPlannedWithPayback": 147500.0,
-    "categorySummaries": [
-      {
-        "categoryId": "bc-materials",
-        "categoryName": "Materials",
-        "categoryColor": "#3B82F6",
-        "minPlanned": 120000.0,
-        "maxPlanned": 160000.0,
-        "projectedMin": 110000.0,
-        "projectedMax": 145000.0,
-        "actualCost": 45000.0,
-        "actualCostPaid": 40000.0,
-        "actualCostClaimed": 15000.0,
-        "budgetLineCount": 8
-      },
-      {
-        "categoryId": null,
-        "categoryName": "Uncategorized",
-        "categoryColor": null,
-        "minPlanned": 5000.0,
-        "maxPlanned": 7000.0,
-        "projectedMin": 5000.0,
-        "projectedMax": 7000.0,
-        "actualCost": 0,
-        "actualCostPaid": 0,
-        "actualCostClaimed": 0,
-        "budgetLineCount": 1
-      }
-    ],
     "areaSummaries": [
       {
         "areaId": "area-kitchen",
@@ -4264,7 +4215,6 @@ Returns aggregated project-level budget data for the dashboard. This endpoint co
 **Notes:**
 
 - Returns zero-valued fields when there is no budget data (no sources, no budget lines, no invoices). The response shape is always the same regardless of whether data exists.
-- `categorySummaries` is an empty array when there are no budget lines.
 - `areaSummaries` is a flat list of all area nodes, ordered by `sortOrder` ASC then `name` ASC. Each node's `planned` and `actual` totals roll up all work items in its subtree (the area itself plus all descendants). `planned` is the raw sum of `work_item_budgets.planned_amount` (no confidence-margin transformation). `actual` is the sum of non-quotation invoice amounts linked to those work items' budget lines. `variance = planned - actual`.
 - `areaSummaries` is an empty array when no areas exist.
 - `unassignedSummary` is an object when one or more work items have no area assignment (`area_id IS NULL`). It is `null` when all work items are assigned to an area (or there are no work items).
