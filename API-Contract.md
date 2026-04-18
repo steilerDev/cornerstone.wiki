@@ -771,7 +771,7 @@ Returns a paginated, filterable, sortable list of work items.
 | `status`         | string  | (none)       | Filter by status. One of: `not_started`, `in_progress`, `completed`                         |
 | `assignedUserId`   | string  | (none)       | Filter by assigned user UUID                                                                |
 | `assignedVendorId` | string  | (none)       | Filter by assigned vendor UUID                                                              |
-| `areaId`           | string  | (none)       | Filter by area UUID or comma-separated list of area UUIDs. For each supplied ID the server expands descendants server-side; results are the union of all matching subtrees. |
+| `areaId`           | string  | (none)       | Filter by area UUID or comma-separated list of area UUIDs. For each supplied ID the server expands descendants server-side; results are the union of all matching subtrees. Use the sentinel value `__none__` to include items with no area assignment (e.g., `?areaId=__none__` returns only unassigned items; `?areaId=__none__,<uuid>` returns unassigned items OR items in the specified area subtree). |
 | `q`                | string  | (none)       | Search title and description (case-insensitive substring match)                             |
 | `budgetLinesMin` | number  | (none)       | Filter: minimum budget line count (inclusive)                                                |
 | `budgetLinesMax` | number  | (none)       | Filter: maximum budget line count (inclusive)                                                |
@@ -5915,7 +5915,7 @@ Returns a paginated, filterable, sortable list of household items.
 | `category`  | string | (all)        | Filter by category ID (e.g., `hic-furniture`, `hic-appliances`). Must be a valid `household_item_categories.id`.   |
 | `status`    | string | (all)        | Filter by status (e.g., `planned`, `purchased`)                                                                    |
 | `vendorId`  | string | (all)        | Filter by vendor UUID                                                                                              |
-| `areaId`    | string | (all)        | Filter by area UUID                                                                                                |
+| `areaId`    | string | (all)        | Filter by area UUID or comma-separated list of area UUIDs. For each supplied ID the server expands descendants server-side; results are the union of all matching subtrees. Use the sentinel value `__none__` to include items with no area assignment (e.g., `?areaId=__none__` returns only unassigned items; `?areaId=__none__,<uuid>` returns unassigned items OR items in the specified area subtree). |
 | `q`         | string | (none)       | Full-text search across name, description                                                                          |
 | `plannedCostMin` | number | (none)       | Filter: minimum total planned cost (inclusive)                                                                      |
 | `plannedCostMax` | number | (none)       | Filter: maximum total planned cost (inclusive)                                                                      |
