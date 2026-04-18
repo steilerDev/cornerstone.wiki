@@ -4232,43 +4232,16 @@ Returns aggregated project-level budget data for the dashboard. This endpoint co
     "sourceCount": 2,
     "minPlanned": 280000.0,
     "maxPlanned": 370000.0,
-    "projectedMin": 265000.0,
-    "projectedMax": 340000.0,
     "actualCost": 85000.0,
     "actualCostPaid": 70000.0,
     "actualCostClaimed": 25000.0,
     "remainingVsMinPlanned": 220000.0,
     "remainingVsMaxPlanned": 130000.0,
-    "remainingVsProjectedMin": 235000.0,
-    "remainingVsProjectedMax": 160000.0,
     "remainingVsActualCost": 415000.0,
     "remainingVsActualPaid": 430000.0,
     "remainingVsActualClaimed": 475000.0,
     "remainingVsMinPlannedWithPayback": 235000.0,
     "remainingVsMaxPlannedWithPayback": 147500.0,
-    "areaSummaries": [
-      {
-        "areaId": "area-kitchen",
-        "name": "Kitchen",
-        "parentId": null,
-        "planned": 50000.0,
-        "actual": 12000.0,
-        "variance": 38000.0
-      },
-      {
-        "areaId": "area-kitchen-cabinets",
-        "name": "Kitchen Cabinets",
-        "parentId": "area-kitchen",
-        "planned": 20000.0,
-        "actual": 5000.0,
-        "variance": 15000.0
-      }
-    ],
-    "unassignedSummary": {
-      "planned": 5000.0,
-      "actual": 0.0,
-      "variance": 5000.0
-    },
     "subsidySummary": {
       "totalReductions": 15000.0,
       "activeSubsidyCount": 2,
@@ -4288,16 +4261,13 @@ Returns aggregated project-level budget data for the dashboard. This endpoint co
 **Notes:**
 
 - Returns zero-valued fields when there is no budget data (no sources, no budget lines, no invoices). The response shape is always the same regardless of whether data exists.
-- `areaSummaries` is a flat list of all area nodes, ordered by `sortOrder` ASC then `name` ASC. Each node's `planned` and `actual` totals roll up all work items in its subtree (the area itself plus all descendants). `planned` is the raw sum of `work_item_budgets.planned_amount` (no confidence-margin transformation). `actual` is the sum of non-quotation invoice amounts linked to those work items' budget lines. `variance = planned - actual`.
-- `areaSummaries` is an empty array when no areas exist.
-- `unassignedSummary` is an object when one or more work items have no area assignment (`area_id IS NULL`). It is `null` when all work items are assigned to an area (or there are no work items).
 - The overview endpoint has no query parameters -- it always returns the full project-level summary.
 
 ---
 
 ### Budget Breakdown Response Shape
 
-The budget breakdown provides an itemized cost breakdown grouped by category, with individual budget lines per item. Used by the expandable cost breakdown table on the budget dashboard.
+The budget breakdown provides an itemized cost breakdown grouped by hierarchical areas, with individual budget lines per item. Used by the expandable cost breakdown table on the budget dashboard.
 
 ```typescript
 type CostDisplay = 'actual' | 'projected' | 'mixed';
@@ -4328,29 +4298,21 @@ interface BreakdownWorkItem {
   budgetLines: BreakdownBudgetLine[];
 }
 
-interface BreakdownWorkItemCategory {
-  categoryId: string | null; // null for "Uncategorized" virtual category
-  categoryName: string;
-  categoryColor: string | null;
-  projectedMin: number;
+interface BreakdownArea<TItem> {
+  areaId: string | null;        // null = synthetic "Unassigned" bucket
+  name: string;
+  parentId: string | null;      // null = root node
+  color: string | null;
+  projectedMin: number;         // rolled-up across subtree
   projectedMax: number;
-  rawProjectedMin: number;
-  rawProjectedMax: number;
   actualCost: number;
   subsidyPayback: number;
+  rawProjectedMin: number;
+  rawProjectedMax: number;
   minSubsidyPayback: number;
-  items: BreakdownWorkItem[];
+  items: TItem[];               // items directly assigned to this area (not descendants)
+  children: BreakdownArea<TItem>[]; // pre-pruned child nodes
 }
-
-type HouseholdItemCategory =
-  | 'furniture'
-  | 'appliances'
-  | 'fixtures'
-  | 'decor'
-  | 'electronics'
-  | 'outdoor'
-  | 'storage'
-  | 'other';
 
 interface BreakdownHouseholdItem {
   householdItemId: string;
@@ -4366,18 +4328,6 @@ interface BreakdownHouseholdItem {
   budgetLines: BreakdownBudgetLine[];
 }
 
-interface BreakdownHouseholdItemCategory {
-  hiCategory: HouseholdItemCategory;
-  projectedMin: number;
-  projectedMax: number;
-  rawProjectedMin: number;
-  rawProjectedMax: number;
-  actualCost: number;
-  subsidyPayback: number;
-  minSubsidyPayback: number;
-  items: BreakdownHouseholdItem[];
-}
-
 interface BreakdownTotals {
   projectedMin: number;
   projectedMax: number;
@@ -4390,11 +4340,11 @@ interface BreakdownTotals {
 
 interface BudgetBreakdown {
   workItems: {
-    categories: BreakdownWorkItemCategory[];
+    areas: BreakdownArea<BreakdownWorkItem>[];
     totals: BreakdownTotals;
   };
   householdItems: {
-    categories: BreakdownHouseholdItemCategory[];
+    areas: BreakdownArea<BreakdownHouseholdItem>[];
     totals: BreakdownTotals;
   };
 }
@@ -4416,7 +4366,7 @@ interface BudgetBreakdown {
 
 #### `GET /api/budget/breakdown`
 
-Returns an itemized cost breakdown of all work items and household items, grouped by category. Each item includes its individual budget lines with planned amounts, confidence levels, and actual costs.
+Returns an itemized cost breakdown of all work items and household items, grouped by hierarchical areas. Each item includes its individual budget lines with planned amounts, confidence levels, and actual costs.
 
 **Auth required**: Yes
 
@@ -4426,15 +4376,34 @@ Returns an itemized cost breakdown of all work items and household items, groupe
 {
   "breakdown": {
     "workItems": {
-      "categories": [
+      "areas": [
         {
-          "categoryId": "bc-materials",
-          "categoryName": "Materials",
-          "categoryColor": "#3B82F6",
+          "areaId": null,
+          "name": "Unassigned",
+          "parentId": null,
+          "color": null,
+          "projectedMin": 5000.0,
+          "projectedMax": 7000.0,
+          "actualCost": 0,
+          "subsidyPayback": 0,
+          "rawProjectedMin": 5500.0,
+          "rawProjectedMax": 6500.0,
+          "minSubsidyPayback": 0,
+          "items": [],
+          "children": []
+        },
+        {
+          "areaId": "area-foundation",
+          "name": "Foundation",
+          "parentId": null,
+          "color": "#3B82F6",
           "projectedMin": 110000.0,
           "projectedMax": 145000.0,
           "actualCost": 45000.0,
           "subsidyPayback": 5000.0,
+          "rawProjectedMin": 115000.0,
+          "rawProjectedMax": 150000.0,
+          "minSubsidyPayback": 4800.0,
           "items": [
             {
               "workItemId": "wi-foundation",
@@ -4443,6 +4412,9 @@ Returns an itemized cost breakdown of all work items and household items, groupe
               "projectedMax": 105000.0,
               "actualCost": 45000.0,
               "subsidyPayback": 5000.0,
+              "rawProjectedMin": 85000.0,
+              "rawProjectedMax": 110000.0,
+              "minSubsidyPayback": 4800.0,
               "costDisplay": "mixed",
               "budgetLines": [
                 {
@@ -4451,7 +4423,8 @@ Returns an itemized cost breakdown of all work items and household items, groupe
                   "plannedAmount": 50000.0,
                   "confidence": "invoice",
                   "actualCost": 45000.0,
-                  "hasInvoice": true
+                  "hasInvoice": true,
+                  "isQuotation": false
                 },
                 {
                   "id": "bl-2",
@@ -4459,38 +4432,39 @@ Returns an itemized cost breakdown of all work items and household items, groupe
                   "plannedAmount": 30000.0,
                   "confidence": "professional_estimate",
                   "actualCost": 0,
-                  "hasInvoice": false
+                  "hasInvoice": false,
+                  "isQuotation": false
                 }
               ]
             }
-          ]
-        },
-        {
-          "categoryId": null,
-          "categoryName": "Uncategorized",
-          "categoryColor": null,
-          "projectedMin": 5000.0,
-          "projectedMax": 7000.0,
-          "actualCost": 0,
-          "subsidyPayback": 0,
-          "items": []
+          ],
+          "children": []
         }
       ],
       "totals": {
         "projectedMin": 115000.0,
         "projectedMax": 152000.0,
         "actualCost": 45000.0,
-        "subsidyPayback": 5000.0
+        "subsidyPayback": 5000.0,
+        "rawProjectedMin": 120500.0,
+        "rawProjectedMax": 156500.0,
+        "minSubsidyPayback": 4800.0
       }
     },
     "householdItems": {
-      "categories": [
+      "areas": [
         {
-          "hiCategory": "appliances",
+          "areaId": "area-kitchen",
+          "name": "Kitchen",
+          "parentId": null,
+          "color": "#10B981",
           "projectedMin": 8000.0,
           "projectedMax": 9600.0,
           "actualCost": 3500.0,
           "subsidyPayback": 0,
+          "rawProjectedMin": 8400.0,
+          "rawProjectedMax": 10080.0,
+          "minSubsidyPayback": 0,
           "items": [
             {
               "householdItemId": "hi-dishwasher",
@@ -4499,6 +4473,9 @@ Returns an itemized cost breakdown of all work items and household items, groupe
               "projectedMax": 3500.0,
               "actualCost": 3500.0,
               "subsidyPayback": 0,
+              "rawProjectedMin": 3500.0,
+              "rawProjectedMax": 3500.0,
+              "minSubsidyPayback": 0,
               "costDisplay": "actual",
               "budgetLines": [
                 {
@@ -4507,18 +4484,23 @@ Returns an itemized cost breakdown of all work items and household items, groupe
                   "plannedAmount": 3200.0,
                   "confidence": "invoice",
                   "actualCost": 3500.0,
-                  "hasInvoice": true
+                  "hasInvoice": true,
+                  "isQuotation": false
                 }
               ]
             }
-          ]
+          ],
+          "children": []
         }
       ],
       "totals": {
         "projectedMin": 8000.0,
         "projectedMax": 9600.0,
         "actualCost": 3500.0,
-        "subsidyPayback": 0
+        "subsidyPayback": 0,
+        "rawProjectedMin": 8400.0,
+        "rawProjectedMax": 10080.0,
+        "minSubsidyPayback": 0
       }
     }
   }
@@ -4533,11 +4515,13 @@ Returns an itemized cost breakdown of all work items and household items, groupe
 
 **Notes:**
 
-- Work item categories are sorted by `sortOrder` then `name`. If any budget lines have no category, a virtual `"Uncategorized"` entry is appended with `categoryId: null` and `categoryColor: null`.
-- Household item categories use the `HouseholdItemCategory` enum values directly (no separate category entity).
-- Items within each category are sorted by title/name.
-- Budget lines within each item are sorted by description.
-- Returns empty category arrays and zero totals when no budget data exists.
+- Work items and household items are grouped in hierarchical areas. Root areas (where `parentId === null`) appear at the top level, with their children nested in the `children` array.
+- Each area node contains rolled-up totals across its entire subtree (all descendants' items).
+- Items in each area are directly assigned to that area only (not descendants).
+- A synthetic `"Unassigned"` area node (`areaId: null`) appears first when one or more items have no area assignment.
+- Empty-subtree areas (containing no items in the subtree) are pruned from the response.
+- Areas are sorted by `sortOrder ASC` then `name ASC` at each level.
+- Returns empty area arrays and zero totals when no budget data exists.
 - The breakdown endpoint has no query parameters -- it always returns the full itemized breakdown.
 
 ---
