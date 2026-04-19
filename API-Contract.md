@@ -5885,6 +5885,7 @@ interface HouseholdItemDepDetail {
     title: string; // work item title or milestone title
     status: string | null; // work item status (null for milestones)
     endDate: string | null; // work item endDate or milestone targetDate
+    area: AreaSummary | null; // non-null only when predecessorType === 'work_item'; null for milestone predecessors
   };
 }
 
@@ -7295,6 +7296,7 @@ interface InvoiceBudgetLineResponse {
   parentItemId: string; // work item ID or household item ID
   parentItemTitle: string; // work item title or household item name
   parentItemType: 'work_item' | 'household_item';
+  parentItemArea: AreaSummary | null; // non-null only when parentItemType === 'work_item'; always null for household-item-linked lines
 
   createdAt: string;
   updatedAt: string;
@@ -7337,6 +7339,12 @@ Returns all budget lines linked to an invoice, with resolved details and the com
       "parentItemId": "wi-1",
       "parentItemTitle": "Foundation Work",
       "parentItemType": "work_item",
+      "parentItemArea": {
+        "id": "area-1",
+        "name": "Foundation",
+        "color": "#FF6B6B",
+        "ancestors": []
+      },
       "createdAt": "2026-03-15T10:00:00.000Z",
       "updatedAt": "2026-03-15T10:00:00.000Z"
     },
@@ -7355,6 +7363,12 @@ Returns all budget lines linked to an invoice, with resolved details and the com
       "parentItemId": "wi-1",
       "parentItemTitle": "Foundation Work",
       "parentItemType": "work_item",
+      "parentItemArea": {
+        "id": "area-1",
+        "name": "Foundation",
+        "color": "#FF6B6B",
+        "ancestors": []
+      },
       "createdAt": "2026-03-15T10:00:00.000Z",
       "updatedAt": "2026-03-15T10:00:00.000Z"
     }
@@ -7617,6 +7631,8 @@ interface DiaryEntrySummary {
   isAutomatic: boolean;
   sourceEntityType: string | null;
   sourceEntityId: string | null;
+  sourceEntityArea: AreaSummary | null; // non-null only when sourceEntityType === 'work_item'
+  sourceEntityTitle: string | null;
   photoCount: number;
   createdBy: { id: string; displayName: string } | null;
   createdAt: string;
@@ -7680,6 +7696,8 @@ List diary entries with pagination, filtering, and search. Results ordered by `e
       "isAutomatic": false,
       "sourceEntityType": null,
       "sourceEntityId": null,
+      "sourceEntityArea": null,
+      "sourceEntityTitle": null,
       "photoCount": 3,
       "createdBy": { "id": "user-1", "displayName": "Frank" },
       "createdAt": "2026-03-15T17:30:00.000Z",
