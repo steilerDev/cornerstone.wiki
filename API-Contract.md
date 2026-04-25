@@ -4424,7 +4424,8 @@ Returns an itemized cost breakdown of all work items and household items, groupe
                   "confidence": "invoice",
                   "actualCost": 45000.0,
                   "hasInvoice": true,
-                  "isQuotation": false
+                  "isQuotation": false,
+                  "budgetSourceId": "src-1"
                 },
                 {
                   "id": "bl-2",
@@ -4433,7 +4434,8 @@ Returns an itemized cost breakdown of all work items and household items, groupe
                   "confidence": "professional_estimate",
                   "actualCost": 0,
                   "hasInvoice": false,
-                  "isQuotation": false
+                  "isQuotation": false,
+                  "budgetSourceId": null
                 }
               ]
             }
@@ -4485,7 +4487,8 @@ Returns an itemized cost breakdown of all work items and household items, groupe
                   "confidence": "invoice",
                   "actualCost": 3500.0,
                   "hasInvoice": true,
-                  "isQuotation": false
+                  "isQuotation": false,
+                  "budgetSourceId": "src-2"
                 }
               ]
             }
@@ -4502,7 +4505,23 @@ Returns an itemized cost breakdown of all work items and household items, groupe
         "rawProjectedMax": 10080.0,
         "minSubsidyPayback": 0
       }
-    }
+    },
+    "budgetSources": [
+      {
+        "id": "src-1",
+        "name": "Primary Bank Loan",
+        "totalAmount": 800000.0,
+        "projectedMin": 220000.0,
+        "projectedMax": 340000.0
+      },
+      {
+        "id": "src-2",
+        "name": "Home Improvement Grant",
+        "totalAmount": 50000.0,
+        "projectedMin": 3500.0,
+        "projectedMax": 3500.0
+      }
+    ]
   }
 }
 ```
@@ -4522,7 +4541,9 @@ Returns an itemized cost breakdown of all work items and household items, groupe
 - Empty-subtree areas (containing no items in the subtree) are pruned from the response.
 - Areas are sorted by `sortOrder ASC` then `name ASC` at each level.
 - Returns empty area arrays and zero totals when no budget data exists.
-- The breakdown endpoint has no query parameters -- it always returns the full itemized breakdown.
+- The breakdown endpoint has no query parameters -- it always returns the full itemized breakdown (client-side filtering only).
+- Each `BreakdownBudgetLine` includes a `budgetSourceId` (string or null) indicating its assigned budget source. Lines with `budgetSourceId === null` are not assigned to any source.
+- The `budgetSources` array contains all budget sources that have at least one budget line assigned to them. Aggregate figures (`projectedMin` and `projectedMax`) represent the perspective-dependent cost range across all lines assigned to that source. The frontend computes `allocatedCost` at the active perspective and derives `remaining = totalAmount - allocatedCost`.
 
 ---
 
