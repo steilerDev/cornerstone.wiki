@@ -40,6 +40,9 @@ This page documents all security findings for Cornerstone, maintained by the `se
 | [Cache-Control: public on private data feeds](#medium-cache-control-public-on-private-data-feeds)                                                                   | Medium        | Resolved | #783 #936           |
 | [Feed ETag stability guarantee is weak](#low-feed-etag-stability-guarantee-is-weak)                                                                                 | Low           | Resolved | #783 #936           |
 | [DAV 401 responses missing WWW-Authenticate header](#low-dav-401-responses-missing-www-authenticate-header)                                                         | Low           | Open     | #936                |
+| [Invoice deposit date fields lack AJV pattern constraint](#informational-invoice-deposit-date-fields-lack-ajv-pattern-constraint)                                    | Informational | Open     | #1406               |
+| [Invoice deposit description lacks AJV maxLength](#informational-invoice-deposit-description-lacks-ajv-maxlength)                                                   | Informational | Open     | #1406               |
+| [GET deposits list endpoint has no response schema](#informational-get-deposits-list-endpoint-has-no-response-schema)                                               | Informational | Open     | #1406               |
 
 ---
 
@@ -1103,6 +1106,72 @@ CalDAV/CardDAV clients that strictly follow RFC 7235 may fail to prompt for cred
 
 ---
 
+### [INFORMATIONAL] Invoice Deposit Date Fields Lack AJV Pattern Constraint
+
+**OWASP Category**: A04 — Insecure Design (defense-in-depth gap)
+**Severity**: Informational
+**Status**: Open
+**Date Found**: 2026-05-10
+
+**Description**:
+The AJV body schemas in `invoiceDeposits.ts` declare `dueDate`, `paidDate`, and `claimedDate` as `{ type: 'string' }` without a `pattern` or `format: 'date'` constraint. The service layer correctly validates ISO 8601 format via a regex and `new Date()` calendar check, so invalid dates are rejected. The schema layer does not reject them first.
+
+**Affected Files**:
+
+- `server/src/routes/invoiceDeposits.ts` — `createDepositSchema` and `updateDepositSchema` date string properties
+
+**Remediation**:
+Add `pattern: '^\\d{4}-\\d{2}-\\d{2}$'` to the date string properties in the AJV schemas to enforce format at the schema layer before service logic is invoked.
+
+**Risk if Unaddressed**:
+No exploit path. Service-layer validation catches all invalid input. Schema-layer enforcement is a defence-in-depth improvement only.
+
+---
+
+### [INFORMATIONAL] Invoice Deposit Description Lacks AJV maxLength
+
+**OWASP Category**: A04 — Insecure Design (defense-in-depth gap)
+**Severity**: Informational
+**Status**: Open
+**Date Found**: 2026-05-10
+
+**Description**:
+The AJV body schemas for creating and updating invoice deposits declare `description` as `{ type: ['string', 'null'] }` without a `maxLength` constraint. The service layer enforces a 500-character limit and correctly rejects overlength input. Consistent with informational finding (preferences value field) from PR #708.
+
+**Affected Files**:
+
+- `server/src/routes/invoiceDeposits.ts` — `createDepositSchema` and `updateDepositSchema` description property
+
+**Remediation**:
+Add `maxLength: 500` to the `description` property in both schemas to make the constraint visible at the API contract layer and allow AJV to produce a schema-level 400 without entering service logic.
+
+**Risk if Unaddressed**:
+No exploit path. Service-layer validation catches overlength input. Schema-layer enforcement is a defence-in-depth improvement only.
+
+---
+
+### [INFORMATIONAL] GET Deposits List Endpoint Has No Response Schema
+
+**OWASP Category**: A05 — Security Misconfiguration (minor)
+**Severity**: Informational
+**Status**: Open
+**Date Found**: 2026-05-10
+
+**Description**:
+`listDepositsSchema` in `invoiceDeposits.ts` defines only a `params` schema with no `response` schema. Fastify AJV serialisation cannot strip unexpected fields from the response without a response schema. `assertInvoiceExists()` correctly returns 404 for unknown invoice IDs so there is no access-control gap. Consistent with patterns noted in PR #203 and PR #363 reviews.
+
+**Affected Files**:
+
+- `server/src/routes/invoiceDeposits.ts` — `listDepositsSchema` object (no `response` key)
+
+**Remediation**:
+Add a `response: { 200: { ... } }` schema to `listDepositsSchema` describing the `{ deposits: InvoiceDeposit[] }` shape.
+
+**Risk if Unaddressed**:
+No exploit path. No unexpected fields are present in the current response. Remediation improves type safety at the serialisation layer only.
+
+---
+
 ## Design Review Phase
 
 _No separate design-phase findings; security was reviewed inline with each implementation PR._
@@ -1140,3 +1209,4 @@ _No separate design-phase findings; security was reviewed inline with each imple
 | 2026-03-13 | EPIC-17 Story #747 — CalDAV/CardDAV Feed Endpoints (PR #783)                                                        | security-engineer |
 | 2026-03-17 | EPIC-17 Story #933 — CalDAV/CardDAV server with DAV token auth and vendor contacts (PR #936)                        | security-engineer |
 | 2026-03-22 | EPIC-19 Story #1146 — Backup & Restore (PR #1150)                                                                   | security-engineer |
+| 2026-05-10 | Issue #1403 — Invoice Deposits: Schema, CRUD API, Cascade (PR #1406)                                                | security-engineer |
