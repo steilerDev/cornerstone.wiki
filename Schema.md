@@ -2236,6 +2236,77 @@ CREATE INDEX idx_invoices_date ON invoices(date);
 
 ---
 
+### `invoice_deposits` Table
+
+**Purpose**: Tracks staged partial payments within a single invoice. Supports dividing an invoice into multiple deposit installments, each with its own due date and payment status.
+
+**Cascade behavior**: Deleting the parent invoice removes all associated deposits via `ON DELETE CASCADE`.
+
+**Migration file**: `server/src/db/migrations/0032_invoice_deposits.sql`
+
+```sql
+CREATE TABLE invoice_deposits (
+  id TEXT PRIMARY KEY,
+  invoice_id TEXT NOT NULL REFERENCES invoices(id) ON DELETE CASCADE,
+  amount REAL NOT NULL CHECK(amount > 0),
+  due_date TEXT NOT NULL,
+  paid_date TEXT,
+  claimed_date TEXT,
+  description TEXT,
+  status TEXT NOT NULL DEFAULT 'pending'
+    CHECK(status IN ('pending', 'paid', 'claimed')),
+  created_by TEXT REFERENCES users(id) ON DELETE SET NULL,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+
+CREATE INDEX idx_invoice_deposits_invoice_id
+  ON invoice_deposits (invoice_id);
+```
+
+**Columns:**
+
+| Column        | Type    | Constraints                          | Description                                                                       |
+| ------------- | ------- | ------------------------------------ | --------------------------------------------------------------------------------- |
+| `id`          | TEXT    | PRIMARY KEY                          | UUID of the deposit                                                                |
+| `invoice_id`  | TEXT    | NOT NULL, FK invoices(id) CASCADE    | Parent invoice; deleting the invoice removes this deposit                          |
+| `amount`      | REAL    | NOT NULL, > 0                        | Deposit amount (must be positive)                                                  |
+| `due_date`    | TEXT    | NOT NULL                             | Due date in YYYY-MM-DD format                                                     |
+| `paid_date`   | TEXT    | nullable                             | Set when status transitions to `paid` or `claimed`. YYYY-MM-DD format.             |
+| `claimed_date`| TEXT    | nullable                             | Set only when status is `claimed`. YYYY-MM-DD format.                              |
+| `description` | TEXT    | nullable, max 500 chars (app-level)  | Optional description of the deposit                                                |
+| `status`      | TEXT    | NOT NULL, DEFAULT 'pending'          | One of: `pending`, `paid`, `claimed`                                               |
+| `created_by`  | TEXT    | FK users(id) SET NULL                | User who created the deposit; nullable if user deleted                            |
+| `created_at`  | TEXT    | NOT NULL                             | ISO 8601 timestamp when created                                                   |
+| `updated_at`  | TEXT    | NOT NULL                             | ISO 8601 timestamp of last update                                                 |
+
+**Invariants:**
+
+- `amount > 0` enforced at the database level
+- `SUM(invoice_deposits.amount) ≤ invoices.amount` for any invoice_id (enforced application-side at create + update)
+- `paid_date` is set (non-null) when `status IN ('paid', 'claimed')`
+- `claimed_date` is set (non-null) only when `status = 'claimed'`
+
+**State Machine:**
+
+Allowed transitions:
+- `pending → paid`
+- `paid → claimed`
+- `paid → pending`
+- `claimed → paid`
+
+All other transitions are disallowed and return a 400 `INVALID_DEPOSIT_STATUS_TRANSITION` error.
+
+**Date Side-Effects:**
+
+When transitioning status:
+- `pending → paid`: Auto-set `paid_date = today()` (unless explicitly provided). Clear `claimed_date`.
+- `paid → claimed`: Auto-set `claimed_date = today()` (unless explicitly provided). Preserve `paid_date`.
+- `paid → pending`: Clear both `paid_date` and `claimed_date`.
+- `claimed → paid`: Clear `claimed_date`, preserve `paid_date`.
+
+---
+
 ### Migration File (0021 -- Discretionary Budget Source)
 
 `server/src/db/migrations/0021_discretionary_budget_source.sql`

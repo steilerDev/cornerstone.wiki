@@ -3163,6 +3163,7 @@ Deletes a vendor. Fails with 409 Conflict if the vendor has invoices or is refer
 
 ```typescript
 type InvoiceStatus = 'pending' | 'paid' | 'claimed';
+type InvoiceDepositStatus = 'pending' | 'paid' | 'claimed';
 
 interface InvoiceBudgetLineSummary {
   id: string; // invoice_budget_lines.id
@@ -3173,6 +3174,20 @@ interface InvoiceBudgetLineSummary {
   categoryName: string | null; // from the linked budget line's category
   categoryColor: string | null;
   plannedAmount: number; // from the linked budget line
+}
+
+interface InvoiceDeposit {
+  id: string;
+  invoiceId: string;
+  amount: number;                        // > 0
+  dueDate: string;                       // YYYY-MM-DD
+  paidDate: string | null;               // YYYY-MM-DD when status is paid or claimed
+  claimedDate: string | null;            // YYYY-MM-DD when status is claimed
+  description: string | null;            // max 500 chars
+  status: InvoiceDepositStatus;
+  createdBy: UserSummary | null;
+  createdAt: string;                     // ISO 8601 datetime
+  updatedAt: string;                     // ISO 8601 datetime
 }
 
 interface InvoiceResponse {
@@ -3187,6 +3202,8 @@ interface InvoiceResponse {
   notes: string | null;
   budgetLines: InvoiceBudgetLineSummary[]; // Linked budget lines with itemized amounts
   remainingAmount: number; // amount - SUM(budgetLines[].itemizedAmount)
+  deposits: InvoiceDeposit[]; // ordered by dueDate ASC, createdAt ASC
+  finalPaymentAmount: number; // amount - SUM(deposits[].amount), >= 0
   createdBy: UserSummary | null;
   createdAt: string; // ISO 8601
   updatedAt: string; // ISO 8601
@@ -3198,6 +3215,11 @@ interface InvoiceResponse {
 - `budgetLines` is always included in invoice responses (empty array if no budget lines are linked).
 - `remainingAmount` is computed server-side: `invoice.amount - SUM(budgetLines[].itemizedAmount)`. It represents the portion of the invoice not yet attributed to any budget line.
 - The previous `workItemBudgetId` field has been removed from the invoice response (EPIC-15). Budget line linkage is now exclusively managed through the `invoice_budget_lines` junction table.
+
+**Notes on `deposits` and `finalPaymentAmount`:**
+
+- `deposits` is ordered by `dueDate` ascending, then `createdAt` ascending. In list responses (e.g., `GET /api/invoices`, `GET /api/vendors/:vendorId/invoices`), this field is always an empty array and `finalPaymentAmount` always equals `invoice.amount` (payload optimization).
+- `finalPaymentAmount` is computed server-side: `invoice.amount - SUM(deposits[].amount)`. It represents the amount still awaiting payment after all deposit installments. Only populated in detail responses (e.g., `GET /api/invoices/:invoiceId`).
 
 **Notes on invoice status:**
 
@@ -3461,6 +3483,250 @@ Deletes an invoice.
 
 - Deleting an invoice will update the vendor's computed `outstandingBalance` and `invoiceCount` fields (visible in subsequent `GET /api/vendors/:id` responses).
 - The invoice must belong to the specified vendor. If the invoice exists but belongs to a different vendor, a 404 is returned.
+
+---
+
+### Invoice Deposits
+
+Invoice deposits track staged partial payments within a single invoice. A deposit goes through a state machine: `pending → paid`, `paid → claimed`, `paid → pending`, `claimed → paid`. Deposits are ordered by `dueDate` ascending, then `createdAt` ascending in response bodies.
+
+All deposit endpoints require authentication. Both admin and member roles can perform all operations (no role restriction).
+
+#### `GET /api/invoices/:invoiceId/deposits`
+
+Returns all deposits for a given invoice.
+
+**Auth required**: Yes
+
+**Path parameters:**
+
+| Parameter   | Type   | Description  |
+| ----------- | ------ | ------------ |
+| `invoiceId` | string | Invoice UUID |
+
+**Response** (200 OK):
+
+```json
+{
+  "deposits": [
+    {
+      "id": "dep-1",
+      "invoiceId": "inv-1",
+      "amount": 500.0,
+      "dueDate": "2026-04-01",
+      "paidDate": null,
+      "claimedDate": null,
+      "description": "First installment",
+      "status": "pending",
+      "createdBy": {
+        "id": "550e8400-e29b-41d4-a716-446655440000",
+        "displayName": "Admin User",
+        "email": "admin@example.com"
+      },
+      "createdAt": "2026-03-15T10:00:00.000Z",
+      "updatedAt": "2026-03-15T10:00:00.000Z"
+    }
+  ]
+}
+```
+
+**Error responses:**
+
+| HTTP Status | Error Code     | When                     |
+| ----------- | -------------- | ------------------------ |
+| 401         | `UNAUTHORIZED` | No valid session         |
+| 404         | `NOT_FOUND`    | Invoice ID does not exist |
+
+---
+
+#### `POST /api/invoices/:invoiceId/deposits`
+
+Creates a new deposit for an invoice. The `createdBy` is automatically set to the authenticated user.
+
+**Auth required**: Yes
+
+**Path parameters:**
+
+| Parameter   | Type   | Description  |
+| ----------- | ------ | ------------ |
+| `invoiceId` | string | Invoice UUID |
+
+**Request body:**
+
+```json
+{
+  "amount": 500.0,
+  "dueDate": "2026-04-01",
+  "description": "First installment",
+  "status": "pending",
+  "paidDate": null,
+  "claimedDate": null
+}
+```
+
+| Field          | Type   | Required | Validation                                                              |
+| -------------- | ------ | -------- | ----------------------------------------------------------------------- |
+| `amount`       | number | Yes      | Must be > 0                                                             |
+| `dueDate`      | string | Yes      | ISO 8601 date (YYYY-MM-DD)                                              |
+| `description`  | string | No       | Max 500 characters                                                      |
+| `status`       | string | No       | One of: `pending`, `paid`, `claimed`. Default: `pending`                |
+| `paidDate`     | string | No       | ISO 8601 date (YYYY-MM-DD). Only valid when status is `paid` or `claimed` |
+| `claimedDate`  | string | No       | ISO 8601 date (YYYY-MM-DD). Only valid when status is `claimed`        |
+
+**Invariant**: `SUM(deposits[].amount) ≤ invoice.amount` must hold for all deposits of a given invoice.
+
+**Response** (201 Created):
+
+```json
+{
+  "deposit": {
+    "id": "dep-1",
+    "invoiceId": "inv-1",
+    "amount": 500.0,
+    "dueDate": "2026-04-01",
+    "paidDate": null,
+    "claimedDate": null,
+    "description": "First installment",
+    "status": "pending",
+    "createdBy": {
+      "id": "550e8400-e29b-41d4-a716-446655440000",
+      "displayName": "Admin User",
+      "email": "admin@example.com"
+    },
+    "createdAt": "2026-03-15T10:00:00.000Z",
+    "updatedAt": "2026-03-15T10:00:00.000Z"
+  }
+}
+```
+
+**Error responses:**
+
+| HTTP Status | Error Code                         | When                                                                     |
+| ----------- | ---------------------------------- | ------------------------------------------------------------------------ |
+| 400         | `VALIDATION_ERROR`                 | Missing amount or dueDate, amount <= 0, invalid date format             |
+| 400         | `DEPOSITS_EXCEED_INVOICE_TOTAL`    | Sum of deposits would exceed invoice total                               |
+| 400         | `INVALID_DEPOSIT_STATUS_TRANSITION`| Status transition not allowed (e.g., creating with status `claimed`)    |
+| 400         | `INVALID_DEPOSIT_DATE_FOR_STATUS`  | paidDate/claimedDate set when status doesn't support them               |
+| 401         | `UNAUTHORIZED`                     | No valid session                                                         |
+| 404         | `NOT_FOUND`                        | Invoice ID does not exist                                                |
+
+---
+
+#### `PATCH /api/invoices/:invoiceId/deposits/:depositId`
+
+Updates a deposit. All fields are optional; only provided fields are updated. The `updatedAt` timestamp is set automatically.
+
+**Auth required**: Yes
+
+**Path parameters:**
+
+| Parameter   | Type   | Description    |
+| ----------- | ------ | -------------- |
+| `invoiceId` | string | Invoice UUID   |
+| `depositId` | string | Deposit UUID   |
+
+**Request body** (all fields optional, at least one required):
+
+```json
+{
+  "amount": 600.0,
+  "dueDate": "2026-04-05",
+  "description": "Revised first installment",
+  "status": "paid",
+  "paidDate": "2026-04-02"
+}
+```
+
+| Field         | Type           | Validation                                                             |
+| ------------- | -------------- | ---------------------------------------------------------------------- |
+| `amount`      | number         | Must be > 0. Sum of all deposits must not exceed invoice total.        |
+| `dueDate`     | string         | ISO 8601 date (YYYY-MM-DD)                                             |
+| `description` | string \| null | Max 500 characters; null clears the field                              |
+| `status`      | string         | One of: `pending`, `paid`, `claimed`. Transitions must be allowed.     |
+| `paidDate`    | string \| null | ISO 8601 date (YYYY-MM-DD). Only valid when status is `paid` or `claimed` |
+| `claimedDate` | string \| null | ISO 8601 date (YYYY-MM-DD). Only valid when status is `claimed`       |
+
+**State Machine & Date Side-Effects:**
+
+Allowed transitions:
+- `pending → paid`: Auto-sets `paidDate = today()` unless `paidDate` is supplied in the request. Clears `claimedDate`.
+- `paid → claimed`: Auto-sets `claimedDate = today()` unless `claimedDate` is supplied in the request. Preserves `paidDate`.
+- `paid → pending`: Clears both `paidDate` and `claimedDate`.
+- `claimed → paid`: Clears `claimedDate`, preserves `paidDate`.
+
+Any other transition (e.g., `pending → claimed`, `pending → pending`) is disallowed and returns 400 `INVALID_DEPOSIT_STATUS_TRANSITION`.
+
+**Response** (200 OK):
+
+```json
+{
+  "deposit": {
+    "id": "dep-1",
+    "invoiceId": "inv-1",
+    "amount": 600.0,
+    "dueDate": "2026-04-05",
+    "paidDate": "2026-04-02",
+    "claimedDate": null,
+    "description": "Revised first installment",
+    "status": "paid",
+    "createdBy": {
+      "id": "550e8400-e29b-41d4-a716-446655440000",
+      "displayName": "Admin User",
+      "email": "admin@example.com"
+    },
+    "createdAt": "2026-03-15T10:00:00.000Z",
+    "updatedAt": "2026-03-15T10:30:00.000Z"
+  }
+}
+```
+
+**Error responses:**
+
+| HTTP Status | Error Code                         | When                                                                     |
+| ----------- | ---------------------------------- | ------------------------------------------------------------------------ |
+| 400         | `VALIDATION_ERROR`                 | Invalid field values (amount <= 0, invalid date format, etc.)           |
+| 400         | `DEPOSITS_EXCEED_INVOICE_TOTAL`    | Sum of deposits would exceed invoice total                               |
+| 400         | `INVALID_DEPOSIT_STATUS_TRANSITION`| Transition not allowed                                                   |
+| 400         | `INVALID_DEPOSIT_DATE_FOR_STATUS`  | paidDate/claimedDate set when status doesn't support them               |
+| 401         | `UNAUTHORIZED`                     | No valid session                                                         |
+| 404         | `NOT_FOUND`                        | Invoice or deposit does not exist, or deposit does not belong to invoice |
+
+---
+
+#### `DELETE /api/invoices/:invoiceId/deposits/:depositId`
+
+Deletes a deposit.
+
+**Auth required**: Yes
+
+**Path parameters:**
+
+| Parameter   | Type   | Description    |
+| ----------- | ------ | -------------- |
+| `invoiceId` | string | Invoice UUID   |
+| `depositId` | string | Deposit UUID   |
+
+**Response** (204 No Content): Empty body.
+
+**Error responses:**
+
+| HTTP Status | Error Code     | When                                                                     |
+| ----------- | -------------- | ---------------------------------------------------------------------- |
+| 401         | `UNAUTHORIZED` | No valid session                                                         |
+| 404         | `NOT_FOUND`    | Invoice or deposit does not exist, or deposit does not belong to invoice |
+
+---
+
+### Vendor-Scoped Deposit Endpoints
+
+The same deposit operations are also available under vendor scope for consistency:
+
+- `GET   /api/vendors/:vendorId/invoices/:invoiceId/deposits`
+- `POST   /api/vendors/:vendorId/invoices/:invoiceId/deposits`
+- `PATCH  /api/vendors/:vendorId/invoices/:invoiceId/deposits/:depositId`
+- `DELETE /api/vendors/:vendorId/invoices/:invoiceId/deposits/:depositId`
+
+These endpoints follow the exact same specifications as their `/api/invoices` counterparts. The only difference is the URL path includes `vendorId` for consistency with vendor-scoped invoice operations. Both URL prefixes are equivalent and served by identical handlers.
 
 ---
 
@@ -5231,31 +5497,34 @@ The `details` field is omitted entirely (not `null`) when there is no additional
 
 All error codes are defined as an `ErrorCode` string literal union type in `@cornerstone/shared`. The `code` field in every error response is constrained to one of these values.
 
-| Error Code               | HTTP Status | Description                  | When Used                                                                                                  |
-| ------------------------ | ----------- | ---------------------------- | ---------------------------------------------------------------------------------------------------------- |
-| `NOT_FOUND`              | 404         | Resource not found           | A specific entity (by ID) does not exist                                                                   |
-| `ROUTE_NOT_FOUND`        | 404         | API route not found          | The requested `/api/*` path does not match any registered route                                            |
-| `VALIDATION_ERROR`       | 400         | Request validation failed    | Request body, query params, or path params fail JSON schema validation; or business logic validation fails |
-| `UNAUTHORIZED`           | 401         | Not authenticated            | No valid session/token provided                                                                            |
-| `FORBIDDEN`              | 403         | Not authorized               | Authenticated but insufficient permissions                                                                 |
-| `CONFLICT`               | 409         | Resource conflict            | Duplicate unique constraint, optimistic locking conflict                                                   |
-| `INTERNAL_ERROR`         | 500         | Internal server error        | Unhandled/unexpected server errors                                                                         |
-| `SETUP_REQUIRED`         | --          | Setup needed                 | No users exist (returned in `GET /api/auth/me` response body, not as an error)                             |
-| `SETUP_COMPLETE`         | 403         | Setup already done           | `POST /api/auth/setup` called when users already exist                                                     |
-| `INVALID_CREDENTIALS`    | 401         | Authentication failed        | Wrong email/password on login or password change                                                           |
-| `ACCOUNT_DEACTIVATED`    | 401         | Account disabled             | Deactivated user attempting to log in                                                                      |
-| `SELF_DEACTIVATION`      | 409         | Cannot deactivate self       | Admin trying to deactivate their own account                                                               |
-| `LAST_ADMIN`             | 409         | Cannot remove last admin     | Attempting to demote or deactivate the only remaining admin                                                |
-| `OIDC_NOT_CONFIGURED`    | 404         | OIDC not available           | OIDC env vars not set                                                                                      |
-| `OIDC_ERROR`             | 502         | OIDC provider error          | OIDC provider returned an error or is unreachable                                                          |
-| `EMAIL_CONFLICT`         | 409         | Email already in use         | OIDC user's email matches a different auth provider's user                                                 |
-| `CIRCULAR_DEPENDENCY`    | 409         | Circular dependency detected | Adding a work item dependency would create a cycle in the dependency graph                                 |
-| `DUPLICATE_DEPENDENCY`   | 409         | Duplicate dependency         | A dependency between the same predecessor and successor already exists                                     |
-| `CATEGORY_IN_USE`        | 409         | Budget category in use       | Budget category is referenced by work items or subsidy programs and cannot be deleted                      |
-| `VENDOR_IN_USE`          | 409         | Vendor in use                | Vendor has invoices or is referenced by budget lines and cannot be deleted                                 |
-| `BUDGET_SOURCE_IN_USE`   | 409         | Budget source in use         | Budget source is referenced by budget lines and cannot be deleted                                          |
-| `SUBSIDY_PROGRAM_IN_USE` | 409         | Subsidy program in use       | Subsidy program is referenced by work items and cannot be deleted                                          |
-| `BUDGET_LINE_IN_USE`     | 409         | Budget line in use           | Budget line has linked invoices and cannot be deleted                                                      |
+| Error Code                         | HTTP Status | Description                    | When Used                                                                                                  |
+| ---------------------------------- | ----------- | ------------------------------ | ---------------------------------------------------------------------------------------------------------- |
+| `NOT_FOUND`                        | 404         | Resource not found             | A specific entity (by ID) does not exist                                                                   |
+| `ROUTE_NOT_FOUND`                  | 404         | API route not found            | The requested `/api/*` path does not match any registered route                                            |
+| `VALIDATION_ERROR`                 | 400         | Request validation failed      | Request body, query params, or path params fail JSON schema validation; or business logic validation fails |
+| `UNAUTHORIZED`                     | 401         | Not authenticated              | No valid session/token provided                                                                            |
+| `FORBIDDEN`                        | 403         | Not authorized                 | Authenticated but insufficient permissions                                                                 |
+| `CONFLICT`                         | 409         | Resource conflict              | Duplicate unique constraint, optimistic locking conflict                                                   |
+| `INTERNAL_ERROR`                   | 500         | Internal server error          | Unhandled/unexpected server errors                                                                         |
+| `SETUP_REQUIRED`                   | --          | Setup needed                   | No users exist (returned in `GET /api/auth/me` response body, not as an error)                             |
+| `SETUP_COMPLETE`                   | 403         | Setup already done             | `POST /api/auth/setup` called when users already exist                                                     |
+| `INVALID_CREDENTIALS`              | 401         | Authentication failed          | Wrong email/password on login or password change                                                           |
+| `ACCOUNT_DEACTIVATED`              | 401         | Account disabled               | Deactivated user attempting to log in                                                                      |
+| `SELF_DEACTIVATION`                | 409         | Cannot deactivate self         | Admin trying to deactivate their own account                                                               |
+| `LAST_ADMIN`                       | 409         | Cannot remove last admin       | Attempting to demote or deactivate the only remaining admin                                                |
+| `OIDC_NOT_CONFIGURED`              | 404         | OIDC not available             | OIDC env vars not set                                                                                      |
+| `OIDC_ERROR`                       | 502         | OIDC provider error            | OIDC provider returned an error or is unreachable                                                          |
+| `EMAIL_CONFLICT`                   | 409         | Email already in use           | OIDC user's email matches a different auth provider's user                                                 |
+| `CIRCULAR_DEPENDENCY`              | 409         | Circular dependency detected   | Adding a work item dependency would create a cycle in the dependency graph                                 |
+| `DUPLICATE_DEPENDENCY`             | 409         | Duplicate dependency           | A dependency between the same predecessor and successor already exists                                     |
+| `CATEGORY_IN_USE`                  | 409         | Budget category in use         | Budget category is referenced by work items or subsidy programs and cannot be deleted                      |
+| `VENDOR_IN_USE`                    | 409         | Vendor in use                  | Vendor has invoices or is referenced by budget lines and cannot be deleted                                 |
+| `BUDGET_SOURCE_IN_USE`             | 409         | Budget source in use           | Budget source is referenced by budget lines and cannot be deleted                                          |
+| `SUBSIDY_PROGRAM_IN_USE`           | 409         | Subsidy program in use         | Subsidy program is referenced by work items and cannot be deleted                                          |
+| `BUDGET_LINE_IN_USE`               | 409         | Budget line in use             | Budget line has linked invoices and cannot be deleted                                                      |
+| `DEPOSITS_EXCEED_INVOICE_TOTAL`    | 400         | Deposits exceed invoice total  | Sum of deposit amounts would exceed the invoice total amount                                               |
+| `INVALID_DEPOSIT_STATUS_TRANSITION`| 400         | Invalid deposit status transition | Attempted status transition is not allowed by the state machine                                            |
+| `INVALID_DEPOSIT_DATE_FOR_STATUS`  | 400         | Invalid date for deposit status | `paidDate` or `claimedDate` set when the status does not support it                                        |
 
 ### Validation Error Details
 
