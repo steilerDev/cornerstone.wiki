@@ -716,7 +716,7 @@ interface WorkItemBudgetLine {
   budgetSource: BudgetSourceSummary | null;
   vendor: VendorSummary | null;
   actualCost: number; // Computed: sum of all linked invoices
-  actualCostPaid: number; // Computed: sum of linked invoices with status 'paid' or 'claimed'
+  actualCostPaid: number; // Computed: aggregates per-deposit 'paid'/'claimed' contributions (proportional split) + residual when parent invoice is 'paid'/'claimed'
   invoiceCount: number; // Computed: count of linked invoices
   createdBy: UserSummary | null;
   createdAt: string;
@@ -3901,9 +3901,9 @@ interface BudgetSourceResponse {
   totalAmount: number;
   usedAmount: number; // Computed: SUM(planned_amount) of linked budget lines (planned allocation perspective)
   availableAmount: number; // Computed: totalAmount - usedAmount (planned perspective)
-  claimedAmount: number; // Computed: SUM(amount) of claimed invoices on linked budget lines (actual drawdown perspective)
+  claimedAmount: number; // Computed: aggregates per-deposit 'claimed' contributions (proportional split) + residual when parent invoice is 'claimed'
   actualAvailableAmount: number; // Computed: totalAmount - claimedAmount (actual perspective)
-  paidAmount: number; // Computed: SUM(amount) of paid invoices on linked budget lines
+  paidAmount: number; // Computed: aggregates per-deposit 'paid'+'claimed' (everything-non-pending) contributions (proportional split) + residual when parent invoice is 'paid'/'claimed'
   projectedAmount: number; // Computed: blended projection using confidence margins for non-invoiced lines
   isDiscretionary: boolean; // true for the system-managed Discretionary Funding source
   interestRate: number | null;
@@ -3920,11 +3920,18 @@ interface BudgetSourceResponse {
 
 - `usedAmount` represents the **planned allocation perspective** -- the sum of `planned_amount` from all `work_item_budgets` rows referencing this source. It reflects how much of the source has been earmarked for budget lines.
 - `availableAmount` is `totalAmount - usedAmount`, showing how much planned capacity remains.
-- `claimedAmount` represents the **actual drawdown perspective** -- the sum of `amount` from invoices with status `claimed` that are linked (via `work_item_budget_id`) to budget lines referencing this source. It reflects how much has actually been drawn down from the financing source.
+- `claimedAmount` represents the **actual drawdown perspective** -- the sum of `claimed` contributions from invoices linked (via `invoice_budget_lines`) to budget lines referencing this source. When an invoice has deposits, contributions are split proportionally across deposit statuses and the residual amount (see "Deposit-aware aggregation" below).
+- `unclaimedAmount` represents the sum of `paid` contributions (non-claimed, non-pending) from linked invoices, using the same proportional split.
+- `paidAmount` equals `claimedAmount + unclaimedAmount` (i.e., all non-pending contributions).
 - `actualAvailableAmount` is `totalAmount - claimedAmount`, showing how much of the source's funds remain after actual drawdowns.
-- `paidAmount` represents the sum of invoice amounts with status `paid` that are linked to budget lines referencing this source.
 - `projectedAmount` is a blended projection: invoiced budget lines use actual cost, non-invoiced lines apply confidence margins to `planned_amount`.
 - `isDiscretionary` is `true` only for the system-managed "Discretionary Funding" source (seeded by migration 0021). This source captures invoice remainder amounts and budget lines with no assigned source. It cannot be deleted or have its `sourceType` changed.
+
+**Deposit-aware aggregation:** When an invoice has deposits, each `invoice_budget_lines` row's contribution is split proportionally:
+- Each deposit `d` contributes `ibl.itemizedAmount × (d.amount / invoice.amount)` under `d.status` (e.g., a 5000€ deposit on a 10000€ invoice contributes 50% of the itemized amount under that deposit's status).
+- The residual contributes `ibl.itemizedAmount × ((invoice.amount − Σ d.amount) / invoice.amount)` under the parent invoice's `status`.
+- Zero-deposit invoices behave identically to before: 100% of `ibl.itemizedAmount` contributes under the parent invoice's `status`.
+- Implemented in `server/src/services/shared/depositAggregateUtils.ts`.
 
 ---
 
