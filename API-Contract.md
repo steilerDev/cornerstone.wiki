@@ -8175,14 +8175,15 @@ Promote a draft to a saved entry. Optionally accepts final field overrides that 
 | ------ | -------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
 | 400    | `VALIDATION_ERROR`   | Saved-entry validation fails (empty body, missing entryDate, missing type-specific required fields). The entry remains a draft. |
 | 400    | `INVALID_METADATA`   | Metadata shape does not match schema. The entry remains a draft.                                                                |
-| 400    | `IMMUTABLE_ENTRY`    | Cannot promote an automatic entry, or the entry is already `status: 'saved'`.                                                   |
+| 400    | `ALREADY_SAVED`      | The entry is already `status: 'saved'` — promote is a no-op.                                                                    |
+| 403    | `IMMUTABLE_ENTRY`    | Cannot promote an automatic entry.                                                                                              |
 | 404    | `NOT_FOUND`          | Diary entry does not exist                                                                                                      |
 
 **Notes:**
 
 - Promotion is atomic: if validation fails, no fields are persisted and `status` remains `'draft'`.
 - A saved entry cannot be reverted to a draft.
-- Calling promote on an already-saved entry returns `400 IMMUTABLE_ENTRY` to signal client confusion (use `PATCH /api/diary-entries/:id` instead).
+- Calling promote on an already-saved entry returns `400 ALREADY_SAVED` to signal client confusion (use `PATCH /api/diary-entries/:id` instead).
 
 ---
 
