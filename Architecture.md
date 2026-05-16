@@ -419,6 +419,14 @@ Paperless-ngx integration is enabled when both `PAPERLESS_URL` and `PAPERLESS_AP
 
 Backup functionality is enabled when `BACKUP_DIR` is set. If unset, all `/api/backups/*` endpoints return 503. Backups are `.tar.gz` archives of the entire app data directory, using SQLite's `backup()` API for database consistency. Automatic scheduling uses `node-cron` (in-process, no external cron dependency). Restore replaces the app data directory and exits the process; Docker's restart policy brings it back up.
 
+### Diary Drafts
+
+| Variable                       | Default | Description                                                                                                                       |
+| ------------------------------ | ------- | --------------------------------------------------------------------------------------------------------------------------------- |
+| `DIARY_DRAFT_RETENTION_DAYS`   | `30`    | Number of days a draft diary entry can sit untouched before the daily orphan-cleanup job hard-deletes it (and its photos). Set to `0` to disable cleanup. |
+
+The orphan cleanup job is a `node-cron` task that runs daily at `03:00` server time (in-process, sharing the scheduler pattern with `backupService`). It deletes diary entries where `status = 'draft' AND updated_at < datetime('now', '-N days')`. Photo cascade uses the existing `deletePhotosForEntity` path. See ADR-022 for the full draft model.
+
 ## Deployment
 
 - Single Docker container built from a multi-stage Dockerfile

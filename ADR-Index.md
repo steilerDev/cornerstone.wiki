@@ -25,4 +25,5 @@ Architectural Decision Records for the Cornerstone project. Each ADR documents a
 | [ADR-019](ADR-019-Discretionary-Funding)                    | Discretionary Funding Budget Source: System-Managed Sentinel Row         | Accepted |
 | [ADR-020](ADR-020-Construction-Diary-Architecture)          | Construction Diary Architecture: JSON Metadata + Fire-and-Forget Events  | Accepted |
 | [ADR-021](ADR-021-Internationalization-Architecture)        | Internationalization Architecture: react-i18next + Static Bundles        | Accepted |
+| [ADR-022](ADR-022-Diary-Drafts)                             | Diary Drafts via Status Column on `diary_entries`                        | Accepted |
 | [ADR-028](ADR-028-Areas-Trades-Structured-Dimensions)       | Areas & Trades: Structured Dimensions Replacing Tags                     | Accepted |

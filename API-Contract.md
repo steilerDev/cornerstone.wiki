@@ -7924,6 +7924,12 @@ The construction diary provides a timeline of manual entries and automatic syste
 interface DiaryEntrySummary {
   id: string;
   entryType: DiaryEntryType;
+  /**
+   * Lifecycle status. `'saved'` for finalized entries (the default for all
+   * pre-existing rows); `'draft'` for in-progress entries created by the
+   * auto-draft flow. See ADR-022.
+   */
+  status: 'draft' | 'saved';
   entryDate: string; // ISO 8601 date (YYYY-MM-DD)
   title: string | null;
   body: string;
@@ -7953,7 +7959,8 @@ type DiaryEntryType =
   | 'milestone_delay'
   | 'budget_breach'
   | 'auto_reschedule'
-  | 'subsidy_status';
+  | 'subsidy_status'
+  | 'invoice_created';
 ```
 
 ### Diary Endpoints
@@ -7966,15 +7973,18 @@ List diary entries with pagination, filtering, and search. Results ordered by `e
 
 **Query parameters:**
 
-| Parameter   | Type    | Default | Description                                           |
-| ----------- | ------- | ------- | ----------------------------------------------------- |
-| `page`      | integer | `1`     | Page number (1-indexed)                               |
-| `pageSize`  | integer | `50`    | Items per page (max 100)                              |
-| `type`      | string  | (all)   | Comma-separated entry types to include                |
-| `dateFrom`  | string  | (none)  | ISO date — include entries on or after this date      |
-| `dateTo`    | string  | (none)  | ISO date — include entries on or before this date     |
-| `automatic` | boolean | (all)   | `true` = only automatic, `false` = only manual        |
-| `q`         | string  | (none)  | Full-text search on title and body (case-insensitive) |
+| Parameter   | Type    | Default | Description                                                                                                                |
+| ----------- | ------- | ------- | -------------------------------------------------------------------------------------------------------------------------- |
+| `page`      | integer | `1`     | Page number (1-indexed)                                                                                                    |
+| `pageSize`  | integer | `50`    | Items per page (max 100)                                                                                                   |
+| `type`      | string  | (all)   | Comma-separated entry types to include                                                                                     |
+| `dateFrom`  | string  | (none)  | ISO date — include entries on or after this date                                                                           |
+| `dateTo`    | string  | (none)  | ISO date — include entries on or before this date                                                                          |
+| `automatic` | boolean | (all)   | `true` = only automatic, `false` = only manual                                                                             |
+| `status`    | string  | (all)   | `draft` or `saved`. When omitted, both are returned (timeline default — drafts appear with `status: 'draft'`). See ADR-022. |
+| `q`         | string  | (none)  | Full-text search on title and body (case-insensitive)                                                                      |
+
+**Default-status guidance:** the diary timeline (`GET /api/diary-entries` with no `status` filter) returns drafts so the user can resume work-in-progress entries. Any caller that surfaces diary entries **outside** the timeline (dashboard "Recent diary" tile, future PDF export, any reporting query) MUST pass `status=saved` explicitly. See ADR-022 for the full read-path checklist.
 
 **Response** (200 OK):
 
@@ -8017,11 +8027,11 @@ List diary entries with pagination, filtering, and search. Results ordered by `e
 
 #### `POST /api/diary-entries`
 
-Create a new manual diary entry. Only manual entry types are accepted.
+Create a new manual diary entry, either as a fully-validated saved entry or as a relaxed-validation draft. Only manual entry types are accepted. See ADR-022 for the draft model.
 
 **Auth required**: Yes
 
-**Request body:**
+**Request body (saved entry):**
 
 ```json
 {
@@ -8037,23 +8047,33 @@ Create a new manual diary entry. Only manual entry types are accepted.
 }
 ```
 
-| Field       | Type   | Required | Description                                                                 |
-| ----------- | ------ | -------- | --------------------------------------------------------------------------- |
-| `entryType` | string | Yes      | Must be a manual type: daily_log, site_visit, delivery, issue, general_note |
-| `entryDate` | string | Yes      | ISO 8601 date (YYYY-MM-DD)                                                  |
-| `title`     | string | No       | Optional short title                                                        |
-| `body`      | string | Yes      | Free-text content                                                           |
-| `metadata`  | object | No       | Type-specific structured fields (validated per type)                        |
+**Request body (draft):**
 
-**Response** (201 Created): `DiaryEntryDetail`
+```json
+{
+  "entryType": "daily_log",
+  "status": "draft"
+}
+```
+
+| Field       | Type   | Required                  | Description                                                                                                                  |
+| ----------- | ------ | ------------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
+| `entryType` | string | Yes                       | Must be a manual type: `daily_log`, `site_visit`, `delivery`, `issue`, `general_note`. Immutable after creation.             |
+| `status`    | string | No (default: `'saved'`)   | `'draft'` for an in-progress entry with relaxed validation. `'saved'` (or omitted) for full validation.                      |
+| `entryDate` | string | Yes when `status=saved`   | ISO 8601 date (YYYY-MM-DD). Optional for drafts; the server defaults to today.                                               |
+| `title`     | string | No                        | Optional short title.                                                                                                        |
+| `body`      | string | Yes when `status=saved`   | Free-text content. Optional/empty for drafts.                                                                                |
+| `metadata`  | object | No                        | Type-specific structured fields. Shape validation (enum values, types) is always enforced; required-field presence is not enforced for drafts. |
+
+**Response** (201 Created): `DiaryEntryDetail` — note that `status` echoes back as `'draft'` or `'saved'`.
 
 **Error responses:**
 
-| Status | Code                 | When                                              |
-| ------ | -------------------- | ------------------------------------------------- |
-| 400    | `VALIDATION_ERROR`   | Missing required fields or invalid field values   |
-| 400    | `INVALID_METADATA`   | Metadata does not match schema for the entry type |
-| 400    | `INVALID_ENTRY_TYPE` | Entry type is an automatic type (not manual)      |
+| Status | Code                 | When                                                                                          |
+| ------ | -------------------- | --------------------------------------------------------------------------------------------- |
+| 400    | `VALIDATION_ERROR`   | Missing required fields (saved only), invalid field values, or invalid `status`               |
+| 400    | `INVALID_METADATA`   | Metadata shape does not match schema for the entry type (applies to drafts and saved)         |
+| 400    | `INVALID_ENTRY_TYPE` | Entry type is an automatic type (not manual)                                                  |
 
 ---
 
@@ -8073,11 +8093,16 @@ Get a single diary entry by ID.
 
 ---
 
-#### `PUT /api/diary-entries/:id`
+#### `PATCH /api/diary-entries/:id`
 
-Update a manual diary entry. Automatic entries cannot be updated.
+Update a manual diary entry. Automatic entries cannot be updated. The `entryType` and `status` are immutable on this endpoint — use `PATCH /api/diary-entries/:id/promote` to transition a draft to saved.
 
 **Auth required**: Yes
+
+**Validation behaviour:**
+
+- If the entry is currently `status === 'draft'`, validation is relaxed (same rules as `POST` with `status='draft'`).
+- If the entry is `status === 'saved'`, full validation applies (body must be non-empty if provided, type-specific metadata still validated).
 
 **Request body:**
 
@@ -8109,14 +8134,61 @@ Update a manual diary entry. Automatic entries cannot be updated.
 | ------ | ------------------ | ------------------------------------------------- |
 | 400    | `VALIDATION_ERROR` | Invalid field values                              |
 | 400    | `INVALID_METADATA` | Metadata does not match schema for the entry type |
-| 400    | `IMMUTABLE_ENTRY`  | Cannot update an automatic entry                  |
+| 400    | `IMMUTABLE_ENTRY`  | Cannot update an automatic or signed entry        |
 | 404    | `NOT_FOUND`        | Diary entry does not exist                        |
+
+---
+
+#### `PATCH /api/diary-entries/:id/promote`
+
+Promote a draft to a saved entry. Optionally accepts final field overrides that are applied to the draft before validation runs (so the client can save and promote in one call). Returns the entry with `status: 'saved'` on success.
+
+**Auth required**: Yes
+
+**Request body** (all fields optional):
+
+```json
+{
+  "entryDate": "2026-03-15",
+  "title": "Foundation work day 3",
+  "body": "Concrete pour completed for south wall...",
+  "metadata": {
+    "weather": "sunny",
+    "temperatureCelsius": 18,
+    "workersOnSite": 5
+  }
+}
+```
+
+| Field       | Type   | Required | Description                                                                                |
+| ----------- | ------ | -------- | ------------------------------------------------------------------------------------------ |
+| `entryDate` | string | No       | Final value to set before promotion; falls back to the draft's current `entryDate`.        |
+| `title`     | string | No       | Final value (or `null` to clear).                                                          |
+| `body`      | string | No       | Final value; required to be non-empty after merge (else `VALIDATION_ERROR`).               |
+| `metadata`  | object | No       | Final value; type-specific required fields must be present after merge.                    |
+
+**Response** (200 OK): `DiaryEntryDetail` with `status: 'saved'`.
+
+**Error responses:**
+
+| Status | Code                 | When                                                                                                                            |
+| ------ | -------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
+| 400    | `VALIDATION_ERROR`   | Saved-entry validation fails (empty body, missing entryDate, missing type-specific required fields). The entry remains a draft. |
+| 400    | `INVALID_METADATA`   | Metadata shape does not match schema. The entry remains a draft.                                                                |
+| 400    | `IMMUTABLE_ENTRY`    | Cannot promote an automatic entry, or the entry is already `status: 'saved'`.                                                   |
+| 404    | `NOT_FOUND`          | Diary entry does not exist                                                                                                      |
+
+**Notes:**
+
+- Promotion is atomic: if validation fails, no fields are persisted and `status` remains `'draft'`.
+- A saved entry cannot be reverted to a draft.
+- Calling promote on an already-saved entry returns `400 IMMUTABLE_ENTRY` to signal client confusion (use `PATCH /api/diary-entries/:id` instead).
 
 ---
 
 #### `DELETE /api/diary-entries/:id`
 
-Delete a manual diary entry and its associated photos. Automatic entries cannot be deleted.
+Delete a manual diary entry (draft or saved) and its associated photos. Automatic entries cannot be deleted.
 
 **Auth required**: Yes
 
@@ -8133,30 +8205,9 @@ Delete a manual diary entry and its associated photos. Automatic entries cannot 
 
 #### `GET /api/diary-entries/export`
 
-Export diary entries as a PDF document. Includes all entry types within the date range, with embedded photo thumbnails and signatures.
+> **Not currently exposed.** The PDF export endpoint was removed during EPIC-13 UAT. The endpoint shape and request/response contract documented here are reserved for the future re-introduction of the feature. When re-implemented, it MUST filter to `status = 'saved'` by default to exclude drafts from the export (per ADR-022).
 
-**Auth required**: Yes
 
-**Query parameters:**
-
-| Parameter  | Type   | Default | Description                                       |
-| ---------- | ------ | ------- | ------------------------------------------------- |
-| `dateFrom` | string | (none)  | ISO date — include entries on or after this date  |
-| `dateTo`   | string | (none)  | ISO date — include entries on or before this date |
-
-**Response** (200 OK):
-
-- Content-Type: `application/pdf`
-- Content-Disposition: `attachment; filename="diary-export-{dateFrom}-{dateTo}.pdf"` (or `diary-export.pdf` if no date range specified)
-- Body: PDF binary
-
-**Error responses:**
-
-| Status | Code               | When                |
-| ------ | ------------------ | ------------------- |
-| 400    | `VALIDATION_ERROR` | Invalid date format |
-
----
 
 ### Photo Attachments for Diary Entries
 

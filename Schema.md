@@ -2385,6 +2385,7 @@ See [ADR-020](ADR-020-Construction-Diary-Architecture) for the full architectura
 | `created_by`         | TEXT    | REFERENCES users(id) ON DELETE SET NULL                                                                                                                                                                       | User who created the entry (NULL for system or deleted users)     |
 | `created_at`         | TEXT    | NOT NULL                                                                                                                                                                                                      | ISO 8601 timestamp, set on insert                                 |
 | `updated_at`         | TEXT    | NOT NULL                                                                                                                                                                                                      | ISO 8601 timestamp, updated on every modification                 |
+| `status`             | TEXT    | NOT NULL DEFAULT `'saved'` CHECK(status IN ('draft', 'saved'))                                                                                                                                                | Lifecycle status (added in migration 0033, ADR-022). Drafts have relaxed validation and are auto-pruned. |
 
 **Entry types:**
 
@@ -2425,15 +2426,24 @@ See [ADR-020](ADR-020-Construction-Diary-Architecture) for the full architectura
 
 | Index                             | Columns                                | Type                            | Rationale                                            |
 | --------------------------------- | -------------------------------------- | ------------------------------- | ---------------------------------------------------- |
-| `idx_diary_entries_entry_date`    | `entry_date DESC, created_at DESC`     | INDEX                           | Timeline view: entries sorted by date (newest first) |
-| `idx_diary_entries_entry_type`    | `entry_type`                           | INDEX                           | Filter entries by type                               |
-| `idx_diary_entries_is_automatic`  | `is_automatic`                         | INDEX                           | Filter manual vs system-generated entries            |
-| `idx_diary_entries_source_entity` | `source_entity_type, source_entity_id` | INDEX (partial: WHERE NOT NULL) | Find diary entries for a specific source entity      |
+| `idx_diary_entries_entry_date`    | `entry_date DESC, created_at DESC`     | INDEX                                 | Timeline view: entries sorted by date (newest first)                            |
+| `idx_diary_entries_entry_type`    | `entry_type`                           | INDEX                                 | Filter entries by type                                                          |
+| `idx_diary_entries_is_automatic`  | `is_automatic`                         | INDEX                                 | Filter manual vs system-generated entries                                       |
+| `idx_diary_entries_source_entity` | `source_entity_type, source_entity_id` | INDEX (partial: WHERE NOT NULL)       | Find diary entries for a specific source entity                                 |
+| `idx_diary_entries_status_updated`| `status, updated_at`                   | INDEX (partial: WHERE status='draft') | Orphan cleanup query (`WHERE status = 'draft' AND updated_at < ?`) — ADR-022    |
 
 **Immutability rules:**
 
-- Manual entries are editable: `title`, `body`, `metadata`, `entry_date` can be updated. `entry_type` and `is_automatic` cannot be changed after creation.
+- Manual entries are editable: `title`, `body`, `metadata`, `entry_date` can be updated. `entry_type`, `is_automatic`, and `status` cannot be changed via the standard update endpoint.
+- A draft (`status = 'draft'`) is promoted to a saved entry (`status = 'saved'`) via the dedicated promotion endpoint, which atomically applies any final field overrides and runs full saved-entry validation. A saved entry cannot be reverted to a draft.
 - Automatic entries are completely immutable: cannot be updated or deleted. They serve as an audit trail.
+
+**Draft lifecycle (added in migration 0033, ADR-022):**
+
+- Drafts are created when the user makes the first meaningful interaction on the create form (typing into a field that blurs, attaching a photo, picking a value). The server-side draft holds the photos and field state durably.
+- Drafts allow `body` to be empty and `entry_date` to be missing (the server defaults to today). Type-specific required metadata fields (e.g., `inspectorName` on `site_visit`) are not enforced until promotion.
+- Drafts are visible in the timeline `GET /api/diary-entries` response (with `status: 'draft'`) so the user can resume them. Callers that surface diary entries outside the timeline (dashboard tile, future exports) must filter with `status=saved`.
+- Orphan cleanup: a daily cron job (03:00 server time) deletes drafts where `updated_at` is older than `DIARY_DRAFT_RETENTION_DAYS` (default `30`). Cascade deletes attached photos via the existing `deletePhotosForEntity` path. Set the env var to `0` to disable the job.
 
 **Photo attachments:**
 
