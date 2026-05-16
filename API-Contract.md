@@ -3806,7 +3806,9 @@ Returns a paginated list of all invoices across all vendors. Supports filtering 
   "summary": {
     "pending": { "count": 5, "totalAmount": 12500.0 },
     "paid": { "count": 30, "totalAmount": 75000.0 },
-    "claimed": { "count": 7, "totalAmount": 17500.0 }
+    "claimed": { "count": 7, "totalAmount": 17500.0 },
+    "quotation": { "count": 0, "totalAmount": 0.0 },
+    "overdue": { "count": 2, "totalAmount": 5000.0 }
   },
   "filterMeta": {
     "amount": { "min": 150.0, "max": 25000.0 }
@@ -3817,6 +3819,7 @@ Returns a paginated list of all invoices across all vendors. Supports filtering 
 **Notes:**
 
 - The `summary` field is always the **global** unfiltered summary across all invoices, regardless of the current filter or search parameters. This provides consistent dashboard-level totals.
+- `summary.overdue` includes pending invoices with a `dueDate` before today (local time). This is a subset of `summary.pending` and helps highlight invoices requiring immediate attention.
 - Results are sorted by `date` descending by default (newest invoices first).
 - The `q` parameter searches invoice numbers using case-insensitive substring matching.
 
