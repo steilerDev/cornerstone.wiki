@@ -140,6 +140,7 @@ Reference these tokens in all component CSS. They automatically adapt to dark mo
 | `--color-text-inverse`     | `#ffffff` (white)    | `#111827` (gray-900) | Text on dark/inverse surfaces |
 | `--color-text-placeholder` | `#9ca3af` (gray-400) | `#475569`            | Form input placeholders       |
 | `--color-text-disabled`    | `#9ca3af` (gray-400) | `#475569`            | Disabled form elements        |
+| `--color-text-quoted`      | `#6b7280` (gray-500) | `#94a3b8` (slate-200) | Quoted (not-yet-final) amounts — budget lines linked to quotation-status invoices. Lighter than `--color-text-secondary` to signal "provisional." Meets WCAG AA (4.6:1 light, 5.8:1 dark). Use `--color-text-secondary` for vendor names and secondary labels; reserve `--color-text-quoted` specifically for monetary values in `quotation` status. |
 
 ### Borders
 
