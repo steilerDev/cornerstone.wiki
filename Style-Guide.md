@@ -1091,5 +1091,78 @@ The brand primary color is **blue-500 (`rgb(59,130,246)` / `#3b82f6`)**. This ap
 
 ---
 
-_Last updated: Shared Components — Badge, SearchPicker, Modal, Skeleton, EmptyState, FormError_
+---
+
+## Photo Annotator Pattern
+
+The **PhotoAnnotator** component (in `client/src/components/photos/PhotoAnnotator/`) is an in-modal drawing editor that layers an SVG overlay on top of a photo and exposes a ToolPalette for shape drawing. It opens within the existing `PhotoViewer` modal shell.
+
+### Layout Structure
+
+Three vertical zones within the annotator:
+
+1. **ToolPalette** — horizontal bar at the top (`56px`); `background: var(--color-bg-primary)`; `border-bottom: 1px solid var(--color-border)`
+2. **Photo + SVG canvas** — `flex: 1`; dark background (`var(--color-overlay)`); photo is `object-fit: contain`; SVG overlay is `position: absolute; inset: 0; touch-action: none`
+3. **Action bar** — `56px`; same style as `PhotoViewer` info bar (`rgba(0,0,0,0.7)` background); contains Cancel (`shared.btnSecondary`) and Save (`shared.btnPrimary`)
+
+### AnnotatorIconButton Sub-Pattern
+
+A reusable icon button class for both the ToolPalette and the PhotoViewer info-bar additions. Two surface variants:
+
+- **Dark surface** (info bar, over `rgba(0,0,0,0.7)`): transparent background, white icon, `rgba(255,255,255,0.15)` hover background, `box-shadow: 0 0 0 2px rgba(255,255,255,0.6)` focus ring
+- **Light surface** (ToolPalette): transparent background, `var(--color-text-secondary)` icon, `var(--color-bg-hover)` hover, `var(--shadow-focus)` focus ring (standard blue)
+
+Minimum touch target: `44×44px` on all breakpoints.
+
+**Active tool state** (light surface): `background: var(--color-primary-bg)`; `color: var(--color-primary)`; `border: 1px solid var(--color-primary)`.
+
+### PhotoViewer Info-Bar Additions
+
+Three icon buttons added to the right side of the info bar, visible conditionally:
+
+| Button | Visibility | Icon |
+|---|---|---|
+| Annotate | Always (authenticated) | Pencil SVG |
+| View Original toggle | Only when `photo.annotatedAt != null` | Eye / Eye-slash SVG |
+| Clear Annotations | Only when `photo.annotatedAt != null` | Trash SVG |
+
+Clear Annotations opens a `Modal` confirmation dialog (not `window.confirm()`).
+
+### Annotation Color Constants
+
+Annotation colors are **fixed content values** — they must not be design tokens and must not change with dark mode. Define them as TypeScript constants:
+
+```ts
+export const ANNOTATION_COLORS = {
+  red:    '#dc2626',
+  yellow: '#facc15',
+  green:  '#22c55e',
+  blue:   '#3b82f6',
+  black:  '#000000',
+  white:  '#ffffff',
+} as const;
+```
+
+Color swatches use `background-color` set via `style` prop (inlined fixed hex). This is the sole exception to the no-hardcoded-hex rule in component CSS — these are user-visible content colors, not theming.
+
+### SVG Shape Visuals
+
+| State | Treatment |
+|---|---|
+| Draft (dragging) | Current color stroke, `stroke-dasharray: 6 4`, `opacity: 0.8` |
+| Committed (Rectangle) | Solid stroke, `fill: none`, `opacity: 1` |
+| Committed (Highlight) | No stroke, `fill` at `fill-opacity="0.4"` |
+| Selected | Shape + bounding box (`stroke: var(--color-primary)`, dashed) + 8 resize handles (8×8px `<rect>`, fill `var(--color-bg-primary)`, stroke `var(--color-primary)`) |
+
+### Dark Mode
+
+No local `[data-theme="dark"]` blocks needed in the annotator CSS. All surfaces use semantic tokens that switch automatically. The info bar and action bar are theme-invariant dark overlays.
+
+### `prefers-reduced-motion`
+
+Wrap all `transform` and `transition` rules in `@media (prefers-reduced-motion: no-preference)` blocks (positive guard). This applies to swatch hover scale and all icon button background-color transitions.
+
+---
+
+_Last updated: Photo Annotator pattern added (Story #1473)_
 _Managed by the `ux-designer` agent_
