@@ -2875,6 +2875,42 @@ DELETE FROM household_item_categories WHERE id = 'hic-storage'
 
 ---
 
+## Photo Annotations
+
+Photos may carry a baked-in markup overlay (rectangles, arrows, callouts, etc.). The overlay is rendered client-side and persisted as a separate file (`annotated.png`) alongside the original; the database carries a single timestamp column indicating whether an annotated variant exists.
+
+### Changes to `photos`
+
+| Column         | Type | Constraints | Description                                                                                                                                                                       |
+| -------------- | ---- | ----------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `annotated_at` | TEXT | NULL        | ISO timestamp of the last successful annotation save (`PUT /api/photos/:id/annotation`). `NULL` means no `annotated.png` exists on disk and clients should serve `original.<ext>`. |
+
+**Semantics:**
+
+- `annotated_at` is set when `PUT /api/photos/:id/annotation` succeeds and the annotated PNG is written.
+- `annotated_at` is reset to `NULL` when `DELETE /api/photos/:id/annotation` clears the overlay.
+- `annotated_at` is the source of truth: the file system is treated as a cache. If the file is missing but the column is set, the API treats the photo as if no annotated variant exists (returns the original). The reverse case (file present, column NULL) is treated as if no annotated variant exists and the file may be cleaned up.
+- The thumbnail (`thumbnail.webp`) is regenerated from the annotated image whenever `annotated_at` is set, and from `original.<ext>` whenever it is cleared. The thumbnail file path is unchanged; clients use cache-busting query params (e.g. `?v=<annotatedAt-millis>`) when the annotation state changes.
+
+### Migration File (0034 -- Photo Annotations)
+
+`server/src/db/migrations/0034_photo_annotations.sql`
+
+```sql
+-- Migration 0034: Add annotated_at column to photos table
+-- This column stores the ISO timestamp of the last annotation bake.
+-- When non-null, annotated.png exists in the photo's directory.
+ALTER TABLE photos ADD COLUMN annotated_at TEXT;
+```
+
+**Migration notes:**
+
+- Purely additive: the column is `NULL`able with no default, so existing rows are left unmodified and the migration runs in O(1) at the table-metadata level.
+- No index is added. The column is only ever read by primary-key photo lookups; there is no query that filters by `annotated_at` across the table.
+- No rollback is required for forward compatibility — `annotated.png` files are ignored by application code when `annotated_at IS NULL`. If a true rollback is needed, drop the column via a table rebuild and delete any `annotated.png` files in `PHOTO_STORAGE_PATH/<photo-id>/`.
+
+---
+
 ## Deviation Log
 
 | Date       | Page Section                                            | Deviation                                                                                                                                                                                                                                                                                                                                                                                               | Resolution                                                                                                                                                                                                                                                                               |

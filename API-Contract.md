@@ -8270,6 +8270,133 @@ Automatic diary entries are created internally by the `diaryEventService`. These
 
 ---
 
+## Photo Endpoints
+
+Photos are polymorphic attachments addressed by `entity_type` + `entity_id`. They are uploaded once and may be referenced by diary entries, rooms, surfaces, and other entities. Each photo is persisted on disk as `original.<ext>` plus a derived `thumbnail.webp`; an optional `annotated.png` variant carries a baked-in markup overlay.
+
+### Photo Response Shape
+
+```typescript
+interface Photo {
+  id: string;
+  entityType: string; // e.g. 'diary_entry', 'room', 'surface'
+  entityId: string;
+  originalFilename: string;
+  mimeType: string;
+  fileSize: number;
+  width: number | null;
+  height: number | null;
+  takenAt: string | null; // ISO timestamp from EXIF, if available
+  caption: string | null;
+  sortOrder: number;
+  createdBy: { id: string; displayName: string } | null;
+  createdAt: string;
+  updatedAt: string;
+  annotatedAt: string | null; // ISO timestamp of the last successful annotation save; non-null means an annotated variant exists
+  fileUrl: string; // `/api/photos/:id/file`
+  thumbnailUrl: string; // `/api/photos/:id/thumbnail`
+}
+```
+
+`annotatedAt` mirrors the `photos.annotated_at` database column. Clients use it to:
+
+- decide whether to show an "annotated" badge on the photo card;
+- determine whether `DELETE /api/photos/:id/annotation` should be offered;
+- bust browser caches on `fileUrl`/`thumbnailUrl` (e.g. `?v=<annotatedAt-millis>`) after an annotation save or clear.
+
+### `GET /api/photos/:id/file`
+
+Serve the photo binary as a stream.
+
+**Auth:** any authenticated user.
+
+**Query parameters:**
+
+| Parameter | Type   | Required | Description                                                                                                                                                                  |
+| --------- | ------ | -------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `variant` | string | No       | `original` forces serving the original even when an annotated variant exists. Omitted (or any other value) returns the annotated variant if `annotated_at` is set, else original. |
+
+Unknown query parameters (e.g. `?v=<timestamp>` for cache-busting) are ignored.
+
+**Response headers:**
+
+- `Content-Type`: `image/png` when serving `annotated.png`; otherwise the photo's stored `mime_type`.
+- `Cache-Control`: `public, max-age=31536000, immutable`. Because the URL itself is stable, clients SHOULD append a cache-buster (e.g. `?v=<annotatedAt-millis>` or `?v=<updatedAt-millis>`) when the annotated variant is saved or cleared, so the previously cached body is bypassed.
+
+**Errors:**
+
+| Status | Code              | When                                                  |
+| ------ | ----------------- | ----------------------------------------------------- |
+| 401    | `UNAUTHENTICATED` | No active session                                     |
+| 404    | `NOT_FOUND`       | Photo record missing, or the requested file is absent |
+
+### `PUT /api/photos/:id/annotation`
+
+Save (or replace) the annotated variant for a photo. The client uploads the fully-baked PNG produced by the annotation editor — the server does not compose the overlay, it only persists what it is given and regenerates the thumbnail.
+
+**Auth:** any authenticated user.
+
+**Request:** `multipart/form-data` with a single field:
+
+| Field  | Type | Required | Description                                  |
+| ------ | ---- | -------- | -------------------------------------------- |
+| `file` | blob | Yes      | The annotated image as a PNG. MIME ignored. |
+
+**Constraints:**
+
+- File size MUST NOT exceed `PHOTO_MAX_FILE_SIZE_MB` (default 20 MB) — the same limit used by `POST /api/photos`.
+
+**Success:** `200 OK`
+
+```json
+{
+  "photo": { "id": "…", "annotatedAt": "2026-05-17T13:42:11.503Z", "…": "…" }
+}
+```
+
+The returned `Photo` carries the freshly-updated `annotatedAt`.
+
+**Side effects:**
+
+- Writes `annotated.png` into the photo's storage directory, atomically replacing any prior annotated file.
+- Regenerates `thumbnail.webp` from the annotated image so list views immediately reflect the markup.
+- Sets `photos.annotated_at = NOW()` in the database.
+
+**Errors:**
+
+| Status | Code                | When                                                                |
+| ------ | ------------------- | ------------------------------------------------------------------- |
+| 400    | `VALIDATION_ERROR`  | `file` missing, or the uploaded PNG exceeds `PHOTO_MAX_FILE_SIZE_MB` |
+| 401    | `UNAUTHENTICATED`   | No active session                                                   |
+| 404    | `NOT_FOUND`         | Photo record does not exist                                         |
+
+### `DELETE /api/photos/:id/annotation`
+
+Clear the annotated variant for a photo. The original file and metadata are untouched.
+
+**Auth:** any authenticated user.
+
+**Request body:** none.
+
+**Success:** `204 No Content`.
+
+**Side effects:**
+
+- Deletes `annotated.png` from the photo's storage directory (idempotent — succeeds even if no annotated variant exists).
+- Regenerates `thumbnail.webp` from the original image (`original.<ext>`).
+- Sets `photos.annotated_at = NULL`.
+
+**Errors:**
+
+| Status | Code              | When                        |
+| ------ | ----------------- | --------------------------- |
+| 401    | `UNAUTHENTICATED` | No active session           |
+| 404    | `NOT_FOUND`       | Photo record does not exist |
+
+> Updating the `Photo Attachments for Diary Entries` section above: the listed CRUD endpoints are unchanged. The annotation endpoints are available to any caller that owns a photo entity (diary, room, surface, …) — they are not diary-specific.
+
+---
+
 ## EPIC-17: CalDAV/CardDAV Feed Endpoints
 
 Feed endpoints provide calendar and contact data in standard formats for external calendar and address book applications. These endpoints are registered under the `/feeds` prefix (outside the `/api/` namespace) and require no authentication.
