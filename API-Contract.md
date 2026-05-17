@@ -715,12 +715,24 @@ interface WorkItemBudgetLine {
   budgetCategory: BudgetCategoryResponse | null;
   budgetSource: BudgetSourceSummary | null;
   vendor: VendorSummary | null;
-  actualCost: number; // Computed: sum of all linked invoices
-  actualCostPaid: number; // Computed: aggregates per-deposit 'paid'/'claimed' contributions (proportional split) + residual when parent invoice is 'paid'/'claimed'
+  actualCost: number; // Computed: sum of itemized amounts from ALL linked invoices, including quotations. See "Quotation handling for `actualCost`" below.
+  actualCostPaid: number; // Computed: aggregates per-deposit 'paid'/'claimed' contributions (proportional split) + residual when parent invoice is 'paid'/'claimed'. Excludes quotations.
   invoiceCount: number; // Computed: count of linked invoices
+  invoiceLink: BudgetLineInvoiceLink | null; // The (at most one) linked invoice; null if unlinked
   createdBy: UserSummary | null;
   createdAt: string;
   updatedAt: string;
+}
+
+interface BudgetLineInvoiceLink {
+  invoiceBudgetLineId: string;
+  invoiceId: string;
+  invoiceNumber: string | null;
+  invoiceDate: string;
+  invoiceStatus: InvoiceStatus;
+  itemizedAmount: number;
+  vendorId: string | null; // Denormalized from the invoice's vendor
+  vendorName: string | null; // Denormalized from the invoice's vendor (may be null only if the vendor row has no name)
 }
 
 interface BudgetSourceSummary {
@@ -4281,7 +4293,9 @@ interface BudgetSourceBudgetLinesResponse {
         "invoiceNumber": "INV-001",
         "invoiceDate": "2026-02-05T00:00:00.000Z",
         "invoiceStatus": "claimed",
-        "itemizedAmount": 250.00
+        "itemizedAmount": 250.00,
+        "vendorId": "vendor-uuid",
+        "vendorName": "Home Depot"
       },
       "quantity": 10,
       "unit": "pieces",
@@ -4315,9 +4329,9 @@ interface BudgetSourceBudgetLinesResponse {
   - `parentName`: The title (work item) or name (household item) of the parent entity
   - `area`: The area that the parent entity is assigned to (null if parent has no area)
   - `hasClaimedInvoice`: Boolean indicating whether any linked invoice has status `'claimed'`
-- `actualCost`: Sum of all linked invoice itemized amounts (any status)
-- `actualCostPaid`: Sum of linked invoices with status `'paid'` or `'claimed'`
-- `invoiceLink`: The first linked invoice summary (null if no invoices linked); reflects the primary invoice for the budget line
+- `actualCost`: Sum of itemized amounts from all linked invoices including quotations (any status). For quotation-linked lines, treat as a point estimate and apply ±5% (`CONFIDENCE_MARGINS.quote`) when surfacing a min/max range. See "Quotation handling for `actualCost`".
+- `actualCostPaid`: Sum of linked invoices with status `'paid'` or `'claimed'`. Quotations are always excluded.
+- `invoiceLink`: The first linked invoice summary (null if no invoices linked); reflects the primary invoice for the budget line. Includes denormalized `vendorId` / `vendorName` so callers do not need a separate vendor fetch.
 - The `area` field in the response is null if the parent work item/household item has no area assignment
 - All invoice and related data is computed at query time (not stored)
 
@@ -4427,11 +4441,11 @@ interface BudgetOverview {
   minPlanned: number; // Total min with confidence margins and subsidy reductions
   maxPlanned: number; // Total max with confidence margins and subsidy reductions
 
-  projectedMin: number; // Blended: invoiced lines use actualCost, non-invoiced use minPlanned
-  projectedMax: number; // Blended: invoiced lines use actualCost, non-invoiced use maxPlanned
+  projectedMin: number; // Blended: invoiced lines use actualCost (quotation lines use actualCost × 0.95); non-invoiced use minPlanned
+  projectedMax: number; // Blended: invoiced lines use actualCost (quotation lines use actualCost × 1.05); non-invoiced use maxPlanned
 
-  actualCost: number; // All invoices linked to budget lines
-  actualCostPaid: number; // Paid/claimed invoices only
+  actualCost: number; // Sum of itemized amounts from all linked invoices (any status, INCLUDING quotations)
+  actualCostPaid: number; // Paid/claimed invoices only (excludes quotations)
   actualCostClaimed: number; // Claimed invoices only (subset of actualCostPaid)
 
   remainingVsMinPlanned: number; // availableFunds - minPlanned
@@ -7842,13 +7856,15 @@ interface BudgetLineInvoiceLink {
   invoiceDate: string;
   invoiceStatus: InvoiceStatus;
   itemizedAmount: number;
+  vendorId: string | null; // Denormalized from invoice's vendor (for the work-item view's vendor display)
+  vendorName: string | null;
 }
 
 // Added to the existing budget line response shape:
 interface WorkItemBudgetLineResponse {
   // ... existing fields ...
-  actualCost: number; // NOW: SUM(itemized_amount) from invoice_budget_lines
-  actualCostPaid: number; // SUM(itemized_amount) where invoice status IN ('paid','claimed')
+  actualCost: number; // NOW: SUM(itemized_amount) from invoice_budget_lines (all statuses, incl. quotations)
+  actualCostPaid: number; // SUM(itemized_amount) where invoice status IN ('paid','claimed') — excludes quotations
   invoiceCount: number; // COUNT of distinct invoices linked via invoice_budget_lines
   invoiceLink: BudgetLineInvoiceLink | null; // The linked invoice (null if unlinked)
 }
@@ -7860,6 +7876,18 @@ interface WorkItemBudgetLineResponse {
 - Since each budget line can be linked to at most one invoice (exclusive linking), `invoiceLink` is a single object (not an array).
 - `actualCost` and `actualCostPaid` are now computed from `invoice_budget_lines.itemized_amount` instead of the full `invoices.amount`. This is a behavioral change: previously the full invoice amount was attributed to the linked budget line. Now only the itemized portion is attributed.
 - `invoiceCount` remains the count of distinct linked invoices (always 0 or 1 under the exclusive linking constraint, but kept as a count for forward compatibility).
+- `vendorId` / `vendorName` are denormalized onto the link so the work-item view can render the vendor without a separate `GET /api/invoices/:id`. Added in EPIC-15 follow-up (bug #1441). May be null only when the underlying vendor row has no name.
+
+#### Quotation handling for `actualCost`
+
+`actualCost` includes quotation-status invoices. This means for a budget line linked to a single quotation, `actualCost` is the quoted itemized amount (a point estimate). Consumers that wish to express the quotation's ±5% uncertainty should multiply by `CONFIDENCE_MARGINS.quote` (0.05) when `invoiceLink.invoiceStatus === 'quotation'`:
+
+```
+quotedMin = actualCost * (1 - 0.05) = actualCost * 0.95
+quotedMax = actualCost * (1 + 0.05) = actualCost * 1.05
+```
+
+The "money actually out the door" metric is `actualCostPaid`, which always excludes quotations (a quotation can never be in `paid`/`claimed` status). The subsidy-payback invariant — that only paid invoices count toward payback — is preserved by `actualCostPaid`'s exclusion logic.
 
 ### actualCost Computation Changes (EPIC-15)
 

@@ -2135,7 +2135,7 @@ The `work_item_budget_id` and `household_item_budget_id` columns are **removed**
 - **invoices -> invoice_budget_lines**: One-to-many. An invoice can have multiple budget line links. Links cascade-delete with their parent invoice.
 - **invoice_budget_lines -> work_item_budgets**: Many-to-one (optional, exclusive). Each junction row can reference one WI budget line. ON DELETE SET NULL preserves the junction row if the budget line is removed. The partial unique index ensures each WI budget line appears in at most one junction row.
 - **invoice_budget_lines -> household_item_budgets**: Many-to-one (optional, exclusive). Same pattern as WI budgets.
-- **Actual cost computation**: Previously `SUM(invoices.amount) WHERE work_item_budget_id = ?`. Now: `SUM(invoice_budget_lines.itemized_amount) WHERE work_item_budget_id = ?` joined with the invoice status for paid/claimed filtering.
+- **Actual cost computation**: Previously `SUM(invoices.amount) WHERE work_item_budget_id = ?`. Now: `SUM(invoice_budget_lines.itemized_amount) WHERE work_item_budget_id = ?` joined with the invoice status for paid/claimed filtering. `actualCost` includes all invoice statuses **including `quotation`**; `actualCostPaid` filters to `status IN ('paid','claimed')`. See [ADR-029](ADR-029-Quotation-Invoices-In-ActualCost) for the rationale and consumer semantics.
 
 ### Migration File
 

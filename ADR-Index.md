@@ -27,3 +27,4 @@ Architectural Decision Records for the Cornerstone project. Each ADR documents a
 | [ADR-021](ADR-021-Internationalization-Architecture)        | Internationalization Architecture: react-i18next + Static Bundles        | Accepted |
 | [ADR-022](ADR-022-Diary-Drafts)                             | Diary Drafts via Status Column on `diary_entries`                        | Accepted |
 | [ADR-028](ADR-028-Areas-Trades-Structured-Dimensions)       | Areas & Trades: Structured Dimensions Replacing Tags                     | Accepted |
+| [ADR-029](ADR-029-Quotation-Invoices-In-ActualCost)         | Quotation Invoices Are Included in `actualCost`                          | Accepted |
