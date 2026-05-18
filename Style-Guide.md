@@ -1101,20 +1101,39 @@ The **PhotoAnnotator** component (in `client/src/components/photos/PhotoAnnotato
 
 Three vertical zones within the annotator:
 
-1. **ToolPalette** — horizontal bar at the top (`56px`); `background: var(--color-bg-primary)`; `border-bottom: 1px solid var(--color-border)`
+1. **ToolPalette** — `min-height: 56px` (NOT `height: 56px` — use `min-height` so the bar expands when items wrap onto a second row); `background: var(--color-bg-primary)`; `border-bottom: 1px solid var(--color-border)`. The palette uses `flex-wrap: wrap` so items reflow at narrow viewports when the font-size group is visible.
 2. **Photo + SVG canvas** — `flex: 1`; dark background (`var(--color-overlay)`); photo is `object-fit: contain`; SVG overlay is `position: absolute; inset: 0; touch-action: none`
-3. **Action bar** — `56px`; same style as `PhotoViewer` info bar (`rgba(0,0,0,0.7)` background); contains Cancel (`shared.btnSecondary`) and Save (`shared.btnPrimary`)
+3. **Action bar** — `min-height: 56px`; same style as `PhotoViewer` info bar (`rgba(0,0,0,0.7)` background); contains Cancel (`shared.btnSecondary`) and Save (`shared.btnPrimary`)
 
 ### AnnotatorIconButton Sub-Pattern
 
 A reusable icon button class for both the ToolPalette and the PhotoViewer info-bar additions. Two surface variants:
 
-- **Dark surface** (info bar, over `rgba(0,0,0,0.7)`): transparent background, white icon, `rgba(255,255,255,0.15)` hover background, `box-shadow: 0 0 0 2px rgba(255,255,255,0.6)` focus ring
-- **Light surface** (ToolPalette): transparent background, `var(--color-text-secondary)` icon, `var(--color-bg-hover)` hover, `var(--shadow-focus)` focus ring (standard blue)
+- **Dark surface** (info bar, over `rgba(0,0,0,0.7)`): transparent background, white icon (`var(--color-text-inverse)`), `rgba(255,255,255,0.15)` hover background, `box-shadow: 0 0 0 2px rgba(255,255,255,0.6)` focus ring
+- **Light surface** (ToolPalette): transparent background, `var(--color-text-secondary)` icon, `var(--color-bg-tertiary)` hover, `var(--shadow-focus)` focus ring (standard blue)
 
-Minimum touch target: `44×44px` on all breakpoints.
+Minimum touch target: `44×44px` on all breakpoints (`min-width: 44px; min-height: 44px`).
 
-**Active tool state** (light surface): `background: var(--color-primary-bg)`; `color: var(--color-primary)`; `border: 1px solid var(--color-primary)`.
+**Active tool state** (light surface): `background: var(--color-primary-bg)`; `color: var(--color-primary)`; `border: 2px solid var(--color-primary-active)`. Use `var(--color-primary-active)` (`#1d4ed8`) for the active border — not `var(--color-primary)` — because `--color-primary` (`#3b82f6`) against the tinted `--color-primary-bg` background only achieves 2.25:1 contrast, below the WCAG 1.4.11 minimum of 3:1. `--color-primary-active` achieves 6.67:1 against white.
+
+### Color Swatch Touch Targets
+
+Color swatch buttons are visually 24×24px circles but must have a 44×44px tap area. Achieve this with padding on the button while keeping `box-sizing: content-box`:
+
+```css
+.swatchButton {
+  width: 24px;
+  height: 24px;
+  padding: 10px;              /* 24 + 20 = 44px tap area */
+  box-sizing: content-box;
+  border-radius: var(--radius-circle);
+  border: 2px solid var(--color-border);
+  cursor: pointer;
+  background: none;
+}
+```
+
+The `swatchButtonActive` state adds `border-color: var(--color-text-primary)` and `box-shadow: 0 0 0 2px var(--color-bg-primary)` for the selection ring — a non-color indicator (ring shape) in addition to the border color change.
 
 ### PhotoViewer Info-Bar Additions
 
@@ -1149,20 +1168,53 @@ Color swatches use `background-color` set via `style` prop (inlined fixed hex). 
 
 | State | Treatment |
 |---|---|
-| Draft (dragging) | Current color stroke, `stroke-dasharray: 6 4`, `opacity: 0.8` |
+| Draft (dragging) | Current color stroke, `stroke-dasharray: 6 4`, `opacity: 0.8`, `pointer-events: none` |
 | Committed (Rectangle) | Solid stroke, `fill: none`, `opacity: 1` |
 | Committed (Highlight) | No stroke, `fill` at `fill-opacity="0.4"` |
-| Selected | Shape + bounding box (`stroke: var(--color-primary)`, dashed) + 8 resize handles (8×8px `<rect>`, fill `var(--color-bg-primary)`, stroke `var(--color-primary)`) |
+| Selected | Shape + bounding box (`stroke: var(--color-primary)`, dashed `4 2`) + resize handles (8×8px `<rect>`, fill `var(--color-bg-primary)`, stroke `var(--color-primary)`, `strokeWidth="1.5"`) |
+
+Selection handle counts by shape type: rect/highlight/callout = 8 handles (corners + edge midpoints); arrow/line/measurement = 2 endpoint handles; ellipse = 4 cardinal handles (N/S/E/W); text = 4 corner handles (move only); freehand = dashed bounding box only (no handles).
+
+### Screen Reader Announcements
+
+All shape operations must be announced via the `aria-live="polite" aria-atomic="true"` live region. Required announcements:
+
+| Operation | i18n key | Notes |
+|---|---|---|
+| Rectangle added | `shapeAddedRectangle` | After COMMIT_DRAFT |
+| Highlight added | `shapeAddedHighlight` | After COMMIT_DRAFT |
+| Arrow added | `shapeAddedArrow` | After COMMIT_DRAFT |
+| Line added | `shapeAddedLine` | After COMMIT_DRAFT |
+| Ellipse added | `shapeAddedEllipse` | After COMMIT_DRAFT |
+| Text added | `shapeAddedText` | After inline input commit |
+| Callout added | `shapeAddedCallout` | After inline input commit |
+| Measurement added | `shapeAddedMeasurement` | After inline input commit |
+| Freehand added | `shapeAddedFreehand` | After COMMIT_DRAFT |
+| Shape deleted | `shapeDeleted` | After DELETE_SELECTED |
+| Undo performed | `undoPerformed` | After undoStack.undo() |
+| Redo performed | `redoPerformed` | After undoStack.redo() |
+| Callout tail phase | `calloutTailPositioning` | When phase transitions box→tail |
+| Saving | `saving` | On save start |
+| Saved | `saved` | On save success |
+| Save error | `saveError` | On save failure |
+
+### Keyboard Navigation
+
+- **Escape**: Cancels current operation. PhotoViewer handles Escape at the outer level (`window` listener) and calls `handleAnnotationCancel`. PhotoAnnotator should NOT register a duplicate Escape handler to avoid double-execution.
+- **Arrow keys**: When a shape is selected (`state.selectedShapeId != null`), arrow keys nudge the shape 1px (or 10px with Shift). When no shape is selected, arrow keys are not intercepted.
+- **Delete / Backspace**: Deletes the selected shape.
+- **Cmd+Z / Ctrl+Z**: Undo; **Ctrl+Shift+Z / Ctrl+Y**: Redo.
+- **Toolbar tab order**: The `role="toolbar"` container should implement roving tabindex (only the active tool button in the tab order; Left/Right arrows move between tools). The color, stroke, and font-size sub-groups use `role="radiogroup"` + `role="radio"` which already have their own arrow-key navigation per ARIA spec.
 
 ### Dark Mode
 
-No local `[data-theme="dark"]` blocks needed in the annotator CSS. All surfaces use semantic tokens that switch automatically. The info bar and action bar are theme-invariant dark overlays.
+No local `[data-theme="dark"]` blocks needed in the annotator CSS. All surfaces use semantic tokens that switch automatically. The info bar and action bar are **theme-invariant dark overlays** — their `rgba(0,0,0,0.7)` background is intentional and does not change with theme. Inline text input uses `color: var(--color-text-inverse)` (not the literal keyword `white`) on its dark overlay background.
 
 ### `prefers-reduced-motion`
 
-Wrap all `transform` and `transition` rules in `@media (prefers-reduced-motion: no-preference)` blocks (positive guard). This applies to swatch hover scale and all icon button background-color transitions.
+Wrap all `transform` and `transition` rules in `@media (prefers-reduced-motion: no-preference)` blocks (positive guard). This applies to swatch hover scale, all icon button background-color transitions, and any animation added in the future.
 
 ---
 
-_Last updated: Photo Annotator pattern added (Story #1473)_
+_Last updated: Photo Annotator a11y audit (Story #1478)_
 _Managed by the `ux-designer` agent_
