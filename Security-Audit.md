@@ -43,6 +43,10 @@ This page documents all security findings for Cornerstone, maintained by the `se
 | [Invoice deposit date fields lack AJV pattern constraint](#informational-invoice-deposit-date-fields-lack-ajv-pattern-constraint)                                    | Informational | Open     | #1406               |
 | [Invoice deposit description lacks AJV maxLength](#informational-invoice-deposit-description-lacks-ajv-maxlength)                                                   | Informational | Open     | #1406               |
 | [GET deposits list endpoint has no response schema](#informational-get-deposits-list-endpoint-has-no-response-schema)                                               | Informational | Open     | #1406               |
+| [PUT /api/photos/:id/annotation missing MIME-type validation](#low-put-apiphotosidannotation-missing-mime-type-validation)                                          | Low           | Open     | Story #1478         |
+| [File-size limit returns 400 instead of 413](#informational-file-size-limit-returns-400-instead-of-413)                                                             | Informational | Open     | Story #1478         |
+| [Hard multipart cap (50 MB) maps to 500 instead of 413](#informational-hard-multipart-cap-50-mb-maps-to-500-instead-of-413)                                        | Informational | Open     | Story #1478         |
+| [:id param on photo endpoints lacks UUID format constraint](#informational-id-param-on-photo-endpoints-lacks-uuid-format-constraint)                                | Informational | Open     | Story #1478         |
 
 ---
 
@@ -1172,6 +1176,189 @@ No exploit path. No unexpected fields are present in the current response. Remed
 
 ---
 
+### [LOW] PUT /api/photos/:id/annotation Missing MIME-Type Validation
+
+**OWASP Category**: A05 — Security Misconfiguration / A03 — Injection (file-upload validation gap)
+**Severity**: Low
+**Status**: Open
+**Date Found**: 2026-05-18
+**PR**: Story #1478 audit
+
+**Description**:
+The `PUT /api/photos/:id/annotation` endpoint receives a multipart file upload and writes the buffer directly to disk as `annotated.png` without validating that the uploaded content is actually a PNG image. The original photo upload endpoint (`POST /api/photos`) validates MIME types via `ALLOWED_MIME_TYPES`, but this check is absent from the annotation endpoint. Sharp is called only for thumbnail generation — after the raw buffer is already written to disk.
+
+Two concrete risks arise:
+
+1. **MIME spoofing**: A client may upload a valid JPEG (or WebP) with `Content-Type: image/png` in the multipart part. Sharp's `resize().webp().toBuffer()` call will process the JPEG successfully (it detects format from magic bytes). The result is saved as `annotated.png` and served with `Content-Type: image/png`, which misidentifies the format.
+
+2. **Non-image binary**: If a client uploads garbage data (a PDF, an executable, a text file) the sharp thumbnail call will throw because libvips cannot decode the format. The raw buffer has already been written to `annotated.png` by `writeFile(annotatedPath, pngBuffer)` before sharp throws. Fastify catches the uncaught rejection and the error handler returns 500 — but the invalid file remains on disk until the next successful annotation or `DELETE /:id/annotation` overwrites it. The file is then served with `Content-Type: image/png` to any viewer.
+
+**Affected Files**:
+
+- `server/src/routes/photos.ts:368-396` — `PUT /:id/annotation` handler: no `file.mimetype` check
+- `server/src/services/photoAnnotationService.ts:47` — `writeFile(annotatedPath, pngBuffer)` before any image validation
+
+**Proof of Concept**:
+```
+# Upload a PDF masquerading as a PNG
+curl -X PUT /api/photos/<valid-id>/annotation \
+  -H "Cookie: session=<valid-session>" \
+  -F "file=@document.pdf;type=image/png"
+# Sharp fails on thumbnail generation → 500 response
+# annotated.png (containing PDF bytes) is left on disk
+# Subsequent GET /:id/file returns the PDF bytes with Content-Type: image/png
+```
+
+**Remediation**:
+Add MIME-type validation in the route handler before calling the service, and restructure `saveAnnotatedImage` to write to disk only after sharp validates the buffer:
+
+```typescript
+// In the PUT /:id/annotation route handler (photos.ts):
+if (file.mimetype !== 'image/png') {
+  throw new ValidationError('Annotation must be a PNG image');
+}
+```
+
+Additionally, in `saveAnnotatedImage` (photoAnnotationService.ts), move `writeFile(annotatedPath, pngBuffer)` to occur **after** the sharp thumbnail call so that if sharp throws (unreadable binary), no partial file is left on disk:
+
+```typescript
+// Validate and generate thumbnail first
+const thumbnailBuffer = await sharp(pngBuffer)
+  .resize(300, 300, { fit: 'inside', withoutEnlargement: true })
+  .webp()
+  .toBuffer();
+
+// Only write to disk after successful sharp processing
+await writeFile(annotatedPath, pngBuffer);
+await writeFile(thumbnailPath, thumbnailBuffer);
+```
+
+**Risk if Unaddressed**:
+In the self-hosted, authenticated single-instance model the blast radius is low: only authenticated users can reach this endpoint, and any user can already view all photos. The primary consequence is a corrupted `annotated.png` file that serves garbled bytes to the viewer. No privilege escalation or remote code execution path exists.
+
+---
+
+### [INFORMATIONAL] File-Size Limit Returns 400 Instead of 413
+
+**OWASP Category**: A05 — Security Misconfiguration (HTTP semantics)
+**Severity**: Informational
+**Status**: Open
+**Date Found**: 2026-05-18
+**PR**: Story #1478 audit
+
+**Description**:
+When an uploaded file exceeds `PHOTO_MAX_FILE_SIZE_MB` (default 20 MB), both the original upload handler (`POST /api/photos`) and the annotation handler (`PUT /api/photos/:id/annotation`) throw a `ValidationError` which maps to HTTP 400 Bad Request. The HTTP standard for payload-too-large is 413 Payload Too Large (RFC 9110 §15.5.14). Returning 400 is incorrect and can confuse CalDAV/HTTP clients that inspect status codes to distinguish input validation errors from size-limit rejections.
+
+**Affected Files**:
+
+- `server/src/routes/photos.ts:155-159` — file size guard throws `ValidationError` (→ 400)
+- `server/src/routes/photos.ts:380-384` — same pattern in annotation handler
+- `server/src/errors/AppError.ts` — no `PayloadTooLargeError` class exists
+
+**Remediation**:
+Introduce a `PayloadTooLargeError` that maps to 413:
+
+```typescript
+export class PayloadTooLargeError extends AppError {
+  constructor(message = 'Payload too large') {
+    super('PAYLOAD_TOO_LARGE', 413, message);
+    this.name = 'PayloadTooLargeError';
+  }
+}
+```
+
+Replace the `ValidationError` in the file-size guards with `PayloadTooLargeError`.
+
+**Risk if Unaddressed**:
+No security risk. Semantic HTTP correctness only.
+
+---
+
+### [INFORMATIONAL] Hard Multipart Cap (50 MB) Maps to 500 Instead of 413
+
+**OWASP Category**: A05 — Security Misconfiguration
+**Severity**: Informational
+**Status**: Open
+**Date Found**: 2026-05-18
+**PR**: Story #1478 audit
+
+**Description**:
+The `@fastify/multipart` plugin is registered with a hard `fileSize` limit of 50 MB (`app.ts:91-95`). When this limit is exceeded, `@fastify/multipart` throws `FST_ERR_CTP_BODY_TOO_LARGE` — a Fastify internal error with `statusCode: 413`. The application's `errorHandler` only handles `AppError` instances and AJV validation errors; all other errors fall through to the "unknown error" branch which returns **500** in production. So a request exceeding 50 MB receives a misleading 500 response rather than 413.
+
+This issue affects all endpoints that use multipart parsing (photo upload and photo annotation).
+
+**Affected Files**:
+
+- `server/src/app.ts:91-95` — multipart 50 MB limit registration
+- `server/src/plugins/errorHandler.ts:47-56` — unknown-error branch does not inspect `error.statusCode`
+
+**Remediation**:
+In `errorHandler.ts`, add a passthrough for Fastify's native errors that already carry a correct HTTP status code:
+
+```typescript
+// Fastify built-in errors (e.g., FST_ERR_CTP_BODY_TOO_LARGE → 413)
+if (error.statusCode && !error.validation) {
+  return reply.status(error.statusCode).send({
+    error: {
+      code: error.code ?? 'REQUEST_ERROR',
+      message: isProduction ? 'Request error' : error.message,
+    },
+  });
+}
+```
+
+**Risk if Unaddressed**:
+No security risk. 500 responses for oversized uploads are misleading but not exploitable.
+
+---
+
+### [INFORMATIONAL] :id Param on Photo Endpoints Lacks UUID Format Constraint
+
+**OWASP Category**: A05 — Security Misconfiguration (schema completeness)
+**Severity**: Informational
+**Status**: Open
+**Date Found**: 2026-05-18
+**PR**: Story #1478 audit
+
+**Description**:
+All photo route handlers that accept an `:id` parameter (`GET /:id`, `GET /:id/file`, `GET /:id/thumbnail`, `PATCH /:id`, `DELETE /:id`, `PUT /:id/annotation`, `DELETE /:id/annotation`) use a shared `getPhotoSchema` whose `params.id` is typed as `{ type: 'string' }` with no `minLength`, `maxLength`, or `pattern` constraint. The same gap is present in `reorderPhotosSchema` items and `listPhotosSchema.entityId`.
+
+**Path traversal is not exploitable here** because:
+1. HTTP path normalization resolves `..` segments before they reach the Fastify router.
+2. URL-percent-encoded sequences such as `..%2F` are passed literally to `path.join`, which does not decode them — resulting in a directory name that contains literal `%2F` characters (no traversal).
+3. Most critically, `getPhoto(db, id)` performs a parameterized SQL query (`WHERE id = ?`) before any file I/O. A crafted string that is not a UUID will find no row and throw `NotFoundError` (404) before `path.join` is ever called.
+
+The gap is purely a schema-completeness / defence-in-depth issue. The pattern used elsewhere in the codebase (e.g., `entityId: { minLength: 1, maxLength: 36 }` in `listPhotosSchema`) should be applied consistently to `params.id`.
+
+**Affected Files**:
+
+- `server/src/routes/photos.ts:86-94` — `getPhotoSchema` params, no minLength/maxLength/pattern on `id`
+
+**Remediation**:
+Add a UUID `format` constraint (AJV supports `format: 'uuid'` via `ajv-formats`) or a manual pattern:
+
+```typescript
+const getPhotoSchema = {
+  params: {
+    type: 'object',
+    required: ['id'],
+    properties: {
+      id: {
+        type: 'string',
+        minLength: 36,
+        maxLength: 36,
+        pattern: '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$',
+      },
+    },
+  },
+};
+```
+
+**Risk if Unaddressed**:
+No exploitable vulnerability given the DB-lookup guard. Informational defence-in-depth recommendation only.
+
+---
+
 ## Design Review Phase
 
 _No separate design-phase findings; security was reviewed inline with each implementation PR._
@@ -1210,3 +1397,4 @@ _No separate design-phase findings; security was reviewed inline with each imple
 | 2026-03-17 | EPIC-17 Story #933 — CalDAV/CardDAV server with DAV token auth and vendor contacts (PR #936)                        | security-engineer |
 | 2026-03-22 | EPIC-19 Story #1146 — Backup & Restore (PR #1150)                                                                   | security-engineer |
 | 2026-05-10 | Issue #1403 — Invoice Deposits: Schema, CRUD API, Cascade (PR #1406)                                                | security-engineer |
+| 2026-05-18 | EPIC-16 Story #1478 — Photo Annotator Polish (annotation endpoint security audit)                                    | security-engineer |
