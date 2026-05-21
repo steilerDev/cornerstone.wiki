@@ -7607,10 +7607,10 @@ interface InvoiceBudgetLineResponse {
   categoryColor: string | null;
 
   // Resolved from the linked budget line's parent item
-  parentItemId: string; // work item ID or household item ID
-  parentItemTitle: string; // work item title or household item name
-  parentItemType: 'work_item' | 'household_item';
-  parentItemArea: AreaSummary | null; // non-null only when parentItemType === 'work_item'; always null for household-item-linked lines
+  parentItemId: string | null; // work item ID, household item ID, or null if unassigned
+  parentItemTitle: string | null; // work item title, household item name, or null if unassigned
+  parentItemType: 'work_item' | 'household_item' | 'unassigned'; // 'unassigned' when work_item_id/household_item_id is NULL
+  parentItemArea: AreaSummary | null; // non-null only when parentItemType === 'work_item'; always null for household-item-linked or unassigned lines
 
   createdAt: string;
   updatedAt: string;
@@ -7839,6 +7839,69 @@ Removes a budget line link from an invoice. This unlinks the budget line -- it d
 | ----------- | -------------- | ----------------------------------------------------------------------------------------- |
 | 401         | `UNAUTHORIZED` | No valid session                                                                          |
 | 404         | `NOT_FOUND`    | Invoice ID or budget line link ID does not exist, or link does not belong to this invoice |
+
+---
+
+#### `POST /api/budget-lines/:id/assign`
+
+Assigns an unassigned (orphan) budget line to a work item or household item. Only works if the budget line is currently unassigned (`work_item_id IS NULL`). After assignment, the line is permanently linked and cannot be reassigned.
+
+**Auth required**: Yes
+
+**Path parameters:**
+
+| Parameter | Type   | Description           |
+| --------- | ------ | --------------------- |
+| `id`      | string | Budget line UUID      |
+
+**Request body:**
+
+```typescript
+interface BudgetLineAssignRequest {
+  targetType: 'work_item' | 'household_item';
+  targetId: string;
+  budgetCategoryId?: string | null;
+}
+```
+
+- `targetType`: Type of parent entity to assign to
+- `targetId`: UUID of the target work item or household item
+- `budgetCategoryId`: Optional; if provided, updates the budget line's category to this value after assignment
+
+**Response** (200 OK):
+
+Returns the updated `InvoiceBudgetLineDetailResponse` (same shape as `GET /api/invoices/:invoiceId/budget-lines`):
+
+```typescript
+interface InvoiceBudgetLineDetailResponse {
+  id: string;
+  budgetLineDescription: string | null;
+  plannedAmount: number;
+  itemizedAmount: number;
+  categoryName: string | null;
+  categoryTranslationKey: string | null;
+  budgetSourceId: string | null;
+  vendorId: string | null;
+  confidence: ConfidenceLevel;
+  parentItemType: 'work_item' | 'household_item' | 'unassigned';
+  parentItemId: string | null;
+  parentItemTitle: string | null;
+  parentItemArea: string | null;  // Only for work_items
+}
+```
+
+After successful assignment:
+- `parentItemType` will be the assigned type (not 'unassigned')
+- `parentItemId` and `parentItemTitle` will be populated
+
+**Error responses:**
+
+| HTTP Status | Error Code                | When                                                           |
+| ----------- | ------------------------- | -------------------------------------------------------------- |
+| 400         | `VALIDATION_ERROR`        | Invalid request body or missing required fields                |
+| 401         | `UNAUTHORIZED`            | No valid session                                               |
+| 404         | `NOT_FOUND`               | Budget line ID or target item ID does not exist               |
+| 409         | `BUDGET_LINE_ALREADY_ASSIGNED` | Budget line is already assigned to a work item or household item |
 
 ---
 
