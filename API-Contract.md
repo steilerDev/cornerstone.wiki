@@ -7870,28 +7870,10 @@ interface BudgetLineAssignRequest {
 
 **Response** (200 OK):
 
-Returns the updated `InvoiceBudgetLineDetailResponse` (same shape as `GET /api/invoices/:invoiceId/budget-lines`):
-
-```typescript
-interface InvoiceBudgetLineDetailResponse {
-  id: string;
-  budgetLineDescription: string | null;
-  plannedAmount: number;
-  itemizedAmount: number;
-  categoryName: string | null;
-  categoryTranslationKey: string | null;
-  budgetSourceId: string | null;
-  vendorId: string | null;
-  confidence: ConfidenceLevel;
-  parentItemType: 'work_item' | 'household_item' | 'unassigned';
-  parentItemId: string | null;
-  parentItemTitle: string | null;
-  parentItemArea: string | null;  // Only for work_items
-}
-```
+Returns the canonical `InvoiceBudgetLineDetailResponse` (see the `GET /api/invoices/:invoiceId/budget-lines` section above for the full shape).
 
 After successful assignment:
-- `parentItemType` will be the assigned type (not 'unassigned')
+- `parentItemType` will be the assigned type (`'work_item'` or `'household_item'`, not `'unassigned'`)
 - `parentItemId` and `parentItemTitle` will be populated
 
 **Error responses:**
