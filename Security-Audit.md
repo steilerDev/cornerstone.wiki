@@ -47,6 +47,9 @@ This page documents all security findings for Cornerstone, maintained by the `se
 | [File-size limit returns 400 instead of 413](#informational-file-size-limit-returns-400-instead-of-413)                                                             | Informational | Open     | Story #1478         |
 | [Hard multipart cap (50 MB) maps to 500 instead of 413](#informational-hard-multipart-cap-50-mb-maps-to-500-instead-of-413)                                        | Informational | Open     | Story #1478         |
 | [:id param on photo endpoints lacks UUID format constraint](#informational-id-param-on-photo-endpoints-lacks-uuid-format-constraint)                                | Informational | Open     | Story #1478         |
+| [assignToWorkItem operates outside a transaction](#informational-assigntoworkitem-operates-outside-a-transaction)                                                    | Informational | Open     | #1548               |
+| [computeUsedAmount does not exclude orphan rows](#informational-computeusedamount-does-not-exclude-orphan-rows)                                                      | Informational | Open     | #1548               |
+| [targetId and id route param lack minLength: 1 constraint](#informational-targetid-and-id-route-param-lack-minlength-1-constraint)                                   | Informational | Open     | #1548               |
 
 ---
 
@@ -1359,6 +1362,87 @@ No exploitable vulnerability given the DB-lookup guard. Informational defence-in
 
 ---
 
+### [INFORMATIONAL] assignToWorkItem Operates Outside a Transaction
+
+**OWASP Category**: A04 — Insecure Design
+**Severity**: Informational
+**Status**: Open
+**Date Found**: 2026-05-21
+
+**Description**:
+The `assignToHouseholdItem` path in `budgetLineAssignService.ts` wraps its four-step mutation in `db.transaction()`. The `assignToWorkItem` path performs its orphan check, `db.update`, and `db.select` outside a transaction. In theory, a concurrent writer could assign the same line between the check and the update.
+
+**Affected Files**:
+
+- `server/src/services/budgetLineAssignService.ts:66` — `assignToWorkItem` function
+
+**Risk if Unaddressed**:
+Negligible in practice. `better-sqlite3` is synchronous and Node.js runs a single event loop thread — no concurrent handler can interleave within the synchronous call chain. The gap is a code consistency issue only.
+
+**Remediation**:
+Wrap `assignToWorkItem` in `db.transaction(() => { ... })` to match the `assignToHouseholdItem` pattern and make atomicity intent explicit.
+
+---
+
+### [INFORMATIONAL] computeUsedAmount Does Not Exclude Orphan Rows
+
+**OWASP Category**: A01 — Broken Access Control (data integrity)
+**Severity**: Informational
+**Status**: Open
+**Date Found**: 2026-05-21
+
+**Description**:
+`budgetSourceService.ts:computeUsedAmount` sums `planned_amount FROM work_item_budgets WHERE budget_source_id = ${sourceId}` without filtering `work_item_id IS NOT NULL`. If Story #1547 creates orphan lines with a non-null `budgetSourceId`, the budget source `usedAmount` will be inflated and `availableAmount` understated.
+
+**Affected Files**:
+
+- `server/src/services/budgetSourceService.ts:117` — missing `AND work_item_id IS NOT NULL`
+
+**Proof of Concept**:
+Insert an orphan `work_item_budgets` row (workItemId=null) with budgetSourceId set to an active source. Call `GET /api/budget-sources/:id` and observe `usedAmount` includes the orphan's `plannedAmount`.
+
+**Remediation**:
+Add `AND work_item_id IS NOT NULL` to the query, consistent with `budgetOverviewService` line 69 and `budgetSourceService` line-list query at line 1002:
+
+```sql
+SELECT planned_amount FROM work_item_budgets
+WHERE budget_source_id = ${sourceId} AND work_item_id IS NOT NULL
+```
+
+**Risk if Unaddressed**:
+Budget source balance display will be incorrect once auto-itemize (Story #1547) starts creating orphan lines with non-null budget source references.
+
+---
+
+### [INFORMATIONAL] targetId and id Route Param Lack minLength: 1 Constraint
+
+**OWASP Category**: A03 — Injection (input validation gap)
+**Severity**: Informational
+**Status**: Open
+**Date Found**: 2026-05-21
+
+**Description**:
+The AJV schema in `budgetLineAssign.ts` declares `targetId: { type: 'string' }` and the params `id: { type: 'string' }` without `minLength: 1`. An empty-string value passes schema validation and reaches the Drizzle query, which returns zero rows and triggers a 404. No exploit path exists — the DB lookup is an implicit guard — but the pattern is inconsistent with stricter schemas elsewhere in the codebase.
+
+**Affected Files**:
+
+- `server/src/routes/budgetLineAssign.ts:13` — `targetId` schema
+- `server/src/routes/budgetLineAssign.ts:22` — params `id` schema
+
+**Remediation**:
+Add `minLength: 1` to both fields:
+
+```typescript
+targetId: { type: 'string', minLength: 1 },
+// params:
+id: { type: 'string', minLength: 1 },
+```
+
+**Risk if Unaddressed**:
+No exploitable vulnerability given the DB-lookup guard. Informational defence-in-depth recommendation only.
+
+---
+
 ## Design Review Phase
 
 _No separate design-phase findings; security was reviewed inline with each implementation PR._
@@ -1398,3 +1482,4 @@ _No separate design-phase findings; security was reviewed inline with each imple
 | 2026-03-22 | EPIC-19 Story #1146 — Backup & Restore (PR #1150)                                                                   | security-engineer |
 | 2026-05-10 | Issue #1403 — Invoice Deposits: Schema, CRUD API, Cascade (PR #1406)                                                | security-engineer |
 | 2026-05-18 | EPIC-16 Story #1478 — Photo Annotator Polish (annotation endpoint security audit)                                    | security-engineer |
+| 2026-05-21 | EPIC-20 Story #1545 — Unassigned Budget Lines & One-Shot Parent Assignment (PR #1548)                                | security-engineer |
