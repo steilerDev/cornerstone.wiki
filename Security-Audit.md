@@ -50,6 +50,10 @@ This page documents all security findings for Cornerstone, maintained by the `se
 | [assignToWorkItem operates outside a transaction](#informational-assigntoworkitem-operates-outside-a-transaction)                                                    | Informational | Open     | #1548               |
 | [computeUsedAmount does not exclude orphan rows](#informational-computeusedamount-does-not-exclude-orphan-rows)                                                      | Informational | Open     | #1548               |
 | [targetId and id route param lack minLength: 1 constraint](#informational-targetid-and-id-route-param-lack-minlength-1-constraint)                                   | Informational | Open     | #1548               |
+| [LLM_BASE_URL leaks into startup error message](#informational-llm_base_url-leaks-into-startup-error-message)                                                        | Informational | Open     | #1549               |
+| [LLM_REQUEST_TIMEOUT_MS lacks upper bound](#informational-llm_request_timeout_ms-lacks-upper-bound)                                                                  | Informational | Open     | #1549               |
+| [LLM_BASE_URL allows localhost and private-range targets by design](#informational-llm_base_url-allows-localhost-and-private-range-targets-by-design)               | Informational | Open     | #1549               |
+| [OCR payload and prompt hints have no size cap before LLM dispatch](#informational-ocr-payload-and-prompt-hints-have-no-size-cap-before-llm-dispatch)              | Informational | Open     | #1549               |
 
 ---
 
@@ -1443,6 +1447,128 @@ No exploitable vulnerability given the DB-lookup guard. Informational defence-in
 
 ---
 
+### [INFORMATIONAL] LLM_BASE_URL leaks into startup error message
+
+**OWASP Category**: A05 — Security Misconfiguration
+**Severity**: Informational
+**Status**: Open
+**Date Found**: 2026-05-21
+
+**Description**:
+When `LLM_BASE_URL` is set to a syntactically invalid URL or a URL with a forbidden scheme, the config validation error includes the verbatim value: `"LLM_BASE_URL must be a valid URL, got: <value>"`. This is consistent with how `PAPERLESS_URL`, `PAPERLESS_EXTERNAL_URL`, and `EXTERNAL_URL` are handled throughout the existing codebase. The error is thrown at startup (not request time) and is visible only in server logs / container stderr — not in any HTTP response. Impact is low given the intended audience (the operator who set the env var), but the value could appear in crash-report aggregators or log-shipping infrastructure.
+
+**Affected Files**:
+
+- `server/src/plugins/config.ts:275` — `errors.push(\`LLM_BASE_URL must be a valid URL, got: ${llmBaseUrl}\`)`
+
+**Proof of Concept**:
+Set `LLM_BASE_URL=file:///etc/passwd` and start the container; the server log at startup will contain that string.
+
+**Remediation**:
+Omit the raw URL value from the error message, or truncate/hash it. Example:
+
+```typescript
+errors.push('LLM_BASE_URL must be a valid URL (check the value you configured)');
+```
+
+This is a consistent change that should also be applied to the other URL validation error messages in `config.ts` if log shipping is a concern.
+
+**Risk if Unaddressed**:
+A misconfigured `LLM_BASE_URL` containing a secret or sensitive path would appear in application logs. No HTTP exposure path exists. Defence-in-depth recommendation only.
+
+---
+
+### [INFORMATIONAL] LLM_REQUEST_TIMEOUT_MS lacks upper bound
+
+**OWASP Category**: A04 — Insecure Design
+**Severity**: Informational
+**Status**: Open
+**Date Found**: 2026-05-21
+
+**Description**:
+`LLM_REQUEST_TIMEOUT_MS` validation rejects zero and negative values but has no maximum. A value such as `9999999999` (≈ 115 days) would be accepted as a valid positive integer, effectively making requests hang indefinitely from a practical perspective if the LLM gateway stops responding mid-stream. The AbortController fires correctly for genuine network-level stalls, but an extremely high timeout combined with a provider that streams responses slowly could keep server-side resources (memory, open sockets) tied up far longer than intended.
+
+**Affected Files**:
+
+- `server/src/plugins/config.ts:279-285` — `LLM_REQUEST_TIMEOUT_MS` validation
+
+**Remediation**:
+Add a reasonable upper bound, e.g., 5 minutes (300 000 ms):
+
+```typescript
+const MAX_LLM_TIMEOUT_MS = 300_000;
+if (isNaN(llmRequestTimeoutMs) || llmRequestTimeoutMs <= 0 || llmRequestTimeoutMs > MAX_LLM_TIMEOUT_MS) {
+  errors.push(
+    `LLM_REQUEST_TIMEOUT_MS must be a positive integer ≤ ${MAX_LLM_TIMEOUT_MS}, got: ${llmRequestTimeoutMsStr}`,
+  );
+}
+```
+
+**Risk if Unaddressed**:
+Accidental misconfiguration could cause long-running LLM requests to consume Node.js async resources for an unreasonable duration. Not exploitable by users. No functional impact on well-operated deployments. Informational only.
+
+---
+
+### [INFORMATIONAL] LLM_BASE_URL allows localhost and private-range targets by design
+
+**OWASP Category**: A10 — Server-Side Request Forgery (SSRF)
+**Severity**: Informational
+**Status**: Open
+**Date Found**: 2026-05-21
+
+**Description**:
+The SSRF guard in `config.ts` rejects non-HTTP/HTTPS schemes (`file://`, `ftp://`, etc.) but intentionally allows `http://localhost:...` and any private-range IP target. This is a deliberate product decision to support self-hosted Ollama deployments (documented in ADR-031 and confirmed in the test suite: `LLM_BASE_URL: 'http://localhost:11434/v1'` is expected to succeed).
+
+Because `LLM_BASE_URL` is an operator-controlled environment variable (not user-supplied input), the SSRF threat model differs from a URL taken from an API request. An operator who can set env vars already has equivalent access to internal services via other means.
+
+**Affected Files**:
+
+- `server/src/plugins/config.ts:264-277` — URL scheme validation only, no host allowlist
+
+**Remediation**:
+No immediate action required given the operator-trust model. If a future story surfaces this service to user-supplied input, add a host allowlist or private-range block. Document the trade-off in ADR-031 (already partially addressed in the ADR's "Security & Compliance" section).
+
+**Risk if Unaddressed**:
+An operator with malicious intent could point `LLM_BASE_URL` at an internal metadata endpoint (e.g., `http://169.254.169.254`). In a single-tenant self-hosted deployment this is not a realistic threat — the operator is the user. Informational tracking only.
+
+---
+
+### [INFORMATIONAL] OCR payload and prompt hints have no size cap before LLM dispatch
+
+**OWASP Category**: A04 — Insecure Design
+**Severity**: Informational
+**Status**: Open
+**Date Found**: 2026-05-21
+
+**Description**:
+`buildUserPrompt(ocrText, hints)` concatenates the raw OCR text into the request body without any server-side length limit. For the current Story #1546 implementation this is a service-layer concern only (no HTTP route calls `extract()` yet), but when Story #1547 wires the route, an unusually large OCR document could generate a request body that:
+
+1. Exceeds the context window of the configured LLM model, causing a 400 from the provider.
+2. Drives up token costs significantly for cloud-hosted providers (OpenAI, Anthropic, etc.).
+3. Adds latency proportional to OCR size.
+
+The `invoiceDate`, `vendorName`, and `locale` hint fields currently come from server-side DB lookups (not from client request bodies), so they are safe from direct client injection. The `ocrText` itself also comes from Paperless-ngx OCR content, which is operator-data. No client-supplied prompt injection path exists in this PR.
+
+**Affected Files**:
+
+- `server/src/services/budgetExtraction/prompts.ts:37-55` — no truncation of `ocrText` before embedding
+- `server/src/services/budgetExtraction/openAICompatibleProvider.ts:168` — `buildUserPrompt()` result goes directly into `messages[1].content`
+
+**Remediation**:
+When Story #1547 implements the auto-itemize route, add a maximum OCR length guard in the service layer before calling `extract()`. A reasonable cap is 32 000 characters (covering ~20-page German invoices). Truncation with a warning is preferable to rejection:
+
+```typescript
+const MAX_OCR_LENGTH = 32_000;
+const safeOcrText = ocrText.length > MAX_OCR_LENGTH
+  ? ocrText.slice(0, MAX_OCR_LENGTH) + '\n[OCR TRUNCATED]'
+  : ocrText;
+```
+
+**Risk if Unaddressed**:
+No security risk in this PR (no route exposed). Latency and cost concern for Story #1547. Informational tracking for the implementing agent.
+
+---
+
 ## Design Review Phase
 
 _No separate design-phase findings; security was reviewed inline with each implementation PR._
@@ -1483,3 +1609,4 @@ _No separate design-phase findings; security was reviewed inline with each imple
 | 2026-05-10 | Issue #1403 — Invoice Deposits: Schema, CRUD API, Cascade (PR #1406)                                                | security-engineer |
 | 2026-05-18 | EPIC-16 Story #1478 — Photo Annotator Polish (annotation endpoint security audit)                                    | security-engineer |
 | 2026-05-21 | EPIC-20 Story #1545 — Unassigned Budget Lines & One-Shot Parent Assignment (PR #1548)                                | security-engineer |
+| 2026-05-21 | Story #1546 — BudgetExtractionService with OpenAI-compatible LLM gateway (PR #1549) — first outbound LLM integration | security-engineer |
