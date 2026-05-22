@@ -2379,7 +2379,7 @@ Creates a new budget line for a work item. The `createdBy` is automatically set 
 
 #### `PATCH /api/work-items/:workItemId/budgets/:budgetId`
 
-Updates a budget line. All fields are optional; only provided fields are updated. The `updatedAt` timestamp is set automatically.
+Updates a budget line. All fields are optional; only provided fields are updated. The `updatedAt` timestamp is set automatically. This endpoint supports same-table moves only (move within work items) — to move a budget line to a household item, use `PATCH /api/invoices/:invoiceId/budget-lines/:id` instead.
 
 **Auth required**: Yes
 
@@ -2423,6 +2423,10 @@ Returns the updated `WorkItemBudgetLine` object wrapped in `{ "budget": ... }`.
 | 400         | `VALIDATION_ERROR` | No fields provided, negative amount, invalid confidence value, non-existent budgetCategoryId/budgetSourceId/vendorId, description too long |
 | 401         | `UNAUTHORIZED`     | No valid session                                                                                                                           |
 | 404         | `NOT_FOUND`        | Work item or budget line does not exist, or budget line does not belong to this work item                                                  |
+
+**Notes:**
+
+- Cross-table moves (work item to household item or vice versa) are not supported by this endpoint. Use `PATCH /api/invoices/:invoiceId/budget-lines/:id` to move budget lines between work items and household items.
 
 ---
 
@@ -6819,7 +6823,7 @@ Creates a new budget line for a household item. The `createdBy` is automatically
 
 #### `PATCH /api/household-items/:householdItemId/budgets/:budgetId`
 
-Updates an existing budget line.
+Updates an existing budget line. All fields are optional; only provided fields are updated. The `updatedAt` timestamp is set automatically. This endpoint supports same-table moves only (move within household items) — to move a budget line to a work item, use `PATCH /api/invoices/:invoiceId/budget-lines/:id` instead.
 
 **Auth required**: Yes
 
@@ -6830,7 +6834,7 @@ Updates an existing budget line.
 | `householdItemId` | string | Household item UUID |
 | `budgetId`        | string | Budget line UUID    |
 
-**Request body:**
+**Request body** (all fields optional, at least one required):
 
 ```json
 {
@@ -6839,14 +6843,14 @@ Updates an existing budget line.
 }
 ```
 
-| Field              | Type           | Required | Validation                                                          |
-| ------------------ | -------------- | -------- | ------------------------------------------------------------------- |
-| `description`      | string \| null | No       | Max 500 characters                                                  |
-| `plannedAmount`    | number         | No       | Must be >= 0                                                        |
-| `confidence`       | string         | No       | One of: `own_estimate`, `professional_estimate`, `quote`, `invoice` |
-| `budgetCategoryId` | string \| null | No       | Valid budget category UUID or null to clear                         |
-| `budgetSourceId`   | string \| null | No       | Valid budget source UUID or null to clear                           |
-| `vendorId`         | string \| null | No       | Valid vendor UUID or null to clear                                  |
+| Field              | Type           | Validation                                                          |
+| ------------------ | -------------- | ------------------------------------------------------------------- |
+| `description`      | string \| null | Max 500 characters; null clears the description                     |
+| `plannedAmount`    | number         | Must be >= 0                                                        |
+| `confidence`       | string         | One of: `own_estimate`, `professional_estimate`, `quote`, `invoice` |
+| `budgetCategoryId` | string \| null | Valid budget category UUID or null to clear                         |
+| `budgetSourceId`   | string \| null | Valid budget source UUID or null to clear                           |
+| `vendorId`         | string \| null | Valid vendor UUID or null to clear                                  |
 
 **Response** (200 OK):
 
@@ -6865,6 +6869,10 @@ Updates an existing budget line.
 | 400         | `VALIDATION_ERROR` | Invalid fields or no fields provided                   |
 | 401         | `UNAUTHORIZED`     | No valid session                                       |
 | 404         | `NOT_FOUND`        | Household item, budget line, or reference ID not found |
+
+**Notes:**
+
+- Cross-table moves (household item to work item or vice versa) are not supported by this endpoint. Use `PATCH /api/invoices/:invoiceId/budget-lines/:id` to move budget lines between work items and household items.
 
 ---
 
@@ -7771,9 +7779,9 @@ Links a budget line to an invoice with an itemized amount.
 
 ---
 
-#### `PUT /api/invoices/:invoiceId/budget-lines/:id`
+#### `PATCH /api/invoices/:invoiceId/budget-lines/:id`
 
-Updates the itemized amount for an existing invoice-budget-line link.
+Updates an existing invoice-budget-line link with full edit + optional parent move. Runs atomically in a single transaction.
 
 **Auth required**: Yes
 
@@ -7784,24 +7792,65 @@ Updates the itemized amount for an existing invoice-budget-line link.
 | `invoiceId` | string | Invoice UUID             |
 | `id`        | string | Invoice budget line UUID |
 
-**Request body:**
+**Request body** (all fields optional, at least one required):
 
 ```json
 {
-  "itemizedAmount": 2000.0
+  "itemizedAmount": 2000.0,
+  "description": "Materials for kitchen",
+  "plannedAmount": 5000.0,
+  "confidence": "invoice",
+  "budgetCategoryId": "bc-materials",
+  "budgetSourceId": null,
+  "vendorId": "v-001",
+  "quantity": 10,
+  "unit": "bags",
+  "unitPrice": 250.0,
+  "includesVat": true,
+  "newWorkItemId": "wi-456",
+  "newHouseholdItemId": null
 }
 ```
 
-| Field            | Type   | Required | Validation  |
-| ---------------- | ------ | -------- | ----------- |
-| `itemizedAmount` | number | Yes      | Must be > 0 |
+| Field                 | Type              | Validation                                                                                          |
+| --------------------- | ----------------- | --------------------------------------------------------------------------------------------------- |
+| `itemizedAmount`      | number            | Optional, must be > 0 if provided                                                                  |
+| `description`         | string \| null    | Optional, max 500 characters; null clears the description                                          |
+| `plannedAmount`       | number            | Optional, must be >= 0 if provided                                                                 |
+| `confidence`          | string            | Optional, one of: `own_estimate`, `professional_estimate`, `quote`, `invoice`                      |
+| `budgetCategoryId`    | string \| null    | Optional, valid budget category UUID or null to clear                                              |
+| `budgetSourceId`      | string \| null    | Optional, valid budget source UUID or null to clear                                                |
+| `vendorId`            | string \| null    | Optional, valid vendor UUID or null to clear                                                       |
+| `quantity`            | number \| null    | Optional, must be >= 0 if provided                                                                |
+| `unit`                | string \| null    | Optional, max 50 characters; null clears the unit                                                 |
+| `unitPrice`           | number \| null    | Optional, must be >= 0 if provided                                                                |
+| `includesVat`         | boolean           | Optional, true if the unit price includes VAT                                                      |
+| `newWorkItemId`       | string \| null    | Optional, target work item UUID to move the budget line to; mutually exclusive with newHouseholdItemId |
+| `newHouseholdItemId`  | string \| null    | Optional, target household item UUID to move the budget line to; mutually exclusive with newWorkItemId |
 
 **Response** (200 OK):
 
 ```json
 {
   "budgetLine": {
-    "...": "full InvoiceBudgetLineResponse shape"
+    "id": "ibl-001",
+    "invoiceId": "inv-001",
+    "workItemBudgetId": "wib-456",
+    "householdItemBudgetId": null,
+    "itemizedAmount": 2000.0,
+    "budgetLineDescription": "Materials for kitchen",
+    "plannedAmount": 5000.0,
+    "confidence": "invoice",
+    "categoryId": "bc-materials",
+    "categoryName": "Materials",
+    "categoryColor": "#FF6B6B",
+    "categoryTranslationKey": "budgetCategories.materials",
+    "parentItemId": "wi-456",
+    "parentItemTitle": "Install Kitchen Cabinets",
+    "parentItemType": "work_item",
+    "parentItemArea": null,
+    "createdAt": "2026-05-22T10:00:00Z",
+    "updatedAt": "2026-05-22T11:30:00Z"
   },
   "remainingAmount": 500.0
 }
@@ -7809,12 +7858,18 @@ Updates the itemized amount for an existing invoice-budget-line link.
 
 **Error responses:**
 
-| HTTP Status | Error Code                     | When                                                                                      |
-| ----------- | ------------------------------ | ----------------------------------------------------------------------------------------- |
-| 400         | `VALIDATION_ERROR`             | Missing or invalid itemizedAmount                                                         |
-| 400         | `ITEMIZED_SUM_EXCEEDS_INVOICE` | Updating this amount would cause the sum of itemized amounts to exceed the invoice total  |
-| 401         | `UNAUTHORIZED`                 | No valid session                                                                          |
-| 404         | `NOT_FOUND`                    | Invoice ID or budget line link ID does not exist, or link does not belong to this invoice |
+| HTTP Status | Error Code                     | When                                                                                                |
+| ----------- | ------------------------------ | --------------------------------------------------------------------------------------------------- |
+| 400         | `VALIDATION_ERROR`             | No fields provided, invalid values, or mutually exclusive move fields both provided                 |
+| 400         | `ITEMIZED_SUM_EXCEEDS_INVOICE` | Updating this amount would cause the sum of itemized amounts to exceed the invoice total            |
+| 401         | `UNAUTHORIZED`                 | No valid session                                                                                    |
+| 404         | `NOT_FOUND`                    | Invoice ID, budget line link ID, or target work item/household item does not exist                  |
+| 409         | `BUDGET_LINE_ALREADY_LINKED`   | Target parent already has a different budget line linked to the same invoice                        |
+
+**Notes:**
+
+- All changes to the underlying budget line and the invoice-budget-line link are applied in a single transaction. If any constraint is violated, the entire operation is rolled back.
+- The response shape is `InvoiceBudgetLineCreateResponse` with `budgetLine` (full `InvoiceBudgetLineDetailResponse`) and `remainingAmount`.
 
 ---
 
