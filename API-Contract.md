@@ -6106,6 +6106,32 @@ List all document links for a given entity, enriched with Paperless-ngx document
 
 ---
 
+#### `GET /api/document-links/linked-ids`
+
+Returns the distinct set of Paperless-ngx document IDs that are linked to any entity in the system (across all entity types and entity IDs). Used by the document picker to implement system-wide "hide already-linked documents" filtering.
+
+**Auth required**: Yes (session cookie)
+
+**Query parameters**: None
+
+**Response** (200 OK):
+
+```json
+{
+  "paperlessDocumentIds": [42, 99, 137]
+}
+```
+
+Returns an empty array `[]` when no documents are linked anywhere.
+
+**Error responses:**
+
+| HTTP Status | Error Code     | When             |
+| ----------- | -------------- | ---------------- |
+| 401         | `UNAUTHORIZED` | No valid session |
+
+---
+
 #### `DELETE /api/document-links/:id`
 
 Remove a link between a Cornerstone entity and a Paperless-ngx document.
