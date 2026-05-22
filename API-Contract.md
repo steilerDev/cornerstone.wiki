@@ -7864,7 +7864,6 @@ Updates an existing invoice-budget-line link with full edit + optional parent mo
 | 400         | `ITEMIZED_SUM_EXCEEDS_INVOICE` | Updating this amount would cause the sum of itemized amounts to exceed the invoice total            |
 | 401         | `UNAUTHORIZED`                 | No valid session                                                                                    |
 | 404         | `NOT_FOUND`                    | Invoice ID, budget line link ID, or target work item/household item does not exist                  |
-| 409         | `BUDGET_LINE_ALREADY_LINKED`   | Target parent already has a different budget line linked to the same invoice                        |
 
 **Notes:**
 
