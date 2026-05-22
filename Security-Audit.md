@@ -53,7 +53,8 @@ This page documents all security findings for Cornerstone, maintained by the `se
 | [LLM_BASE_URL leaks into startup error message](#informational-llm_base_url-leaks-into-startup-error-message)                                                        | Informational | Open     | #1549               |
 | [LLM_REQUEST_TIMEOUT_MS lacks upper bound](#informational-llm_request_timeout_ms-lacks-upper-bound)                                                                  | Informational | Open     | #1549               |
 | [LLM_BASE_URL allows localhost and private-range targets by design](#informational-llm_base_url-allows-localhost-and-private-range-targets-by-design)               | Informational | Open     | #1549               |
-| [OCR payload and prompt hints have no size cap before LLM dispatch](#informational-ocr-payload-and-prompt-hints-have-no-size-cap-before-llm-dispatch)              | Informational | Open     | #1549               |
+| [OCR payload and prompt hints have no size cap before LLM dispatch](#informational-ocr-payload-and-prompt-hints-have-no-size-cap-before-llm-dispatch)              | Informational | Open     | #1549 #1550         |
+| [lines array in commit mode has no maxItems bound](#informational-lines-array-in-commit-mode-has-no-maxitems-bound)                                                  | Informational | Open     | #1550               |
 
 ---
 
@@ -1565,7 +1566,39 @@ const safeOcrText = ocrText.length > MAX_OCR_LENGTH
 ```
 
 **Risk if Unaddressed**:
-No security risk in this PR (no route exposed). Latency and cost concern for Story #1547. Informational tracking for the implementing agent.
+No security risk in this PR (no route exposed). Latency and cost concern for Story #1547. Confirmed not implemented in PR #1550 — implementing agent should address before merge to main.
+
+---
+
+### [INFORMATIONAL] lines Array in Commit Mode Has No maxItems Bound
+
+**OWASP Category**: A05 — Security Misconfiguration (missing input bounds)
+**Severity**: Informational
+**Status**: Open
+**Date Found**: 2026-05-22
+
+**Description**:
+The AJV schema for `POST /api/invoices/:invoiceId/auto-itemize` defines `lines` as a `type: 'array'` with no `maxItems` constraint. In commit mode (`dryRun: false`), the service iterates over every element in the array and inserts one `work_item_budgets` row and one `invoice_budget_lines` row per item inside a single transaction. An authenticated operator could submit a request with hundreds or thousands of entries, causing a proportionally large DB insert loop.
+
+In practice the UI only sends lines that originated from a prior LLM dry-run response, and the single-tenant deployment model limits who can call this endpoint. The risk is bounded to operator-level self-DoS.
+
+**Affected Files**:
+
+- `server/src/routes/invoiceAutoItemize.ts:21` — `lines` schema declares `type: 'array'` with no `maxItems`
+
+**Remediation**:
+Add a reasonable upper bound:
+
+```typescript
+lines: {
+  type: 'array',
+  maxItems: 200,   // typical invoice has < 50 line items
+  items: { ... },
+},
+```
+
+**Risk if Unaddressed**:
+No remote attacker vector (requires authentication). Operator-level self-DoS only in a single-tenant model.
 
 ---
 
@@ -1610,3 +1643,4 @@ _No separate design-phase findings; security was reviewed inline with each imple
 | 2026-05-18 | EPIC-16 Story #1478 — Photo Annotator Polish (annotation endpoint security audit)                                    | security-engineer |
 | 2026-05-21 | EPIC-20 Story #1545 — Unassigned Budget Lines & One-Shot Parent Assignment (PR #1548)                                | security-engineer |
 | 2026-05-21 | Story #1546 — BudgetExtractionService with OpenAI-compatible LLM gateway (PR #1549) — first outbound LLM integration | security-engineer |
+| 2026-05-22 | Story #1547 — Invoice Auto-Itemize POST endpoint and commit service (PR #1550)                                       | security-engineer |
