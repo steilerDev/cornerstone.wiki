@@ -7842,6 +7842,128 @@ Removes a budget line link from an invoice. This unlinks the budget line -- it d
 
 ---
 
+#### `POST /api/invoices/:invoiceId/auto-itemize`
+
+Extracts line items from a Paperless-ngx document using LLM-based OCR and optional dry-run preview. Supports both dry-run preview (extraction only, no DB writes) and commit mode (save extracted lines as invoice budget lines).
+
+**Auth required**: Yes
+
+**Path parameters:**
+
+| Parameter   | Type   | Description  |
+| ----------- | ------ | ------------ |
+| `invoiceId` | string | Invoice UUID |
+
+**Request body:**
+
+```json
+{
+  "paperlessDocumentId": 42,
+  "mode": "append",
+  "dryRun": true,
+  "lines": []
+}
+```
+
+| Field                   | Type                  | Required | Notes                                                                                                  |
+| ----------------------- | --------------------- | -------- | ------------------------------------------------------------------------------------------------------ |
+| `paperlessDocumentId`   | integer               | Yes      | Paperless document ID. Must be linked to this invoice via `document_links`. Returns 404 if not linked. |
+| `mode`                  | `"append"` \| `"replace"` | Yes      | `append` = add to existing lines; `replace` = delete existing lines and use only extracted ones       |
+| `dryRun`                | boolean               | Yes      | `true` = LLM extraction only, return `{ lines, warnings }`, no DB writes. `false` = commit extracted. |
+| `lines`                 | `ExtractedLine[]`     | Yes      | When `dryRun: false`, user-edited extracted line data. Max 200 items. Ignored when `dryRun: true`.    |
+
+**ExtractedLine shape:**
+
+```typescript
+interface ExtractedLine {
+  description: string;        // Line item description from OCR
+  quantity?: number;          // Quantity (optional)
+  unit?: string;              // Unit of measurement (optional)
+  unitPrice?: number;         // Price per unit (optional)
+  totalAmount: number;        // Line total (required)
+}
+```
+
+**Response (dry-run, 200 OK):**
+
+```json
+{
+  "lines": [
+    {
+      "description": "Concrete blocks (50 units @ €5.20)",
+      "quantity": 50,
+      "unit": "blocks",
+      "unitPrice": 5.20,
+      "totalAmount": 260.00
+    }
+  ],
+  "warnings": [
+    {
+      "code": "TOTAL_MISMATCH",
+      "extractedTotal": 1200.00,
+      "invoiceTotal": 1500.00
+    }
+  ]
+}
+```
+
+**Response (commit, 200 OK):**
+
+Full `InvoiceBudgetLineListDetailResponse` shape (same as `GET /api/invoices/:invoiceId/budget-lines`):
+
+```json
+{
+  "budgetLines": [
+    {
+      "id": "ibl-1",
+      "invoiceId": "inv-1",
+      "workItemBudgetId": null,
+      "householdItemBudgetId": null,
+      "itemizedAmount": 260.00,
+      "budgetLineDescription": "Concrete blocks (50 units @ €5.20)",
+      "plannedAmount": null,
+      "confidence": "unconfirmed",
+      "categoryId": null,
+      "categoryName": null,
+      "categoryColor": null,
+      "parentItemId": null,
+      "parentItemTitle": null,
+      "parentItemType": "unassigned",
+      "parentItemArea": null,
+      "createdAt": "2026-05-22T14:30:00.000Z",
+      "updatedAt": "2026-05-22T14:30:00.000Z"
+    }
+  ],
+  "remainingAmount": 1240.00
+}
+```
+
+**OCR constraints:**
+
+- Paperless document text must not exceed 32,000 characters. Returns 400 if exceeded.
+- LLM extraction is disabled if `PAPERLESS_URL` is not configured. Returns 503 `LLM_NOT_CONFIGURED`.
+
+**Error responses:**
+
+| HTTP Status | Error Code                     | When                                                                                                      |
+| ----------- | ------------------------------ | --------------------------------------------------------------------------------------------------------- |
+| 400         | `VALIDATION_ERROR`             | Missing/invalid fields, `dryRun: false` without `lines`, or `lines` exceeds 200 items                    |
+| 400         | `ITEMIZED_SUM_EXCEEDS_INVOICE` | When `dryRun: false`, sum of `line.totalAmount` would exceed `invoice.amount`                            |
+| 401         | `UNAUTHORIZED`                 | No valid session                                                                                          |
+| 404         | `NOT_FOUND`                    | Invoice ID does not exist, or Paperless document is not linked to this invoice                           |
+| 502         | `LLM_UNREACHABLE`              | LLM service (upstream) is unavailable                                                                    |
+| 502         | `LLM_INVALID_RESPONSE`         | LLM returned malformed or incomplete extraction result                                                    |
+| 502         | `LLM_UPSTREAM_ERROR`           | LLM service error during extraction                                                                      |
+| 503         | `LLM_NOT_CONFIGURED`           | `PAPERLESS_URL` not configured (LLM extraction disabled)                                                 |
+
+**Workflow example:**
+
+1. **Preview**: `POST /api/invoices/:invoiceId/auto-itemize` with `dryRun: true` → client shows `{ lines, warnings }`
+2. **Edit**: User edits `lines` in the preview modal
+3. **Commit**: `POST /api/invoices/:invoiceId/auto-itemize` with `dryRun: false, lines: [edited]` → creates budget lines
+
+---
+
 #### `POST /api/budget-lines/:id/assign`
 
 Assigns an unassigned (orphan) budget line to a work item or household item. Only works if the budget line is currently unassigned (`work_item_id IS NULL`). After assignment, the line is permanently linked and cannot be reassigned.
