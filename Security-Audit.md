@@ -55,6 +55,8 @@ This page documents all security findings for Cornerstone, maintained by the `se
 | [LLM_BASE_URL allows localhost and private-range targets by design](#informational-llm_base_url-allows-localhost-and-private-range-targets-by-design)               | Informational | Open     | #1549               |
 | [OCR payload and prompt hints have no size cap before LLM dispatch](#informational-ocr-payload-and-prompt-hints-have-no-size-cap-before-llm-dispatch)              | Informational | Open     | #1549 #1550         |
 | [lines array in commit mode has no maxItems bound](#informational-lines-array-in-commit-mode-has-no-maxitems-bound)                                                  | Informational | Open     | #1550               |
+| [Move fields (newWorkItemId / newHouseholdItemId) allow empty string](#low-move-fields-newworkitemid--newhouseholditemid-allow-empty-string)                         | Low           | Open     | #1554               |
+| [WIB and HIB PATCH schemas missing minProperties: 1](#informational-wib-and-hib-patch-schemas-missing-minproperties-1)                                              | Informational | Open     | #1554               |
 
 ---
 
@@ -1602,6 +1604,58 @@ No remote attacker vector (requires authentication). Operator-level self-DoS onl
 
 ---
 
+### [LOW] Move Fields (newWorkItemId / newHouseholdItemId) Allow Empty String
+
+**OWASP Category**: A04 — Insecure Design (missing input bounds)
+**Severity**: Low
+**Status**: Open
+**Date Found**: 2026-05-22
+
+**Description**:
+The JSON schemas for `PATCH /api/work-items/:workItemId/budgets/:budgetId` and `PATCH /api/household-items/:householdItemId/budgets/:budgetId` define the move fields as `{ type: ['string', 'null'] }` with no `minLength: 1` constraint. An empty string `""` passes schema validation. Because the service checks `!== null` (not truthiness), an empty string is treated as a non-null move target, causing the service to attempt a database lookup for entity ID `""`. The service correctly throws `NotFoundError` in that case, so there is no exploit path, but the defence is at the wrong layer. The same pattern exists in the IBL PATCH schema.
+
+**Affected Files**:
+
+- `server/src/routes/workItemBudgets.ts:80-81` — `newWorkItemId` / `newHouseholdItemId` missing `minLength: 1`
+- `server/src/routes/householdItemBudgets.ts:83-84` — same
+- `server/src/routes/invoiceBudgetLines.ts:57-68` — same for the IBL PATCH schema
+
+**Remediation**:
+Add `minLength: 1` to the string branch of all move fields:
+
+```json
+"newWorkItemId": { "type": ["string", "null"], "minLength": 1 },
+"newHouseholdItemId": { "type": ["string", "null"], "minLength": 1 }
+```
+
+**Risk if Unaddressed**:
+No exploit path — service-layer NotFoundError is the backstop. Unnecessary DB roundtrip on empty-string input.
+
+---
+
+### [INFORMATIONAL] WIB and HIB PATCH Schemas Missing minProperties: 1
+
+**OWASP Category**: A05 — Security Misconfiguration (missing input bounds)
+**Severity**: Informational
+**Status**: Open
+**Date Found**: 2026-05-22
+
+**Description**:
+The schemas for `PATCH /api/work-items/:workItemId/budgets/:budgetId` and `PATCH /api/household-items/:householdItemId/budgets/:budgetId` do not include `minProperties: 1`. An empty body `{}` passes schema validation and causes the service to run a no-op update (setting only `updatedAt`). This is a pre-existing absence extended in PR #1554 when the move fields were added to the schemas. The IBL PATCH schema correctly enforces `minProperties: 1`.
+
+**Affected Files**:
+
+- `server/src/routes/workItemBudgets.ts:60-93` — body schema has no `minProperties: 1`
+- `server/src/routes/householdItemBudgets.ts:65-96` — same
+
+**Remediation**:
+Add `minProperties: 1` to both schemas, matching the IBL PATCH schema pattern.
+
+**Risk if Unaddressed**:
+No data loss or corruption. Spurious no-op updates with a stale `updatedAt` touch. No security exploit.
+
+---
+
 ## Design Review Phase
 
 _No separate design-phase findings; security was reviewed inline with each implementation PR._
@@ -1644,3 +1698,4 @@ _No separate design-phase findings; security was reviewed inline with each imple
 | 2026-05-21 | EPIC-20 Story #1545 — Unassigned Budget Lines & One-Shot Parent Assignment (PR #1548)                                | security-engineer |
 | 2026-05-21 | Story #1546 — BudgetExtractionService with OpenAI-compatible LLM gateway (PR #1549) — first outbound LLM integration | security-engineer |
 | 2026-05-22 | Story #1547 — Invoice Auto-Itemize POST endpoint and commit service (PR #1550)                                       | security-engineer |
+| 2026-05-22 | Story #1553 — Full edit + linked-item move for invoice budget lines (PR #1554)                                       | security-engineer |
