@@ -7941,16 +7941,42 @@ Extracts line items from a Paperless-ngx document using LLM-based OCR and option
   "paperlessDocumentId": 42,
   "mode": "append",
   "dryRun": true,
-  "lines": []
+  "lines": [],
+  "invoicePatch": {
+    "amount": 1250.5,
+    "date": "2026-05-12",
+    "dueDate": "2026-06-11",
+    "invoiceNumber": "INV-2026-042",
+    "notes": "Updated from auto-itemize page"
+  }
 }
 ```
 
-| Field                   | Type                  | Required | Notes                                                                                                  |
-| ----------------------- | --------------------- | -------- | ------------------------------------------------------------------------------------------------------ |
-| `paperlessDocumentId`   | integer               | Yes      | Paperless document ID. Must be linked to this invoice via `document_links`. Returns 404 if not linked. |
-| `mode`                  | `"append"` \| `"replace"` | Yes      | `append` = add to existing lines; `replace` = delete existing lines and use only extracted ones       |
-| `dryRun`                | boolean               | Yes      | `true` = LLM extraction only, return `{ lines, warnings }`, no DB writes. `false` = commit extracted. |
-| `lines`                 | `ExtractedLine[]`     | Yes      | When `dryRun: false`, user-edited extracted line data. Max 200 items. Ignored when `dryRun: true`.    |
+| Field                   | Type                       | Required | Notes                                                                                                                                                                                                            |
+| ----------------------- | -------------------------- | -------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `paperlessDocumentId`   | integer                    | Yes      | Paperless document ID. Must be linked to this invoice via `document_links`. Returns 404 if not linked.                                                                                                           |
+| `mode`                  | `"append"` \| `"replace"`  | Yes      | `append` = add to existing lines; `replace` = delete existing lines and use only extracted ones                                                                                                                  |
+| `dryRun`                | boolean                    | Yes      | `true` = LLM extraction only, return `{ lines, warnings }`, no DB writes. `false` = commit extracted.                                                                                                            |
+| `lines`                 | `ExtractedLine[]`          | Yes (commit) | When `dryRun: false`, user-edited extracted line data. Max 200 items. Ignored when `dryRun: true`.                                                                                                              |
+| `invoicePatch`          | `InvoicePatchForAutoItemize` | No       | Optional invoice metadata patch applied transactionally with line creation. Only honored when `dryRun: false`. Ignored on dry-run. Must contain at least one property when present. Vendor cannot be patched here. |
+
+**`InvoicePatchForAutoItemize` shape:**
+
+```typescript
+interface InvoicePatchForAutoItemize {
+  invoiceNumber?: string | null;
+  amount?: number;        // exclusiveMinimum: 0
+  date?: string;          // YYYY-MM-DD
+  dueDate?: string | null; // YYYY-MM-DD
+  notes?: string | null;
+}
+```
+
+The patch is a strict subset of `UpdateInvoiceRequest`: `status` and `vendorId` are NOT patchable through this endpoint. Vendor changes go through the existing `PATCH /api/vendors/:vendorId/invoices/:invoiceId` endpoint (and re-parenting an invoice to a different vendor is not currently supported by the API). Status changes go through the same PATCH endpoint.
+
+**Transactional semantics:**
+
+When `dryRun: false` is sent with both `invoicePatch` and `lines`, the patch is applied first and the lines are then created inside the same SQLite transaction. If line creation fails (validation error, `ITEMIZED_SUM_EXCEEDS_INVOICE`, transient DB error), the patch is rolled back — the invoice remains in its prior state. The endpoint never leaves the database in a half-applied state.
 
 **ExtractedLine shape:**
 
@@ -8027,8 +8053,8 @@ Full `InvoiceBudgetLineListDetailResponse` shape (same as `GET /api/invoices/:in
 
 | HTTP Status | Error Code                     | When                                                                                                      |
 | ----------- | ------------------------------ | --------------------------------------------------------------------------------------------------------- |
-| 400         | `VALIDATION_ERROR`             | Missing/invalid fields, `dryRun: false` without `lines`, or `lines` exceeds 200 items                    |
-| 400         | `ITEMIZED_SUM_EXCEEDS_INVOICE` | When `dryRun: false`, sum of `line.totalAmount` would exceed `invoice.amount`                            |
+| 400         | `VALIDATION_ERROR`             | Missing/invalid fields, `dryRun: false` without `lines`, `lines` exceeds 200 items, empty `invoicePatch` (no properties), or `invoicePatch` field fails validation (e.g., negative `amount`, malformed date) |
+| 400         | `ITEMIZED_SUM_EXCEEDS_INVOICE` | When `dryRun: false`, sum of `line.totalAmount` would exceed `invoice.amount` (computed against the patched `amount` if `invoicePatch.amount` is also set in the same request)                                |
 | 401         | `UNAUTHORIZED`                 | No valid session                                                                                          |
 | 404         | `NOT_FOUND`                    | Invoice ID does not exist, or Paperless document is not linked to this invoice                           |
 | 502         | `LLM_UNREACHABLE`              | LLM service (upstream) is unavailable                                                                    |
@@ -8039,8 +8065,10 @@ Full `InvoiceBudgetLineListDetailResponse` shape (same as `GET /api/invoices/:in
 **Workflow example:**
 
 1. **Preview**: `POST /api/invoices/:invoiceId/auto-itemize` with `dryRun: true` → client shows `{ lines, warnings }`
-2. **Edit**: User edits `lines` in the preview modal
-3. **Commit**: `POST /api/invoices/:invoiceId/auto-itemize` with `dryRun: false, lines: [edited]` → creates budget lines
+2. **Edit**: User edits `lines` (and optionally invoice metadata) on the dedicated auto-itemize page
+3. **Commit**: `POST /api/invoices/:invoiceId/auto-itemize` with `dryRun: false, lines: [edited], invoicePatch: { ... }` → applies the patch and creates budget lines in one transaction
+
+On commit (`dryRun: false`), `lines` is always required (may be an empty array if the user excluded every row). `invoicePatch` is independently optional. A commit with `lines: []` and a non-empty `invoicePatch` is valid and applies just the metadata patch; this matches the redesigned auto-itemize page's behavior when the user toggles every extracted row off but still wants to commit metadata edits.
 
 ---
 
