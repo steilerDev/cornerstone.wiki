@@ -4576,6 +4576,9 @@ interface BreakdownBudgetLine {
   confidence: ConfidenceLevel; // 'own_estimate' | 'professional_estimate' | 'quote' | 'invoice'
   actualCost: number;
   hasInvoice: boolean;
+  isQuotation: boolean;
+  budgetSourceId: string | null;
+  origin: 'manual' | 'auto'; // how this budget line was created
 }
 
 interface BreakdownWorkItem {
@@ -4836,7 +4839,7 @@ Returns an itemized cost breakdown of all work items and household items, groupe
 - Areas are sorted by `sortOrder ASC` then `name ASC` at each level.
 - Returns empty area arrays and zero totals when no budget data exists.
 - The breakdown endpoint has no query parameters -- it always returns the full itemized breakdown (client-side filtering only).
-- Each `BreakdownBudgetLine` includes a `budgetSourceId` (string or null) indicating its assigned budget source. Lines with `budgetSourceId === null` are not assigned to any source.
+- Each `BreakdownBudgetLine` includes a `budgetSourceId` (string or null) indicating its assigned budget source, an `origin` field ('manual' | 'auto') indicating how the line was created, and an `isQuotation` boolean flag. Lines with `budgetSourceId === null` are not assigned to any source.
 - The `budgetSources` array contains all budget sources that have at least one budget line assigned to them. Aggregate figures (`projectedMin` and `projectedMax`) represent the perspective-dependent cost range across all lines assigned to that source. The frontend computes `allocatedCost` at the active perspective and derives `remaining = totalAmount - allocatedCost`.
 
 ---
