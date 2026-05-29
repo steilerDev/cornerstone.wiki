@@ -37,25 +37,35 @@ Returns deployment-level configuration that the client needs for rendering. This
 
 ```json
 {
-  "currency": "EUR"
+  "currency": "EUR",
+  "autoItemizeEnabled": false
 }
 ```
 
-| Field      | Type   | Description                                                                |
-| ---------- | ------ | -------------------------------------------------------------------------- |
-| `currency` | string | ISO 4217 currency code configured via the `CURRENCY` environment variable. |
+| Field                | Type    | Description                                                                                                             |
+| -------------------- | ------- | ----------------------------------------------------------------------------------------------------------------------- |
+| `currency`           | string  | ISO 4217 currency code configured via the `CURRENCY` environment variable.                                              |
+| `autoItemizeEnabled` | boolean | `true` when `LLM_BASE_URL`, `LLM_API_KEY`, and `LLM_MODEL` are all set. Controls visibility of the auto-itemize UI. |
 
-**Environment variable:**
+**Environment variables:**
 
-| Variable   | Default | Description                                                                |
-| ---------- | ------- | -------------------------------------------------------------------------- |
-| `CURRENCY` | `EUR`   | ISO 4217 currency code for display formatting (e.g., `EUR`, `USD`, `CHF`). |
+| Variable                 | Default  | Description                                                                                                                        |
+| ------------------------ | -------- | ---------------------------------------------------------------------------------------------------------------------------------- |
+| `CURRENCY`               | `EUR`    | ISO 4217 currency code for display formatting (e.g., `EUR`, `USD`, `CHF`).                                                         |
+| `LLM_BASE_URL`           | —        | Base URL of an OpenAI-compatible LLM API (e.g., `https://api.openai.com/v1`). Required to enable auto-itemize.                    |
+| `LLM_API_KEY`            | —        | Bearer token for the LLM provider. Required to enable auto-itemize.                                                               |
+| `LLM_MODEL`              | —        | Model identifier (e.g., `gpt-4o`, `claude-haiku-4-5`, `gemini-2.5-flash`). Required to enable auto-itemize.                      |
+| `LLM_REQUEST_TIMEOUT_MS` | `30000`  | LLM request timeout in milliseconds.                                                                                               |
+| `LLM_MAX_TOKENS`         | `16384`  | Maximum output tokens per LLM call. Increase if extraction returns `LLM_INVALID_RESPONSE` with `finishReason: "length"`.         |
+| `LLM_PROVIDER`           | (auto)   | Provider hint: `openai`, `anthropic`, `gemini`, `ollama`, or `generic`. Auto-detected from `LLM_BASE_URL` when unset.            |
 
 **Notes:**
 
 - This endpoint always returns 200. It cannot fail.
 - The currency value is set at deployment time and applies to all users in the instance.
 - The client fetches this once at startup and uses the value for all `Intl.NumberFormat` currency formatting.
+- `autoItemizeEnabled` is `false` by default. All three LLM env vars (`LLM_BASE_URL`, `LLM_API_KEY`, `LLM_MODEL`) must be set to enable auto-itemize. The LLM API key is never returned to the client; only the boolean flag is surfaced.
+- See ADR-031 for the full LLM integration design and security posture.
 
 ---
 
