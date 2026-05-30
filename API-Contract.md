@@ -4837,6 +4837,48 @@ Returns an itemized cost breakdown of all work items and household items, groupe
 
 ---
 
+### Budget Stats Endpoint
+
+#### `GET /api/budget/stats`
+
+Returns percentile statistics for invoice line amounts and work-item budget planned amounts, computed using SQLite's native `percentile_cont` aggregate (available in better-sqlite3 12.10.0+).
+
+**Auth required**: Yes
+
+**Response** (200 OK):
+
+```json
+{
+  "stats": {
+    "invoiceLines": {
+      "medianAmount": 4500.0,
+      "p75Amount": 8750.0
+    },
+    "workItemBudgets": {
+      "medianPlanned": 12000.0,
+      "p75Planned": 22500.0
+    }
+  }
+}
+```
+
+When no rows exist, fields are `null`.
+
+**Error responses:**
+
+| HTTP Status | Error Code     | When             |
+| ----------- | -------------- | ---------------- |
+| 401         | `UNAUTHORIZED` | No valid session |
+
+**Notes:**
+- `invoiceLines.medianAmount` — `percentile_cont(0.5)` over all `invoice_budget_lines.itemized_amount`.
+- `invoiceLines.p75Amount` — `percentile_cont(0.75)` over all `invoice_budget_lines.itemized_amount`.
+- `workItemBudgets.medianPlanned` — `percentile_cont(0.5)` over `work_item_budgets.planned_amount WHERE work_item_id IS NOT NULL`.
+- `workItemBudgets.p75Planned` — `percentile_cont(0.75)` over the same population.
+- All four values are `number | null`. Returns `null` when no rows exist.
+
+---
+
 ## EPIC-06: Timeline, Gantt Chart & Dependency Management
 
 Timeline and scheduling endpoints for milestones, auto-scheduling, and aggregated timeline data. All endpoints in this section require authentication. Both admin and member roles can perform all timeline operations (no role restriction).
