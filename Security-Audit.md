@@ -53,8 +53,8 @@ This page documents all security findings for Cornerstone, maintained by the `se
 | [LLM_BASE_URL leaks into startup error message](#informational-llm_base_url-leaks-into-startup-error-message)                                                        | Informational | Open     | #1549               |
 | [LLM_REQUEST_TIMEOUT_MS lacks upper bound](#informational-llm_request_timeout_ms-lacks-upper-bound)                                                                  | Informational | Open     | #1549               |
 | [LLM_BASE_URL allows localhost and private-range targets by design](#informational-llm_base_url-allows-localhost-and-private-range-targets-by-design)               | Informational | Open     | #1549               |
-| [OCR payload and prompt hints have no size cap before LLM dispatch](#informational-ocr-payload-and-prompt-hints-have-no-size-cap-before-llm-dispatch)              | Informational | Open     | #1549 #1550         |
-| [lines array in commit mode has no maxItems bound](#informational-lines-array-in-commit-mode-has-no-maxitems-bound)                                                  | Informational | Open     | #1550               |
+| [OCR payload and prompt hints have no size cap before LLM dispatch](#informational-ocr-payload-and-prompt-hints-have-no-size-cap-before-llm-dispatch)              | Informational | Resolved | #1549 #1550 #1681   |
+| [lines array in commit mode has no maxItems bound](#informational-lines-array-in-commit-mode-has-no-maxitems-bound)                                                  | Informational | Resolved | #1550 #1681         |
 | [Move fields (newWorkItemId / newHouseholdItemId) allow empty string](#low-move-fields-newworkitemid--newhouseholditemid-allow-empty-string)                         | Low           | Open     | #1554               |
 | [WIB and HIB PATCH schemas missing minProperties: 1](#informational-wib-and-hib-patch-schemas-missing-minproperties-1)                                              | Informational | Open     | #1554               |
 
@@ -1540,8 +1540,9 @@ An operator with malicious intent could point `LLM_BASE_URL` at an internal meta
 
 **OWASP Category**: A04 — Insecure Design
 **Severity**: Informational
-**Status**: Open
+**Status**: Resolved
 **Date Found**: 2026-05-21
+**Date Resolved**: 2026-06-15
 
 **Description**:
 `buildUserPrompt(ocrText, hints)` concatenates the raw OCR text into the request body without any server-side length limit. For the current Story #1546 implementation this is a service-layer concern only (no HTTP route calls `extract()` yet), but when Story #1547 wires the route, an unusually large OCR document could generate a request body that:
@@ -1570,14 +1571,18 @@ const safeOcrText = ocrText.length > MAX_OCR_LENGTH
 **Risk if Unaddressed**:
 No security risk in this PR (no route exposed). Latency and cost concern for Story #1547. Confirmed not implemented in PR #1550 — implementing agent should address before merge to main.
 
+**Resolution** (PR #1681):
+`runExtractionCore()` in `invoiceAutoItemizeService.ts` now explicitly truncates OCR text to `MAX_OCR_CHARS` before passing it to `provider.extract()`.
+
 ---
 
 ### [INFORMATIONAL] lines Array in Commit Mode Has No maxItems Bound
 
 **OWASP Category**: A05 — Security Misconfiguration (missing input bounds)
 **Severity**: Informational
-**Status**: Open
+**Status**: Resolved
 **Date Found**: 2026-05-22
+**Date Resolved**: 2026-06-15
 
 **Description**:
 The AJV schema for `POST /api/invoices/:invoiceId/auto-itemize` defines `lines` as a `type: 'array'` with no `maxItems` constraint. In commit mode (`dryRun: false`), the service iterates over every element in the array and inserts one `work_item_budgets` row and one `invoice_budget_lines` row per item inside a single transaction. An authenticated operator could submit a request with hundreds or thousands of entries, causing a proportionally large DB insert loop.
@@ -1601,6 +1606,9 @@ lines: {
 
 **Risk if Unaddressed**:
 No remote attacker vector (requires authentication). Operator-level self-DoS only in a single-tenant model.
+
+**Resolution** (PR #1681):
+All three `lines` schemas in `invoiceAutoItemize.ts` (preview body, commit body, and existing `/:invoiceId/auto-itemize` body) now specify `maxItems: 200`.
 
 ---
 
@@ -1699,3 +1707,4 @@ _No separate design-phase findings; security was reviewed inline with each imple
 | 2026-05-21 | Story #1546 — BudgetExtractionService with OpenAI-compatible LLM gateway (PR #1549) — first outbound LLM integration | security-engineer |
 | 2026-05-22 | Story #1547 — Invoice Auto-Itemize POST endpoint and commit service (PR #1550)                                       | security-engineer |
 | 2026-05-22 | Story #1553 — Full edit + linked-item move for invoice budget lines (PR #1554)                                       | security-engineer |
+| 2026-06-15 | Story #1679 — Paperless-first invoice creation with LLM auto-itemize (PR #1681) — 4 informational findings; findings #29 (OCR cap) and #30 (lines maxItems) resolved | security-engineer |
