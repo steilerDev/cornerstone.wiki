@@ -1708,3 +1708,4 @@ _No separate design-phase findings; security was reviewed inline with each imple
 | 2026-05-22 | Story #1547 — Invoice Auto-Itemize POST endpoint and commit service (PR #1550)                                       | security-engineer |
 | 2026-05-22 | Story #1553 — Full edit + linked-item move for invoice budget lines (PR #1554)                                       | security-engineer |
 | 2026-06-15 | Story #1679 — Paperless-first invoice creation with LLM auto-itemize (PR #1681) — 4 informational findings; findings #29 (OCR cap) and #30 (lines maxItems) resolved | security-engineer |
+| 2026-06-15 | Story #1674 — Mobile photo upload / Orientations entity (PR #1676) — 2 informational findings (param minLength, Member write access) | security-engineer |
