@@ -5995,6 +5995,40 @@ List all tags from Paperless-ngx.
 
 ---
 
+#### `GET /api/paperless/correspondents`
+
+List all correspondents from Paperless-ngx. Used to populate the searchable correspondent (vendor) filter in the Paperless-first invoice picker.
+
+**Auth required**: Yes
+
+**Response** (200 OK):
+
+```json
+{
+  "correspondents": [
+    { "id": 3, "name": "Builder Co" },
+    { "id": 7, "name": "Elektro Müller GmbH" }
+  ]
+}
+```
+
+**Notes:**
+
+- Correspondents are not paginated (Paperless-ngx instances typically have fewer than ~100 correspondents). Sorted by `id` ascending.
+- Returns `{ "correspondents": [] }` when the instance has no correspondents (empty-state, not an error).
+- Mirrors the `GET /api/paperless/tags` pattern. Not cached — fetched on demand when the picker opens.
+- The returned `id` is passed verbatim to the `correspondent` query parameter on `GET /api/paperless/documents` to filter the document list.
+
+**Error responses:**
+
+| HTTP Status | Error Code                 | When                                 |
+| ----------- | -------------------------- | ------------------------------------ |
+| 503         | `PAPERLESS_NOT_CONFIGURED` | Paperless-ngx integration not set up |
+| 502         | `PAPERLESS_UNREACHABLE`    | Cannot connect to Paperless-ngx      |
+| 502         | `PAPERLESS_ERROR`          | Paperless-ngx returned an error      |
+
+---
+
 ### Document Link Endpoints
 
 These endpoints manage the links between Cornerstone entities and Paperless-ngx documents. They operate on the local `document_links` table, not on Paperless-ngx directly.
@@ -8082,6 +8116,207 @@ Full `InvoiceBudgetLineListDetailResponse` shape (same as `GET /api/invoices/:in
 3. **Commit**: `POST /api/invoices/:invoiceId/auto-itemize` with `dryRun: false, lines: [edited], invoicePatch: { ... }` → applies the patch and creates budget lines in one transaction
 
 On commit (`dryRun: false`), `lines` is always required (may be an empty array if the user excluded every row). `invoicePatch` is independently optional. A commit with `lines: []` and a non-empty `invoicePatch` is valid and applies just the metadata patch; this matches the redesigned auto-itemize page's behavior when the user toggles every extracted row off but still wants to commit metadata edits.
+
+---
+
+#### `POST /api/invoices/auto-itemize/preview`
+
+**Stateless** LLM extraction from a Paperless-ngx document, with **no pre-existing invoice**. This is the entry point for the Paperless-first invoice-creation flow (Story #1679, ADR-032): the user picks a document, this endpoint extracts the line items, document metadata, and the best-matching app vendor, and the client shows a review screen. **No DB writes occur** — nothing is persisted until `POST /api/invoices/auto-itemize/commit`.
+
+Unlike `POST /api/invoices/:invoiceId/auto-itemize` (which is keyed on an existing invoice and only previews/commits against it), this endpoint takes only a document id. The server gathers the list of all app vendors (`{ id, name }`) and injects it into the LLM prompt so the LLM can choose the best-matching vendor.
+
+**Auth required**: Yes
+
+**Request body:**
+
+```json
+{
+  "paperlessDocumentId": 42,
+  "locale": "de-DE"
+}
+```
+
+| Field                 | Type    | Required | Notes                                                                                                   |
+| --------------------- | ------- | -------- | ------------------------------------------------------------------------------------------------------- |
+| `paperlessDocumentId` | integer | Yes      | Paperless document ID to extract from. Does **not** need to be linked to anything (no invoice exists yet). |
+| `locale`              | string  | No       | Extraction locale hint (default `de-DE`).                                                                |
+
+**Response (200 OK):**
+
+```json
+{
+  "lines": [
+    {
+      "description": "Concrete blocks (50 units @ €5.20)",
+      "quantity": 50,
+      "unit": "blocks",
+      "unitPrice": 5.2,
+      "totalAmount": 260.0,
+      "includesVat": true,
+      "category": "Materials",
+      "budgetCategoryId": "cat-materials",
+      "confidence": 0.9
+    }
+  ],
+  "suggestedVendorId": "vendor-123",
+  "extractedInvoiceNumber": "INV-2026-042",
+  "extractedInvoiceDate": "2026-05-12",
+  "extractedDueDate": "2026-06-11",
+  "extractedNotes": "Bathroom tile installation, May 2026"
+}
+```
+
+| Field                    | Type              | Notes                                                                                                                              |
+| ------------------------ | ----------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
+| `lines`                  | `ExtractedLine[]` | Same shape as the invoice-keyed dry-run. Category names mapped to `budgetCategoryId` server-side.                                  |
+| `suggestedVendorId`      | `string \| null`  | The app vendor id the LLM matched. `null` when the LLM returned no match or a name that does not **exactly** (case-insensitively) match a known app vendor. The client pre-fills this in the review screen; vendor remains a required, user-overridable field. |
+| `extractedInvoiceNumber` | string            | Optional, present only when extracted.                                                                                             |
+| `extractedInvoiceDate`   | string            | Optional ISO `YYYY-MM-DD`, present only when extracted.                                                                            |
+| `extractedDueDate`       | string            | Optional ISO `YYYY-MM-DD`, present only when extracted.                                                                            |
+| `extractedNotes`         | string            | Optional one-sentence summary, present only when extracted.                                                                       |
+
+**Notes:**
+
+- No `warnings` array: there is no invoice total to compare against yet. The review UI computes the extracted-line total locally.
+- **Vendor matching is server-side and deterministic.** The LLM is given the canonical app-vendor list and instructed to return a verbatim vendor name (`chosenVendorName`) or `null`. The server resolves that name to an id by exact, case-insensitive match. The LLM never returns an id directly and cannot fabricate one. On ambiguity or no match, `suggestedVendorId` is `null` and the user must pick (AC22).
+- Same 32,000-char OCR cap as the invoice-keyed flow.
+
+**Error responses:**
+
+| HTTP Status | Error Code             | When                                                       |
+| ----------- | ---------------------- | ---------------------------------------------------------- |
+| 400         | `VALIDATION_ERROR`     | Missing/invalid `paperlessDocumentId`, OCR text too large  |
+| 401         | `UNAUTHORIZED`         | No valid session                                           |
+| 404         | `NOT_FOUND`            | Paperless document ID does not exist                       |
+| 502         | `LLM_UNREACHABLE`      | LLM service unavailable                                    |
+| 502         | `LLM_INVALID_RESPONSE` | LLM returned malformed extraction result                   |
+| 502         | `LLM_UPSTREAM_ERROR`   | LLM service error                                          |
+| 502         | `PAPERLESS_UNREACHABLE`| Cannot fetch the document from Paperless-ngx               |
+| 503         | `LLM_NOT_CONFIGURED`   | LLM gateway not configured (`autoItemizeEnabled` is false) |
+| 503         | `PAPERLESS_NOT_CONFIGURED` | Paperless-ngx integration not configured               |
+
+---
+
+#### `POST /api/invoices/auto-itemize/commit`
+
+**Create-on-confirm**: atomically create a new invoice, link the selected Paperless document to it, and itemize the reviewed lines — all in **one transaction** (Story #1679, ADR-032). This is the commit counterpart to `POST /api/invoices/auto-itemize/preview`. There is no draft invoice before this call (AC23); abandoning the review persists nothing (AC25).
+
+**Auth required**: Yes
+
+**Request body:**
+
+```json
+{
+  "paperlessDocumentId": 42,
+  "vendorId": "vendor-123",
+  "invoice": {
+    "amount": 1250.5,
+    "date": "2026-05-12",
+    "dueDate": "2026-06-11",
+    "invoiceNumber": "INV-2026-042",
+    "notes": "Bathroom tile installation, May 2026",
+    "status": "pending"
+  },
+  "lines": [
+    {
+      "description": "Concrete blocks (50 units @ €5.20)",
+      "quantity": 50,
+      "unit": "blocks",
+      "unitPrice": 5.2,
+      "totalAmount": 260.0,
+      "includesVat": true,
+      "confidence": 0.9,
+      "assignmentMode": "create-new",
+      "budgetCategoryId": "cat-materials",
+      "budgetSourceId": null
+    }
+  ]
+}
+```
+
+| Field                 | Type                       | Required | Notes                                                                                                                                            |
+| --------------------- | -------------------------- | -------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `paperlessDocumentId` | integer                    | Yes      | The Paperless document to link to the new invoice.                                                                                               |
+| `vendorId`            | string                     | Yes      | Reviewed/overridden vendor. **Required** — the invoice cannot be created without one (AC21). Returns 404 if the vendor does not exist.           |
+| `invoice`             | `CreateInvoiceRequest`     | Yes      | Reviewed invoice metadata (same shape/validation as `POST /api/vendors/:vendorId/invoices`). `amount` > 0, `date` ISO, `dueDate` ≥ `date`.       |
+| `lines`               | `ExtractedLine[]`          | Yes      | Reviewed line items to itemize. May be empty (creates an un-itemized invoice + document link). Max 200 items. Same per-line assignment semantics as the invoice-keyed commit. |
+
+**Response (201 Created):**
+
+```json
+{
+  "invoice": {
+    "id": "inv-new-1",
+    "vendorId": "vendor-123",
+    "vendorName": "Builder Co",
+    "invoiceNumber": "INV-2026-042",
+    "amount": 1250.5,
+    "date": "2026-05-12",
+    "dueDate": "2026-06-11",
+    "status": "pending",
+    "notes": "Bathroom tile installation, May 2026",
+    "createdAt": "2026-06-15T10:00:00.000Z",
+    "updatedAt": "2026-06-15T10:00:00.000Z"
+  },
+  "budgetLines": [
+    {
+      "id": "ibl-1",
+      "invoiceId": "inv-new-1",
+      "workItemBudgetId": "wib-1",
+      "householdItemBudgetId": null,
+      "itemizedAmount": 260.0,
+      "budgetLineDescription": "Concrete blocks (50 units @ €5.20)",
+      "plannedAmount": 260.0,
+      "confidence": "invoice",
+      "categoryId": "cat-materials",
+      "categoryName": "Materials",
+      "categoryColor": "#cc8800",
+      "parentItemId": null,
+      "parentItemTitle": null,
+      "parentItemType": "unassigned",
+      "parentItemArea": null,
+      "createdAt": "2026-06-15T10:00:00.000Z",
+      "updatedAt": "2026-06-15T10:00:00.000Z"
+    }
+  ],
+  "remainingAmount": 990.5
+}
+```
+
+| Field           | Type                              | Notes                                                                  |
+| --------------- | --------------------------------- | ---------------------------------------------------------------------- |
+| `invoice`       | `Invoice`                         | The newly created invoice.                                             |
+| `budgetLines`   | `InvoiceBudgetLineDetailResponse[]` | The itemized budget lines (same shape as `GET .../budget-lines`).    |
+| `remainingAmount` | number                          | `invoice.amount − Σ itemizedAmount`.                                   |
+
+**Transactional semantics (atomicity — AC24/AC26):**
+
+All four steps run inside a single SQLite transaction:
+
+1. Validate `vendorId` exists.
+2. Insert the invoice.
+3. Insert the `document_links` row (`entity_type='invoice'`, `entity_id=<new invoice id>`, `paperless_document_id`).
+4. Itemize `lines` into `invoice_budget_lines` / `work_item_budgets` and validate Σ itemized ≤ `invoice.amount`.
+
+If **any** step throws (validation, `ITEMIZED_SUM_EXCEEDS_INVOICE`, transient DB error), the whole transaction rolls back: **no** invoice, document link, or budget line is persisted. The client surfaces the error and the user can retry. The endpoint is **not idempotent** — each successful call creates a new invoice; the client disables the confirm button while the request is in flight to prevent double-submit.
+
+**Error responses:**
+
+| HTTP Status | Error Code                     | When                                                                                  |
+| ----------- | ------------------------------ | ------------------------------------------------------------------------------------- |
+| 400         | `VALIDATION_ERROR`             | Missing/invalid fields (`amount` ≤ 0, malformed date, `dueDate` < `date`), `lines` > 200 |
+| 400         | `ITEMIZED_SUM_EXCEEDS_INVOICE` | Σ `line.totalAmount` exceeds `invoice.amount`                                         |
+| 401         | `UNAUTHORIZED`                 | No valid session                                                                      |
+| 404         | `NOT_FOUND`                    | `vendorId`, a referenced budget line, or budget source does not exist                 |
+
+**Workflow example (Paperless-first):**
+
+1. **Pick**: User opens the picker (`GET /api/paperless/documents` + `GET /api/paperless/correspondents`) and selects a document.
+2. **Preview**: `POST /api/invoices/auto-itemize/preview` with `{ paperlessDocumentId }` → client shows the review screen pre-filled with `lines`, metadata, and `suggestedVendorId`.
+3. **Review**: User edits lines, metadata, and vendor (vendor required).
+4. **Commit**: `POST /api/invoices/auto-itemize/commit` with `{ paperlessDocumentId, vendorId, invoice, lines }` → invoice + document link + itemization created atomically; client navigates to the new invoice.
+
+Abandoning at step 3 persists nothing.
 
 ---
 

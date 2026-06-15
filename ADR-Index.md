@@ -30,3 +30,4 @@ Architectural Decision Records for the Cornerstone project. Each ADR documents a
 | [ADR-029](ADR-029-Quotation-Invoices-In-ActualCost)         | Quotation Invoices Are Included in `actualCost`                          | Accepted |
 | [ADR-030](ADR-030-Orphan-Budget-Lines-And-Origin-Column)    | Orphan Budget Lines via Nullable Parent FK + `origin` Discriminator      | Accepted |
 | [ADR-031](ADR-031-Outbound-LLM-Provider-Integration)        | Outbound LLM Provider Integration via OpenAI-Compatible Gateway          | Accepted |
+| [ADR-032](ADR-032-Paperless-First-Invoice-Creation)         | Paperless-First Invoice Creation: Stateless Extraction + Create-on-Confirm | Accepted |
