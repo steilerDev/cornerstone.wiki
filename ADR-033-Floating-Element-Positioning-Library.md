@@ -57,18 +57,39 @@ The dependency is pinned to an exact version (no caret) per the dependency polic
 - Wire `refs.setReference` to the input and `refs.setFloating` to the portaled dropdown; spread `floatingStyles` onto the dropdown.
 - Render the dropdown inside `FloatingPortal` (portals to `document.body`), preserving the #1601 escape-from-modal-overflow behavior.
 - Match the dropdown width to the reference input via the `size` middleware (set `width` from `rects.reference.width` in `apply`), replacing the manual `width: dropdownRect.width`.
-- Replace the manual `closeIfOutOfView` with Floating UI's `hide()` middleware so the dropdown hides when the reference is fully clipped (and reappears when it returns), rather than imperatively closing.
+- ~~Replace the manual `closeIfOutOfView` with Floating UI's `hide()` middleware so the dropdown hides when the reference is fully clipped (and reappears when it returns), rather than imperatively closing.~~ **Reverted during implementation — see Implementation Notes below. Do NOT add `hide()` to a `SearchPicker`-style component that can live inside a modal.**
 - Keep the existing click-outside (`mousedown` on `document`) and `Escape` (`keydown`) handlers as-is. Floating UI's `useDismiss`/`useInteractions` are available but not adopted here to minimize behavioral and accessibility risk in a contained bug fix.
 - Preserve the existing `.portalDropdown` CSS (`max-height: 300px`, `overflow-y: auto`, mobile `max-height: 250px`, z-index) — Floating UI controls only position, not the visual styling.
 
 This is a contained shared-component change: no schema, API contract, or data-model impact.
+
+### Implementation Notes (post-implementation, issue #1708 / PR #1714)
+
+The original integration sketch above was refined by two findings during implementation. Both are the **recommended pattern for future floating-UI consumers** and supersede the corresponding bullets above.
+
+1. **Do NOT use the `hide()` middleware for a portaled dropdown that can live inside a modal.** `hide()` was specified above to replace `closeIfOutOfView`, but it sets the floating element's `visibility: hidden` when it judges the reference to be clipped/escaped relative to a clipping ancestor. When `SearchPicker` is rendered inside a modal with `overflow: hidden`, `hide()` interpreted the modal's clipping as the reference being hidden and blanked the dropdown — a real regression caught by tablet E2E. The fix is to omit `hide()` entirely: `FloatingPortal` (rendering to `document.body`) is sufficient on its own to escape modal/scroll-container `overflow` clipping (the #1601 behavior), and the existing click-outside + scroll-driven `autoUpdate` keep the dropdown attached. There is no need for an explicit "hide when clipped" middleware in this component.
+
+2. **Gate the floating element's visibility on `isPositioned` to suppress the first-frame flash.** Floating UI returns `top: 0, left: 0` on the very first render before `computePosition` has run, which paints the dropdown momentarily at the top-left corner. Read `isPositioned` from `useFloating` and apply `visibility: hidden` until it is `true`:
+
+   ```tsx
+   const { refs, floatingStyles, isPositioned } = useFloating({ /* ... */ });
+   // ...
+   <div
+     ref={refs.setFloating}
+     style={isPositioned ? floatingStyles : { ...floatingStyles, visibility: 'hidden' }}
+   >
+   ```
+
+   This is the canonical Floating UI pattern for avoiding the initial-position flash and should be adopted by any future consumer that mounts the floating element conditionally.
+
+These notes keep `flip`/`shift`/`size`/`offset` and `autoUpdate` exactly as specified — only `hide()` was dropped and the `isPositioned` gate added.
 
 ## Consequences
 
 **Easier:**
 
 - The recurring mobile/keyboard detachment class of bug (#1708, #1712) is handled by a maintained library that is visual-viewport-aware, instead of bespoke per-device math.
-- Anchored-position concerns (gap, flip, shift on-screen, width matching, hide-when-clipped) become declarative middleware rather than hand-written rAF/`getBoundingClientRect` logic.
+- Anchored-position concerns (gap, flip, shift on-screen, width matching) become declarative middleware rather than hand-written rAF/`getBoundingClientRect` logic. (The `hide()`/hide-when-clipped middleware was intentionally dropped — see Implementation Notes; `FloatingPortal` alone provides clip-escape.)
 - The bespoke rAF loop, `updateDropdownRect`, `dropdownTop` flip math, and `closeIfOutOfView` are removed, reducing the component's surface area and its `set-state-in-effect` ESLint exceptions.
 - A reusable floating-element primitive is now available for future floating UI (tooltips, popovers, menus, autocompletes), reducing the temptation to hand-roll positioning again.
 
@@ -77,3 +98,9 @@ This is a contained shared-component change: no schema, API contract, or data-mo
 - A new pinned production dependency (`@floating-ui/react@0.27.19`) enters the tree and must be kept current (Dependabot handles this; note the existing override discipline — bump pins in lockstep with React if React is upgraded).
 - Contributors must learn the Floating UI middleware model to reason about positioning behavior, instead of reading inline rect math.
 - Future upgrades must re-verify the subtree stays pure-JS (no native binaries) per ADR-004.
+
+## Deviation Log
+
+| Date | Deviation | Resolution |
+| ---- | --------- | ---------- |
+| 2026-06-16 | The original integration sketch prescribed Floating UI's `hide()` middleware to replace `closeIfOutOfView`. Implementation (PR #1714, issue #1708) found `hide()` blanked the dropdown via `visibility: hidden` when `SearchPicker` was rendered inside a modal with `overflow: hidden` — a regression caught by tablet E2E. | ADR amended: `hide()` removed from the prescribed integration. `FloatingPortal` alone provides clip-escape. Added Implementation Notes documenting the caveat and the `isPositioned` first-frame-flash gate so future consumers do not repeat the mistake. Wiki was outdated; code is correct. |
