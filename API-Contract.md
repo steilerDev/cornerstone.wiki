@@ -8920,6 +8920,55 @@ Clear the annotated variant for a photo. The original file and metadata are unto
 
 ---
 
+## Orientation Endpoints
+
+Orientations are a user-configurable lookup entity (e.g. compass directions such as "North", "South") that photos may reference via `orientation_id`. Introduced with the mobile photo capture work (Issue #1674 / PR #1676).
+
+### Orientation Response Shape
+
+```jsonc
+{
+  "id": "uuid",
+  "name": "South",
+  "description": "Faces the street", // string | null
+  "sortOrder": 0,
+  "createdAt": "2026-06-15T10:00:00.000Z",
+  "updatedAt": "2026-06-15T10:00:00.000Z"
+}
+```
+
+### `GET /api/orientations`
+
+Returns all orientations, sorted by `sortOrder` ascending, then `name` ascending. Not paginated (small collection).
+
+**Auth:** any authenticated user.
+
+**Query parameters:**
+
+| Parameter | Type   | Default | Description                                                                          |
+| --------- | ------ | ------- | ------------------------------------------------------------------------------------ |
+| `search`  | string | (none)  | Filter by **name or description** (case-insensitive substring match against either) |
+
+**Success:** `200 OK` with `{ "orientations": OrientationResponse[] }`.
+
+### `POST /api/orientations`
+
+Create an orientation. **Auth:** any authenticated user. Body: `{ name (required, 1–200), description? (string|null, ≤2000), sortOrder? (integer ≥0) }`. **Success:** `201 Created` with `{ "orientation": OrientationResponse }`.
+
+### `GET /api/orientations/:id`
+
+Get a single orientation. **Auth:** any authenticated user. **Success:** `200 OK`. **Errors:** `404 NOT_FOUND`.
+
+### `PATCH /api/orientations/:id`
+
+Update name, description, and/or sortOrder (at least one property required). **Auth:** any authenticated user. **Success:** `200 OK`. **Errors:** `404 NOT_FOUND`.
+
+### `DELETE /api/orientations/:id`
+
+Delete an orientation. Photos referencing it have their `orientation_id` set to `NULL`. **Auth:** any authenticated user. **Success:** `204 No Content`. **Errors:** `404 NOT_FOUND`.
+
+---
+
 ## EPIC-17: CalDAV/CardDAV Feed Endpoints
 
 Feed endpoints provide calendar and contact data in standard formats for external calendar and address book applications. These endpoints are registered under the `/feeds` prefix (outside the `/api/` namespace) and require no authentication.
@@ -9164,3 +9213,4 @@ interface RestoreInitiatedResponse {
 | 2026-02-27 | Work Item Response Shapes, Work Item Endpoints, Timeline                   | PR #308 added `actualStartDate`/`actualEndDate` fields to work items and removed `blocked` from `WorkItemStatus`. Wiki was not updated alongside the implementation.                                                                                                                                                                                                         | Updated `WorkItemSummary`, `WorkItemDetail`, and `TimelineWorkItem` types to include `actualStartDate`/`actualEndDate`. Updated `WorkItemStatus` to remove `blocked`. Updated POST/PATCH request bodies and validation. Added auto-population documentation. Updated JSON examples.                                                                                                                                               |
 | 2026-03-03 | Household Item Response Shapes, Work Item Link Endpoints, Timeline         | PR #416 replaced `household_item_work_items` with `household_item_deps` dependency model. Wiki was not updated alongside the implementation.                                                                                                                                                                                                                                 | Replaced `workItems` with `dependencies` on `HouseholdItemDetail`. Added `earliestDeliveryDate`/`latestDeliveryDate`/`budgetSummary` to `HouseholdItemSummary`. Replaced "Work Item Link Endpoints" section with "Dependency Endpoints" (GET/POST/DELETE). Updated reverse endpoint from `/household-items` to `/dependent-household-items`. Added `householdItems` array and `TimelineHouseholdItem` type to `TimelineResponse`. |
 | 2026-03-06 | Household Item Response Shapes, Household Item Endpoints, Budget Endpoints | PR #516 (Issue #509) replaced `HouseholdItemCategory` enum with string type (FK to `household_item_categories` table). Added 5 CRUD endpoints for `/api/household-item-categories`. Updated category field docs in GET/POST/PATCH to reference category IDs. Added `budgetCategoryId` auto-assign note to HI budget POST. Wiki was not updated alongside the implementation. | Updated `HouseholdItemCategory` type from enum to string. Added `HouseholdItemCategoryEntity` interface. Added "Household Item Category Endpoints" section. Updated category filter, POST, and PATCH field docs to reference category IDs. Updated JSON examples. Added `budgetCategoryId` auto-assign note to HI budget POST endpoint.                                                                                           |
+| 2026-06-16 | Orientation Endpoints                                                     | The full `/api/orientations` CRUD surface (added by Issue #1674 / PR #1676) was never documented in the API Contract. PR #1725 (Issue #1723) then expanded the `GET /api/orientations` `search` parameter from name-only to name-OR-description matching, surfacing the gap. | Backfilled the entire "Orientation Endpoints" section (response shape + all five CRUD endpoints) with the current `search` semantics documented as name-or-description, case-insensitive. Source of truth: `server/src/routes/orientations.ts` + `orientationService.listOrientations`. |
