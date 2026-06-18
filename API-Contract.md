@@ -3403,10 +3403,10 @@ Updates an invoice. All fields are optional; only provided fields are updated. T
 
 **Path parameters:**
 
-| Parameter   | Type   | Description  |
-| ----------- | ------ | ------------ |
-| `vendorId`  | string | Vendor UUID  |
-| `invoiceId` | string | Invoice UUID |
+| Parameter   | Type   | Description                                                            |
+| ----------- | ------ | --------------------------------------------------------------------- |
+| `vendorId`  | string | **Source** vendor UUID — used to locate the invoice being updated     |
+| `invoiceId` | string | Invoice UUID                                                          |
 
 **Request body** (all fields optional, at least one required):
 
@@ -3417,7 +3417,8 @@ Updates an invoice. All fields are optional; only provided fields are updated. T
   "date": "2026-03-16",
   "dueDate": "2026-04-16",
   "status": "paid",
-  "notes": "Updated after revision"
+  "notes": "Updated after revision",
+  "vendorId": "v2"
 }
 ```
 
@@ -3427,8 +3428,9 @@ Updates an invoice. All fields are optional; only provided fields are updated. T
 | `amount`        | number         | Must be > 0. If updated, the sum of linked `itemizedAmount` values must not exceed the new amount.                              |
 | `date`          | string         | ISO 8601 date (YYYY-MM-DD)                                                                                                      |
 | `dueDate`       | string \| null | ISO 8601 date (YYYY-MM-DD); null clears the field. Must be >= `date` if both are set (uses existing date if not being updated). |
-| `status`        | string         | One of: `pending`, `paid`, `claimed`                                                                                            |
+| `status`        | string         | One of: `pending`, `paid`, `claimed`, `quotation`                                                                              |
 | `notes`         | string \| null | Max 2000 characters; null clears the field                                                                                      |
+| `vendorId`      | string         | Min length 1. **Target** vendor to reassign the invoice to. Omit to leave the vendor unchanged (backward compatible). If it references a vendor that does not exist, the endpoint returns 404 and the invoice is left unchanged. |
 
 **Response** (200 OK):
 
@@ -3475,11 +3477,12 @@ Updates an invoice. All fields are optional; only provided fields are updated. T
 | 400         | `VALIDATION_ERROR`             | No fields provided, amount <= 0, invalid date format, dueDate < date, invalid status |
 | 400         | `ITEMIZED_SUM_EXCEEDS_INVOICE` | Reducing amount would cause linked itemized amounts to exceed the new invoice total  |
 | 401         | `UNAUTHORIZED`                 | No valid session                                                                     |
-| 404         | `NOT_FOUND`                    | Vendor ID or invoice ID does not exist, or invoice does not belong to this vendor    |
+| 404         | `NOT_FOUND`                    | Source vendor (path `vendorId`) or invoice ID does not exist, the invoice does not belong to the source vendor, or the target vendor (body `vendorId`) does not exist (message: "Vendor not found") |
 
 **Notes:**
 
-- The invoice must belong to the specified vendor. If the invoice exists but belongs to a different vendor, a 404 is returned (not 403) to avoid leaking information about other vendors' invoices.
+- The invoice must belong to the specified **source** vendor (path `vendorId`). If the invoice exists but belongs to a different vendor, a 404 is returned (not 403) to avoid leaking information about other vendors' invoices.
+- **Vendor reassignment**: The path `vendorId` identifies the **source** vendor (used to locate the invoice); the optional `vendorId` in the request **body** is the **target** vendor to reassign the invoice to. If the body `vendorId` references a vendor that does not exist, the endpoint returns `404` (`NOT_FOUND`, "Vendor not found") and the invoice is left unchanged. Omitting the body `vendorId` leaves the vendor unchanged (backward compatible). Reassignment preserves the invoice's budget-line links.
 
 ---
 
