@@ -26,7 +26,7 @@ This silently makes `actualCost === 0` for any budget line whose only linked inv
 - `client/src/lib/budgetConstants.ts:42-58` `computeBudgetTotals` rolls up `actualCost × 0.95/1.05` for quotation lines and `actualCost` for non-quotation invoiced lines — quotations contribute zero (bug #1441 rollup).
 - `client/src/components/CostBreakdownTable/CostBreakdownTable.tsx:80-83` does the same.
 
-The server-side overview/breakdown services (`budgetOverviewService.ts`, `budgetBreakdownService.ts`) carry their own per-line invoice maps that *do* include quotation amounts and route them into `projectedMin/projectedMax` via the ±5% margin — so the overview rollup is internally consistent but does not match the line-level scalar exposed via `GET /api/work-items/:id`.
+The server-side overview/breakdown services (`budgetOverviewService.ts`, `budgetBreakdownService.ts`) carry their own per-line invoice maps that _do_ include quotation amounts and route them into `projectedMin/projectedMax` via the ±5% margin — so the overview rollup is internally consistent but does not match the line-level scalar exposed via `GET /api/work-items/:id`.
 
 We need a single, well-defined semantic for `actualCost` that:
 
@@ -41,7 +41,7 @@ We need a single, well-defined semantic for `actualCost` that:
 
 Specifically:
 
-- **Line-level `actualCost`** (`BaseBudgetLine.actualCost`, returned by `GET /api/work-items/:id`, `GET /api/household-items/:id`, list endpoints): `SUM(invoice_budget_lines.itemized_amount)` across all linked invoices regardless of status, including `quotation`. For quotation-linked lines this is a *point estimate*; consumers express the ±5% range by multiplying by `CONFIDENCE_MARGINS.quote` (0.05).
+- **Line-level `actualCost`** (`BaseBudgetLine.actualCost`, returned by `GET /api/work-items/:id`, `GET /api/household-items/:id`, list endpoints): `SUM(invoice_budget_lines.itemized_amount)` across all linked invoices regardless of status, including `quotation`. For quotation-linked lines this is a _point estimate_; consumers express the ±5% range by multiplying by `CONFIDENCE_MARGINS.quote` (0.05).
 - **Line-level `actualCostPaid`**: unchanged — sum of contributions where invoice/deposit status is `paid` or `claimed`. Quotations are never counted (a quotation can never be in `paid`/`claimed` status), so the subsidy-payback invariant is preserved automatically.
 - **Project-level `actualCost`** (`BudgetOverview.actualCost`): same semantic — sum across all linked invoice itemized amounts including quotations. The wiki has always documented this as "all invoices linked to budget lines"; this aligns the implementation with the contract.
 - **Project-level `actualCostPaid` / `actualCostClaimed`**: unchanged.

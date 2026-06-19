@@ -33,6 +33,7 @@ Introduce a system-managed "Discretionary Funding" sentinel row in the `budget_s
 - In the budget sources list response, non-discretionary sources sort alphabetically first, with the discretionary source appearing last.
 
 The `BudgetSourceResponse` type gains three new fields:
+
 - `paidAmount: number` -- sum of paid invoice amounts linked to this source's budget lines
 - `projectedAmount: number` -- blended projection using confidence margins
 - `isDiscretionary: boolean` -- identifies the system sentinel row
@@ -40,11 +41,13 @@ The `BudgetSourceResponse` type gains three new fields:
 ## Consequences
 
 **Easier:**
+
 - Budget overview can fully reconcile all spending against financing sources
 - The discretionary source uses the same API shape as all other sources -- no special-casing in the frontend
 - Sorting places the discretionary source last, giving it a clear "catch-all" visual position
 
 **Harder:**
+
 - Delete and update operations must guard against modifying the discretionary source
 - The `is_discretionary` flag introduces a concept of "system-managed" rows, which is new to the schema
 - Future migrations must preserve the sentinel row (the `WHERE NOT EXISTS` guard in migration 0021 handles re-runs)

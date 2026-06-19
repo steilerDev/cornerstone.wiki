@@ -6,57 +6,57 @@ This page documents all security findings for Cornerstone, maintained by the `se
 
 ## Audit Summary
 
-| Finding                                                                                                                                                              | Severity      | Status   | PR                  |
-| -------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------- | -------- | ------------------- |
-| [Rate limiting missing on auth endpoints](#medium-rate-limiting-missing-on-auth-endpoints)                                                                           | Medium        | Resolved | #784                |
-| [Security headers not configured](#low-security-headers-not-configured)                                                                                              | Low           | Resolved | #784                |
-| [Account lockout not implemented](#low-account-lockout-not-implemented)                                                                                              | Low           | Resolved | #784                |
-| [budget_categories.name case-sensitive DB constraint](#low-budget_categoriesname-db-unique-constraint-is-case-sensitive)                                             | Low           | Resolved | #784                |
-| [409 error details expose internal counts](#low-409-error-details-expose-internal-counts)                                                                            | Low           | Resolved | #784                |
-| [Vendor email field lacks format validation](#low-vendor-email-field-lacks-format-validation)                                                                        | Low           | Resolved | #784                |
-| [Missing server-side maxLength on text fields](#low-missing-server-side-maxlength-on-text-fields)                                                                    | Low           | Open     | #151 #152           |
-| [workItemBudgetId cross-vendor boundary not enforced](#low-workitembudgetid-cross-vendor-boundary-not-enforced)                                                      | Low           | Open     | #187                |
-| [Swallowed promise rejection in budget line fetch](#low-swallowed-promise-rejection-in-budget-line-fetch)                                                            | Low           | Open     | #193                |
-| [pageSize 200 exceeds server maximum of 100](#low-pagesize-200-exceeds-server-maximum-of-100)                                                                        | Low           | Resolved | #203                |
-| [getInvoiceByIdSchema missing additionalProperties: false](#informational-getinvoicebyidschema-missing-additionalproperties-false)                                   | Informational | Open     | #203                |
-| [Milestone color field lacks schema-layer pattern constraint](#low-milestone-color-field-lacks-schema-layer-pattern-constraint)                                      | Low           | Open     | #247                |
-| [leadLagDays field has no magnitude bound](#informational-leadlagdays-field-has-no-magnitude-bound)                                                                  | Informational | Open     | #247                |
-| [CircularDependencyError cycle field exposes internal work item IDs](#informational-circulardependencyerror-cycle-field-exposes-internal-work-item-ids)              | Informational | Open     | #248                |
-| [anchorWorkItemId schema lacks minLength constraint](#informational-anchorworkitemid-schema-lacks-minlength-constraint)                                              | Informational | Open     | #248                |
-| [workItemIds schema lacks maxItems and string maxLength bounds](#informational-workitemids-schema-lacks-maxitems-and-string-maxlength-bounds)                        | Informational | Open     | #263                |
-| [actualStartDate and actualEndDate lack cross-field ordering validation](#informational-actualstartdate-and-actualenddate-lack-cross-field-ordering-validation)      | Informational | Open     | #308                |
-| [SSRF via unvalidated PAPERLESS_URL environment variable](#medium-ssrf-via-unvalidated-paperless_url-environment-variable)                                           | Medium        | Resolved | #362                |
-| [getStatus error field leaks internal connectivity details](#low-getstatus-error-field-leaks-internal-connectivity-details)                                          | Low           | Resolved | #362                |
-| [Binary content-type passthrough allows arbitrary MIME types](#low-binary-content-type-passthrough-allows-arbitrary-mime-types)                                      | Low           | Resolved | #362                |
-| [tags query parameter lacks format validation](#low-tags-query-parameter-lacks-format-validation)                                                                    | Low           | Resolved | #362                |
-| [No ownership check on DELETE /api/document-links/:id](#low-no-ownership-check-on-delete-apidocument-linksid)                                                        | Low           | Open     | #363                |
-| [deleteLinkSchema params lacks additionalProperties: false](#informational-deletelinkschemalinkschema-params-lacks-additionalproperties-false)                       | Informational | Open     | #363                |
-| [entityId field has no maxLength bound](#informational-entityid-field-has-no-maxlength-bound)                                                                        | Informational | Open     | #363                |
-| [searchHit.highlights HTML field must not be rendered without sanitization](#informational-searchhithighlights-html-field-must-not-be-rendered-without-sanitization) | Informational | Open     | #364                |
-| [linkWorkItem POST body workItemId lacks minLength: 1](#informational-linkworkitem-post-body-workitemid-lacks-minlength-1)                                           | Informational | Open     | #402                |
-| [preferences value field lacks server-side maxLength](#informational-preferences-value-field-lacks-server-side-maxlength)                                           | Informational | Open     | #708                |
-| [DELETE preferences key param lacks minLength and maxLength](#informational-delete-preferences-key-param-lacks-minlength-and-maxlength)                             | Informational | Open     | #708                |
-| [Feed endpoints expose all project data without access control](#high-feed-endpoints-expose-all-project-data-without-access-control)                                | High          | Resolved | #783 #936           |
-| [Cache-Control: public on private data feeds](#medium-cache-control-public-on-private-data-feeds)                                                                   | Medium        | Resolved | #783 #936           |
-| [Feed ETag stability guarantee is weak](#low-feed-etag-stability-guarantee-is-weak)                                                                                 | Low           | Resolved | #783 #936           |
-| [DAV 401 responses missing WWW-Authenticate header](#low-dav-401-responses-missing-www-authenticate-header)                                                         | Low           | Open     | #936                |
-| [Invoice deposit date fields lack AJV pattern constraint](#informational-invoice-deposit-date-fields-lack-ajv-pattern-constraint)                                    | Informational | Open     | #1406               |
-| [Invoice deposit description lacks AJV maxLength](#informational-invoice-deposit-description-lacks-ajv-maxlength)                                                   | Informational | Open     | #1406               |
-| [GET deposits list endpoint has no response schema](#informational-get-deposits-list-endpoint-has-no-response-schema)                                               | Informational | Open     | #1406               |
-| [PUT /api/photos/:id/annotation missing MIME-type validation](#low-put-apiphotosidannotation-missing-mime-type-validation)                                          | Low           | Open     | Story #1478         |
-| [File-size limit returns 400 instead of 413](#informational-file-size-limit-returns-400-instead-of-413)                                                             | Informational | Open     | Story #1478         |
-| [Hard multipart cap (50 MB) maps to 500 instead of 413](#informational-hard-multipart-cap-50-mb-maps-to-500-instead-of-413)                                        | Informational | Open     | Story #1478         |
-| [:id param on photo endpoints lacks UUID format constraint](#informational-id-param-on-photo-endpoints-lacks-uuid-format-constraint)                                | Informational | Open     | Story #1478         |
-| [assignToWorkItem operates outside a transaction](#informational-assigntoworkitem-operates-outside-a-transaction)                                                    | Informational | Open     | #1548               |
-| [computeUsedAmount does not exclude orphan rows](#informational-computeusedamount-does-not-exclude-orphan-rows)                                                      | Informational | Open     | #1548               |
-| [targetId and id route param lack minLength: 1 constraint](#informational-targetid-and-id-route-param-lack-minlength-1-constraint)                                   | Informational | Open     | #1548               |
-| [LLM_BASE_URL leaks into startup error message](#informational-llm_base_url-leaks-into-startup-error-message)                                                        | Informational | Open     | #1549               |
-| [LLM_REQUEST_TIMEOUT_MS lacks upper bound](#informational-llm_request_timeout_ms-lacks-upper-bound)                                                                  | Informational | Open     | #1549               |
-| [LLM_BASE_URL allows localhost and private-range targets by design](#informational-llm_base_url-allows-localhost-and-private-range-targets-by-design)               | Informational | Open     | #1549               |
-| [OCR payload and prompt hints have no size cap before LLM dispatch](#informational-ocr-payload-and-prompt-hints-have-no-size-cap-before-llm-dispatch)              | Informational | Resolved | #1549 #1550 #1681   |
-| [lines array in commit mode has no maxItems bound](#informational-lines-array-in-commit-mode-has-no-maxitems-bound)                                                  | Informational | Resolved | #1550 #1681         |
-| [Move fields (newWorkItemId / newHouseholdItemId) allow empty string](#low-move-fields-newworkitemid--newhouseholditemid-allow-empty-string)                         | Low           | Open     | #1554               |
-| [WIB and HIB PATCH schemas missing minProperties: 1](#informational-wib-and-hib-patch-schemas-missing-minproperties-1)                                              | Informational | Open     | #1554               |
+| Finding                                                                                                                                                              | Severity      | Status   | PR                |
+| -------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------- | -------- | ----------------- |
+| [Rate limiting missing on auth endpoints](#medium-rate-limiting-missing-on-auth-endpoints)                                                                           | Medium        | Resolved | #784              |
+| [Security headers not configured](#low-security-headers-not-configured)                                                                                              | Low           | Resolved | #784              |
+| [Account lockout not implemented](#low-account-lockout-not-implemented)                                                                                              | Low           | Resolved | #784              |
+| [budget_categories.name case-sensitive DB constraint](#low-budget_categoriesname-db-unique-constraint-is-case-sensitive)                                             | Low           | Resolved | #784              |
+| [409 error details expose internal counts](#low-409-error-details-expose-internal-counts)                                                                            | Low           | Resolved | #784              |
+| [Vendor email field lacks format validation](#low-vendor-email-field-lacks-format-validation)                                                                        | Low           | Resolved | #784              |
+| [Missing server-side maxLength on text fields](#low-missing-server-side-maxlength-on-text-fields)                                                                    | Low           | Open     | #151 #152         |
+| [workItemBudgetId cross-vendor boundary not enforced](#low-workitembudgetid-cross-vendor-boundary-not-enforced)                                                      | Low           | Open     | #187              |
+| [Swallowed promise rejection in budget line fetch](#low-swallowed-promise-rejection-in-budget-line-fetch)                                                            | Low           | Open     | #193              |
+| [pageSize 200 exceeds server maximum of 100](#low-pagesize-200-exceeds-server-maximum-of-100)                                                                        | Low           | Resolved | #203              |
+| [getInvoiceByIdSchema missing additionalProperties: false](#informational-getinvoicebyidschema-missing-additionalproperties-false)                                   | Informational | Open     | #203              |
+| [Milestone color field lacks schema-layer pattern constraint](#low-milestone-color-field-lacks-schema-layer-pattern-constraint)                                      | Low           | Open     | #247              |
+| [leadLagDays field has no magnitude bound](#informational-leadlagdays-field-has-no-magnitude-bound)                                                                  | Informational | Open     | #247              |
+| [CircularDependencyError cycle field exposes internal work item IDs](#informational-circulardependencyerror-cycle-field-exposes-internal-work-item-ids)              | Informational | Open     | #248              |
+| [anchorWorkItemId schema lacks minLength constraint](#informational-anchorworkitemid-schema-lacks-minlength-constraint)                                              | Informational | Open     | #248              |
+| [workItemIds schema lacks maxItems and string maxLength bounds](#informational-workitemids-schema-lacks-maxitems-and-string-maxlength-bounds)                        | Informational | Open     | #263              |
+| [actualStartDate and actualEndDate lack cross-field ordering validation](#informational-actualstartdate-and-actualenddate-lack-cross-field-ordering-validation)      | Informational | Open     | #308              |
+| [SSRF via unvalidated PAPERLESS_URL environment variable](#medium-ssrf-via-unvalidated-paperless_url-environment-variable)                                           | Medium        | Resolved | #362              |
+| [getStatus error field leaks internal connectivity details](#low-getstatus-error-field-leaks-internal-connectivity-details)                                          | Low           | Resolved | #362              |
+| [Binary content-type passthrough allows arbitrary MIME types](#low-binary-content-type-passthrough-allows-arbitrary-mime-types)                                      | Low           | Resolved | #362              |
+| [tags query parameter lacks format validation](#low-tags-query-parameter-lacks-format-validation)                                                                    | Low           | Resolved | #362              |
+| [No ownership check on DELETE /api/document-links/:id](#low-no-ownership-check-on-delete-apidocument-linksid)                                                        | Low           | Open     | #363              |
+| [deleteLinkSchema params lacks additionalProperties: false](#informational-deletelinkschemalinkschema-params-lacks-additionalproperties-false)                       | Informational | Open     | #363              |
+| [entityId field has no maxLength bound](#informational-entityid-field-has-no-maxlength-bound)                                                                        | Informational | Open     | #363              |
+| [searchHit.highlights HTML field must not be rendered without sanitization](#informational-searchhithighlights-html-field-must-not-be-rendered-without-sanitization) | Informational | Open     | #364              |
+| [linkWorkItem POST body workItemId lacks minLength: 1](#informational-linkworkitem-post-body-workitemid-lacks-minlength-1)                                           | Informational | Open     | #402              |
+| [preferences value field lacks server-side maxLength](#informational-preferences-value-field-lacks-server-side-maxlength)                                            | Informational | Open     | #708              |
+| [DELETE preferences key param lacks minLength and maxLength](#informational-delete-preferences-key-param-lacks-minlength-and-maxlength)                              | Informational | Open     | #708              |
+| [Feed endpoints expose all project data without access control](#high-feed-endpoints-expose-all-project-data-without-access-control)                                 | High          | Resolved | #783 #936         |
+| [Cache-Control: public on private data feeds](#medium-cache-control-public-on-private-data-feeds)                                                                    | Medium        | Resolved | #783 #936         |
+| [Feed ETag stability guarantee is weak](#low-feed-etag-stability-guarantee-is-weak)                                                                                  | Low           | Resolved | #783 #936         |
+| [DAV 401 responses missing WWW-Authenticate header](#low-dav-401-responses-missing-www-authenticate-header)                                                          | Low           | Open     | #936              |
+| [Invoice deposit date fields lack AJV pattern constraint](#informational-invoice-deposit-date-fields-lack-ajv-pattern-constraint)                                    | Informational | Open     | #1406             |
+| [Invoice deposit description lacks AJV maxLength](#informational-invoice-deposit-description-lacks-ajv-maxlength)                                                    | Informational | Open     | #1406             |
+| [GET deposits list endpoint has no response schema](#informational-get-deposits-list-endpoint-has-no-response-schema)                                                | Informational | Open     | #1406             |
+| [PUT /api/photos/:id/annotation missing MIME-type validation](#low-put-apiphotosidannotation-missing-mime-type-validation)                                           | Low           | Open     | Story #1478       |
+| [File-size limit returns 400 instead of 413](#informational-file-size-limit-returns-400-instead-of-413)                                                              | Informational | Open     | Story #1478       |
+| [Hard multipart cap (50 MB) maps to 500 instead of 413](#informational-hard-multipart-cap-50-mb-maps-to-500-instead-of-413)                                          | Informational | Open     | Story #1478       |
+| [:id param on photo endpoints lacks UUID format constraint](#informational-id-param-on-photo-endpoints-lacks-uuid-format-constraint)                                 | Informational | Open     | Story #1478       |
+| [assignToWorkItem operates outside a transaction](#informational-assigntoworkitem-operates-outside-a-transaction)                                                    | Informational | Open     | #1548             |
+| [computeUsedAmount does not exclude orphan rows](#informational-computeusedamount-does-not-exclude-orphan-rows)                                                      | Informational | Open     | #1548             |
+| [targetId and id route param lack minLength: 1 constraint](#informational-targetid-and-id-route-param-lack-minlength-1-constraint)                                   | Informational | Open     | #1548             |
+| [LLM_BASE_URL leaks into startup error message](#informational-llm_base_url-leaks-into-startup-error-message)                                                        | Informational | Open     | #1549             |
+| [LLM_REQUEST_TIMEOUT_MS lacks upper bound](#informational-llm_request_timeout_ms-lacks-upper-bound)                                                                  | Informational | Open     | #1549             |
+| [LLM_BASE_URL allows localhost and private-range targets by design](#informational-llm_base_url-allows-localhost-and-private-range-targets-by-design)                | Informational | Open     | #1549             |
+| [OCR payload and prompt hints have no size cap before LLM dispatch](#informational-ocr-payload-and-prompt-hints-have-no-size-cap-before-llm-dispatch)                | Informational | Resolved | #1549 #1550 #1681 |
+| [lines array in commit mode has no maxItems bound](#informational-lines-array-in-commit-mode-has-no-maxitems-bound)                                                  | Informational | Resolved | #1550 #1681       |
+| [Move fields (newWorkItemId / newHouseholdItemId) allow empty string](#low-move-fields-newworkitemid--newhouseholditemid-allow-empty-string)                         | Low           | Open     | #1554             |
+| [WIB and HIB PATCH schemas missing minProperties: 1](#informational-wib-and-hib-patch-schemas-missing-minproperties-1)                                               | Informational | Open     | #1554             |
 
 ---
 
@@ -1002,10 +1002,12 @@ None. The `preferencesService.deletePreference()` query correctly filters by bot
 - `server/src/app.ts:196` — feeds plugin registered outside authenticated route group with no `preHandler`
 
 **Proof of Concept**:
+
 ```
 curl http://<server>/feeds/cal.ics
 curl http://<server>/feeds/contacts.vcf
 ```
+
 Both return full data with HTTP 200 without any session cookie or token.
 
 **Remediation**:
@@ -1098,6 +1100,7 @@ The `davAuth` preHandler in `dav.ts` throws `UnauthorizedError` (HTTP 401) when 
 - `server/src/routes/dav.ts` — `davAuth` function does not set `WWW-Authenticate` before throwing
 
 **Proof of Concept**:
+
 ```
 curl -v http://<server>/dav/
 # Response: HTTP/1.1 401
@@ -1209,6 +1212,7 @@ Two concrete risks arise:
 - `server/src/services/photoAnnotationService.ts:47` — `writeFile(annotatedPath, pngBuffer)` before any image validation
 
 **Proof of Concept**:
+
 ```
 # Upload a PDF masquerading as a PNG
 curl -X PUT /api/photos/<valid-id>/annotation \
@@ -1334,6 +1338,7 @@ No security risk. 500 responses for oversized uploads are misleading but not exp
 All photo route handlers that accept an `:id` parameter (`GET /:id`, `GET /:id/file`, `GET /:id/thumbnail`, `PATCH /:id`, `DELETE /:id`, `PUT /:id/annotation`, `DELETE /:id/annotation`) use a shared `getPhotoSchema` whose `params.id` is typed as `{ type: 'string' }` with no `minLength`, `maxLength`, or `pattern` constraint. The same gap is present in `reorderPhotosSchema` items and `listPhotosSchema.entityId`.
 
 **Path traversal is not exploitable here** because:
+
 1. HTTP path normalization resolves `..` segments before they reach the Fastify router.
 2. URL-percent-encoded sequences such as `..%2F` are passed literally to `path.join`, which does not decode them — resulting in a directory name that contains literal `%2F` characters (no traversal).
 3. Most critically, `getPhoto(db, id)` performs a parameterized SQL query (`WHERE id = ?`) before any file I/O. A crafted string that is not a UUID will find no row and throw `NotFoundError` (404) before `path.join` is ever called.
@@ -1500,7 +1505,11 @@ Add a reasonable upper bound, e.g., 5 minutes (300 000 ms):
 
 ```typescript
 const MAX_LLM_TIMEOUT_MS = 300_000;
-if (isNaN(llmRequestTimeoutMs) || llmRequestTimeoutMs <= 0 || llmRequestTimeoutMs > MAX_LLM_TIMEOUT_MS) {
+if (
+  isNaN(llmRequestTimeoutMs) ||
+  llmRequestTimeoutMs <= 0 ||
+  llmRequestTimeoutMs > MAX_LLM_TIMEOUT_MS
+) {
   errors.push(
     `LLM_REQUEST_TIMEOUT_MS must be a positive integer ≤ ${MAX_LLM_TIMEOUT_MS}, got: ${llmRequestTimeoutMsStr}`,
   );
@@ -1563,9 +1572,10 @@ When Story #1547 implements the auto-itemize route, add a maximum OCR length gua
 
 ```typescript
 const MAX_OCR_LENGTH = 32_000;
-const safeOcrText = ocrText.length > MAX_OCR_LENGTH
-  ? ocrText.slice(0, MAX_OCR_LENGTH) + '\n[OCR TRUNCATED]'
-  : ocrText;
+const safeOcrText =
+  ocrText.length > MAX_OCR_LENGTH
+    ? ocrText.slice(0, MAX_OCR_LENGTH) + '\n[OCR TRUNCATED]'
+    : ocrText;
 ```
 
 **Risk if Unaddressed**:
@@ -1672,40 +1682,40 @@ _No separate design-phase findings; security was reviewed inline with each imple
 
 ## Audit History
 
-| Date       | Scope                                                                                                               | Reviewer          |
-| ---------- | ------------------------------------------------------------------------------------------------------------------- | ----------------- |
-| 2026-02-16 | EPIC-01 Auth (PRs #55–#82)                                                                                          | security-engineer |
-| 2026-02-17 | EPIC-03 Work Items (PRs #97–#106)                                                                                   | security-engineer |
-| 2026-02-20 | EPIC-05 Budget (PRs #150–#158)                                                                                      | security-engineer |
-| 2026-02-21 | EPIC-05 Budget Rework (PR #187)                                                                                     | security-engineer |
-| 2026-02-22 | EPIC-05 Budget Frontend Rework (PR #193)                                                                            | security-engineer |
-| 2026-02-22 | Budget Hero Bar + Category Filter (PR #195)                                                                         | security-engineer |
-| 2026-02-23 | Standalone Invoices View (PR #203)                                                                                  | security-engineer |
-| 2026-02-24 | EPIC-06 Milestones Backend (PR #247)                                                                                | security-engineer |
-| 2026-02-24 | EPIC-06 Scheduling Engine — CPM (PR #248)                                                                           | security-engineer |
-| 2026-02-24 | EPIC-06 Timeline Data API (PR #249)                                                                                 | security-engineer |
-| 2026-02-24 | EPIC-06 Gantt Chart Core (PR #250)                                                                                  | security-engineer |
-| 2026-02-24 | EPIC-06 Gantt Interactive Features (PR #253)                                                                        | security-engineer |
-| 2026-02-24 | EPIC-06 Milestones Frontend — CRUD Panel & Diamond Markers (PR #254)                                                | security-engineer |
-| 2026-02-25 | EPIC-06 UAT Fixes — projected dates, late milestones, WorkItemSelector (PR #263)                                    | security-engineer |
-| 2026-02-25 | EPIC-06 UAT Feedback Fixes — column zoom, milestone rows, back-to-timeline nav (PR #267)                            | security-engineer |
-| 2026-02-26 | Gantt dependency highlighting on hover — frontend-only (PR #306)                                                    | security-engineer |
-| 2026-02-26 | EPIC-07 Actual dates, delay tracking, blocked-status removal (PR #308)                                              | security-engineer |
-| 2026-02-27 | Retrospective improvements — dep pinning, shared CSS, formatDate, invoiceService refactor (PR #316)                 | security-engineer |
-| 2026-03-01 | EPIC-08 Paperless-ngx proxy service — backend foundation (PR #362)                                                  | security-engineer |
-| 2026-03-01 | EPIC-08 PR #362 round 2 — remediation verification (SSRF, content-type allowlist, error sanitization, tags pattern) | security-engineer |
-| 2026-03-02 | EPIC-08 Story 8.2 — Document Links Schema & CRUD API (PR #363)                                                      | security-engineer |
-| 2026-03-02 | EPIC-08 Story 8.3 — Document Browser & Search UI (PR #364)                                                          | security-engineer |
-| 2026-03-03 | EPIC-04 Stories 4.1–4.7 — Household Items (PRs #396, #397, #398, #399, #400, #401, #402)                            | security-engineer |
-| 2026-03-09 | EPIC-09 Story #470 — User Preferences Infrastructure (PR #708)                                                      | security-engineer |
-| 2026-03-13 | EPIC-17 Story #747 — CalDAV/CardDAV Feed Endpoints (PR #783)                                                        | security-engineer |
-| 2026-03-17 | EPIC-17 Story #933 — CalDAV/CardDAV server with DAV token auth and vendor contacts (PR #936)                        | security-engineer |
-| 2026-03-22 | EPIC-19 Story #1146 — Backup & Restore (PR #1150)                                                                   | security-engineer |
-| 2026-05-10 | Issue #1403 — Invoice Deposits: Schema, CRUD API, Cascade (PR #1406)                                                | security-engineer |
-| 2026-05-18 | EPIC-16 Story #1478 — Photo Annotator Polish (annotation endpoint security audit)                                    | security-engineer |
-| 2026-05-21 | EPIC-20 Story #1545 — Unassigned Budget Lines & One-Shot Parent Assignment (PR #1548)                                | security-engineer |
-| 2026-05-21 | Story #1546 — BudgetExtractionService with OpenAI-compatible LLM gateway (PR #1549) — first outbound LLM integration | security-engineer |
-| 2026-05-22 | Story #1547 — Invoice Auto-Itemize POST endpoint and commit service (PR #1550)                                       | security-engineer |
-| 2026-05-22 | Story #1553 — Full edit + linked-item move for invoice budget lines (PR #1554)                                       | security-engineer |
+| Date       | Scope                                                                                                                                                                | Reviewer          |
+| ---------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------- |
+| 2026-02-16 | EPIC-01 Auth (PRs #55–#82)                                                                                                                                           | security-engineer |
+| 2026-02-17 | EPIC-03 Work Items (PRs #97–#106)                                                                                                                                    | security-engineer |
+| 2026-02-20 | EPIC-05 Budget (PRs #150–#158)                                                                                                                                       | security-engineer |
+| 2026-02-21 | EPIC-05 Budget Rework (PR #187)                                                                                                                                      | security-engineer |
+| 2026-02-22 | EPIC-05 Budget Frontend Rework (PR #193)                                                                                                                             | security-engineer |
+| 2026-02-22 | Budget Hero Bar + Category Filter (PR #195)                                                                                                                          | security-engineer |
+| 2026-02-23 | Standalone Invoices View (PR #203)                                                                                                                                   | security-engineer |
+| 2026-02-24 | EPIC-06 Milestones Backend (PR #247)                                                                                                                                 | security-engineer |
+| 2026-02-24 | EPIC-06 Scheduling Engine — CPM (PR #248)                                                                                                                            | security-engineer |
+| 2026-02-24 | EPIC-06 Timeline Data API (PR #249)                                                                                                                                  | security-engineer |
+| 2026-02-24 | EPIC-06 Gantt Chart Core (PR #250)                                                                                                                                   | security-engineer |
+| 2026-02-24 | EPIC-06 Gantt Interactive Features (PR #253)                                                                                                                         | security-engineer |
+| 2026-02-24 | EPIC-06 Milestones Frontend — CRUD Panel & Diamond Markers (PR #254)                                                                                                 | security-engineer |
+| 2026-02-25 | EPIC-06 UAT Fixes — projected dates, late milestones, WorkItemSelector (PR #263)                                                                                     | security-engineer |
+| 2026-02-25 | EPIC-06 UAT Feedback Fixes — column zoom, milestone rows, back-to-timeline nav (PR #267)                                                                             | security-engineer |
+| 2026-02-26 | Gantt dependency highlighting on hover — frontend-only (PR #306)                                                                                                     | security-engineer |
+| 2026-02-26 | EPIC-07 Actual dates, delay tracking, blocked-status removal (PR #308)                                                                                               | security-engineer |
+| 2026-02-27 | Retrospective improvements — dep pinning, shared CSS, formatDate, invoiceService refactor (PR #316)                                                                  | security-engineer |
+| 2026-03-01 | EPIC-08 Paperless-ngx proxy service — backend foundation (PR #362)                                                                                                   | security-engineer |
+| 2026-03-01 | EPIC-08 PR #362 round 2 — remediation verification (SSRF, content-type allowlist, error sanitization, tags pattern)                                                  | security-engineer |
+| 2026-03-02 | EPIC-08 Story 8.2 — Document Links Schema & CRUD API (PR #363)                                                                                                       | security-engineer |
+| 2026-03-02 | EPIC-08 Story 8.3 — Document Browser & Search UI (PR #364)                                                                                                           | security-engineer |
+| 2026-03-03 | EPIC-04 Stories 4.1–4.7 — Household Items (PRs #396, #397, #398, #399, #400, #401, #402)                                                                             | security-engineer |
+| 2026-03-09 | EPIC-09 Story #470 — User Preferences Infrastructure (PR #708)                                                                                                       | security-engineer |
+| 2026-03-13 | EPIC-17 Story #747 — CalDAV/CardDAV Feed Endpoints (PR #783)                                                                                                         | security-engineer |
+| 2026-03-17 | EPIC-17 Story #933 — CalDAV/CardDAV server with DAV token auth and vendor contacts (PR #936)                                                                         | security-engineer |
+| 2026-03-22 | EPIC-19 Story #1146 — Backup & Restore (PR #1150)                                                                                                                    | security-engineer |
+| 2026-05-10 | Issue #1403 — Invoice Deposits: Schema, CRUD API, Cascade (PR #1406)                                                                                                 | security-engineer |
+| 2026-05-18 | EPIC-16 Story #1478 — Photo Annotator Polish (annotation endpoint security audit)                                                                                    | security-engineer |
+| 2026-05-21 | EPIC-20 Story #1545 — Unassigned Budget Lines & One-Shot Parent Assignment (PR #1548)                                                                                | security-engineer |
+| 2026-05-21 | Story #1546 — BudgetExtractionService with OpenAI-compatible LLM gateway (PR #1549) — first outbound LLM integration                                                 | security-engineer |
+| 2026-05-22 | Story #1547 — Invoice Auto-Itemize POST endpoint and commit service (PR #1550)                                                                                       | security-engineer |
+| 2026-05-22 | Story #1553 — Full edit + linked-item move for invoice budget lines (PR #1554)                                                                                       | security-engineer |
 | 2026-06-15 | Story #1679 — Paperless-first invoice creation with LLM auto-itemize (PR #1681) — 4 informational findings; findings #29 (OCR cap) and #30 (lines maxItems) resolved | security-engineer |
-| 2026-06-15 | Story #1674 — Mobile photo upload / Orientations entity (PR #1676) — 2 informational findings (param minLength, Member write access) | security-engineer |
+| 2026-06-15 | Story #1674 — Mobile photo upload / Orientations entity (PR #1676) — 2 informational findings (param minLength, Member write access)                                 | security-engineer |

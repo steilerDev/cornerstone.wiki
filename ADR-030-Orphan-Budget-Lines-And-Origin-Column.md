@@ -10,7 +10,7 @@ Cornerstone's budget model groups every budget line under either a work item (`w
 
 Two new requirements broke this contract:
 
-1. **Auto-itemization of Paperless OCR invoices (Story #1547).** When the system extracts line items from an OCR'd invoice it does not know which work item or household item each line belongs to. The user assigns them afterwards. The extraction must persist *something* so the user can review and edit the lines, which means a budget line row that has no parent at creation.
+1. **Auto-itemization of Paperless OCR invoices (Story #1547).** When the system extracts line items from an OCR'd invoice it does not know which work item or household item each line belongs to. The user assigns them afterwards. The extraction must persist _something_ so the user can review and edit the lines, which means a budget line row that has no parent at creation.
 2. **Manual draft itemization (Story #1545).** Even without LLM extraction, the user may want to capture line items on an invoice the moment they see the PDF — before they have decided which work item each line will roll up against. Today they have to invent a placeholder work item or skip itemization until the rest of the project is fleshed out.
 
 Story #1546 adds a third concern: distinguishing **how** a budget line was created. Auto-extracted lines may be lower-confidence than hand-typed ones; the "Replace" mode in the auto-itemize flow needs to clear only auto-extracted lines so the user's manual itemizations on the same invoice are preserved.
@@ -63,7 +63,7 @@ Orphans are visible everywhere it makes sense and hidden where it doesn't:
 
 **(c) Sentinel placeholder work item per invoice / household.** A pseudo work item like `wi-unassigned-<invoiceId>` would let `work_item_id` stay `NOT NULL`. Rejected: clutters the work item table, breaks user-facing work item lists, requires cleanup when the line is finally assigned, and obscures the orphan state in every read query that filters or groups by `work_item_id`.
 
-**(d) Origin column on `invoice_budget_lines` (junction) instead of the budget tables.** The junction is where invoices and budget lines meet, but `origin` is a property of *how the budget line was created*, not of *how it was linked to an invoice*. Putting it on the budget table also means future budget lines not linked to invoices (rare today, possible tomorrow) still carry the origin tag.
+**(d) Origin column on `invoice_budget_lines` (junction) instead of the budget tables.** The junction is where invoices and budget lines meet, but `origin` is a property of _how the budget line was created_, not of _how it was linked to an invoice_. Putting it on the budget table also means future budget lines not linked to invoices (rare today, possible tomorrow) still carry the origin tag.
 
 ## Consequences
 

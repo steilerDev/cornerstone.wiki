@@ -17,11 +17,11 @@ Cornerstone is used by German-speaking homeowners managing construction projects
 
 ### Alternatives Considered
 
-| Option | Pros | Cons |
-|--------|------|------|
-| **react-i18next** | Industry standard, React hooks/components, namespace support, interpolation, pluralization, active maintenance, pure JS | Adds ~40KB (gzipped ~12KB) to bundle |
-| **react-intl (FormatJS)** | Strong ICU MessageFormat support, built-in number/date formatting | Heavier bundle, more complex API for simple string translations, ICU syntax learning curve |
-| **Custom solution** | Zero dependencies, full control | Reinvents pluralization, interpolation, namespace loading; maintenance burden |
+| Option                    | Pros                                                                                                                    | Cons                                                                                       |
+| ------------------------- | ----------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------ |
+| **react-i18next**         | Industry standard, React hooks/components, namespace support, interpolation, pluralization, active maintenance, pure JS | Adds ~40KB (gzipped ~12KB) to bundle                                                       |
+| **react-intl (FormatJS)** | Strong ICU MessageFormat support, built-in number/date formatting                                                       | Heavier bundle, more complex API for simple string translations, ICU syntax learning curve |
+| **Custom solution**       | Zero dependencies, full control                                                                                         | Reinvents pluralization, interpolation, namespace loading; maintenance burden              |
 
 ## Decision
 
@@ -30,6 +30,7 @@ Use **react-i18next** (built on i18next) for client-side internationalization wi
 ### 1. Library Choice: react-i18next
 
 react-i18next is the most widely adopted React i18n library. It provides:
+
 - `useTranslation()` hook for function components
 - `Trans` component for JSX interpolation (bold text, links in translated strings)
 - Namespace support to split translations by feature domain
@@ -39,6 +40,7 @@ react-i18next is the most widely adopted React i18n library. It provides:
 ### 2. Translation Loading: Static Imports (Bundled)
 
 Translations are imported statically and bundled with the application. With only 2 languages and approximately 800 keys per language, the total payload is roughly 20KB gzipped. This eliminates:
+
 - HTTP requests for translation files at runtime
 - Loading states / race conditions between i18n init and first render
 - Need for a translation file server endpoint
@@ -76,12 +78,14 @@ client/src/i18n/
 ### 5. Locale Detection and Storage
 
 **Detection order** (i18next `languageDetector`):
+
 1. Server preference (via existing `user_preferences` API, key `locale`)
 2. `localStorage` key `locale` (instant hydration before server response)
 3. Browser `navigator.language` (mapped: `de*` -> `de`, everything else -> `en`)
 4. Fallback: `en`
 
 **Storage**: Mirrors the `ThemeContext` pattern exactly:
+
 - `LocaleContext` provides `locale`, `resolvedLocale`, `setLocale()`, `syncWithServer()`
 - `localStorage` for instant hydration on page load (no flash of wrong language)
 - Server sync via existing preference API (`key: 'locale'`, `value: 'en' | 'de' | 'system'`)
@@ -91,10 +95,10 @@ client/src/i18n/
 
 The `locale` preference uses the same tri-state pattern as `theme`:
 
-| Value | Meaning |
-|-------|---------|
-| `'en'` | Force English |
-| `'de'` | Force German |
+| Value      | Meaning                                       |
+| ---------- | --------------------------------------------- |
+| `'en'`     | Force English                                 |
+| `'de'`     | Force German                                  |
 | `'system'` | Auto-detect from browser `navigator.language` |
 
 ### 7. Currency Configuration

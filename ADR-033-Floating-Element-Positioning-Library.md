@@ -20,11 +20,11 @@ This approach is fragile on mobile:
 
 ### Alternatives Considered
 
-| Option | Approach | visualViewport-aware | Native binaries | Maintenance burden |
-| ------ | -------- | -------------------- | --------------- | ------------------ |
-| **Floating UI (`@floating-ui/react`)** | Library-managed anchored positioning with middleware (`flip`, `shift`, `size`, `hide`) and `autoUpdate` | Yes (handles visual viewport, scroll, resize, layout shifts) | No (pure JS) | Low (library owns the math) |
-| **Hand-rolled `visualViewport` math** | Extend the current rAF loop to also read `window.visualViewport` (offsetTop/offsetLeft/scale/height) | Manual, partial | No | High — device-fragile, recurring bugs |
-| **CSS Anchor Positioning** | `anchor-name` / `position-anchor` native CSS | Browser-native | No | Low, but insufficient browser support in 2026 (no Firefox/Safari stable); not viable yet |
+| Option                                 | Approach                                                                                                | visualViewport-aware                                         | Native binaries | Maintenance burden                                                                       |
+| -------------------------------------- | ------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------ | --------------- | ---------------------------------------------------------------------------------------- |
+| **Floating UI (`@floating-ui/react`)** | Library-managed anchored positioning with middleware (`flip`, `shift`, `size`, `hide`) and `autoUpdate` | Yes (handles visual viewport, scroll, resize, layout shifts) | No (pure JS)    | Low (library owns the math)                                                              |
+| **Hand-rolled `visualViewport` math**  | Extend the current rAF loop to also read `window.visualViewport` (offsetTop/offsetLeft/scale/height)    | Manual, partial                                              | No              | High — device-fragile, recurring bugs                                                    |
+| **CSS Anchor Positioning**             | `anchor-name` / `position-anchor` native CSS                                                            | Browser-native                                               | No              | Low, but insufficient browser support in 2026 (no Firefox/Safari stable); not viable yet |
 
 ### Evaluation
 
@@ -101,6 +101,6 @@ These notes keep `flip`/`shift`/`size`/`offset` and `autoUpdate` exactly as spec
 
 ## Deviation Log
 
-| Date | Deviation | Resolution |
-| ---- | --------- | ---------- |
+| Date       | Deviation                                                                                                                                                                                                                                                                                                                    | Resolution                                                                                                                                                                                                                                                                                     |
+| ---------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | 2026-06-16 | The original integration sketch prescribed Floating UI's `hide()` middleware to replace `closeIfOutOfView`. Implementation (PR #1714, issue #1708) found `hide()` blanked the dropdown via `visibility: hidden` when `SearchPicker` was rendered inside a modal with `overflow: hidden` — a regression caught by tablet E2E. | ADR amended: `hide()` removed from the prescribed integration. `FloatingPortal` alone provides clip-escape. Added Implementation Notes documenting the caveat and the `isPositioned` first-frame-flash gate so future consumers do not repeat the mistake. Wiki was outdated; code is correct. |

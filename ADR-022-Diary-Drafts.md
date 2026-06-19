@@ -79,13 +79,13 @@ PO leaning was "included by default", which matches the diary-list-as-inbox mode
 
 Drafts are work-in-progress and must **not** leak into aggregations, automatic-event chronology, dashboard tiles, or report-like surfaces. Concrete read paths to filter:
 
-| Read path                                                  | Location                                                                          | Filter                                              |
-| ---------------------------------------------------------- | --------------------------------------------------------------------------------- | --------------------------------------------------- |
-| Dashboard "Recent diary" tile                              | `client/src/pages/DashboardPage/DashboardPage.tsx` calls `listDiaryEntries`       | Pass `status: 'saved'` query parameter              |
-| Diary list when explicitly filtered to saved               | `GET /api/diary-entries?status=saved`                                             | Server enforces                                     |
-| Auto-event chronology (future PDF/report endpoints)        | Any new `listDiaryEntries`-style queries from reporting code                      | Default `status = 'saved'` unless caller opts in    |
-| Signed-document workflows                                  | A draft can't be signed today (no signature path in create flow); add a defensive `WHERE status = 'saved'` to any future "find signed entries" query | Defensive                                           |
-| Source-entity backlink listing (future "diary for this work item" UI) | Any new "find diary entries for entity X" service | Filter to `status = 'saved'` when surfacing to other entities' detail pages |
+| Read path                                                             | Location                                                                                                                                             | Filter                                                                      |
+| --------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------- |
+| Dashboard "Recent diary" tile                                         | `client/src/pages/DashboardPage/DashboardPage.tsx` calls `listDiaryEntries`                                                                          | Pass `status: 'saved'` query parameter                                      |
+| Diary list when explicitly filtered to saved                          | `GET /api/diary-entries?status=saved`                                                                                                                | Server enforces                                                             |
+| Auto-event chronology (future PDF/report endpoints)                   | Any new `listDiaryEntries`-style queries from reporting code                                                                                         | Default `status = 'saved'` unless caller opts in                            |
+| Signed-document workflows                                             | A draft can't be signed today (no signature path in create flow); add a defensive `WHERE status = 'saved'` to any future "find signed entries" query | Defensive                                                                   |
+| Source-entity backlink listing (future "diary for this work item" UI) | Any new "find diary entries for entity X" service                                                                                                    | Filter to `status = 'saved'` when surfacing to other entities' detail pages |
 
 There is **no** PDF export endpoint today (it was removed during EPIC-13 UAT — confirmed in `server/src/routes/diary.test.ts:473-490`). When/if it is re-added, it must filter to `status = 'saved'` by default.
 

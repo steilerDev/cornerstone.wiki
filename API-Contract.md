@@ -42,22 +42,22 @@ Returns deployment-level configuration that the client needs for rendering. This
 }
 ```
 
-| Field                | Type    | Description                                                                                                             |
-| -------------------- | ------- | ----------------------------------------------------------------------------------------------------------------------- |
-| `currency`           | string  | ISO 4217 currency code configured via the `CURRENCY` environment variable.                                              |
+| Field                | Type    | Description                                                                                                         |
+| -------------------- | ------- | ------------------------------------------------------------------------------------------------------------------- |
+| `currency`           | string  | ISO 4217 currency code configured via the `CURRENCY` environment variable.                                          |
 | `autoItemizeEnabled` | boolean | `true` when `LLM_BASE_URL`, `LLM_API_KEY`, and `LLM_MODEL` are all set. Controls visibility of the auto-itemize UI. |
 
 **Environment variables:**
 
-| Variable                 | Default  | Description                                                                                                                        |
-| ------------------------ | -------- | ---------------------------------------------------------------------------------------------------------------------------------- |
-| `CURRENCY`               | `EUR`    | ISO 4217 currency code for display formatting (e.g., `EUR`, `USD`, `CHF`).                                                         |
-| `LLM_BASE_URL`           | —        | Base URL of an OpenAI-compatible LLM API (e.g., `https://api.openai.com/v1`). Required to enable auto-itemize.                    |
-| `LLM_API_KEY`            | —        | Bearer token for the LLM provider. Required to enable auto-itemize.                                                               |
-| `LLM_MODEL`              | —        | Model identifier (e.g., `gpt-4o`, `claude-haiku-4-5`, `gemini-2.5-flash`). Required to enable auto-itemize.                      |
-| `LLM_REQUEST_TIMEOUT_MS` | `30000`  | LLM request timeout in milliseconds.                                                                                               |
-| `LLM_MAX_TOKENS`         | `16384`  | Maximum output tokens per LLM call. Increase if extraction returns `LLM_INVALID_RESPONSE` with `finishReason: "length"`.         |
-| `LLM_PROVIDER`           | (auto)   | Provider hint: `openai`, `anthropic`, `gemini`, `ollama`, or `generic`. Auto-detected from `LLM_BASE_URL` when unset.            |
+| Variable                 | Default | Description                                                                                                              |
+| ------------------------ | ------- | ------------------------------------------------------------------------------------------------------------------------ |
+| `CURRENCY`               | `EUR`   | ISO 4217 currency code for display formatting (e.g., `EUR`, `USD`, `CHF`).                                               |
+| `LLM_BASE_URL`           | —       | Base URL of an OpenAI-compatible LLM API (e.g., `https://api.openai.com/v1`). Required to enable auto-itemize.           |
+| `LLM_API_KEY`            | —       | Bearer token for the LLM provider. Required to enable auto-itemize.                                                      |
+| `LLM_MODEL`              | —       | Model identifier (e.g., `gpt-4o`, `claude-haiku-4-5`, `gemini-2.5-flash`). Required to enable auto-itemize.              |
+| `LLM_REQUEST_TIMEOUT_MS` | `30000` | LLM request timeout in milliseconds.                                                                                     |
+| `LLM_MAX_TOKENS`         | `16384` | Maximum output tokens per LLM call. Increase if extraction returns `LLM_INVALID_RESPONSE` with `finishReason: "length"`. |
+| `LLM_PROVIDER`           | (auto)  | Provider hint: `openai`, `anthropic`, `gemini`, `ollama`, or `generic`. Auto-detected from `LLM_BASE_URL` when unset.    |
 
 **Notes:**
 
@@ -786,19 +786,19 @@ Returns a paginated, filterable, sortable list of work items.
 
 **Query parameters:**
 
-| Parameter        | Type    | Default      | Description                                                                                 |
-| ---------------- | ------- | ------------ | ------------------------------------------------------------------------------------------- |
-| `page`           | integer | `1`          | Page number (1-indexed)                                                                     |
-| `pageSize`       | integer | `25`         | Items per page (max 100)                                                                    |
-| `status`         | string  | (none)       | Filter by status. One of: `not_started`, `in_progress`, `completed`                         |
-| `assignedUserId`   | string  | (none)       | Filter by assigned user UUID                                                                |
-| `assignedVendorId` | string  | (none)       | Filter by assigned vendor UUID                                                              |
+| Parameter          | Type    | Default      | Description                                                                                                                                                                                                                                                                                                                                                                                                 |
+| ------------------ | ------- | ------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `page`             | integer | `1`          | Page number (1-indexed)                                                                                                                                                                                                                                                                                                                                                                                     |
+| `pageSize`         | integer | `25`         | Items per page (max 100)                                                                                                                                                                                                                                                                                                                                                                                    |
+| `status`           | string  | (none)       | Filter by status. One of: `not_started`, `in_progress`, `completed`                                                                                                                                                                                                                                                                                                                                         |
+| `assignedUserId`   | string  | (none)       | Filter by assigned user UUID                                                                                                                                                                                                                                                                                                                                                                                |
+| `assignedVendorId` | string  | (none)       | Filter by assigned vendor UUID                                                                                                                                                                                                                                                                                                                                                                              |
 | `areaId`           | string  | (none)       | Filter by area UUID or comma-separated list of area UUIDs. For each supplied ID the server expands descendants server-side; results are the union of all matching subtrees. Use the sentinel value `__none__` to include items with no area assignment (e.g., `?areaId=__none__` returns only unassigned items; `?areaId=__none__,<uuid>` returns unassigned items OR items in the specified area subtree). |
-| `q`                | string  | (none)       | Search title and description (case-insensitive substring match)                             |
-| `budgetLinesMin` | number  | (none)       | Filter: minimum budget line count (inclusive)                                                |
-| `budgetLinesMax` | number  | (none)       | Filter: maximum budget line count (inclusive)                                                |
-| `sortBy`         | string  | `created_at` | Sort field. One of: `title`, `status`, `start_date`, `end_date`, `created_at`, `updated_at` |
-| `sortOrder`      | string  | `desc`       | Sort direction: `asc` or `desc`                                                             |
+| `q`                | string  | (none)       | Search title and description (case-insensitive substring match)                                                                                                                                                                                                                                                                                                                                             |
+| `budgetLinesMin`   | number  | (none)       | Filter: minimum budget line count (inclusive)                                                                                                                                                                                                                                                                                                                                                               |
+| `budgetLinesMax`   | number  | (none)       | Filter: maximum budget line count (inclusive)                                                                                                                                                                                                                                                                                                                                                               |
+| `sortBy`           | string  | `created_at` | Sort field. One of: `title`, `status`, `start_date`, `end_date`, `created_at`, `updated_at`                                                                                                                                                                                                                                                                                                                 |
+| `sortOrder`        | string  | `desc`       | Sort direction: `asc` or `desc`                                                                                                                                                                                                                                                                                                                                                                             |
 
 **Response** (200 OK):
 
@@ -879,21 +879,21 @@ Creates a new work item.
 }
 ```
 
-| Field              | Type   | Required | Validation                                                                                               |
-| ------------------ | ------ | -------- | -------------------------------------------------------------------------------------------------------- |
-| `title`            | string | Yes      | 1-500 characters                                                                                         |
-| `description`      | string | No       | Max 10000 characters                                                                                     |
-| `status`           | string | No       | One of: `not_started`, `in_progress`, `completed`. Default: `not_started`                                |
-| `startDate`        | string | No       | ISO 8601 date (YYYY-MM-DD)                                                                               |
-| `endDate`          | string | No       | ISO 8601 date (YYYY-MM-DD). Must be >= `startDate` if both provided                                      |
-| `actualStartDate`  | string | No       | ISO 8601 date (YYYY-MM-DD) or null. Overrides auto-population on status transition.                      |
-| `actualEndDate`    | string | No       | ISO 8601 date (YYYY-MM-DD) or null. Overrides auto-population on status transition.                      |
-| `durationDays`     | integer | No      | >= 0                                                                                                     |
-| `startAfter`       | string | No       | ISO 8601 date (YYYY-MM-DD)                                                                               |
-| `startBefore`      | string | No       | ISO 8601 date (YYYY-MM-DD). Must be >= `startAfter` if both provided                                     |
-| `assignedUserId`   | string | No       | Must be a valid, active user UUID. Mutually exclusive with `assignedVendorId`.                            |
-| `assignedVendorId` | string | No       | Must be a valid vendor UUID. Mutually exclusive with `assignedUserId`.                                   |
-| `areaId`           | string | No       | Must be a valid area UUID                                                                                |
+| Field              | Type    | Required | Validation                                                                          |
+| ------------------ | ------- | -------- | ----------------------------------------------------------------------------------- |
+| `title`            | string  | Yes      | 1-500 characters                                                                    |
+| `description`      | string  | No       | Max 10000 characters                                                                |
+| `status`           | string  | No       | One of: `not_started`, `in_progress`, `completed`. Default: `not_started`           |
+| `startDate`        | string  | No       | ISO 8601 date (YYYY-MM-DD)                                                          |
+| `endDate`          | string  | No       | ISO 8601 date (YYYY-MM-DD). Must be >= `startDate` if both provided                 |
+| `actualStartDate`  | string  | No       | ISO 8601 date (YYYY-MM-DD) or null. Overrides auto-population on status transition. |
+| `actualEndDate`    | string  | No       | ISO 8601 date (YYYY-MM-DD) or null. Overrides auto-population on status transition. |
+| `durationDays`     | integer | No       | >= 0                                                                                |
+| `startAfter`       | string  | No       | ISO 8601 date (YYYY-MM-DD)                                                          |
+| `startBefore`      | string  | No       | ISO 8601 date (YYYY-MM-DD). Must be >= `startAfter` if both provided                |
+| `assignedUserId`   | string  | No       | Must be a valid, active user UUID. Mutually exclusive with `assignedVendorId`.      |
+| `assignedVendorId` | string  | No       | Must be a valid vendor UUID. Mutually exclusive with `assignedUserId`.              |
+| `areaId`           | string  | No       | Must be a valid area UUID                                                           |
 
 The `createdBy` field is automatically set to the authenticated user's ID.
 
@@ -903,10 +903,10 @@ Returns a `WorkItemDetail` object (same shape as `GET /api/work-items/:id`).
 
 **Error responses:**
 
-| HTTP Status | Error Code         | When                                                                                                                                   |
-| ----------- | ------------------ | -------------------------------------------------------------------------------------------------------------------------------------- |
+| HTTP Status | Error Code         | When                                                                                                                                                                                               |
+| ----------- | ------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | 400         | `VALIDATION_ERROR` | Empty title, invalid status, invalid date format, startDate > endDate, startAfter > startBefore, non-existent assignedUserId/assignedVendorId/areaId, both assignedUserId and assignedVendorId set |
-| 401         | `UNAUTHORIZED`     | No valid session                                                                                                                       |
+| 401         | `UNAUTHORIZED`     | No valid session                                                                                                                                                                                   |
 
 ---
 
@@ -1075,21 +1075,21 @@ Updates a work item. All fields are optional; only provided fields are updated. 
 }
 ```
 
-| Field              | Type            | Validation                                                                                               |
-| ------------------ | --------------- | -------------------------------------------------------------------------------------------------------- |
-| `title`            | string          | 1-500 characters                                                                                         |
-| `description`      | string \| null  | Max 10000 characters; null clears the description                                                        |
-| `status`           | string          | One of: `not_started`, `in_progress`, `completed`                                                        |
-| `startDate`        | string \| null  | ISO 8601 date or null to clear                                                                           |
-| `endDate`          | string \| null  | ISO 8601 date or null to clear. Must be >= `startDate` if both are set                                   |
-| `actualStartDate`  | string \| null  | ISO 8601 date or null to clear. Overrides auto-population on status transition.                          |
-| `actualEndDate`    | string \| null  | ISO 8601 date or null to clear. Overrides auto-population on status transition.                          |
-| `durationDays`     | integer \| null | >= 0 or null to clear                                                                                    |
-| `startAfter`       | string \| null  | ISO 8601 date or null to clear                                                                           |
-| `startBefore`      | string \| null  | ISO 8601 date or null to clear. Must be >= `startAfter` if both are set                                  |
-| `assignedUserId`   | string \| null  | Valid active user UUID or null to unassign. Mutually exclusive with `assignedVendorId`.                   |
-| `assignedVendorId` | string \| null  | Valid vendor UUID or null to unassign. Mutually exclusive with `assignedUserId`.                          |
-| `areaId`           | string \| null  | Valid area UUID or null to clear                                                                         |
+| Field              | Type            | Validation                                                                              |
+| ------------------ | --------------- | --------------------------------------------------------------------------------------- |
+| `title`            | string          | 1-500 characters                                                                        |
+| `description`      | string \| null  | Max 10000 characters; null clears the description                                       |
+| `status`           | string          | One of: `not_started`, `in_progress`, `completed`                                       |
+| `startDate`        | string \| null  | ISO 8601 date or null to clear                                                          |
+| `endDate`          | string \| null  | ISO 8601 date or null to clear. Must be >= `startDate` if both are set                  |
+| `actualStartDate`  | string \| null  | ISO 8601 date or null to clear. Overrides auto-population on status transition.         |
+| `actualEndDate`    | string \| null  | ISO 8601 date or null to clear. Overrides auto-population on status transition.         |
+| `durationDays`     | integer \| null | >= 0 or null to clear                                                                   |
+| `startAfter`       | string \| null  | ISO 8601 date or null to clear                                                          |
+| `startBefore`      | string \| null  | ISO 8601 date or null to clear. Must be >= `startAfter` if both are set                 |
+| `assignedUserId`   | string \| null  | Valid active user UUID or null to unassign. Mutually exclusive with `assignedVendorId`. |
+| `assignedVendorId` | string \| null  | Valid vendor UUID or null to unassign. Mutually exclusive with `assignedUserId`.        |
+| `areaId`           | string \| null  | Valid area UUID or null to clear                                                        |
 
 **Notes:**
 
@@ -1106,11 +1106,11 @@ Returns the updated `WorkItemDetail` object.
 
 **Error responses:**
 
-| HTTP Status | Error Code         | When                                                                                                                           |
-| ----------- | ------------------ | ------------------------------------------------------------------------------------------------------------------------------ |
+| HTTP Status | Error Code         | When                                                                                                                                                                                       |
+| ----------- | ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | 400         | `VALIDATION_ERROR` | Invalid field values, startDate > endDate, startAfter > startBefore, non-existent assignedUserId/assignedVendorId/areaId, both assignedUserId and assignedVendorId set, no fields provided |
-| 401         | `UNAUTHORIZED`     | No valid session                                                                                                               |
-| 404         | `NOT_FOUND`        | Work item ID does not exist                                                                                                    |
+| 401         | `UNAUTHORIZED`     | No valid session                                                                                                                                                                           |
+| 404         | `NOT_FOUND`        | Work item ID does not exist                                                                                                                                                                |
 
 ---
 
@@ -1155,8 +1155,8 @@ Returns all areas as a flat list sorted by `sort_order` ascending, then `name` a
 
 **Query parameters:**
 
-| Parameter | Type   | Default | Description                                    |
-| --------- | ------ | ------- | ---------------------------------------------- |
+| Parameter | Type   | Default | Description                                       |
+| --------- | ------ | ------- | ------------------------------------------------- |
 | `search`  | string | (none)  | Filter by name (case-insensitive substring match) |
 
 **Response** (200 OK):
@@ -1294,11 +1294,11 @@ Creates a new area.
 
 **Error responses:**
 
-| HTTP Status | Error Code         | When                                                                     |
-| ----------- | ------------------ | ------------------------------------------------------------------------ |
-| 400         | `VALIDATION_ERROR` | Empty name, name too long, invalid color format, non-existent parentId   |
-| 401         | `UNAUTHORIZED`     | No valid session                                                         |
-| 409         | `CONFLICT`         | An area with the same name already exists under the same parent          |
+| HTTP Status | Error Code         | When                                                                   |
+| ----------- | ------------------ | ---------------------------------------------------------------------- |
+| 400         | `VALIDATION_ERROR` | Empty name, name too long, invalid color format, non-existent parentId |
+| 401         | `UNAUTHORIZED`     | No valid session                                                       |
+| 409         | `CONFLICT`         | An area with the same name already exists under the same parent        |
 
 ---
 
@@ -1323,13 +1323,13 @@ Updates an area. All fields are optional; only provided fields are updated.
 }
 ```
 
-| Field         | Type           | Validation                                                                    |
-| ------------- | -------------- | ----------------------------------------------------------------------------- |
-| `name`        | string         | 1-200 characters. Must be unique among siblings under the same parent.        |
+| Field         | Type           | Validation                                                                     |
+| ------------- | -------------- | ------------------------------------------------------------------------------ |
+| `name`        | string         | 1-200 characters. Must be unique among siblings under the same parent.         |
 | `parentId`    | string \| null | Valid area UUID or null. Cannot create circular references (self or ancestor). |
-| `color`       | string \| null | Hex color code or null to clear                                               |
-| `description` | string \| null | Max 2000 characters; null clears the field                                    |
-| `sortOrder`   | integer        | >= 0                                                                          |
+| `color`       | string \| null | Hex color code or null to clear                                                |
+| `description` | string \| null | Max 2000 characters; null clears the field                                     |
+| `sortOrder`   | integer        | >= 0                                                                           |
 
 **Response** (200 OK):
 
@@ -1350,12 +1350,12 @@ Updates an area. All fields are optional; only provided fields are updated.
 
 **Error responses:**
 
-| HTTP Status | Error Code         | When                                                                              |
-| ----------- | ------------------ | --------------------------------------------------------------------------------- |
+| HTTP Status | Error Code         | When                                                                                   |
+| ----------- | ------------------ | -------------------------------------------------------------------------------------- |
 | 400         | `VALIDATION_ERROR` | Invalid fields, no fields provided, circular parentId reference, non-existent parentId |
-| 401         | `UNAUTHORIZED`     | No valid session                                                                  |
-| 404         | `NOT_FOUND`        | Area ID does not exist                                                            |
-| 409         | `CONFLICT`         | An area with the new name already exists under the same parent                    |
+| 401         | `UNAUTHORIZED`     | No valid session                                                                       |
+| 404         | `NOT_FOUND`        | Area ID does not exist                                                                 |
+| 409         | `CONFLICT`         | An area with the new name already exists under the same parent                         |
 
 ---
 
@@ -1375,11 +1375,11 @@ Deletes an area. Fails with 409 Conflict if the area or any of its descendant ar
 
 **Error responses:**
 
-| HTTP Status | Error Code     | When                                                                                   |
-| ----------- | -------------- | -------------------------------------------------------------------------------------- |
-| 401         | `UNAUTHORIZED` | No valid session                                                                       |
-| 404         | `NOT_FOUND`    | Area ID does not exist                                                                 |
-| 409         | `AREA_IN_USE`  | Area or a descendant is referenced by work items or household items                    |
+| HTTP Status | Error Code     | When                                                                |
+| ----------- | -------------- | ------------------------------------------------------------------- |
+| 401         | `UNAUTHORIZED` | No valid session                                                    |
+| 404         | `NOT_FOUND`    | Area ID does not exist                                              |
+| 409         | `AREA_IN_USE`  | Area or a descendant is referenced by work items or household items |
 
 **Notes:**
 
@@ -1412,8 +1412,8 @@ Returns all trades sorted by `sort_order` ascending, then `name` ascending.
 
 **Query parameters:**
 
-| Parameter | Type   | Default | Description                                    |
-| --------- | ------ | ------- | ---------------------------------------------- |
+| Parameter | Type   | Default | Description                                       |
+| --------- | ------ | ------- | ------------------------------------------------- |
 | `search`  | string | (none)  | Filter by name (case-insensitive substring match) |
 
 **Response** (200 OK):
@@ -1564,8 +1564,8 @@ Updates a trade. All fields are optional; only provided fields are updated.
 }
 ```
 
-| Field         | Type           | Validation                                          |
-| ------------- | -------------- | --------------------------------------------------- |
+| Field         | Type           | Validation                                           |
+| ------------- | -------------- | ---------------------------------------------------- |
 | `name`        | string         | 1-200 characters. Must be unique (case-insensitive). |
 | `color`       | string \| null | Hex color code or null to clear                      |
 | `description` | string \| null | Max 2000 characters; null clears the field           |
@@ -1589,12 +1589,12 @@ Updates a trade. All fields are optional; only provided fields are updated.
 
 **Error responses:**
 
-| HTTP Status | Error Code         | When                                                           |
-| ----------- | ------------------ | -------------------------------------------------------------- |
-| 400         | `VALIDATION_ERROR` | Invalid fields or no fields provided                           |
-| 401         | `UNAUTHORIZED`     | No valid session                                               |
-| 404         | `NOT_FOUND`        | Trade ID does not exist                                        |
-| 409         | `CONFLICT`         | A trade with the new name already exists (case-insensitive)    |
+| HTTP Status | Error Code         | When                                                        |
+| ----------- | ------------------ | ----------------------------------------------------------- |
+| 400         | `VALIDATION_ERROR` | Invalid fields or no fields provided                        |
+| 401         | `UNAUTHORIZED`     | No valid session                                            |
+| 404         | `NOT_FOUND`        | Trade ID does not exist                                     |
+| 409         | `CONFLICT`         | A trade with the new name already exists (case-insensitive) |
 
 ---
 
@@ -1614,11 +1614,11 @@ Deletes a trade. Fails with 409 Conflict if the trade is referenced by any vendo
 
 **Error responses:**
 
-| HTTP Status | Error Code      | When                                       |
-| ----------- | --------------- | ------------------------------------------ |
-| 401         | `UNAUTHORIZED`  | No valid session                           |
-| 404         | `NOT_FOUND`     | Trade ID does not exist                    |
-| 409         | `TRADE_IN_USE`  | Trade is referenced by vendors             |
+| HTTP Status | Error Code     | When                           |
+| ----------- | -------------- | ------------------------------ |
+| 401         | `UNAUTHORIZED` | No valid session               |
+| 404         | `NOT_FOUND`    | Trade ID does not exist        |
+| 409         | `TRADE_IN_USE` | Trade is referenced by vendors |
 
 **Notes:**
 
@@ -2918,14 +2918,14 @@ Returns a paginated, searchable list of vendors sorted by name ascending.
 
 **Query parameters:**
 
-| Parameter   | Type    | Default | Description                                                                     |
-| ----------- | ------- | ------- | ------------------------------------------------------------------------------- |
-| `page`      | integer | `1`     | Page number (1-indexed)                                                         |
-| `pageSize`  | integer | `25`    | Items per page (max 100)                                                        |
-| `q`         | string  | (none)  | Search filter matching `name` or trade name (case-insensitive substring match)  |
-| `tradeId`   | string  | (none)  | Filter by trade UUID                                                            |
-| `sortBy`    | string  | `name`  | Sort field. One of: `name`, `trade`, `created_at`, `updated_at`                 |
-| `sortOrder` | string  | `asc`   | Sort direction: `asc` or `desc`                                                 |
+| Parameter   | Type    | Default | Description                                                                    |
+| ----------- | ------- | ------- | ------------------------------------------------------------------------------ |
+| `page`      | integer | `1`     | Page number (1-indexed)                                                        |
+| `pageSize`  | integer | `25`    | Items per page (max 100)                                                       |
+| `q`         | string  | (none)  | Search filter matching `name` or trade name (case-insensitive substring match) |
+| `tradeId`   | string  | (none)  | Filter by trade UUID                                                           |
+| `sortBy`    | string  | `name`  | Sort field. One of: `name`, `trade`, `created_at`, `updated_at`                |
+| `sortOrder` | string  | `asc`   | Sort direction: `asc` or `desc`                                                |
 
 **Response** (200 OK):
 
@@ -2991,9 +2991,9 @@ Creates a new vendor.
 | `name`    | string | Yes      | 1-200 characters                                    |
 | `tradeId` | string | No       | Must be a valid trade UUID                          |
 | `phone`   | string | No       | Max 50 characters                                   |
-| `email`     | string | No       | Max 200 characters. Valid email format if provided. |
-| `address`   | string | No       | Max 500 characters                                  |
-| `notes`     | string | No       | Max 2000 characters                                 |
+| `email`   | string | No       | Max 200 characters. Valid email format if provided. |
+| `address` | string | No       | Max 500 characters                                  |
+| `notes`   | string | No       | Max 2000 characters                                 |
 
 The `createdBy` field is automatically set to the authenticated user's ID.
 
@@ -3100,14 +3100,14 @@ Updates a vendor's information. All fields are optional; only provided fields ar
 }
 ```
 
-| Field       | Type           | Validation                                                                 |
-| ----------- | -------------- | -------------------------------------------------------------------------- |
+| Field     | Type           | Validation                                                                 |
+| --------- | -------------- | -------------------------------------------------------------------------- |
 | `name`    | string         | 1-200 characters                                                           |
 | `tradeId` | string \| null | Valid trade UUID or null to clear                                          |
 | `phone`   | string \| null | Max 50 characters; null clears the field                                   |
-| `email`     | string \| null | Max 200 characters. Valid email format if provided. null clears the field. |
-| `address`   | string \| null | Max 500 characters; null clears the field                                  |
-| `notes`     | string \| null | Max 2000 characters; null clears the field                                 |
+| `email`   | string \| null | Max 200 characters. Valid email format if provided. null clears the field. |
+| `address` | string \| null | Max 500 characters; null clears the field                                  |
+| `notes`   | string \| null | Max 2000 characters; null clears the field                                 |
 
 **Response** (200 OK):
 
@@ -3205,15 +3205,15 @@ interface InvoiceBudgetLineSummary {
 interface InvoiceDeposit {
   id: string;
   invoiceId: string;
-  amount: number;                        // > 0
-  dueDate: string;                       // YYYY-MM-DD
-  paidDate: string | null;               // YYYY-MM-DD when status is paid or claimed
-  claimedDate: string | null;            // YYYY-MM-DD when status is claimed
-  description: string | null;            // max 500 chars
+  amount: number; // > 0
+  dueDate: string; // YYYY-MM-DD
+  paidDate: string | null; // YYYY-MM-DD when status is paid or claimed
+  claimedDate: string | null; // YYYY-MM-DD when status is claimed
+  description: string | null; // max 500 chars
   status: InvoiceDepositStatus;
   createdBy: UserSummary | null;
-  createdAt: string;                     // ISO 8601 datetime
-  updatedAt: string;                     // ISO 8601 datetime
+  createdAt: string; // ISO 8601 datetime
+  updatedAt: string; // ISO 8601 datetime
 }
 
 interface InvoiceResponse {
@@ -3561,9 +3561,9 @@ Returns all deposits for a given invoice.
 
 **Error responses:**
 
-| HTTP Status | Error Code     | When                     |
-| ----------- | -------------- | ------------------------ |
-| 401         | `UNAUTHORIZED` | No valid session         |
+| HTTP Status | Error Code     | When                      |
+| ----------- | -------------- | ------------------------- |
+| 401         | `UNAUTHORIZED` | No valid session          |
 | 404         | `NOT_FOUND`    | Invoice ID does not exist |
 
 ---
@@ -3593,14 +3593,14 @@ Creates a new deposit for an invoice. The `createdBy` is automatically set to th
 }
 ```
 
-| Field          | Type   | Required | Validation                                                              |
-| -------------- | ------ | -------- | ----------------------------------------------------------------------- |
-| `amount`       | number | Yes      | Must be > 0                                                             |
-| `dueDate`      | string | Yes      | ISO 8601 date (YYYY-MM-DD)                                              |
-| `description`  | string | No       | Max 500 characters                                                      |
-| `status`       | string | No       | One of: `pending`, `paid`, `claimed`. Default: `pending`                |
-| `paidDate`     | string | No       | ISO 8601 date (YYYY-MM-DD). Only valid when status is `paid` or `claimed` |
-| `claimedDate`  | string | No       | ISO 8601 date (YYYY-MM-DD). Only valid when status is `claimed`        |
+| Field         | Type   | Required | Validation                                                                |
+| ------------- | ------ | -------- | ------------------------------------------------------------------------- |
+| `amount`      | number | Yes      | Must be > 0                                                               |
+| `dueDate`     | string | Yes      | ISO 8601 date (YYYY-MM-DD)                                                |
+| `description` | string | No       | Max 500 characters                                                        |
+| `status`      | string | No       | One of: `pending`, `paid`, `claimed`. Default: `pending`                  |
+| `paidDate`    | string | No       | ISO 8601 date (YYYY-MM-DD). Only valid when status is `paid` or `claimed` |
+| `claimedDate` | string | No       | ISO 8601 date (YYYY-MM-DD). Only valid when status is `claimed`           |
 
 **Invariant**: `SUM(deposits[].amount) ≤ invoice.amount` must hold for all deposits of a given invoice.
 
@@ -3630,14 +3630,14 @@ Creates a new deposit for an invoice. The `createdBy` is automatically set to th
 
 **Error responses:**
 
-| HTTP Status | Error Code                         | When                                                                     |
-| ----------- | ---------------------------------- | ------------------------------------------------------------------------ |
-| 400         | `VALIDATION_ERROR`                 | Missing amount or dueDate, amount <= 0, invalid date format             |
-| 400         | `DEPOSITS_EXCEED_INVOICE_TOTAL`    | Sum of deposits would exceed invoice total                               |
-| 400         | `INVALID_DEPOSIT_STATUS_TRANSITION`| Status transition not allowed (e.g., creating with status `claimed`)    |
-| 400         | `INVALID_DEPOSIT_DATE_FOR_STATUS`  | paidDate/claimedDate set when status doesn't support them               |
-| 401         | `UNAUTHORIZED`                     | No valid session                                                         |
-| 404         | `NOT_FOUND`                        | Invoice ID does not exist                                                |
+| HTTP Status | Error Code                          | When                                                                 |
+| ----------- | ----------------------------------- | -------------------------------------------------------------------- |
+| 400         | `VALIDATION_ERROR`                  | Missing amount or dueDate, amount <= 0, invalid date format          |
+| 400         | `DEPOSITS_EXCEED_INVOICE_TOTAL`     | Sum of deposits would exceed invoice total                           |
+| 400         | `INVALID_DEPOSIT_STATUS_TRANSITION` | Status transition not allowed (e.g., creating with status `claimed`) |
+| 400         | `INVALID_DEPOSIT_DATE_FOR_STATUS`   | paidDate/claimedDate set when status doesn't support them            |
+| 401         | `UNAUTHORIZED`                      | No valid session                                                     |
+| 404         | `NOT_FOUND`                         | Invoice ID does not exist                                            |
 
 ---
 
@@ -3649,10 +3649,10 @@ Updates a deposit. All fields are optional; only provided fields are updated. Th
 
 **Path parameters:**
 
-| Parameter   | Type   | Description    |
-| ----------- | ------ | -------------- |
-| `invoiceId` | string | Invoice UUID   |
-| `depositId` | string | Deposit UUID   |
+| Parameter   | Type   | Description  |
+| ----------- | ------ | ------------ |
+| `invoiceId` | string | Invoice UUID |
+| `depositId` | string | Deposit UUID |
 
 **Request body** (all fields optional, at least one required):
 
@@ -3666,18 +3666,19 @@ Updates a deposit. All fields are optional; only provided fields are updated. Th
 }
 ```
 
-| Field         | Type           | Validation                                                             |
-| ------------- | -------------- | ---------------------------------------------------------------------- |
-| `amount`      | number         | Must be > 0. Sum of all deposits must not exceed invoice total.        |
-| `dueDate`     | string         | ISO 8601 date (YYYY-MM-DD)                                             |
-| `description` | string \| null | Max 500 characters; null clears the field                              |
-| `status`      | string         | One of: `pending`, `paid`, `claimed`. Transitions must be allowed.     |
+| Field         | Type           | Validation                                                                |
+| ------------- | -------------- | ------------------------------------------------------------------------- |
+| `amount`      | number         | Must be > 0. Sum of all deposits must not exceed invoice total.           |
+| `dueDate`     | string         | ISO 8601 date (YYYY-MM-DD)                                                |
+| `description` | string \| null | Max 500 characters; null clears the field                                 |
+| `status`      | string         | One of: `pending`, `paid`, `claimed`. Transitions must be allowed.        |
 | `paidDate`    | string \| null | ISO 8601 date (YYYY-MM-DD). Only valid when status is `paid` or `claimed` |
-| `claimedDate` | string \| null | ISO 8601 date (YYYY-MM-DD). Only valid when status is `claimed`       |
+| `claimedDate` | string \| null | ISO 8601 date (YYYY-MM-DD). Only valid when status is `claimed`           |
 
 **State Machine & Date Side-Effects:**
 
 Allowed transitions:
+
 - `pending → paid`: Auto-sets `paidDate = today()` unless `paidDate` is supplied in the request. Clears `claimedDate`.
 - `paid → claimed`: Auto-sets `claimedDate = today()` unless `claimedDate` is supplied in the request. Preserves `paidDate`.
 - `paid → pending`: Clears both `paidDate` and `claimedDate`.
@@ -3711,14 +3712,14 @@ Any other transition (e.g., `pending → claimed`, `pending → pending`) is dis
 
 **Error responses:**
 
-| HTTP Status | Error Code                         | When                                                                     |
-| ----------- | ---------------------------------- | ------------------------------------------------------------------------ |
-| 400         | `VALIDATION_ERROR`                 | Invalid field values (amount <= 0, invalid date format, etc.)           |
-| 400         | `DEPOSITS_EXCEED_INVOICE_TOTAL`    | Sum of deposits would exceed invoice total                               |
-| 400         | `INVALID_DEPOSIT_STATUS_TRANSITION`| Transition not allowed                                                   |
-| 400         | `INVALID_DEPOSIT_DATE_FOR_STATUS`  | paidDate/claimedDate set when status doesn't support them               |
-| 401         | `UNAUTHORIZED`                     | No valid session                                                         |
-| 404         | `NOT_FOUND`                        | Invoice or deposit does not exist, or deposit does not belong to invoice |
+| HTTP Status | Error Code                          | When                                                                     |
+| ----------- | ----------------------------------- | ------------------------------------------------------------------------ |
+| 400         | `VALIDATION_ERROR`                  | Invalid field values (amount <= 0, invalid date format, etc.)            |
+| 400         | `DEPOSITS_EXCEED_INVOICE_TOTAL`     | Sum of deposits would exceed invoice total                               |
+| 400         | `INVALID_DEPOSIT_STATUS_TRANSITION` | Transition not allowed                                                   |
+| 400         | `INVALID_DEPOSIT_DATE_FOR_STATUS`   | paidDate/claimedDate set when status doesn't support them                |
+| 401         | `UNAUTHORIZED`                      | No valid session                                                         |
+| 404         | `NOT_FOUND`                         | Invoice or deposit does not exist, or deposit does not belong to invoice |
 
 ---
 
@@ -3730,17 +3731,17 @@ Deletes a deposit.
 
 **Path parameters:**
 
-| Parameter   | Type   | Description    |
-| ----------- | ------ | -------------- |
-| `invoiceId` | string | Invoice UUID   |
-| `depositId` | string | Deposit UUID   |
+| Parameter   | Type   | Description  |
+| ----------- | ------ | ------------ |
+| `invoiceId` | string | Invoice UUID |
+| `depositId` | string | Deposit UUID |
 
 **Response** (204 No Content): Empty body.
 
 **Error responses:**
 
 | HTTP Status | Error Code     | When                                                                     |
-| ----------- | -------------- | ---------------------------------------------------------------------- |
+| ----------- | -------------- | ------------------------------------------------------------------------ |
 | 401         | `UNAUTHORIZED` | No valid session                                                         |
 | 404         | `NOT_FOUND`    | Invoice or deposit does not exist, or deposit does not belong to invoice |
 
@@ -3773,21 +3774,21 @@ Returns a paginated list of all invoices across all vendors. Supports filtering 
 
 **Query parameters:**
 
-| Parameter   | Type                                                          | Default | Constraints | Description                                 |
-| ----------- | ------------------------------------------------------------- | ------- | ----------- | ------------------------------------------- |
-| `page`      | integer                                                       | `1`     | >= 1        | Page number (1-indexed)                     |
-| `pageSize`  | integer                                                       | `25`    | 1-100       | Items per page                              |
-| `q`         | string                                                        | --      | Max 200     | Search in invoice number (case-insensitive) |
-| `status`    | `pending` \| `paid` \| `claimed`                              | --      | --          | Filter by invoice status                    |
-| `vendorId`  | string                                                        | --      | --          | Filter by vendor UUID                       |
-| `amountMin` | number                                                         | --      | --          | Filter: minimum invoice amount (inclusive)   |
-| `amountMax` | number                                                         | --      | --          | Filter: maximum invoice amount (inclusive)   |
-| `dateFrom`  | string (YYYY-MM-DD)                                            | --      | --          | Filter: earliest invoice date (inclusive)     |
-| `dateTo`    | string (YYYY-MM-DD)                                            | --      | --          | Filter: latest invoice date (inclusive)       |
-| `dueDateFrom` | string (YYYY-MM-DD)                                          | --      | --          | Filter: earliest due date (inclusive)         |
-| `dueDateTo`   | string (YYYY-MM-DD)                                          | --      | --          | Filter: latest due date (inclusive)           |
-| `sortBy`    | `date` \| `amount` \| `status` \| `vendor_name` \| `due_date` | `date`  | --          | Sort field                                  |
-| `sortOrder` | `asc` \| `desc`                                               | `desc`  | --          | Sort direction                              |
+| Parameter     | Type                                                          | Default | Constraints | Description                                 |
+| ------------- | ------------------------------------------------------------- | ------- | ----------- | ------------------------------------------- |
+| `page`        | integer                                                       | `1`     | >= 1        | Page number (1-indexed)                     |
+| `pageSize`    | integer                                                       | `25`    | 1-100       | Items per page                              |
+| `q`           | string                                                        | --      | Max 200     | Search in invoice number (case-insensitive) |
+| `status`      | `pending` \| `paid` \| `claimed`                              | --      | --          | Filter by invoice status                    |
+| `vendorId`    | string                                                        | --      | --          | Filter by vendor UUID                       |
+| `amountMin`   | number                                                        | --      | --          | Filter: minimum invoice amount (inclusive)  |
+| `amountMax`   | number                                                        | --      | --          | Filter: maximum invoice amount (inclusive)  |
+| `dateFrom`    | string (YYYY-MM-DD)                                           | --      | --          | Filter: earliest invoice date (inclusive)   |
+| `dateTo`      | string (YYYY-MM-DD)                                           | --      | --          | Filter: latest invoice date (inclusive)     |
+| `dueDateFrom` | string (YYYY-MM-DD)                                           | --      | --          | Filter: earliest due date (inclusive)       |
+| `dueDateTo`   | string (YYYY-MM-DD)                                           | --      | --          | Filter: latest due date (inclusive)         |
+| `sortBy`      | `date` \| `amount` \| `status` \| `vendor_name` \| `due_date` | `date`  | --          | Sort field                                  |
+| `sortOrder`   | `asc` \| `desc`                                               | `desc`  | --          | Sort direction                              |
 
 **Response** (200 OK):
 
@@ -3960,6 +3961,7 @@ interface BudgetSourceResponse {
 - `isDiscretionary` is `true` only for the system-managed "Discretionary Funding" source (seeded by migration 0021). This source captures invoice remainder amounts and budget lines with no assigned source. It cannot be deleted or have its `sourceType` changed.
 
 **Deposit-aware aggregation:** When an invoice has deposits, each `invoice_budget_lines` row's contribution is split proportionally:
+
 - Each deposit `d` contributes `ibl.itemizedAmount × (d.amount / invoice.amount)` under `d.status` (e.g., a 5000€ deposit on a 10000€ invoice contributes 50% of the itemized amount under that deposit's status).
 - The residual contributes `ibl.itemizedAmount × ((invoice.amount − Σ d.amount) / invoice.amount)` under the parent invoice's `status`.
 - Zero-deposit invoices behave identically to before: 100% of `ibl.itemizedAmount` contributes under the parent invoice's `status`.
@@ -4250,9 +4252,9 @@ Retrieves all budget lines allocated to a specific budget source, grouped by par
 
 **Path parameters:**
 
-| Parameter | Type   | Description          |
-| --------- | ------ | -------------------- |
-| `sourceId` | string | Budget source UUID  |
+| Parameter  | Type   | Description        |
+| ---------- | ------ | ------------------ |
+| `sourceId` | string | Budget source UUID |
 
 **Response** (200 OK):
 
@@ -4278,7 +4280,7 @@ interface BudgetSourceBudgetLinesResponse {
     {
       "id": "budget-line-uuid",
       "description": "Optional description",
-      "plannedAmount": 1500.00,
+      "plannedAmount": 1500.0,
       "confidence": "quote",
       "confidenceMargin": 0.05,
       "budgetCategory": {
@@ -4301,8 +4303,8 @@ interface BudgetSourceBudgetLinesResponse {
         "name": "Home Depot",
         "trade": null
       },
-      "actualCost": 500.00,
-      "actualCostPaid": 250.00,
+      "actualCost": 500.0,
+      "actualCostPaid": 250.0,
       "invoiceCount": 2,
       "invoiceLink": {
         "invoiceBudgetLineId": "ibl-uuid",
@@ -4310,13 +4312,13 @@ interface BudgetSourceBudgetLinesResponse {
         "invoiceNumber": "INV-001",
         "invoiceDate": "2026-02-05T00:00:00.000Z",
         "invoiceStatus": "claimed",
-        "itemizedAmount": 250.00,
+        "itemizedAmount": 250.0,
         "vendorId": "vendor-uuid",
         "vendorName": "Home Depot"
       },
       "quantity": 10,
       "unit": "pieces",
-      "unitPrice": 150.00,
+      "unitPrice": 150.0,
       "includesVat": true,
       "createdBy": {
         "id": "user-uuid",
@@ -4355,16 +4357,17 @@ interface BudgetSourceBudgetLinesResponse {
 **Sorting:**
 
 Lines within each group (`workItemLines`, `householdItemLines`) are sorted by:
+
 1. **Area name** (ascending, nulls last)
 2. **Parent item name** (ascending)
 3. **Created at** (ascending)
 
 **Error responses:**
 
-| HTTP Status | Error Code    | When                                |
-| ----------- | ------------- | ----------------------------------- |
-| 401         | `UNAUTHORIZED` | No valid session                   |
-| 404         | `NOT_FOUND`    | Budget source ID does not exist    |
+| HTTP Status | Error Code     | When                            |
+| ----------- | -------------- | ------------------------------- |
+| 401         | `UNAUTHORIZED` | No valid session                |
+| 404         | `NOT_FOUND`    | Budget source ID does not exist |
 
 ---
 
@@ -4376,9 +4379,9 @@ Move budget lines from the current budget source to a target budget source.
 
 **Path parameters:**
 
-| Parameter | Type   | Description          |
-| --------- | ------ | -------------------- |
-| `sourceId` | string | Source budget UUID  |
+| Parameter  | Type   | Description        |
+| ---------- | ------ | ------------------ |
+| `sourceId` | string | Source budget UUID |
 
 **Request body:**
 
@@ -4417,6 +4420,7 @@ interface MoveBudgetLinesResponse {
 **Validation order:**
 
 The endpoint validates in this specific order:
+
 1. Source budget source exists (404 if missing)
 2. Target source ID is different from source ID (400 SAME_SOURCE if equal)
 3. Target budget source exists (404 if missing)
@@ -4425,13 +4429,13 @@ The endpoint validates in this specific order:
 
 **Error responses:**
 
-| HTTP Status | Error Code    | When                                                                   |
-| ----------- | ------------- | ---------------------------------------------------------------------- |
-| 400         | `SAME_SOURCE` | targetSourceId equals sourceId                                        |
+| HTTP Status | Error Code        | When                                                               |
+| ----------- | ----------------- | ------------------------------------------------------------------ |
+| 400         | `SAME_SOURCE`     | targetSourceId equals sourceId                                     |
 | 400         | `EMPTY_SELECTION` | Both workItemBudgetIds and householdItemBudgetIds are empty arrays |
-| 401         | `UNAUTHORIZED` | No valid session                                                       |
-| 404         | `NOT_FOUND`    | Source or target budget source does not exist                          |
-| 409         | `STALE_OWNERSHIP` | Any budget line ID is missing or belongs to a different source        |
+| 401         | `UNAUTHORIZED`    | No valid session                                                   |
+| 404         | `NOT_FOUND`       | Source or target budget source does not exist                      |
+| 409         | `STALE_OWNERSHIP` | Any budget line ID is missing or belongs to a different source     |
 
 **Behavior:**
 
@@ -4609,18 +4613,18 @@ interface BreakdownWorkItem {
 }
 
 interface BreakdownArea<TItem> {
-  areaId: string | null;        // null = synthetic "Unassigned" bucket
+  areaId: string | null; // null = synthetic "Unassigned" bucket
   name: string;
-  parentId: string | null;      // null = root node
+  parentId: string | null; // null = root node
   color: string | null;
-  projectedMin: number;         // rolled-up across subtree
+  projectedMin: number; // rolled-up across subtree
   projectedMax: number;
   actualCost: number;
   subsidyPayback: number;
   rawProjectedMin: number;
   rawProjectedMax: number;
   minSubsidyPayback: number;
-  items: TItem[];               // items directly assigned to this area (not descendants)
+  items: TItem[]; // items directly assigned to this area (not descendants)
   children: BreakdownArea<TItem>[]; // pre-pruned child nodes
 }
 
@@ -5541,34 +5545,34 @@ The `details` field is omitted entirely (not `null`) when there is no additional
 
 All error codes are defined as an `ErrorCode` string literal union type in `@cornerstone/shared`. The `code` field in every error response is constrained to one of these values.
 
-| Error Code                         | HTTP Status | Description                    | When Used                                                                                                  |
-| ---------------------------------- | ----------- | ------------------------------ | ---------------------------------------------------------------------------------------------------------- |
-| `NOT_FOUND`                        | 404         | Resource not found             | A specific entity (by ID) does not exist                                                                   |
-| `ROUTE_NOT_FOUND`                  | 404         | API route not found            | The requested `/api/*` path does not match any registered route                                            |
-| `VALIDATION_ERROR`                 | 400         | Request validation failed      | Request body, query params, or path params fail JSON schema validation; or business logic validation fails |
-| `UNAUTHORIZED`                     | 401         | Not authenticated              | No valid session/token provided                                                                            |
-| `FORBIDDEN`                        | 403         | Not authorized                 | Authenticated but insufficient permissions                                                                 |
-| `CONFLICT`                         | 409         | Resource conflict              | Duplicate unique constraint, optimistic locking conflict                                                   |
-| `INTERNAL_ERROR`                   | 500         | Internal server error          | Unhandled/unexpected server errors                                                                         |
-| `SETUP_REQUIRED`                   | --          | Setup needed                   | No users exist (returned in `GET /api/auth/me` response body, not as an error)                             |
-| `SETUP_COMPLETE`                   | 403         | Setup already done             | `POST /api/auth/setup` called when users already exist                                                     |
-| `INVALID_CREDENTIALS`              | 401         | Authentication failed          | Wrong email/password on login or password change                                                           |
-| `ACCOUNT_DEACTIVATED`              | 401         | Account disabled               | Deactivated user attempting to log in                                                                      |
-| `SELF_DEACTIVATION`                | 409         | Cannot deactivate self         | Admin trying to deactivate their own account                                                               |
-| `LAST_ADMIN`                       | 409         | Cannot remove last admin       | Attempting to demote or deactivate the only remaining admin                                                |
-| `OIDC_NOT_CONFIGURED`              | 404         | OIDC not available             | OIDC env vars not set                                                                                      |
-| `OIDC_ERROR`                       | 502         | OIDC provider error            | OIDC provider returned an error or is unreachable                                                          |
-| `EMAIL_CONFLICT`                   | 409         | Email already in use           | OIDC user's email matches a different auth provider's user                                                 |
-| `CIRCULAR_DEPENDENCY`              | 409         | Circular dependency detected   | Adding a work item dependency would create a cycle in the dependency graph                                 |
-| `DUPLICATE_DEPENDENCY`             | 409         | Duplicate dependency           | A dependency between the same predecessor and successor already exists                                     |
-| `CATEGORY_IN_USE`                  | 409         | Budget category in use         | Budget category is referenced by work items or subsidy programs and cannot be deleted                      |
-| `VENDOR_IN_USE`                    | 409         | Vendor in use                  | Vendor has invoices or is referenced by budget lines and cannot be deleted                                 |
-| `BUDGET_SOURCE_IN_USE`             | 409         | Budget source in use           | Budget source is referenced by budget lines and cannot be deleted                                          |
-| `SUBSIDY_PROGRAM_IN_USE`           | 409         | Subsidy program in use         | Subsidy program is referenced by work items and cannot be deleted                                          |
-| `BUDGET_LINE_IN_USE`               | 409         | Budget line in use             | Budget line has linked invoices and cannot be deleted                                                      |
-| `DEPOSITS_EXCEED_INVOICE_TOTAL`    | 400         | Deposits exceed invoice total  | Sum of deposit amounts would exceed the invoice total amount                                               |
-| `INVALID_DEPOSIT_STATUS_TRANSITION`| 400         | Invalid deposit status transition | Attempted status transition is not allowed by the state machine                                            |
-| `INVALID_DEPOSIT_DATE_FOR_STATUS`  | 400         | Invalid date for deposit status | `paidDate` or `claimedDate` set when the status does not support it                                        |
+| Error Code                          | HTTP Status | Description                       | When Used                                                                                                  |
+| ----------------------------------- | ----------- | --------------------------------- | ---------------------------------------------------------------------------------------------------------- |
+| `NOT_FOUND`                         | 404         | Resource not found                | A specific entity (by ID) does not exist                                                                   |
+| `ROUTE_NOT_FOUND`                   | 404         | API route not found               | The requested `/api/*` path does not match any registered route                                            |
+| `VALIDATION_ERROR`                  | 400         | Request validation failed         | Request body, query params, or path params fail JSON schema validation; or business logic validation fails |
+| `UNAUTHORIZED`                      | 401         | Not authenticated                 | No valid session/token provided                                                                            |
+| `FORBIDDEN`                         | 403         | Not authorized                    | Authenticated but insufficient permissions                                                                 |
+| `CONFLICT`                          | 409         | Resource conflict                 | Duplicate unique constraint, optimistic locking conflict                                                   |
+| `INTERNAL_ERROR`                    | 500         | Internal server error             | Unhandled/unexpected server errors                                                                         |
+| `SETUP_REQUIRED`                    | --          | Setup needed                      | No users exist (returned in `GET /api/auth/me` response body, not as an error)                             |
+| `SETUP_COMPLETE`                    | 403         | Setup already done                | `POST /api/auth/setup` called when users already exist                                                     |
+| `INVALID_CREDENTIALS`               | 401         | Authentication failed             | Wrong email/password on login or password change                                                           |
+| `ACCOUNT_DEACTIVATED`               | 401         | Account disabled                  | Deactivated user attempting to log in                                                                      |
+| `SELF_DEACTIVATION`                 | 409         | Cannot deactivate self            | Admin trying to deactivate their own account                                                               |
+| `LAST_ADMIN`                        | 409         | Cannot remove last admin          | Attempting to demote or deactivate the only remaining admin                                                |
+| `OIDC_NOT_CONFIGURED`               | 404         | OIDC not available                | OIDC env vars not set                                                                                      |
+| `OIDC_ERROR`                        | 502         | OIDC provider error               | OIDC provider returned an error or is unreachable                                                          |
+| `EMAIL_CONFLICT`                    | 409         | Email already in use              | OIDC user's email matches a different auth provider's user                                                 |
+| `CIRCULAR_DEPENDENCY`               | 409         | Circular dependency detected      | Adding a work item dependency would create a cycle in the dependency graph                                 |
+| `DUPLICATE_DEPENDENCY`              | 409         | Duplicate dependency              | A dependency between the same predecessor and successor already exists                                     |
+| `CATEGORY_IN_USE`                   | 409         | Budget category in use            | Budget category is referenced by work items or subsidy programs and cannot be deleted                      |
+| `VENDOR_IN_USE`                     | 409         | Vendor in use                     | Vendor has invoices or is referenced by budget lines and cannot be deleted                                 |
+| `BUDGET_SOURCE_IN_USE`              | 409         | Budget source in use              | Budget source is referenced by budget lines and cannot be deleted                                          |
+| `SUBSIDY_PROGRAM_IN_USE`            | 409         | Subsidy program in use            | Subsidy program is referenced by work items and cannot be deleted                                          |
+| `BUDGET_LINE_IN_USE`                | 409         | Budget line in use                | Budget line has linked invoices and cannot be deleted                                                      |
+| `DEPOSITS_EXCEED_INVOICE_TOTAL`     | 400         | Deposits exceed invoice total     | Sum of deposit amounts would exceed the invoice total amount                                               |
+| `INVALID_DEPOSIT_STATUS_TRANSITION` | 400         | Invalid deposit status transition | Attempted status transition is not allowed by the state machine                                            |
+| `INVALID_DEPOSIT_DATE_FOR_STATUS`   | 400         | Invalid date for deposit status   | `paidDate` or `claimedDate` set when the status does not support it                                        |
 
 ### Validation Error Details
 
@@ -6303,23 +6307,23 @@ Returns a paginated, filterable, sortable list of household items.
 
 **Query parameters:**
 
-| Parameter   | Type   | Default      | Description                                                                                                        |
-| ----------- | ------ | ------------ | ------------------------------------------------------------------------------------------------------------------ |
-| `page`      | number | 1            | Page number (1-indexed)                                                                                            |
-| `pageSize`  | number | 25           | Items per page (max 100)                                                                                           |
-| `category`  | string | (all)        | Filter by category ID (e.g., `hic-furniture`, `hic-appliances`). Must be a valid `household_item_categories.id`.   |
-| `status`    | string | (all)        | Filter by status (e.g., `planned`, `purchased`)                                                                    |
-| `vendorId`  | string | (all)        | Filter by vendor UUID                                                                                              |
-| `areaId`    | string | (all)        | Filter by area UUID or comma-separated list of area UUIDs. For each supplied ID the server expands descendants server-side; results are the union of all matching subtrees. Use the sentinel value `__none__` to include items with no area assignment (e.g., `?areaId=__none__` returns only unassigned items; `?areaId=__none__,<uuid>` returns unassigned items OR items in the specified area subtree). |
-| `q`         | string | (none)       | Full-text search across name, description                                                                          |
-| `plannedCostMin` | number | (none)       | Filter: minimum total planned cost (inclusive)                                                                      |
-| `plannedCostMax` | number | (none)       | Filter: maximum total planned cost (inclusive)                                                                      |
-| `actualCostMin`  | number | (none)       | Filter: minimum total actual cost (inclusive)                                                                       |
-| `actualCostMax`  | number | (none)       | Filter: maximum total actual cost (inclusive)                                                                       |
-| `budgetLinesMin` | number | (none)       | Filter: minimum budget line count (inclusive)                                                                       |
-| `budgetLinesMax` | number | (none)       | Filter: maximum budget line count (inclusive)                                                                       |
-| `sortBy`    | string | `created_at` | Sort field: `name`, `category`, `status`, `order_date`, `target_delivery_date`, `created_at`, `updated_at`         |
-| `sortOrder` | string | `desc`       | Sort direction: `asc` or `desc`                                                                                    |
+| Parameter        | Type   | Default      | Description                                                                                                                                                                                                                                                                                                                                                                                                 |
+| ---------------- | ------ | ------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `page`           | number | 1            | Page number (1-indexed)                                                                                                                                                                                                                                                                                                                                                                                     |
+| `pageSize`       | number | 25           | Items per page (max 100)                                                                                                                                                                                                                                                                                                                                                                                    |
+| `category`       | string | (all)        | Filter by category ID (e.g., `hic-furniture`, `hic-appliances`). Must be a valid `household_item_categories.id`.                                                                                                                                                                                                                                                                                            |
+| `status`         | string | (all)        | Filter by status (e.g., `planned`, `purchased`)                                                                                                                                                                                                                                                                                                                                                             |
+| `vendorId`       | string | (all)        | Filter by vendor UUID                                                                                                                                                                                                                                                                                                                                                                                       |
+| `areaId`         | string | (all)        | Filter by area UUID or comma-separated list of area UUIDs. For each supplied ID the server expands descendants server-side; results are the union of all matching subtrees. Use the sentinel value `__none__` to include items with no area assignment (e.g., `?areaId=__none__` returns only unassigned items; `?areaId=__none__,<uuid>` returns unassigned items OR items in the specified area subtree). |
+| `q`              | string | (none)       | Full-text search across name, description                                                                                                                                                                                                                                                                                                                                                                   |
+| `plannedCostMin` | number | (none)       | Filter: minimum total planned cost (inclusive)                                                                                                                                                                                                                                                                                                                                                              |
+| `plannedCostMax` | number | (none)       | Filter: maximum total planned cost (inclusive)                                                                                                                                                                                                                                                                                                                                                              |
+| `actualCostMin`  | number | (none)       | Filter: minimum total actual cost (inclusive)                                                                                                                                                                                                                                                                                                                                                               |
+| `actualCostMax`  | number | (none)       | Filter: maximum total actual cost (inclusive)                                                                                                                                                                                                                                                                                                                                                               |
+| `budgetLinesMin` | number | (none)       | Filter: minimum budget line count (inclusive)                                                                                                                                                                                                                                                                                                                                                               |
+| `budgetLinesMax` | number | (none)       | Filter: maximum budget line count (inclusive)                                                                                                                                                                                                                                                                                                                                                               |
+| `sortBy`         | string | `created_at` | Sort field: `name`, `category`, `status`, `order_date`, `target_delivery_date`, `created_at`, `updated_at`                                                                                                                                                                                                                                                                                                  |
+| `sortOrder`      | string | `desc`       | Sort direction: `asc` or `desc`                                                                                                                                                                                                                                                                                                                                                                             |
 
 **Response** (200 OK):
 
@@ -6440,11 +6444,11 @@ Creates a new household item. The `createdBy` is automatically set to the authen
 
 **Error responses:**
 
-| HTTP Status | Error Code         | When                                        |
-| ----------- | ------------------ | ------------------------------------------- |
-| 400         | `VALIDATION_ERROR` | Invalid or missing fields                   |
-| 401         | `UNAUTHORIZED`     | No valid session                            |
-| 400         | `VALIDATION_ERROR` | Non-existent vendorId or areaId            |
+| HTTP Status | Error Code         | When                            |
+| ----------- | ------------------ | ------------------------------- |
+| 400         | `VALIDATION_ERROR` | Invalid or missing fields       |
+| 401         | `UNAUTHORIZED`     | No valid session                |
+| 400         | `VALIDATION_ERROR` | Non-existent vendorId or areaId |
 
 ---
 
@@ -6561,10 +6565,10 @@ Updates an existing household item. All fields are optional; only provided field
 
 **Error responses:**
 
-| HTTP Status | Error Code         | When                                              |
-| ----------- | ------------------ | ------------------------------------------------- |
-| 400         | `VALIDATION_ERROR` | Invalid fields or no fields provided              |
-| 401         | `UNAUTHORIZED`     | No valid session                                  |
+| HTTP Status | Error Code         | When                                                      |
+| ----------- | ------------------ | --------------------------------------------------------- |
+| 400         | `VALIDATION_ERROR` | Invalid fields or no fields provided                      |
+| 401         | `UNAUTHORIZED`     | No valid session                                          |
 | 404         | `NOT_FOUND`        | Household item not found; non-existent vendorId or areaId |
 
 ---
@@ -7888,21 +7892,21 @@ Updates an existing invoice-budget-line link with full edit + optional parent mo
 }
 ```
 
-| Field                 | Type              | Validation                                                                                          |
-| --------------------- | ----------------- | --------------------------------------------------------------------------------------------------- |
-| `itemizedAmount`      | number            | Optional, must be > 0 if provided                                                                  |
-| `description`         | string \| null    | Optional, max 500 characters; null clears the description                                          |
-| `plannedAmount`       | number            | Optional, must be >= 0 if provided                                                                 |
-| `confidence`          | string            | Optional, one of: `own_estimate`, `professional_estimate`, `quote`, `invoice`                      |
-| `budgetCategoryId`    | string \| null    | Optional, valid budget category UUID or null to clear                                              |
-| `budgetSourceId`      | string \| null    | Optional, valid budget source UUID or null to clear                                                |
-| `vendorId`            | string \| null    | Optional, valid vendor UUID or null to clear                                                       |
-| `quantity`            | number \| null    | Optional, must be >= 0 if provided                                                                |
-| `unit`                | string \| null    | Optional, max 50 characters; null clears the unit                                                 |
-| `unitPrice`           | number \| null    | Optional, must be >= 0 if provided                                                                |
-| `includesVat`         | boolean           | Optional, true if the unit price includes VAT                                                      |
-| `newWorkItemId`       | string \| null    | Optional, target work item UUID to move the budget line to; mutually exclusive with newHouseholdItemId |
-| `newHouseholdItemId`  | string \| null    | Optional, target household item UUID to move the budget line to; mutually exclusive with newWorkItemId |
+| Field                | Type           | Validation                                                                                             |
+| -------------------- | -------------- | ------------------------------------------------------------------------------------------------------ |
+| `itemizedAmount`     | number         | Optional, must be > 0 if provided                                                                      |
+| `description`        | string \| null | Optional, max 500 characters; null clears the description                                              |
+| `plannedAmount`      | number         | Optional, must be >= 0 if provided                                                                     |
+| `confidence`         | string         | Optional, one of: `own_estimate`, `professional_estimate`, `quote`, `invoice`                          |
+| `budgetCategoryId`   | string \| null | Optional, valid budget category UUID or null to clear                                                  |
+| `budgetSourceId`     | string \| null | Optional, valid budget source UUID or null to clear                                                    |
+| `vendorId`           | string \| null | Optional, valid vendor UUID or null to clear                                                           |
+| `quantity`           | number \| null | Optional, must be >= 0 if provided                                                                     |
+| `unit`               | string \| null | Optional, max 50 characters; null clears the unit                                                      |
+| `unitPrice`          | number \| null | Optional, must be >= 0 if provided                                                                     |
+| `includesVat`        | boolean        | Optional, true if the unit price includes VAT                                                          |
+| `newWorkItemId`      | string \| null | Optional, target work item UUID to move the budget line to; mutually exclusive with newHouseholdItemId |
+| `newHouseholdItemId` | string \| null | Optional, target household item UUID to move the budget line to; mutually exclusive with newWorkItemId |
 
 **Response** (200 OK):
 
@@ -7934,12 +7938,12 @@ Updates an existing invoice-budget-line link with full edit + optional parent mo
 
 **Error responses:**
 
-| HTTP Status | Error Code                     | When                                                                                                |
-| ----------- | ------------------------------ | --------------------------------------------------------------------------------------------------- |
-| 400         | `VALIDATION_ERROR`             | No fields provided, invalid values, or mutually exclusive move fields both provided                 |
-| 400         | `ITEMIZED_SUM_EXCEEDS_INVOICE` | Updating this amount would cause the sum of itemized amounts to exceed the invoice total            |
-| 401         | `UNAUTHORIZED`                 | No valid session                                                                                    |
-| 404         | `NOT_FOUND`                    | Invoice ID, budget line link ID, or target work item/household item does not exist                  |
+| HTTP Status | Error Code                     | When                                                                                     |
+| ----------- | ------------------------------ | ---------------------------------------------------------------------------------------- |
+| 400         | `VALIDATION_ERROR`             | No fields provided, invalid values, or mutually exclusive move fields both provided      |
+| 400         | `ITEMIZED_SUM_EXCEEDS_INVOICE` | Updating this amount would cause the sum of itemized amounts to exceed the invoice total |
+| 401         | `UNAUTHORIZED`                 | No valid session                                                                         |
+| 404         | `NOT_FOUND`                    | Invoice ID, budget line link ID, or target work item/household item does not exist       |
 
 **Notes:**
 
@@ -8002,21 +8006,21 @@ Extracts line items from a Paperless-ngx document using LLM-based OCR and option
 }
 ```
 
-| Field                   | Type                       | Required | Notes                                                                                                                                                                                                            |
-| ----------------------- | -------------------------- | -------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `paperlessDocumentId`   | integer                    | Yes      | Paperless document ID. Must be linked to this invoice via `document_links`. Returns 404 if not linked.                                                                                                           |
-| `mode`                  | `"append"` \| `"replace"`  | Yes      | `append` = add to existing lines; `replace` = delete existing lines and use only extracted ones                                                                                                                  |
-| `dryRun`                | boolean                    | Yes      | `true` = LLM extraction only, return `{ lines, warnings }`, no DB writes. `false` = commit extracted.                                                                                                            |
-| `lines`                 | `ExtractedLine[]`          | Yes (commit) | When `dryRun: false`, user-edited extracted line data. Max 200 items. Ignored when `dryRun: true`.                                                                                                              |
-| `invoicePatch`          | `InvoicePatchForAutoItemize` | No       | Optional invoice metadata patch applied transactionally with line creation. Only honored when `dryRun: false`. Ignored on dry-run. Must contain at least one property when present. Vendor cannot be patched here. |
+| Field                 | Type                         | Required     | Notes                                                                                                                                                                                                              |
+| --------------------- | ---------------------------- | ------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `paperlessDocumentId` | integer                      | Yes          | Paperless document ID. Must be linked to this invoice via `document_links`. Returns 404 if not linked.                                                                                                             |
+| `mode`                | `"append"` \| `"replace"`    | Yes          | `append` = add to existing lines; `replace` = delete existing lines and use only extracted ones                                                                                                                    |
+| `dryRun`              | boolean                      | Yes          | `true` = LLM extraction only, return `{ lines, warnings }`, no DB writes. `false` = commit extracted.                                                                                                              |
+| `lines`               | `ExtractedLine[]`            | Yes (commit) | When `dryRun: false`, user-edited extracted line data. Max 200 items. Ignored when `dryRun: true`.                                                                                                                 |
+| `invoicePatch`        | `InvoicePatchForAutoItemize` | No           | Optional invoice metadata patch applied transactionally with line creation. Only honored when `dryRun: false`. Ignored on dry-run. Must contain at least one property when present. Vendor cannot be patched here. |
 
 **`InvoicePatchForAutoItemize` shape:**
 
 ```typescript
 interface InvoicePatchForAutoItemize {
   invoiceNumber?: string | null;
-  amount?: number;        // exclusiveMinimum: 0
-  date?: string;          // YYYY-MM-DD
+  amount?: number; // exclusiveMinimum: 0
+  date?: string; // YYYY-MM-DD
   dueDate?: string | null; // YYYY-MM-DD
   notes?: string | null;
 }
@@ -8032,11 +8036,11 @@ When `dryRun: false` is sent with both `invoicePatch` and `lines`, the patch is 
 
 ```typescript
 interface ExtractedLine {
-  description: string;        // Line item description from OCR
-  quantity?: number;          // Quantity (optional)
-  unit?: string;              // Unit of measurement (optional)
-  unitPrice?: number;         // Price per unit (optional)
-  totalAmount: number;        // Line total (required)
+  description: string; // Line item description from OCR
+  quantity?: number; // Quantity (optional)
+  unit?: string; // Unit of measurement (optional)
+  unitPrice?: number; // Price per unit (optional)
+  totalAmount: number; // Line total (required)
 }
 ```
 
@@ -8049,15 +8053,15 @@ interface ExtractedLine {
       "description": "Concrete blocks (50 units @ €5.20)",
       "quantity": 50,
       "unit": "blocks",
-      "unitPrice": 5.20,
-      "totalAmount": 260.00
+      "unitPrice": 5.2,
+      "totalAmount": 260.0
     }
   ],
   "warnings": [
     {
       "code": "TOTAL_MISMATCH",
-      "extractedTotal": 1200.00,
-      "invoiceTotal": 1500.00
+      "extractedTotal": 1200.0,
+      "invoiceTotal": 1500.0
     }
   ]
 }
@@ -8075,7 +8079,7 @@ Full `InvoiceBudgetLineListDetailResponse` shape (same as `GET /api/invoices/:in
       "invoiceId": "inv-1",
       "workItemBudgetId": null,
       "householdItemBudgetId": null,
-      "itemizedAmount": 260.00,
+      "itemizedAmount": 260.0,
       "budgetLineDescription": "Concrete blocks (50 units @ €5.20)",
       "plannedAmount": null,
       "confidence": "unconfirmed",
@@ -8090,7 +8094,7 @@ Full `InvoiceBudgetLineListDetailResponse` shape (same as `GET /api/invoices/:in
       "updatedAt": "2026-05-22T14:30:00.000Z"
     }
   ],
-  "remainingAmount": 1240.00
+  "remainingAmount": 1240.0
 }
 ```
 
@@ -8101,16 +8105,16 @@ Full `InvoiceBudgetLineListDetailResponse` shape (same as `GET /api/invoices/:in
 
 **Error responses:**
 
-| HTTP Status | Error Code                     | When                                                                                                      |
-| ----------- | ------------------------------ | --------------------------------------------------------------------------------------------------------- |
+| HTTP Status | Error Code                     | When                                                                                                                                                                                                         |
+| ----------- | ------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | 400         | `VALIDATION_ERROR`             | Missing/invalid fields, `dryRun: false` without `lines`, `lines` exceeds 200 items, empty `invoicePatch` (no properties), or `invoicePatch` field fails validation (e.g., negative `amount`, malformed date) |
-| 400         | `ITEMIZED_SUM_EXCEEDS_INVOICE` | When `dryRun: false`, sum of `line.totalAmount` would exceed `invoice.amount` (computed against the patched `amount` if `invoicePatch.amount` is also set in the same request)                                |
-| 401         | `UNAUTHORIZED`                 | No valid session                                                                                          |
-| 404         | `NOT_FOUND`                    | Invoice ID does not exist, or Paperless document is not linked to this invoice                           |
-| 502         | `LLM_UNREACHABLE`              | LLM service (upstream) is unavailable                                                                    |
-| 502         | `LLM_INVALID_RESPONSE`         | LLM returned malformed or incomplete extraction result                                                    |
-| 502         | `LLM_UPSTREAM_ERROR`           | LLM service error during extraction                                                                      |
-| 503         | `LLM_NOT_CONFIGURED`           | `PAPERLESS_URL` not configured (LLM extraction disabled)                                                 |
+| 400         | `ITEMIZED_SUM_EXCEEDS_INVOICE` | When `dryRun: false`, sum of `line.totalAmount` would exceed `invoice.amount` (computed against the patched `amount` if `invoicePatch.amount` is also set in the same request)                               |
+| 401         | `UNAUTHORIZED`                 | No valid session                                                                                                                                                                                             |
+| 404         | `NOT_FOUND`                    | Invoice ID does not exist, or Paperless document is not linked to this invoice                                                                                                                               |
+| 502         | `LLM_UNREACHABLE`              | LLM service (upstream) is unavailable                                                                                                                                                                        |
+| 502         | `LLM_INVALID_RESPONSE`         | LLM returned malformed or incomplete extraction result                                                                                                                                                       |
+| 502         | `LLM_UPSTREAM_ERROR`           | LLM service error during extraction                                                                                                                                                                          |
+| 503         | `LLM_NOT_CONFIGURED`           | `PAPERLESS_URL` not configured (LLM extraction disabled)                                                                                                                                                     |
 
 **Workflow example:**
 
@@ -8139,10 +8143,10 @@ Unlike `POST /api/invoices/:invoiceId/auto-itemize` (which is keyed on an existi
 }
 ```
 
-| Field                 | Type    | Required | Notes                                                                                                   |
-| --------------------- | ------- | -------- | ------------------------------------------------------------------------------------------------------- |
+| Field                 | Type    | Required | Notes                                                                                                      |
+| --------------------- | ------- | -------- | ---------------------------------------------------------------------------------------------------------- |
 | `paperlessDocumentId` | integer | Yes      | Paperless document ID to extract from. Does **not** need to be linked to anything (no invoice exists yet). |
-| `locale`              | string  | No       | Extraction locale hint (default `de-DE`).                                                                |
+| `locale`              | string  | No       | Extraction locale hint (default `de-DE`).                                                                  |
 
 **Response (200 OK):**
 
@@ -8169,14 +8173,14 @@ Unlike `POST /api/invoices/:invoiceId/auto-itemize` (which is keyed on an existi
 }
 ```
 
-| Field                    | Type              | Notes                                                                                                                              |
-| ------------------------ | ----------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
-| `lines`                  | `ExtractedLine[]` | Same shape as the invoice-keyed dry-run. Category names mapped to `budgetCategoryId` server-side.                                  |
+| Field                    | Type              | Notes                                                                                                                                                                                                                                                          |
+| ------------------------ | ----------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `lines`                  | `ExtractedLine[]` | Same shape as the invoice-keyed dry-run. Category names mapped to `budgetCategoryId` server-side.                                                                                                                                                              |
 | `suggestedVendorId`      | `string \| null`  | The app vendor id the LLM matched. `null` when the LLM returned no match or a name that does not **exactly** (case-insensitively) match a known app vendor. The client pre-fills this in the review screen; vendor remains a required, user-overridable field. |
-| `extractedInvoiceNumber` | string            | Optional, present only when extracted.                                                                                             |
-| `extractedInvoiceDate`   | string            | Optional ISO `YYYY-MM-DD`, present only when extracted.                                                                            |
-| `extractedDueDate`       | string            | Optional ISO `YYYY-MM-DD`, present only when extracted.                                                                            |
-| `extractedNotes`         | string            | Optional one-sentence summary, present only when extracted.                                                                       |
+| `extractedInvoiceNumber` | string            | Optional, present only when extracted.                                                                                                                                                                                                                         |
+| `extractedInvoiceDate`   | string            | Optional ISO `YYYY-MM-DD`, present only when extracted.                                                                                                                                                                                                        |
+| `extractedDueDate`       | string            | Optional ISO `YYYY-MM-DD`, present only when extracted.                                                                                                                                                                                                        |
+| `extractedNotes`         | string            | Optional one-sentence summary, present only when extracted.                                                                                                                                                                                                    |
 
 **Notes:**
 
@@ -8186,17 +8190,17 @@ Unlike `POST /api/invoices/:invoiceId/auto-itemize` (which is keyed on an existi
 
 **Error responses:**
 
-| HTTP Status | Error Code             | When                                                       |
-| ----------- | ---------------------- | ---------------------------------------------------------- |
-| 400         | `VALIDATION_ERROR`     | Missing/invalid `paperlessDocumentId`, OCR text too large  |
-| 401         | `UNAUTHORIZED`         | No valid session                                           |
-| 404         | `NOT_FOUND`            | Paperless document ID does not exist                       |
-| 502         | `LLM_UNREACHABLE`      | LLM service unavailable                                    |
-| 502         | `LLM_INVALID_RESPONSE` | LLM returned malformed extraction result                   |
-| 502         | `LLM_UPSTREAM_ERROR`   | LLM service error                                          |
-| 502         | `PAPERLESS_UNREACHABLE`| Cannot fetch the document from Paperless-ngx               |
-| 503         | `LLM_NOT_CONFIGURED`   | LLM gateway not configured (`autoItemizeEnabled` is false) |
-| 503         | `PAPERLESS_NOT_CONFIGURED` | Paperless-ngx integration not configured               |
+| HTTP Status | Error Code                 | When                                                       |
+| ----------- | -------------------------- | ---------------------------------------------------------- |
+| 400         | `VALIDATION_ERROR`         | Missing/invalid `paperlessDocumentId`, OCR text too large  |
+| 401         | `UNAUTHORIZED`             | No valid session                                           |
+| 404         | `NOT_FOUND`                | Paperless document ID does not exist                       |
+| 502         | `LLM_UNREACHABLE`          | LLM service unavailable                                    |
+| 502         | `LLM_INVALID_RESPONSE`     | LLM returned malformed extraction result                   |
+| 502         | `LLM_UPSTREAM_ERROR`       | LLM service error                                          |
+| 502         | `PAPERLESS_UNREACHABLE`    | Cannot fetch the document from Paperless-ngx               |
+| 503         | `LLM_NOT_CONFIGURED`       | LLM gateway not configured (`autoItemizeEnabled` is false) |
+| 503         | `PAPERLESS_NOT_CONFIGURED` | Paperless-ngx integration not configured                   |
 
 ---
 
@@ -8237,12 +8241,12 @@ Unlike `POST /api/invoices/:invoiceId/auto-itemize` (which is keyed on an existi
 }
 ```
 
-| Field                 | Type                       | Required | Notes                                                                                                                                            |
-| --------------------- | -------------------------- | -------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `paperlessDocumentId` | integer                    | Yes      | The Paperless document to link to the new invoice.                                                                                               |
-| `vendorId`            | string                     | Yes      | Reviewed/overridden vendor. **Required** — the invoice cannot be created without one (AC21). Returns 404 if the vendor does not exist.           |
-| `invoice`             | `CreateInvoiceRequest`     | Yes      | Reviewed invoice metadata (same shape/validation as `POST /api/vendors/:vendorId/invoices`). `amount` > 0, `date` ISO, `dueDate` ≥ `date`.       |
-| `lines`               | `ExtractedLine[]`          | Yes      | Reviewed line items to itemize. May be empty (creates an un-itemized invoice + document link). Max 200 items. Same per-line assignment semantics as the invoice-keyed commit. |
+| Field                 | Type                   | Required | Notes                                                                                                                                                                         |
+| --------------------- | ---------------------- | -------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `paperlessDocumentId` | integer                | Yes      | The Paperless document to link to the new invoice.                                                                                                                            |
+| `vendorId`            | string                 | Yes      | Reviewed/overridden vendor. **Required** — the invoice cannot be created without one (AC21). Returns 404 if the vendor does not exist.                                        |
+| `invoice`             | `CreateInvoiceRequest` | Yes      | Reviewed invoice metadata (same shape/validation as `POST /api/vendors/:vendorId/invoices`). `amount` > 0, `date` ISO, `dueDate` ≥ `date`.                                    |
+| `lines`               | `ExtractedLine[]`      | Yes      | Reviewed line items to itemize. May be empty (creates an un-itemized invoice + document link). Max 200 items. Same per-line assignment semantics as the invoice-keyed commit. |
 
 **Response (201 Created):**
 
@@ -8286,11 +8290,11 @@ Unlike `POST /api/invoices/:invoiceId/auto-itemize` (which is keyed on an existi
 }
 ```
 
-| Field           | Type                              | Notes                                                                  |
-| --------------- | --------------------------------- | ---------------------------------------------------------------------- |
-| `invoice`       | `Invoice`                         | The newly created invoice.                                             |
-| `budgetLines`   | `InvoiceBudgetLineDetailResponse[]` | The itemized budget lines (same shape as `GET .../budget-lines`).    |
-| `remainingAmount` | number                          | `invoice.amount − Σ itemizedAmount`.                                   |
+| Field             | Type                                | Notes                                                             |
+| ----------------- | ----------------------------------- | ----------------------------------------------------------------- |
+| `invoice`         | `Invoice`                           | The newly created invoice.                                        |
+| `budgetLines`     | `InvoiceBudgetLineDetailResponse[]` | The itemized budget lines (same shape as `GET .../budget-lines`). |
+| `remainingAmount` | number                              | `invoice.amount − Σ itemizedAmount`.                              |
 
 **Transactional semantics (atomicity — AC24/AC26):**
 
@@ -8305,12 +8309,12 @@ If **any** step throws (validation, `ITEMIZED_SUM_EXCEEDS_INVOICE`, transient DB
 
 **Error responses:**
 
-| HTTP Status | Error Code                     | When                                                                                  |
-| ----------- | ------------------------------ | ------------------------------------------------------------------------------------- |
+| HTTP Status | Error Code                     | When                                                                                     |
+| ----------- | ------------------------------ | ---------------------------------------------------------------------------------------- |
 | 400         | `VALIDATION_ERROR`             | Missing/invalid fields (`amount` ≤ 0, malformed date, `dueDate` < `date`), `lines` > 200 |
-| 400         | `ITEMIZED_SUM_EXCEEDS_INVOICE` | Σ `line.totalAmount` exceeds `invoice.amount`                                         |
-| 401         | `UNAUTHORIZED`                 | No valid session                                                                      |
-| 404         | `NOT_FOUND`                    | `vendorId`, a referenced budget line, or budget source does not exist                 |
+| 400         | `ITEMIZED_SUM_EXCEEDS_INVOICE` | Σ `line.totalAmount` exceeds `invoice.amount`                                            |
+| 401         | `UNAUTHORIZED`                 | No valid session                                                                         |
+| 404         | `NOT_FOUND`                    | `vendorId`, a referenced budget line, or budget source does not exist                    |
 
 **Workflow example (Paperless-first):**
 
@@ -8331,9 +8335,9 @@ Assigns an unassigned (orphan) budget line to a work item or household item. Onl
 
 **Path parameters:**
 
-| Parameter | Type   | Description           |
-| --------- | ------ | --------------------- |
-| `id`      | string | Budget line UUID      |
+| Parameter | Type   | Description      |
+| --------- | ------ | ---------------- |
+| `id`      | string | Budget line UUID |
 
 **Request body:**
 
@@ -8354,16 +8358,17 @@ interface BudgetLineAssignRequest {
 Returns the canonical `InvoiceBudgetLineDetailResponse` (see the `GET /api/invoices/:invoiceId/budget-lines` section above for the full shape).
 
 After successful assignment:
+
 - `parentItemType` will be the assigned type (`'work_item'` or `'household_item'`, not `'unassigned'`)
 - `parentItemId` and `parentItemTitle` will be populated
 
 **Error responses:**
 
-| HTTP Status | Error Code                | When                                                           |
-| ----------- | ------------------------- | -------------------------------------------------------------- |
-| 400         | `VALIDATION_ERROR`        | Invalid request body or missing required fields                |
-| 401         | `UNAUTHORIZED`            | No valid session                                               |
-| 404         | `NOT_FOUND`               | Budget line ID or target item ID does not exist               |
+| HTTP Status | Error Code                     | When                                                             |
+| ----------- | ------------------------------ | ---------------------------------------------------------------- |
+| 400         | `VALIDATION_ERROR`             | Invalid request body or missing required fields                  |
+| 401         | `UNAUTHORIZED`                 | No valid session                                                 |
+| 404         | `NOT_FOUND`                    | Budget line ID or target item ID does not exist                  |
 | 409         | `BUDGET_LINE_ALREADY_ASSIGNED` | Budget line is already assigned to a work item or household item |
 
 ---
@@ -8527,16 +8532,16 @@ List diary entries with pagination, filtering, and search. Results ordered by `e
 
 **Query parameters:**
 
-| Parameter   | Type    | Default | Description                                                                                                                |
-| ----------- | ------- | ------- | -------------------------------------------------------------------------------------------------------------------------- |
-| `page`      | integer | `1`     | Page number (1-indexed)                                                                                                    |
-| `pageSize`  | integer | `50`    | Items per page (max 100)                                                                                                   |
-| `type`      | string  | (all)   | Comma-separated entry types to include                                                                                     |
-| `dateFrom`  | string  | (none)  | ISO date — include entries on or after this date                                                                           |
-| `dateTo`    | string  | (none)  | ISO date — include entries on or before this date                                                                          |
-| `automatic` | boolean | (all)   | `true` = only automatic, `false` = only manual                                                                             |
+| Parameter   | Type    | Default | Description                                                                                                                 |
+| ----------- | ------- | ------- | --------------------------------------------------------------------------------------------------------------------------- |
+| `page`      | integer | `1`     | Page number (1-indexed)                                                                                                     |
+| `pageSize`  | integer | `50`    | Items per page (max 100)                                                                                                    |
+| `type`      | string  | (all)   | Comma-separated entry types to include                                                                                      |
+| `dateFrom`  | string  | (none)  | ISO date — include entries on or after this date                                                                            |
+| `dateTo`    | string  | (none)  | ISO date — include entries on or before this date                                                                           |
+| `automatic` | boolean | (all)   | `true` = only automatic, `false` = only manual                                                                              |
 | `status`    | string  | (all)   | `draft` or `saved`. When omitted, both are returned (timeline default — drafts appear with `status: 'draft'`). See ADR-022. |
-| `q`         | string  | (none)  | Full-text search on title and body (case-insensitive)                                                                      |
+| `q`         | string  | (none)  | Full-text search on title and body (case-insensitive)                                                                       |
 
 **Default-status guidance:** the diary timeline (`GET /api/diary-entries` with no `status` filter) returns drafts so the user can resume work-in-progress entries. Any caller that surfaces diary entries **outside** the timeline (dashboard "Recent diary" tile, future PDF export, any reporting query) MUST pass `status=saved` explicitly. See ADR-022 for the full read-path checklist.
 
@@ -8610,24 +8615,24 @@ Create a new manual diary entry, either as a fully-validated saved entry or as a
 }
 ```
 
-| Field       | Type   | Required                  | Description                                                                                                                  |
-| ----------- | ------ | ------------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
-| `entryType` | string | Yes                       | Must be a manual type: `daily_log`, `site_visit`, `delivery`, `issue`, `general_note`. Immutable after creation.             |
-| `status`    | string | No (default: `'saved'`)   | `'draft'` for an in-progress entry with relaxed validation. `'saved'` (or omitted) for full validation.                      |
-| `entryDate` | string | Yes when `status=saved`   | ISO 8601 date (YYYY-MM-DD). Optional for drafts; the server defaults to today.                                               |
-| `title`     | string | No                        | Optional short title.                                                                                                        |
-| `body`      | string | Yes when `status=saved`   | Free-text content. Optional/empty for drafts.                                                                                |
-| `metadata`  | object | No                        | Type-specific structured fields. Shape validation (enum values, types) is always enforced; required-field presence is not enforced for drafts. |
+| Field       | Type   | Required                | Description                                                                                                                                    |
+| ----------- | ------ | ----------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
+| `entryType` | string | Yes                     | Must be a manual type: `daily_log`, `site_visit`, `delivery`, `issue`, `general_note`. Immutable after creation.                               |
+| `status`    | string | No (default: `'saved'`) | `'draft'` for an in-progress entry with relaxed validation. `'saved'` (or omitted) for full validation.                                        |
+| `entryDate` | string | Yes when `status=saved` | ISO 8601 date (YYYY-MM-DD). Optional for drafts; the server defaults to today.                                                                 |
+| `title`     | string | No                      | Optional short title.                                                                                                                          |
+| `body`      | string | Yes when `status=saved` | Free-text content. Optional/empty for drafts.                                                                                                  |
+| `metadata`  | object | No                      | Type-specific structured fields. Shape validation (enum values, types) is always enforced; required-field presence is not enforced for drafts. |
 
 **Response** (201 Created): `DiaryEntryDetail` — note that `status` echoes back as `'draft'` or `'saved'`.
 
 **Error responses:**
 
-| Status | Code                 | When                                                                                          |
-| ------ | -------------------- | --------------------------------------------------------------------------------------------- |
-| 400    | `VALIDATION_ERROR`   | Missing required fields (saved only), invalid field values, or invalid `status`               |
-| 400    | `INVALID_METADATA`   | Metadata shape does not match schema for the entry type (applies to drafts and saved)         |
-| 400    | `INVALID_ENTRY_TYPE` | Entry type is an automatic type (not manual)                                                  |
+| Status | Code                 | When                                                                                  |
+| ------ | -------------------- | ------------------------------------------------------------------------------------- |
+| 400    | `VALIDATION_ERROR`   | Missing required fields (saved only), invalid field values, or invalid `status`       |
+| 400    | `INVALID_METADATA`   | Metadata shape does not match schema for the entry type (applies to drafts and saved) |
+| 400    | `INVALID_ENTRY_TYPE` | Entry type is an automatic type (not manual)                                          |
 
 ---
 
@@ -8714,24 +8719,24 @@ Promote a draft to a saved entry. Optionally accepts final field overrides that 
 }
 ```
 
-| Field       | Type   | Required | Description                                                                                |
-| ----------- | ------ | -------- | ------------------------------------------------------------------------------------------ |
-| `entryDate` | string | No       | Final value to set before promotion; falls back to the draft's current `entryDate`.        |
-| `title`     | string | No       | Final value (or `null` to clear).                                                          |
-| `body`      | string | No       | Final value; required to be non-empty after merge (else `VALIDATION_ERROR`).               |
-| `metadata`  | object | No       | Final value; type-specific required fields must be present after merge.                    |
+| Field       | Type   | Required | Description                                                                         |
+| ----------- | ------ | -------- | ----------------------------------------------------------------------------------- |
+| `entryDate` | string | No       | Final value to set before promotion; falls back to the draft's current `entryDate`. |
+| `title`     | string | No       | Final value (or `null` to clear).                                                   |
+| `body`      | string | No       | Final value; required to be non-empty after merge (else `VALIDATION_ERROR`).        |
+| `metadata`  | object | No       | Final value; type-specific required fields must be present after merge.             |
 
 **Response** (200 OK): `DiaryEntryDetail` with `status: 'saved'`.
 
 **Error responses:**
 
-| Status | Code                 | When                                                                                                                            |
-| ------ | -------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
-| 400    | `VALIDATION_ERROR`   | Saved-entry validation fails (empty body, missing entryDate, missing type-specific required fields). The entry remains a draft. |
-| 400    | `INVALID_METADATA`   | Metadata shape does not match schema. The entry remains a draft.                                                                |
-| 400    | `ALREADY_SAVED`      | The entry is already `status: 'saved'` — promote is a no-op.                                                                    |
-| 403    | `IMMUTABLE_ENTRY`    | Cannot promote an automatic entry.                                                                                              |
-| 404    | `NOT_FOUND`          | Diary entry does not exist                                                                                                      |
+| Status | Code               | When                                                                                                                            |
+| ------ | ------------------ | ------------------------------------------------------------------------------------------------------------------------------- |
+| 400    | `VALIDATION_ERROR` | Saved-entry validation fails (empty body, missing entryDate, missing type-specific required fields). The entry remains a draft. |
+| 400    | `INVALID_METADATA` | Metadata shape does not match schema. The entry remains a draft.                                                                |
+| 400    | `ALREADY_SAVED`    | The entry is already `status: 'saved'` — promote is a no-op.                                                                    |
+| 403    | `IMMUTABLE_ENTRY`  | Cannot promote an automatic entry.                                                                                              |
+| 404    | `NOT_FOUND`        | Diary entry does not exist                                                                                                      |
 
 **Notes:**
 
@@ -8761,8 +8766,6 @@ Delete a manual diary entry (draft or saved) and its associated photos. Automati
 #### `GET /api/diary-entries/export`
 
 > **Not currently exposed.** The PDF export endpoint was removed during EPIC-13 UAT. The endpoint shape and request/response contract documented here are reserved for the future re-introduction of the feature. When re-implemented, it MUST filter to `status = 'saved'` by default to exclude drafts from the export (per ADR-022).
-
-
 
 ### Photo Attachments for Diary Entries
 
@@ -8838,8 +8841,8 @@ Serve the photo binary as a stream.
 
 **Query parameters:**
 
-| Parameter | Type   | Required | Description                                                                                                                                                                  |
-| --------- | ------ | -------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Parameter | Type   | Required | Description                                                                                                                                                                       |
+| --------- | ------ | -------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `variant` | string | No       | `original` forces serving the original even when an annotated variant exists. Omitted (or any other value) returns the annotated variant if `annotated_at` is set, else original. |
 
 Unknown query parameters (e.g. `?v=<timestamp>` for cache-busting) are ignored.
@@ -8864,8 +8867,8 @@ Save (or replace) the annotated variant for a photo. The client uploads the full
 
 **Request:** `multipart/form-data` with a single field:
 
-| Field  | Type | Required | Description                                  |
-| ------ | ---- | -------- | -------------------------------------------- |
+| Field  | Type | Required | Description                                 |
+| ------ | ---- | -------- | ------------------------------------------- |
 | `file` | blob | Yes      | The annotated image as a PNG. MIME ignored. |
 
 **Constraints:**
@@ -8890,11 +8893,11 @@ The returned `Photo` carries the freshly-updated `annotatedAt`.
 
 **Errors:**
 
-| Status | Code                | When                                                                |
-| ------ | ------------------- | ------------------------------------------------------------------- |
-| 400    | `VALIDATION_ERROR`  | `file` missing, or the uploaded PNG exceeds `PHOTO_MAX_FILE_SIZE_MB` |
-| 401    | `UNAUTHENTICATED`   | No active session                                                   |
-| 404    | `NOT_FOUND`         | Photo record does not exist                                         |
+| Status | Code               | When                                                                 |
+| ------ | ------------------ | -------------------------------------------------------------------- |
+| 400    | `VALIDATION_ERROR` | `file` missing, or the uploaded PNG exceeds `PHOTO_MAX_FILE_SIZE_MB` |
+| 401    | `UNAUTHENTICATED`  | No active session                                                    |
+| 404    | `NOT_FOUND`        | Photo record does not exist                                          |
 
 ### `DELETE /api/photos/:id/annotation`
 
@@ -8936,7 +8939,7 @@ Orientations are a user-configurable lookup entity (e.g. compass directions such
   "description": "Faces the street", // string | null
   "sortOrder": 0,
   "createdAt": "2026-06-15T10:00:00.000Z",
-  "updatedAt": "2026-06-15T10:00:00.000Z"
+  "updatedAt": "2026-06-15T10:00:00.000Z",
 }
 ```
 
@@ -8948,8 +8951,8 @@ Returns all orientations, sorted by `sortOrder` ascending, then `name` ascending
 
 **Query parameters:**
 
-| Parameter | Type   | Default | Description                                                                          |
-| --------- | ------ | ------- | ------------------------------------------------------------------------------------ |
+| Parameter | Type   | Default | Description                                                                         |
+| --------- | ------ | ------- | ----------------------------------------------------------------------------------- |
 | `search`  | string | (none)  | Filter by **name or description** (case-insensitive substring match against either) |
 
 **Success:** `200 OK` with `{ "orientations": OrientationResponse[] }`.
@@ -9036,14 +9039,14 @@ Returns a vCard (.vcf) file containing all vendors as contacts.
 
 **Response** (200 OK): A concatenated vCard 3.0 document with one vCard per vendor. Fields mapped:
 
-| Vendor Field | vCard Property | Notes                              |
-| ------------ | -------------- | ---------------------------------- |
-| `name`       | `FN` / `N`     | Full name                          |
-| `email`      | `EMAIL`        | Omitted if null                    |
-| `phone`      | `TEL;WORK`     | Work phone number; omitted if null |
-| `address`    | `ADR`          | Street address; omitted if null    |
+| Vendor Field | vCard Property | Notes                                             |
+| ------------ | -------------- | ------------------------------------------------- |
+| `name`       | `FN` / `N`     | Full name                                         |
+| `email`      | `EMAIL`        | Omitted if null                                   |
+| `phone`      | `TEL;WORK`     | Work phone number; omitted if null                |
+| `address`    | `ADR`          | Street address; omitted if null                   |
 | trade name   | `TITLE`        | Trade name (via vendor.trade_id); omitted if null |
-| `notes`      | `NOTE`         | Free-text notes; omitted if null   |
+| `notes`      | `NOTE`         | Free-text notes; omitted if null                  |
 
 **Error responses**:
 
@@ -9082,11 +9085,11 @@ Create a manual backup of the application data.
 
 **Error responses**:
 
-| Status | Code                   | Condition                               |
-| ------ | ---------------------- | --------------------------------------- |
-| 403    | `FORBIDDEN`            | Non-admin user                          |
-| 409    | `BACKUP_IN_PROGRESS`   | Another backup/restore is running       |
-| 503    | `BACKUP_NOT_CONFIGURED`| `BACKUP_DIR` not set                    |
+| Status | Code                    | Condition                         |
+| ------ | ----------------------- | --------------------------------- |
+| 403    | `FORBIDDEN`             | Non-admin user                    |
+| 409    | `BACKUP_IN_PROGRESS`    | Another backup/restore is running |
+| 503    | `BACKUP_NOT_CONFIGURED` | `BACKUP_DIR` not set              |
 
 ---
 
@@ -9112,10 +9115,10 @@ List all available backup archives, sorted newest-first.
 
 **Error responses**:
 
-| Status | Code                   | Condition                               |
-| ------ | ---------------------- | --------------------------------------- |
-| 403    | `FORBIDDEN`            | Non-admin user                          |
-| 503    | `BACKUP_NOT_CONFIGURED`| `BACKUP_DIR` not set                    |
+| Status | Code                    | Condition            |
+| ------ | ----------------------- | -------------------- |
+| 403    | `FORBIDDEN`             | Non-admin user       |
+| 503    | `BACKUP_NOT_CONFIGURED` | `BACKUP_DIR` not set |
 
 ---
 
@@ -9127,9 +9130,9 @@ Restore application data from a backup archive. The server will restart after in
 
 **Path parameters**:
 
-| Parameter  | Type   | Description                          |
-| ---------- | ------ | ------------------------------------ |
-| `filename` | string | Backup archive filename              |
+| Parameter  | Type   | Description             |
+| ---------- | ------ | ----------------------- |
+| `filename` | string | Backup archive filename |
 
 **Response** (202 Accepted):
 
@@ -9143,12 +9146,12 @@ Restore application data from a backup archive. The server will restart after in
 
 **Error responses**:
 
-| Status | Code                   | Condition                               |
-| ------ | ---------------------- | --------------------------------------- |
-| 403    | `FORBIDDEN`            | Non-admin user                          |
-| 404    | `BACKUP_NOT_FOUND`     | Archive file does not exist             |
-| 409    | `BACKUP_IN_PROGRESS`   | Another backup/restore is running       |
-| 503    | `BACKUP_NOT_CONFIGURED`| `BACKUP_DIR` not set                    |
+| Status | Code                    | Condition                         |
+| ------ | ----------------------- | --------------------------------- |
+| 403    | `FORBIDDEN`             | Non-admin user                    |
+| 404    | `BACKUP_NOT_FOUND`      | Archive file does not exist       |
+| 409    | `BACKUP_IN_PROGRESS`    | Another backup/restore is running |
+| 503    | `BACKUP_NOT_CONFIGURED` | `BACKUP_DIR` not set              |
 
 ---
 
@@ -9160,19 +9163,19 @@ Delete a specific backup archive.
 
 **Path parameters**:
 
-| Parameter  | Type   | Description                          |
-| ---------- | ------ | ------------------------------------ |
-| `filename` | string | Backup archive filename              |
+| Parameter  | Type   | Description             |
+| ---------- | ------ | ----------------------- |
+| `filename` | string | Backup archive filename |
 
 **Response**: 204 No Content
 
 **Error responses**:
 
-| Status | Code                   | Condition                               |
-| ------ | ---------------------- | --------------------------------------- |
-| 403    | `FORBIDDEN`            | Non-admin user                          |
-| 404    | `BACKUP_NOT_FOUND`     | Archive file does not exist or invalid  |
-| 503    | `BACKUP_NOT_CONFIGURED`| `BACKUP_DIR` not set                    |
+| Status | Code                    | Condition                              |
+| ------ | ----------------------- | -------------------------------------- |
+| 403    | `FORBIDDEN`             | Non-admin user                         |
+| 404    | `BACKUP_NOT_FOUND`      | Archive file does not exist or invalid |
+| 503    | `BACKUP_NOT_CONFIGURED` | `BACKUP_DIR` not set                   |
 
 ---
 
@@ -9180,9 +9183,9 @@ Delete a specific backup archive.
 
 ```typescript
 interface BackupMeta {
-  filename: string;    // e.g., "cornerstone-backup-2026-03-22T020000Z.tar.gz"
-  createdAt: string;   // ISO 8601 UTC timestamp
-  sizeBytes: number;   // Archive file size in bytes
+  filename: string; // e.g., "cornerstone-backup-2026-03-22T020000Z.tar.gz"
+  createdAt: string; // ISO 8601 UTC timestamp
+  sizeBytes: number; // Archive file size in bytes
 }
 
 interface BackupResponse {
@@ -9200,10 +9203,10 @@ interface RestoreInitiatedResponse {
 
 ### Configuration
 
-| Variable           | Default | Description                                                              |
-| ------------------ | ------- | ------------------------------------------------------------------------ |
-| `BACKUP_DIR`       | (none)  | Backup destination directory (must not be app data dir or subdirectory)  |
-| `BACKUP_CADENCE`   | (none)  | Cron expression for automatic backups (e.g., `0 2 * * *`)              |
+| Variable           | Default | Description                                                             |
+| ------------------ | ------- | ----------------------------------------------------------------------- |
+| `BACKUP_DIR`       | (none)  | Backup destination directory (must not be app data dir or subdirectory) |
+| `BACKUP_CADENCE`   | (none)  | Cron expression for automatic backups (e.g., `0 2 * * *`)               |
 | `BACKUP_RETENTION` | (none)  | Maximum number of backup archives to retain                             |
 
 ---
@@ -9216,4 +9219,4 @@ interface RestoreInitiatedResponse {
 | 2026-02-27 | Work Item Response Shapes, Work Item Endpoints, Timeline                   | PR #308 added `actualStartDate`/`actualEndDate` fields to work items and removed `blocked` from `WorkItemStatus`. Wiki was not updated alongside the implementation.                                                                                                                                                                                                         | Updated `WorkItemSummary`, `WorkItemDetail`, and `TimelineWorkItem` types to include `actualStartDate`/`actualEndDate`. Updated `WorkItemStatus` to remove `blocked`. Updated POST/PATCH request bodies and validation. Added auto-population documentation. Updated JSON examples.                                                                                                                                               |
 | 2026-03-03 | Household Item Response Shapes, Work Item Link Endpoints, Timeline         | PR #416 replaced `household_item_work_items` with `household_item_deps` dependency model. Wiki was not updated alongside the implementation.                                                                                                                                                                                                                                 | Replaced `workItems` with `dependencies` on `HouseholdItemDetail`. Added `earliestDeliveryDate`/`latestDeliveryDate`/`budgetSummary` to `HouseholdItemSummary`. Replaced "Work Item Link Endpoints" section with "Dependency Endpoints" (GET/POST/DELETE). Updated reverse endpoint from `/household-items` to `/dependent-household-items`. Added `householdItems` array and `TimelineHouseholdItem` type to `TimelineResponse`. |
 | 2026-03-06 | Household Item Response Shapes, Household Item Endpoints, Budget Endpoints | PR #516 (Issue #509) replaced `HouseholdItemCategory` enum with string type (FK to `household_item_categories` table). Added 5 CRUD endpoints for `/api/household-item-categories`. Updated category field docs in GET/POST/PATCH to reference category IDs. Added `budgetCategoryId` auto-assign note to HI budget POST. Wiki was not updated alongside the implementation. | Updated `HouseholdItemCategory` type from enum to string. Added `HouseholdItemCategoryEntity` interface. Added "Household Item Category Endpoints" section. Updated category filter, POST, and PATCH field docs to reference category IDs. Updated JSON examples. Added `budgetCategoryId` auto-assign note to HI budget POST endpoint.                                                                                           |
-| 2026-06-16 | Orientation Endpoints                                                     | The full `/api/orientations` CRUD surface (added by Issue #1674 / PR #1676) was never documented in the API Contract. PR #1725 (Issue #1723) then expanded the `GET /api/orientations` `search` parameter from name-only to name-OR-description matching, surfacing the gap. | Backfilled the entire "Orientation Endpoints" section (response shape + all five CRUD endpoints) with the current `search` semantics documented as name-or-description, case-insensitive. Source of truth: `server/src/routes/orientations.ts` + `orientationService.listOrientations`. |
+| 2026-06-16 | Orientation Endpoints                                                      | The full `/api/orientations` CRUD surface (added by Issue #1674 / PR #1676) was never documented in the API Contract. PR #1725 (Issue #1723) then expanded the `GET /api/orientations` `search` parameter from name-only to name-OR-description matching, surfacing the gap.                                                                                                 | Backfilled the entire "Orientation Endpoints" section (response shape + all five CRUD endpoints) with the current `search` semantics documented as name-or-description, case-insensitive. Source of truth: `server/src/routes/orientations.ts` + `orientationService.listOrientations`.                                                                                                                                           |

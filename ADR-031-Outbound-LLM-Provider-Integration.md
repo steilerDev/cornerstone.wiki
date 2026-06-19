@@ -9,6 +9,7 @@ Accepted
 Cornerstone is adding auto-itemization of construction invoices via OCR text analysis (Story #1546, #1547). The system extracts line items (description, quantity, unit, price, VAT) from raw OCR text without vendor-locking to any single LLM provider.
 
 Multiple providers expose the OpenAI chat-completions API schema:
+
 - **OpenAI** (GPT-4 Turbo, GPT-4o) — ~$0.01–$0.03 per invoice
 - **Anthropic** (Claude 3 Opus) — ~$0.015 per invoice via Claude API or OpenRouter
 - **Google Gemini** (Flash 1.5) — ~$0.001 per invoice, extremely cost-effective
@@ -22,6 +23,7 @@ Choosing a single vendor (e.g., "we only support OpenAI") would force users into
 ### 1. Single OpenAI-Compatible HTTP Client
 
 Implement `BudgetExtractionService` with a single `createOpenAICompatibleProvider(config)` factory that:
+
 - POSTs to `{LLM_BASE_URL}/chat/completions` with `Authorization: Bearer {LLM_API_KEY}`
 - Sends the configured `{LLM_MODEL}` and `response_format: { type: 'json_object' }`
 - Enforces a request timeout via `LLM_REQUEST_TIMEOUT_MS` (default 30 seconds)
@@ -30,6 +32,7 @@ Implement `BudgetExtractionService` with a single `createOpenAICompatibleProvide
 ### 2. Environment-Variable Configuration
 
 Three optional env vars enable the feature:
+
 - `LLM_BASE_URL` — base URL of the LLM API (e.g., `https://api.openai.com/v1`)
 - `LLM_API_KEY` — bearer token for authentication
 - `LLM_MODEL` — model identifier (e.g., `gpt-4-turbo`, `claude-3-opus-20240229`)
@@ -42,10 +45,12 @@ Three optional env vars enable the feature:
 ### 3. Data Flowing Off-Host
 
 **What is sent to the LLM provider:**
+
 - OCR text (raw text extracted from the PDF, 1–5 KB typical)
 - Invoice metadata hints (vendor name, total amount, date, locale)
 
 **What is NOT sent:**
+
 - Binary PDF files or images (OCR happens on-host via Paperless)
 - User-identifying information beyond what appears on the invoice itself (no account IDs, user emails, etc.)
 - API keys or credentials
@@ -56,12 +61,12 @@ The system prompt scopes extraction to "German construction-invoice line items" 
 
 Three distinct LLM-related error codes:
 
-| Error Code            | HTTP | Scenario                                           |
-| --------------------- | ---- | -------------------------------------------------- |
-| `LLM_UNREACHABLE`     | 502  | Network timeout, DNS failure, connection refused  |
-| `LLM_INVALID_RESPONSE` | 502  | LLM returned non-JSON or invalid schema            |
-| `LLM_UPSTREAM_ERROR`  | 502  | LLM returned non-200 (e.g., 429 rate-limit, 500)  |
-| `LLM_NOT_CONFIGURED`  | 503  | Feature is disabled (env vars not set)            |
+| Error Code             | HTTP | Scenario                                         |
+| ---------------------- | ---- | ------------------------------------------------ |
+| `LLM_UNREACHABLE`      | 502  | Network timeout, DNS failure, connection refused |
+| `LLM_INVALID_RESPONSE` | 502  | LLM returned non-JSON or invalid schema          |
+| `LLM_UPSTREAM_ERROR`   | 502  | LLM returned non-200 (e.g., 429 rate-limit, 500) |
+| `LLM_NOT_CONFIGURED`   | 503  | Feature is disabled (env vars not set)           |
 
 Error messages are sanitized — no API response bodies are echoed (they may contain the LLM's interpretation of the prompt). Only the HTTP status code is included for diagnosis.
 
@@ -90,6 +95,7 @@ Error messages are sanitized — no API response bodies are echoed (they may con
 ## Consequences
 
 ### Positive
+
 - **Zero Vendor Lock-In:** Users pick their provider based on cost, compliance, or performance.
 - **Default-Off Security Posture:** LLM integration is opt-in via environment variables. Users who don't set them get a working system without external dependencies.
 - **Cost Control:** Users on tight budgets can use Gemini Flash (~$0.001/invoice) or self-hosted Ollama (free, local). Enterprise customers can use Azure OpenAI for compliance.
@@ -97,6 +103,7 @@ Error messages are sanitized — no API response bodies are echoed (they may con
 - **Reduced Blast Radius:** If the LLM provider is compromised or unreachable, the system degrades gracefully (extraction returns a 502/503, invoices remain itemizable manually).
 
 ### Negative
+
 - **Model-Specific Behavior:** Some models are better at German invoices than others. Gemini Flash may miss small detail lines; Claude 3 Opus is more thorough but slower. Users must experiment.
 - **Cost Tracking:** No built-in metering or cost-tracking dashboard. Users must monitor their LLM provider's usage dashboard separately.
 - **Rate Limiting:** If the user's LLM provider rate-limits, extraction fails. Retry is on the user.

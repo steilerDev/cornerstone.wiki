@@ -130,16 +130,16 @@ Reference these tokens in all component CSS. They automatically adapt to dark mo
 
 ### Text
 
-| Token                      | Light Value          | Dark Value           | Usage                         |
-| -------------------------- | -------------------- | -------------------- | ----------------------------- |
-| `--color-text-primary`     | `#111827` (gray-900) | `#f1f5f9`            | Headings, prominent labels    |
-| `--color-text-secondary`   | `#374151` (gray-700) | `#cbd5e1`            | Sub-headings, labels          |
-| `--color-text-body`        | `#374151` (gray-700) | `#94a3b8`            | Body copy, descriptions       |
-| `--color-text-muted`       | `#6b7280` (gray-500) | `#64748b`            | Helper text, metadata         |
-| `--color-text-subtle`      | `#4b5563` (gray-600) | `#94a3b8`            | Less-prominent secondary copy |
-| `--color-text-inverse`     | `#ffffff` (white)    | `#111827` (gray-900) | Text on dark/inverse surfaces |
-| `--color-text-placeholder` | `#9ca3af` (gray-400) | `#475569`            | Form input placeholders       |
-| `--color-text-disabled`    | `#9ca3af` (gray-400) | `#475569`            | Disabled form elements        |
+| Token                      | Light Value          | Dark Value            | Usage                                                                                                                                                                                                                                                                                                                                                |
+| -------------------------- | -------------------- | --------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `--color-text-primary`     | `#111827` (gray-900) | `#f1f5f9`             | Headings, prominent labels                                                                                                                                                                                                                                                                                                                           |
+| `--color-text-secondary`   | `#374151` (gray-700) | `#cbd5e1`             | Sub-headings, labels                                                                                                                                                                                                                                                                                                                                 |
+| `--color-text-body`        | `#374151` (gray-700) | `#94a3b8`             | Body copy, descriptions                                                                                                                                                                                                                                                                                                                              |
+| `--color-text-muted`       | `#6b7280` (gray-500) | `#64748b`             | Helper text, metadata                                                                                                                                                                                                                                                                                                                                |
+| `--color-text-subtle`      | `#4b5563` (gray-600) | `#94a3b8`             | Less-prominent secondary copy                                                                                                                                                                                                                                                                                                                        |
+| `--color-text-inverse`     | `#ffffff` (white)    | `#111827` (gray-900)  | Text on dark/inverse surfaces                                                                                                                                                                                                                                                                                                                        |
+| `--color-text-placeholder` | `#9ca3af` (gray-400) | `#475569`             | Form input placeholders                                                                                                                                                                                                                                                                                                                              |
+| `--color-text-disabled`    | `#9ca3af` (gray-400) | `#475569`             | Disabled form elements                                                                                                                                                                                                                                                                                                                               |
 | `--color-text-quoted`      | `#6b7280` (gray-500) | `#94a3b8` (slate-200) | Quoted (not-yet-final) amounts — budget lines linked to quotation-status invoices. Lighter than `--color-text-secondary` to signal "provisional." Meets WCAG AA (4.6:1 light, 5.8:1 dark). Use `--color-text-secondary` for vendor names and secondary labels; reserve `--color-text-quoted` specifically for monetary values in `quotation` status. |
 
 ### Borders
@@ -601,20 +601,20 @@ A parameterized pill badge driven by a variant map. Replaces the previous `Statu
 
 **Props**:
 
-| Prop        | Type             | Required | Description                                                      |
-| ----------- | ---------------- | -------- | ---------------------------------------------------------------- |
-| `variants`  | `BadgeVariantMap` | Yes      | Maps string values to `{ label, className }` display configs     |
-| `value`     | `string`         | Yes      | The current value — looked up in `variants`; falls back to raw value if not found |
-| `ariaLabel` | `string`         | No       | Override the accessible label (use when label text alone is insufficient) |
-| `testId`    | `string`         | No       | `data-testid` for test selectors                                 |
-| `className` | `string`         | No       | Additional CSS class for positioning/sizing overrides            |
+| Prop        | Type              | Required | Description                                                                       |
+| ----------- | ----------------- | -------- | --------------------------------------------------------------------------------- |
+| `variants`  | `BadgeVariantMap` | Yes      | Maps string values to `{ label, className }` display configs                      |
+| `value`     | `string`          | Yes      | The current value — looked up in `variants`; falls back to raw value if not found |
+| `ariaLabel` | `string`          | No       | Override the accessible label (use when label text alone is insufficient)         |
+| `testId`    | `string`          | No       | `data-testid` for test selectors                                                  |
+| `className` | `string`          | No       | Additional CSS class for positioning/sizing overrides                             |
 
 **Types**:
 
 ```ts
 interface BadgeVariant {
-  label: string;      // human-readable display label
-  className: string;  // CSS Module class that sets bg + text color
+  label: string; // human-readable display label
+  className: string; // CSS Module class that sets bg + text color
 }
 
 type BadgeVariantMap = Record<string, BadgeVariant>;
@@ -631,31 +631,31 @@ import badgeStyles from '../components/Badge/Badge.module.css';
 const WORK_ITEM_STATUS_VARIANTS: BadgeVariantMap = {
   not_started: { label: 'Not Started', className: badgeStyles.not_started },
   in_progress: { label: 'In Progress', className: badgeStyles.in_progress },
-  completed:   { label: 'Completed',   className: badgeStyles.completed   },
+  completed: { label: 'Completed', className: badgeStyles.completed },
 };
 
 // In JSX:
-<Badge variants={WORK_ITEM_STATUS_VARIANTS} value={workItem.status} />
+<Badge variants={WORK_ITEM_STATUS_VARIANTS} value={workItem.status} />;
 ```
 
 **Built-in variant classes** in `Badge.module.css` (reference by importing the CSS module):
 
-| Class name    | Token family used            | Domain                  |
-| ------------- | ---------------------------- | ----------------------- |
-| `not_started` | `--color-status-not-started-*` | Work item status        |
-| `in_progress` | `--color-status-in-progress-*` | Work item status        |
-| `completed`   | `--color-status-completed-*`   | Work item status        |
-| `planned`     | `--color-hi-status-planned-*`  | Household item status   |
-| `purchased`   | `--color-hi-status-purchased-*`| Household item status   |
-| `scheduled`   | `--color-hi-status-scheduled-*`| Household item status   |
-| `arrived`     | `--color-hi-status-arrived-*`  | Household item status   |
-| `pass`        | `--color-diary-outcome-pass-*` | Diary inspection outcome|
-| `fail`        | `--color-diary-outcome-fail-*` | Diary inspection outcome|
+| Class name    | Token family used                     | Domain                   |
+| ------------- | ------------------------------------- | ------------------------ |
+| `not_started` | `--color-status-not-started-*`        | Work item status         |
+| `in_progress` | `--color-status-in-progress-*`        | Work item status         |
+| `completed`   | `--color-status-completed-*`          | Work item status         |
+| `planned`     | `--color-hi-status-planned-*`         | Household item status    |
+| `purchased`   | `--color-hi-status-purchased-*`       | Household item status    |
+| `scheduled`   | `--color-hi-status-scheduled-*`       | Household item status    |
+| `arrived`     | `--color-hi-status-arrived-*`         | Household item status    |
+| `pass`        | `--color-diary-outcome-pass-*`        | Diary inspection outcome |
+| `fail`        | `--color-diary-outcome-fail-*`        | Diary inspection outcome |
 | `conditional` | `--color-diary-outcome-conditional-*` | Diary inspection outcome |
-| `low`         | `--color-diary-severity-low-*` | Diary issue severity    |
-| `medium`      | `--color-diary-severity-medium-*` | Diary issue severity |
-| `high`        | `--color-diary-severity-high-*`| Diary issue severity    |
-| `critical`    | `--color-diary-severity-critical-*` | Diary issue severity |
+| `low`         | `--color-diary-severity-low-*`        | Diary issue severity     |
+| `medium`      | `--color-diary-severity-medium-*`     | Diary issue severity     |
+| `high`        | `--color-diary-severity-high-*`       | Diary issue severity     |
+| `critical`    | `--color-diary-severity-critical-*`   | Diary issue severity     |
 
 For a new badge domain, add variant classes to `Badge.module.css` using the appropriate `--color-*` token family. Do not inline colors or create a separate CSS module.
 
@@ -670,24 +670,24 @@ A generic, search-as-you-type entity picker with a controlled text input, deboun
 
 **Props**:
 
-| Prop                | Type                                          | Required | Default                        | Description                                                   |
-| ------------------- | --------------------------------------------- | -------- | ------------------------------ | ------------------------------------------------------------- |
-| `searchFn`          | `(query: string, excludeIds: string[]) => Promise<T[]>` | Yes | — | Async search function called on each debounced keystroke      |
-| `renderItem`        | `(item: T) => { id: string; label: string }` | Yes      | —                              | Maps a result item to its display label and stable ID         |
-| `value`             | `string`                                      | Yes      | —                              | Currently selected ID; `''` means no selection                |
-| `onChange`          | `(id: string) => void`                        | Yes      | —                              | Called with the selected item's ID (or `''` on clear)         |
-| `excludeIds`        | `string[]`                                    | Yes      | —                              | Item IDs to omit from results (e.g. already-linked items)     |
-| `onSelectItem`      | `(item: { id: string; label: string }) => void` | No     | —                              | Optional callback with both ID and label on selection         |
-| `disabled`          | `boolean`                                     | No       | `false`                        | Disables all interaction                                      |
-| `placeholder`       | `string`                                      | No       | `'Search items...'`            | Input placeholder text                                        |
-| `getStatusBorderColor` | `(item: T) => string \| undefined`         | No       | —                              | Returns a CSS color string for the selected-item left border accent |
-| `specialOptions`    | `SpecialOption[]`                             | No       | —                              | Fixed options shown above the search results (e.g. "None")    |
-| `showItemsOnFocus`  | `boolean`                                     | No       | —                              | When `true`, loads and shows all results on input focus       |
-| `initialTitle`      | `string`                                      | No       | —                              | Pre-populate the selected display when `value` is already set but the full item object is not yet loaded |
-| `emptyHint`         | `string`                                      | No       | `'Type to search items'`       | Message shown when the dropdown is open but no query entered  |
-| `noResultsMessage`  | `string`                                      | No       | `'No matching items found'`    | Message shown when a search returns no results                |
-| `loadErrorMessage`  | `string`                                      | No       | `'Failed to load items'`       | Error shown when initial load fails                           |
-| `searchErrorMessage`| `string`                                      | No       | `'Failed to search items'`     | Error shown when a search query fails                         |
+| Prop                   | Type                                                    | Required | Default                     | Description                                                                                              |
+| ---------------------- | ------------------------------------------------------- | -------- | --------------------------- | -------------------------------------------------------------------------------------------------------- |
+| `searchFn`             | `(query: string, excludeIds: string[]) => Promise<T[]>` | Yes      | —                           | Async search function called on each debounced keystroke                                                 |
+| `renderItem`           | `(item: T) => { id: string; label: string }`            | Yes      | —                           | Maps a result item to its display label and stable ID                                                    |
+| `value`                | `string`                                                | Yes      | —                           | Currently selected ID; `''` means no selection                                                           |
+| `onChange`             | `(id: string) => void`                                  | Yes      | —                           | Called with the selected item's ID (or `''` on clear)                                                    |
+| `excludeIds`           | `string[]`                                              | Yes      | —                           | Item IDs to omit from results (e.g. already-linked items)                                                |
+| `onSelectItem`         | `(item: { id: string; label: string }) => void`         | No       | —                           | Optional callback with both ID and label on selection                                                    |
+| `disabled`             | `boolean`                                               | No       | `false`                     | Disables all interaction                                                                                 |
+| `placeholder`          | `string`                                                | No       | `'Search items...'`         | Input placeholder text                                                                                   |
+| `getStatusBorderColor` | `(item: T) => string \| undefined`                      | No       | —                           | Returns a CSS color string for the selected-item left border accent                                      |
+| `specialOptions`       | `SpecialOption[]`                                       | No       | —                           | Fixed options shown above the search results (e.g. "None")                                               |
+| `showItemsOnFocus`     | `boolean`                                               | No       | —                           | When `true`, loads and shows all results on input focus                                                  |
+| `initialTitle`         | `string`                                                | No       | —                           | Pre-populate the selected display when `value` is already set but the full item object is not yet loaded |
+| `emptyHint`            | `string`                                                | No       | `'Type to search items'`    | Message shown when the dropdown is open but no query entered                                             |
+| `noResultsMessage`     | `string`                                                | No       | `'No matching items found'` | Message shown when a search returns no results                                                           |
+| `loadErrorMessage`     | `string`                                                | No       | `'Failed to load items'`    | Error shown when initial load fails                                                                      |
+| `searchErrorMessage`   | `string`                                                | No       | `'Failed to search items'`  | Error shown when a search query fails                                                                    |
 
 **Usage**:
 
@@ -702,7 +702,7 @@ import { SearchPicker } from '../components/SearchPicker/SearchPicker.js';
   renderItem={(item) => ({ id: item.id, label: item.name })}
   placeholder="Search work items..."
   showItemsOnFocus
-/>
+/>;
 ```
 
 With `specialOptions` (e.g. a "None / unassigned" choice):
@@ -719,6 +719,7 @@ With `specialOptions` (e.g. a "None / unassigned" choice):
 ```
 
 **Behavior notes**:
+
 - Debounce delay is 300ms.
 - Calling `onChange('')` from the clear button resets the picker to its empty state.
 - When `value` is externally reset to `''`, the component self-clears.
@@ -735,12 +736,12 @@ A dialog overlay rendered via `createPortal` into `document.body`. Handles all s
 
 **Props**:
 
-| Prop        | Type              | Required | Description                                               |
-| ----------- | ----------------- | -------- | --------------------------------------------------------- |
-| `title`     | `string`          | Yes      | Modal heading — announced by screen readers via `aria-labelledby` |
-| `onClose`   | `() => void`      | Yes      | Called on backdrop click, Escape key, or close button press |
-| `children`  | `React.ReactNode` | Yes      | Modal body content                                        |
-| `footer`    | `React.ReactNode` | No       | Action buttons rendered in the footer strip               |
+| Prop        | Type              | Required | Description                                                                 |
+| ----------- | ----------------- | -------- | --------------------------------------------------------------------------- |
+| `title`     | `string`          | Yes      | Modal heading — announced by screen readers via `aria-labelledby`           |
+| `onClose`   | `() => void`      | Yes      | Called on backdrop click, Escape key, or close button press                 |
+| `children`  | `React.ReactNode` | Yes      | Modal body content                                                          |
+| `footer`    | `React.ReactNode` | No       | Action buttons rendered in the footer strip                                 |
 | `className` | `string`          | No       | Additional CSS class applied to the content panel (use for width overrides) |
 
 **Usage**:
@@ -748,24 +749,26 @@ A dialog overlay rendered via `createPortal` into `document.body`. Handles all s
 ```tsx
 import { Modal } from '../components/Modal/index.js';
 
-{isOpen && (
-  <Modal
-    title="Confirm Deletion"
-    onClose={() => setIsOpen(false)}
-    footer={
-      <>
-        <button className={sharedStyles.btnSecondary} onClick={() => setIsOpen(false)}>
-          Cancel
-        </button>
-        <button className={sharedStyles.btnDanger} onClick={handleDelete}>
-          Delete
-        </button>
-      </>
-    }
-  >
-    <p>Are you sure you want to delete this item? This action cannot be undone.</p>
-  </Modal>
-)}
+{
+  isOpen && (
+    <Modal
+      title="Confirm Deletion"
+      onClose={() => setIsOpen(false)}
+      footer={
+        <>
+          <button className={sharedStyles.btnSecondary} onClick={() => setIsOpen(false)}>
+            Cancel
+          </button>
+          <button className={sharedStyles.btnDanger} onClick={handleDelete}>
+            Delete
+          </button>
+        </>
+      }
+    >
+      <p>Are you sure you want to delete this item? This action cannot be undone.</p>
+    </Modal>
+  );
+}
 ```
 
 **Sizing**: The default modal width is set by `shared.module.css → .modalContent`. Override for wide modals (e.g. pickers) by passing a `className` with a `max-width` rule:
@@ -796,12 +799,12 @@ A shimmer placeholder shown during data loading. Renders a configurable number o
 
 **Props**:
 
-| Prop           | Type       | Required | Default     | Description                                                         |
-| -------------- | ---------- | -------- | ----------- | ------------------------------------------------------------------- |
-| `lines`        | `number`   | No       | `3`         | Number of skeleton lines to render                                  |
-| `widths`       | `string[]` | No       | —           | Width per line (e.g. `['100%', '75%', '50%']`); cycles `100/80/60%` when omitted |
+| Prop           | Type       | Required | Default     | Description                                                                        |
+| -------------- | ---------- | -------- | ----------- | ---------------------------------------------------------------------------------- |
+| `lines`        | `number`   | No       | `3`         | Number of skeleton lines to render                                                 |
+| `widths`       | `string[]` | No       | —           | Width per line (e.g. `['100%', '75%', '50%']`); cycles `100/80/60%` when omitted   |
 | `loadingLabel` | `string`   | No       | `'Loading'` | `aria-label` for the container; customize to describe the specific content loading |
-| `className`    | `string`   | No       | —           | Additional CSS class for layout positioning                         |
+| `className`    | `string`   | No       | —           | Additional CSS class for layout positioning                                        |
 
 **Usage**:
 
@@ -809,16 +812,20 @@ A shimmer placeholder shown during data loading. Renders a configurable number o
 import { Skeleton } from '../components/Skeleton/index.js';
 
 // Basic 3-line loading placeholder
-{isLoading && <Skeleton />}
+{
+  isLoading && <Skeleton />;
+}
 
 // Custom count with explicit widths
-{isLoading && (
-  <Skeleton
-    lines={4}
-    widths={['100%', '100%', '70%', '40%']}
-    loadingLabel="Loading work item details"
-  />
-)}
+{
+  isLoading && (
+    <Skeleton
+      lines={4}
+      widths={['100%', '100%', '70%', '40%']}
+      loadingLabel="Loading work item details"
+    />
+  );
+}
 ```
 
 **Accessibility**: The container has `role="status" aria-busy="true"` and an `aria-label` that describes what is loading. Individual line elements are `aria-hidden="true"`.
@@ -836,20 +843,20 @@ A centered empty-content display with an optional icon, main message, supporting
 
 **Props**:
 
-| Prop          | Type                  | Required | Description                                                              |
-| ------------- | --------------------- | -------- | ------------------------------------------------------------------------ |
-| `message`     | `string`              | Yes      | Primary empty-state message (e.g. "No work items yet")                   |
-| `icon`        | `ReactNode`           | No       | Icon to display above the message — emoji string or React element; always `aria-hidden` |
-| `description` | `string`              | No       | Secondary helper text beneath the message                                |
-| `action`      | `EmptyStateAction`    | No       | Optional CTA; renders an `<a>` when `href` is set, a `<button>` otherwise |
-| `className`   | `string`              | No       | Additional CSS class for layout positioning                              |
+| Prop          | Type               | Required | Description                                                                             |
+| ------------- | ------------------ | -------- | --------------------------------------------------------------------------------------- |
+| `message`     | `string`           | Yes      | Primary empty-state message (e.g. "No work items yet")                                  |
+| `icon`        | `ReactNode`        | No       | Icon to display above the message — emoji string or React element; always `aria-hidden` |
+| `description` | `string`           | No       | Secondary helper text beneath the message                                               |
+| `action`      | `EmptyStateAction` | No       | Optional CTA; renders an `<a>` when `href` is set, a `<button>` otherwise               |
+| `className`   | `string`           | No       | Additional CSS class for layout positioning                                             |
 
 **`EmptyStateAction` shape**:
 
 ```ts
 interface EmptyStateAction {
   label: string;
-  href?: string;     // renders an <a> link
+  href?: string; // renders an <a> link
   onClick?: () => void; // renders a <button>; href takes precedence
 }
 ```
@@ -888,11 +895,11 @@ Displays validation or API error messages in forms. Returns `null` when `message
 
 **Props**:
 
-| Prop        | Type                   | Required | Default     | Description                                                    |
-| ----------- | ---------------------- | -------- | ----------- | -------------------------------------------------------------- |
-| `message`   | `string \| null`       | No       | —           | Error text to display; component renders nothing when absent   |
-| `variant`   | `'banner' \| 'field'`  | No       | `'banner'`  | `banner` = full-width error panel; `field` = inline field hint |
-| `className` | `string`               | No       | —           | Additional CSS class                                           |
+| Prop        | Type                  | Required | Default    | Description                                                    |
+| ----------- | --------------------- | -------- | ---------- | -------------------------------------------------------------- |
+| `message`   | `string \| null`      | No       | —          | Error text to display; component renders nothing when absent   |
+| `variant`   | `'banner' \| 'field'` | No       | `'banner'` | `banner` = full-width error panel; `field` = inline field hint |
+| `className` | `string`              | No       | —          | Additional CSS class                                           |
 
 **Usage**:
 
@@ -1124,7 +1131,7 @@ Color swatch buttons are visually 24×24px circles but must have a 44×44px tap 
 .swatchButton {
   width: 24px;
   height: 24px;
-  padding: 10px;              /* 24 + 20 = 44px tap area */
+  padding: 10px; /* 24 + 20 = 44px tap area */
   box-sizing: content-box;
   border-radius: var(--radius-circle);
   border: 2px solid var(--color-border);
@@ -1139,11 +1146,11 @@ The `swatchButtonActive` state adds `border-color: var(--color-text-primary)` an
 
 Three icon buttons added to the right side of the info bar, visible conditionally:
 
-| Button | Visibility | Icon |
-|---|---|---|
-| Annotate | Always (authenticated) | Pencil SVG |
+| Button               | Visibility                            | Icon                |
+| -------------------- | ------------------------------------- | ------------------- |
+| Annotate             | Always (authenticated)                | Pencil SVG          |
 | View Original toggle | Only when `photo.annotatedAt != null` | Eye / Eye-slash SVG |
-| Clear Annotations | Only when `photo.annotatedAt != null` | Trash SVG |
+| Clear Annotations    | Only when `photo.annotatedAt != null` | Trash SVG           |
 
 Clear Annotations opens a `Modal` confirmation dialog (not `window.confirm()`).
 
@@ -1153,12 +1160,12 @@ Annotation colors are **fixed content values** — they must not be design token
 
 ```ts
 export const ANNOTATION_COLORS = {
-  red:    '#dc2626',
+  red: '#dc2626',
   yellow: '#facc15',
-  green:  '#22c55e',
-  blue:   '#3b82f6',
-  black:  '#000000',
-  white:  '#ffffff',
+  green: '#22c55e',
+  blue: '#3b82f6',
+  black: '#000000',
+  white: '#ffffff',
 } as const;
 ```
 
@@ -1166,12 +1173,12 @@ Color swatches use `background-color` set via `style` prop (inlined fixed hex). 
 
 ### SVG Shape Visuals
 
-| State | Treatment |
-|---|---|
-| Draft (dragging) | Current color stroke, `stroke-dasharray: 6 4`, `opacity: 0.8`, `pointer-events: none` |
-| Committed (Rectangle) | Solid stroke, `fill: none`, `opacity: 1` |
-| Committed (Highlight) | No stroke, `fill` at `fill-opacity="0.4"` |
-| Selected | Shape + bounding box (`stroke: var(--color-primary)`, dashed `4 2`) + resize handles (8×8px `<rect>`, fill `var(--color-bg-primary)`, stroke `var(--color-primary)`, `strokeWidth="1.5"`) |
+| State                 | Treatment                                                                                                                                                                                 |
+| --------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Draft (dragging)      | Current color stroke, `stroke-dasharray: 6 4`, `opacity: 0.8`, `pointer-events: none`                                                                                                     |
+| Committed (Rectangle) | Solid stroke, `fill: none`, `opacity: 1`                                                                                                                                                  |
+| Committed (Highlight) | No stroke, `fill` at `fill-opacity="0.4"`                                                                                                                                                 |
+| Selected              | Shape + bounding box (`stroke: var(--color-primary)`, dashed `4 2`) + resize handles (8×8px `<rect>`, fill `var(--color-bg-primary)`, stroke `var(--color-primary)`, `strokeWidth="1.5"`) |
 
 Selection handle counts by shape type: rect/highlight/callout = 8 handles (corners + edge midpoints); arrow/line/measurement = 2 endpoint handles; ellipse = 4 cardinal handles (N/S/E/W); text = 4 corner handles (move only); freehand = dashed bounding box only (no handles).
 
@@ -1179,24 +1186,24 @@ Selection handle counts by shape type: rect/highlight/callout = 8 handles (corne
 
 All shape operations must be announced via the `aria-live="polite" aria-atomic="true"` live region. Required announcements:
 
-| Operation | i18n key | Notes |
-|---|---|---|
-| Rectangle added | `shapeAddedRectangle` | After COMMIT_DRAFT |
-| Highlight added | `shapeAddedHighlight` | After COMMIT_DRAFT |
-| Arrow added | `shapeAddedArrow` | After COMMIT_DRAFT |
-| Line added | `shapeAddedLine` | After COMMIT_DRAFT |
-| Ellipse added | `shapeAddedEllipse` | After COMMIT_DRAFT |
-| Text added | `shapeAddedText` | After inline input commit |
-| Callout added | `shapeAddedCallout` | After inline input commit |
-| Measurement added | `shapeAddedMeasurement` | After inline input commit |
-| Freehand added | `shapeAddedFreehand` | After COMMIT_DRAFT |
-| Shape deleted | `shapeDeleted` | After DELETE_SELECTED |
-| Undo performed | `undoPerformed` | After undoStack.undo() |
-| Redo performed | `redoPerformed` | After undoStack.redo() |
+| Operation          | i18n key                 | Notes                           |
+| ------------------ | ------------------------ | ------------------------------- |
+| Rectangle added    | `shapeAddedRectangle`    | After COMMIT_DRAFT              |
+| Highlight added    | `shapeAddedHighlight`    | After COMMIT_DRAFT              |
+| Arrow added        | `shapeAddedArrow`        | After COMMIT_DRAFT              |
+| Line added         | `shapeAddedLine`         | After COMMIT_DRAFT              |
+| Ellipse added      | `shapeAddedEllipse`      | After COMMIT_DRAFT              |
+| Text added         | `shapeAddedText`         | After inline input commit       |
+| Callout added      | `shapeAddedCallout`      | After inline input commit       |
+| Measurement added  | `shapeAddedMeasurement`  | After inline input commit       |
+| Freehand added     | `shapeAddedFreehand`     | After COMMIT_DRAFT              |
+| Shape deleted      | `shapeDeleted`           | After DELETE_SELECTED           |
+| Undo performed     | `undoPerformed`          | After undoStack.undo()          |
+| Redo performed     | `redoPerformed`          | After undoStack.redo()          |
 | Callout tail phase | `calloutTailPositioning` | When phase transitions box→tail |
-| Saving | `saving` | On save start |
-| Saved | `saved` | On save success |
-| Save error | `saveError` | On save failure |
+| Saving             | `saving`                 | On save start                   |
+| Saved              | `saved`                  | On save success                 |
+| Save error         | `saveError`              | On save failure                 |
 
 ### Keyboard Navigation
 

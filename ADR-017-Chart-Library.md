@@ -16,15 +16,16 @@ EPIC-09 (Dashboard & Project Health Center) requires donut charts for budget dis
 
 ### Alternatives Considered
 
-| Library | Version | Bundle (gzip) | Rendering | React Integration | Native Binaries |
-|---------|---------|---------------|-----------|-------------------|-----------------|
-| **Recharts** | 3.7.0 | ~45 KB | SVG | Native (declarative components) | No |
-| **Chart.js + react-chartjs-2** | 4.5.1 + 5.3.1 | ~11 KB (Chart.js core) + wrapper | Canvas (2D) | Wrapper library | No |
-| **Victory** | 37.x | ~60 KB | SVG | Native (declarative components) | No |
+| Library                        | Version       | Bundle (gzip)                    | Rendering   | React Integration               | Native Binaries |
+| ------------------------------ | ------------- | -------------------------------- | ----------- | ------------------------------- | --------------- |
+| **Recharts**                   | 3.7.0         | ~45 KB                           | SVG         | Native (declarative components) | No              |
+| **Chart.js + react-chartjs-2** | 4.5.1 + 5.3.1 | ~11 KB (Chart.js core) + wrapper | Canvas (2D) | Wrapper library                 | No              |
+| **Victory**                    | 37.x          | ~60 KB                           | SVG         | Native (declarative components) | No              |
 
 ### Evaluation
 
 **Recharts** (recommended):
+
 - Built specifically for React with declarative JSX components (`<PieChart>`, `<BarChart>`, `<ResponsiveContainer>`)
 - SVG-based rendering aligns with the existing Gantt chart approach (ADR-013: Custom SVG)
 - Uses lightweight D3 submodules, not the full D3 library
@@ -34,6 +35,7 @@ EPIC-09 (Dashboard & Project Health Center) requires donut charts for budget dis
 - TypeScript support built-in
 
 **Chart.js + react-chartjs-2**:
+
 - Smaller core bundle (~11 KB gzipped)
 - Canvas-based rendering -- different paradigm from the SVG-based Gantt chart
 - Requires a separate React wrapper library (react-chartjs-2) that adds indirection
@@ -42,6 +44,7 @@ EPIC-09 (Dashboard & Project Health Center) requires donut charts for budget dis
 - Plugin system is powerful but more complex for simple use cases
 
 **Victory**:
+
 - Good React integration with declarative components
 - Larger bundle size than both alternatives
 - Less community adoption than Recharts or Chart.js
@@ -52,6 +55,7 @@ EPIC-09 (Dashboard & Project Health Center) requires donut charts for budget dis
 Use **Recharts 3.7.0** for dashboard charts.
 
 Key factors:
+
 1. **SVG consistency**: Both the Gantt chart (custom SVG) and dashboard charts (Recharts SVG) use SVG rendering. This means a single styling approach and consistent accessibility patterns.
 2. **React-native API**: Recharts components compose naturally in JSX without wrapper libraries or imperative configuration objects.
 3. **CSS Modules compatibility**: SVG elements rendered by Recharts can be targeted with CSS classes, maintaining consistency with our styling approach (ADR-006).
@@ -63,12 +67,14 @@ The ~45 KB gzipped bundle is acceptable for a self-hosted app with fewer than 5 
 ## Consequences
 
 **Easier:**
+
 - Dashboard charts can be built with familiar React component patterns
 - SVG rendering is consistent with the Gantt chart approach
 - Charts are inherently accessible (SVG DOM nodes for screen readers, ARIA attributes)
 - Responsive behavior via `<ResponsiveContainer>` component
 
 **More difficult:**
+
 - Larger bundle than Chart.js (~45 KB vs ~11 KB gzipped), though acceptable at this scale
 - If extremely large datasets were needed (10k+ points), Canvas rendering would be more performant -- but dashboard aggregates will never reach this scale
 - Recharts is a dependency that must be kept up to date (Dependabot handles this)
