@@ -54,7 +54,7 @@ Returns deployment-level configuration that the client needs for rendering. This
 | Variable                 | Default | Description                                                                                                              |
 | ------------------------ | ------- | ------------------------------------------------------------------------------------------------------------------------ |
 | `CURRENCY`               | `EUR`   | ISO 4217 currency code for display formatting (e.g., `EUR`, `USD`, `CHF`).                                               |
-| `VAT_RATE`               | `0.19`  | VAT/sales-tax rate as a fraction for budget-line gross-up math (e.g., `0.19`, `0.20`).                                  |
+| `VAT_RATE`               | `0.19`  | VAT/sales-tax rate as a fraction for budget-line gross-up math (e.g., `0.19`, `0.20`).                                   |
 | `LLM_BASE_URL`           | —       | Base URL of an OpenAI-compatible LLM API (e.g., `https://api.openai.com/v1`). Required to enable auto-itemize.           |
 | `LLM_API_KEY`            | —       | Bearer token for the LLM provider. Required to enable auto-itemize.                                                      |
 | `LLM_MODEL`              | —       | Model identifier (e.g., `gpt-4o`, `claude-haiku-4-5`, `gemini-2.5-flash`). Required to enable auto-itemize.              |
