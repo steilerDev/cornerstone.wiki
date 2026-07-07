@@ -38,20 +38,23 @@ Returns deployment-level configuration that the client needs for rendering. This
 ```json
 {
   "currency": "EUR",
+  "vatRate": 0.19,
   "autoItemizeEnabled": false
 }
 ```
 
-| Field                | Type    | Description                                                                                                         |
-| -------------------- | ------- | ------------------------------------------------------------------------------------------------------------------- |
-| `currency`           | string  | ISO 4217 currency code configured via the `CURRENCY` environment variable.                                          |
-| `autoItemizeEnabled` | boolean | `true` when `LLM_BASE_URL`, `LLM_API_KEY`, and `LLM_MODEL` are all set. Controls visibility of the auto-itemize UI. |
+| Field                | Type    | Description                                                                                                               |
+| -------------------- | ------- | ------------------------------------------------------------------------------------------------------------------------- |
+| `currency`           | string  | ISO 4217 currency code configured via the `CURRENCY` environment variable.                                                |
+| `vatRate`            | number  | VAT/sales-tax rate as a fraction (e.g. `0.19` = 19%) configured via the `VAT_RATE` environment variable. Default: `0.19`. |
+| `autoItemizeEnabled` | boolean | `true` when `LLM_BASE_URL`, `LLM_API_KEY`, and `LLM_MODEL` are all set. Controls visibility of the auto-itemize UI.       |
 
 **Environment variables:**
 
 | Variable                 | Default | Description                                                                                                              |
 | ------------------------ | ------- | ------------------------------------------------------------------------------------------------------------------------ |
 | `CURRENCY`               | `EUR`   | ISO 4217 currency code for display formatting (e.g., `EUR`, `USD`, `CHF`).                                               |
+| `VAT_RATE`               | `0.19`  | VAT/sales-tax rate as a fraction for budget-line gross-up math (e.g., `0.19`, `0.20`).                                  |
 | `LLM_BASE_URL`           | —       | Base URL of an OpenAI-compatible LLM API (e.g., `https://api.openai.com/v1`). Required to enable auto-itemize.           |
 | `LLM_API_KEY`            | —       | Bearer token for the LLM provider. Required to enable auto-itemize.                                                      |
 | `LLM_MODEL`              | —       | Model identifier (e.g., `gpt-4o`, `claude-haiku-4-5`, `gemini-2.5-flash`). Required to enable auto-itemize.              |
