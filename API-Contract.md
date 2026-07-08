@@ -8330,6 +8330,63 @@ Abandoning at step 3 persists nothing.
 
 ---
 
+#### `POST /api/invoices/auto-itemize/merge-lines`
+
+**Stateless** LLM summarization that consolidates the descriptions of 2+ selected extracted line items into a single unified line (Story #1797, EPIC-19). The LLM only summarizes text — it synthesizes one combined `description` and picks a `category` from the provided candidates. **No DB writes occur**; the only database access is a read of `budget_categories` to map the chosen category name to its id.
+
+This endpoint is **client-orchestrated**: all numeric fields (`totalAmount`, `quantity`, `unitPrice`, etc.) are aggregated in the browser and are **never sent to or returned by** this endpoint. As the shared type notes: _"the LLM only summarizes text (description + category); all numeric fields are aggregated client-side in code and never sent here."_
+
+**Auth required**: Yes
+
+**Request body:**
+
+```json
+{
+  "descriptions": [
+    "Concrete blocks (50 units @ €5.20)",
+    "Mortar mix, 12 bags",
+    "Delivery surcharge — bulk masonry"
+  ],
+  "documentSummary": "Masonry materials delivery, May 2026",
+  "availableCategories": ["Materials", "Labor", "Delivery"]
+}
+```
+
+| Field                 | Type             | Required | Notes                                                                                                                                          |
+| --------------------- | ---------------- | -------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
+| `descriptions`        | `string[]`       | Yes      | Descriptions of the selected source lines. Min 2, max 200 items; each 1–1000 chars. No numeric values are included.                             |
+| `documentSummary`     | `string \| null` | No       | Overall quote/document summary for context. Max 1000 chars.                                                                                     |
+| `availableCategories` | `string[]`       | Yes      | Distinct category names present in the extraction (or project categories as fallback) for the LLM to choose from. Max 50 items; each 1–30 chars. |
+
+**Response (200 OK):**
+
+```json
+{
+  "description": "Masonry materials and bulk delivery (blocks, mortar, surcharge)",
+  "category": "Materials",
+  "budgetCategoryId": "cat-materials"
+}
+```
+
+| Field              | Type             | Notes                                                                                                                                            |
+| ------------------ | ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `description`      | string           | LLM-synthesized unified description for the merged line.                                                                                          |
+| `category`         | `string \| null` | Raw category name chosen by the LLM, verbatim from `availableCategories`, or `null` when the LLM chose none.                                       |
+| `budgetCategoryId` | `string \| null` | Server-mapped budget category id (via `mapCategoryNameToId`), or `null` if `category` is `null` or no known category matches the chosen name.     |
+
+**Error responses:**
+
+| HTTP Status | Error Code             | When                                                                                     |
+| ----------- | ---------------------- | ---------------------------------------------------------------------------------------- |
+| 400         | `VALIDATION_ERROR`     | Missing/invalid fields (`descriptions` < 2 or > 200 items, a description out of 1–1000 chars, `availableCategories` > 50 items) |
+| 401         | `UNAUTHORIZED`         | No valid session                                                                         |
+| 502         | `LLM_UNREACHABLE`      | LLM service unavailable                                                                   |
+| 502         | `LLM_INVALID_RESPONSE` | LLM returned a malformed summarization result                                            |
+| 502         | `LLM_UPSTREAM_ERROR`   | LLM service error                                                                        |
+| 503         | `LLM_NOT_CONFIGURED`   | LLM gateway not configured (`autoItemizeEnabled` is false)                               |
+
+---
+
 #### `POST /api/budget-lines/:id/assign`
 
 Assigns an unassigned (orphan) budget line to a work item or household item. Only works if the budget line is currently unassigned (`work_item_id IS NULL`). After assignment, the line is permanently linked and cannot be reassigned.
