@@ -3611,6 +3611,9 @@ Generate a source report for a given budget source and report type.
 | `invoices[].documents[].archiveSerialNumber` | number \| null | Archive serial number from Paperless-ngx (null if Paperless unreachable/unconfigured)                                |
 | `invoices[].documents[].title`               | string \| null | Document title from Paperless-ngx (null if Paperless unreachable/unconfigured)                                       |
 | `invoices[].documents[].attachmentType`      | string \| null | Document stage: `quotation`, `deposit`, `invoice`, or null for untagged                                              |
+| `totalAmount`                                | number         | Sum of all `allocatedAmount` values, computed from rounded per-line values                                           |
+| `unallocatedInvoices`                        | array          | Invoices matching the status slice but with no budget lines (not itemized to any source)                             |
+| `generatedAt`                                | string         | ISO 8601 timestamp when the report was generated                                                                     |
 
 **Document Filtering Rule:**
 
@@ -3622,9 +3625,6 @@ Documents included in a report are determined by their `attachmentType` tag and 
 - **Untagged documents** (attachmentType == null): Always included regardless of report type or status
 
 If an invoice has no documents or none survive filtering, the `documents` array is empty. Documents are never omitted entirely; they always appear (with null metadata if Paperless is unreachable).
-| `totalAmount` | number | Sum of all `allocatedAmount` values, computed from rounded per-line values |
-| `unallocatedInvoices` | array | Invoices matching the status slice but with no budget lines (not itemized to any source) |
-| `generatedAt` | string | ISO 8601 timestamp when the report was generated |
 
 **Paperless-ngx Degradation:**
 
