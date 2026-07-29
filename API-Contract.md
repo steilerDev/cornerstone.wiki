@@ -3193,6 +3193,7 @@ Deletes a vendor. Fails with 409 Conflict if the vendor has invoices or is refer
 ```typescript
 type InvoiceStatus = 'pending' | 'paid' | 'claimed';
 type InvoiceDepositStatus = 'pending' | 'paid' | 'claimed';
+type InvoiceDepositEntryType = 'deposit' | 'refund';
 
 interface InvoiceBudgetLineSummary {
   id: string; // invoice_budget_lines.id
@@ -3214,6 +3215,7 @@ interface InvoiceDeposit {
   claimedDate: string | null; // YYYY-MM-DD when status is claimed
   description: string | null; // max 500 chars
   status: InvoiceDepositStatus;
+  entryType: InvoiceDepositEntryType; // 'deposit' | 'refund', default 'deposit', immutable after creation (Story #1876)
   createdBy: UserSummary | null;
   createdAt: string; // ISO 8601 datetime
   updatedAt: string; // ISO 8601 datetime
@@ -3247,8 +3249,8 @@ interface InvoiceResponse {
 
 **Notes on `deposits` and `finalPaymentAmount`:**
 
-- `deposits` is ordered by `dueDate` ascending, then `createdAt` ascending. In list responses (e.g., `GET /api/invoices`, `GET /api/vendors/:vendorId/invoices`), this field is always an empty array and `finalPaymentAmount` always equals `invoice.amount` (payload optimization).
-- `finalPaymentAmount` is computed server-side: `invoice.amount - SUM(deposits[].amount)`. It represents the amount still awaiting payment after all deposit installments. Only populated in detail responses (e.g., `GET /api/invoices/:invoiceId`).
+- `deposits` is ordered by `dueDate` ascending, then `createdAt` ascending. In list responses (e.g., `GET /api/invoices`, `GET /api/vendors/:vendorId/invoices`), this field is always an empty array but `finalPaymentAmount` is now refund-aware (computed from the full deposits data).
+- `finalPaymentAmount` is computed server-side: `invoice.amount - Σ(deposit-type entries) - Σ(refund-type entries where status is paid or claimed)`. It represents the amount still awaiting payment after all deposit installments and received refunds. With no refund entries, this is identical to the pre-refund formula.
 
 **Notes on invoice status:**
 
@@ -3573,7 +3575,7 @@ Returns all deposits for a given invoice.
 
 #### `POST /api/invoices/:invoiceId/deposits`
 
-Creates a new deposit for an invoice. The `createdBy` is automatically set to the authenticated user.
+Creates a new deposit or refund for an invoice. The `createdBy` is automatically set to the authenticated user. Refunds are entered as positive amounts; the application treats them as negative contributions in aggregations (Story #1876).
 
 **Auth required**: Yes
 
@@ -3590,22 +3592,27 @@ Creates a new deposit for an invoice. The `createdBy` is automatically set to th
   "amount": 500.0,
   "dueDate": "2026-04-01",
   "description": "First installment",
+  "entryType": "deposit",
   "status": "pending",
   "paidDate": null,
   "claimedDate": null
 }
 ```
 
-| Field         | Type   | Required | Validation                                                                |
-| ------------- | ------ | -------- | ------------------------------------------------------------------------- |
-| `amount`      | number | Yes      | Must be > 0                                                               |
-| `dueDate`     | string | Yes      | ISO 8601 date (YYYY-MM-DD)                                                |
-| `description` | string | No       | Max 500 characters                                                        |
-| `status`      | string | No       | One of: `pending`, `paid`, `claimed`. Default: `pending`                  |
-| `paidDate`    | string | No       | ISO 8601 date (YYYY-MM-DD). Only valid when status is `paid` or `claimed` |
-| `claimedDate` | string | No       | ISO 8601 date (YYYY-MM-DD). Only valid when status is `claimed`           |
+| Field         | Type   | Required | Validation                                                                 |
+| ------------- | ------ | -------- | -------------------------------------------------------------------------- |
+| `amount`      | number | Yes      | Must be > 0 (refunds stored positive; negation is display-time)            |
+| `dueDate`     | string | Yes      | ISO 8601 date (YYYY-MM-DD)                                                 |
+| `description` | string | No       | Max 500 characters                                                         |
+| `entryType`   | string | No       | One of: `deposit`, `refund`. Default: `deposit`. Immutable after creation. |
+| `status`      | string | No       | One of: `pending`, `paid`, `claimed`. Default: `pending`                   |
+| `paidDate`    | string | No       | ISO 8601 date (YYYY-MM-DD). Only valid when status is `paid` or `claimed`  |
+| `claimedDate` | string | No       | ISO 8601 date (YYYY-MM-DD). Only valid when status is `claimed`            |
 
-**Invariant**: `SUM(deposits[].amount) ≤ invoice.amount` must hold for all deposits of a given invoice.
+**Invariants** (two independent sum limits):
+
+- `SUM(entries[entryType='deposit'].amount) ≤ invoice.amount` must hold for all deposits of a given invoice.
+- `SUM(entries[entryType='refund'].amount) ≤ invoice.amount` must hold for all refunds of a given invoice.
 
 **Response** (201 Created):
 
@@ -3619,6 +3626,7 @@ Creates a new deposit for an invoice. The `createdBy` is automatically set to th
     "paidDate": null,
     "claimedDate": null,
     "description": "First installment",
+    "entryType": "deposit",
     "status": "pending",
     "createdBy": {
       "id": "550e8400-e29b-41d4-a716-446655440000",
@@ -3636,7 +3644,8 @@ Creates a new deposit for an invoice. The `createdBy` is automatically set to th
 | HTTP Status | Error Code                          | When                                                                 |
 | ----------- | ----------------------------------- | -------------------------------------------------------------------- |
 | 400         | `VALIDATION_ERROR`                  | Missing amount or dueDate, amount <= 0, invalid date format          |
-| 400         | `DEPOSITS_EXCEED_INVOICE_TOTAL`     | Sum of deposits would exceed invoice total                           |
+| 400         | `DEPOSITS_EXCEED_INVOICE_TOTAL`     | Sum of deposit-type entries would exceed invoice total               |
+| 400         | `REFUND_EXCEEDS_INVOICE`            | Sum of refund-type entries would exceed invoice total                |
 | 400         | `INVALID_DEPOSIT_STATUS_TRANSITION` | Status transition not allowed (e.g., creating with status `claimed`) |
 | 400         | `INVALID_DEPOSIT_DATE_FOR_STATUS`   | paidDate/claimedDate set when status doesn't support them            |
 | 401         | `UNAUTHORIZED`                      | No valid session                                                     |
@@ -3646,7 +3655,7 @@ Creates a new deposit for an invoice. The `createdBy` is automatically set to th
 
 #### `PATCH /api/invoices/:invoiceId/deposits/:depositId`
 
-Updates a deposit. All fields are optional; only provided fields are updated. The `updatedAt` timestamp is set automatically.
+Updates a deposit. All fields are optional; only provided fields are updated. The `updatedAt` timestamp is set automatically. **Note**: `entryType` is immutable after creation. Fastify's default `removeAdditional: true` AJV setting silently strips any `entryType` field from the PATCH body before validation — the request succeeds (200) but the stored value is unchanged, it is never rejected with a 400.
 
 **Auth required**: Yes
 
@@ -3701,6 +3710,7 @@ Any other transition (e.g., `pending → claimed`, `pending → pending`) is dis
     "paidDate": "2026-04-02",
     "claimedDate": null,
     "description": "Revised first installment",
+    "entryType": "deposit",
     "status": "paid",
     "createdBy": {
       "id": "550e8400-e29b-41d4-a716-446655440000",
@@ -8352,10 +8362,10 @@ This endpoint is **client-orchestrated**: all numeric fields (`totalAmount`, `qu
 }
 ```
 
-| Field                 | Type             | Required | Notes                                                                                                                                          |
-| --------------------- | ---------------- | -------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
-| `descriptions`        | `string[]`       | Yes      | Descriptions of the selected source lines. Min 2, max 200 items; each 1–1000 chars. No numeric values are included.                             |
-| `documentSummary`     | `string \| null` | No       | Overall quote/document summary for context. Max 1000 chars.                                                                                     |
+| Field                 | Type             | Required | Notes                                                                                                                                            |
+| --------------------- | ---------------- | -------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `descriptions`        | `string[]`       | Yes      | Descriptions of the selected source lines. Min 2, max 200 items; each 1–1000 chars. No numeric values are included.                              |
+| `documentSummary`     | `string \| null` | No       | Overall quote/document summary for context. Max 1000 chars.                                                                                      |
 | `availableCategories` | `string[]`       | Yes      | Distinct category names present in the extraction (or project categories as fallback) for the LLM to choose from. Max 50 items; each 1–30 chars. |
 
 **Response (200 OK):**
@@ -8368,22 +8378,22 @@ This endpoint is **client-orchestrated**: all numeric fields (`totalAmount`, `qu
 }
 ```
 
-| Field              | Type             | Notes                                                                                                                                            |
-| ------------------ | ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `description`      | string           | LLM-synthesized unified description for the merged line.                                                                                          |
-| `category`         | `string \| null` | Raw category name chosen by the LLM, verbatim from `availableCategories`, or `null` when the LLM chose none.                                       |
-| `budgetCategoryId` | `string \| null` | Server-mapped budget category id (via `mapCategoryNameToId`), or `null` if `category` is `null` or no known category matches the chosen name.     |
+| Field              | Type             | Notes                                                                                                                                         |
+| ------------------ | ---------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
+| `description`      | string           | LLM-synthesized unified description for the merged line.                                                                                      |
+| `category`         | `string \| null` | Raw category name chosen by the LLM, verbatim from `availableCategories`, or `null` when the LLM chose none.                                  |
+| `budgetCategoryId` | `string \| null` | Server-mapped budget category id (via `mapCategoryNameToId`), or `null` if `category` is `null` or no known category matches the chosen name. |
 
 **Error responses:**
 
-| HTTP Status | Error Code             | When                                                                                     |
-| ----------- | ---------------------- | ---------------------------------------------------------------------------------------- |
+| HTTP Status | Error Code             | When                                                                                                                            |
+| ----------- | ---------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
 | 400         | `VALIDATION_ERROR`     | Missing/invalid fields (`descriptions` < 2 or > 200 items, a description out of 1–1000 chars, `availableCategories` > 50 items) |
-| 401         | `UNAUTHORIZED`         | No valid session                                                                         |
-| 502         | `LLM_UNREACHABLE`      | LLM service unavailable                                                                   |
-| 502         | `LLM_INVALID_RESPONSE` | LLM returned a malformed summarization result                                            |
-| 502         | `LLM_UPSTREAM_ERROR`   | LLM service error                                                                        |
-| 503         | `LLM_NOT_CONFIGURED`   | LLM gateway not configured (`autoItemizeEnabled` is false)                               |
+| 401         | `UNAUTHORIZED`         | No valid session                                                                                                                |
+| 502         | `LLM_UNREACHABLE`      | LLM service unavailable                                                                                                         |
+| 502         | `LLM_INVALID_RESPONSE` | LLM returned a malformed summarization result                                                                                   |
+| 502         | `LLM_UPSTREAM_ERROR`   | LLM service error                                                                                                               |
+| 503         | `LLM_NOT_CONFIGURED`   | LLM gateway not configured (`autoItemizeEnabled` is false)                                                                      |
 
 ---
 

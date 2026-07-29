@@ -2240,11 +2240,11 @@ CREATE INDEX idx_invoices_date ON invoices(date);
 
 ### `invoice_deposits` Table
 
-**Purpose**: Tracks staged partial payments within a single invoice. Supports dividing an invoice into multiple deposit installments, each with its own due date and payment status.
+**Purpose**: Tracks staged partial payments and refunds within a single invoice. Supports dividing an invoice into multiple deposit installments or refunds, each with its own due date and payment status.
 
 **Cascade behavior**: Deleting the parent invoice removes all associated deposits via `ON DELETE CASCADE`.
 
-**Migration file**: `server/src/db/migrations/0032_invoice_deposits.sql`
+**Migration files**: `server/src/db/migrations/0032_invoice_deposits.sql`, `server/src/db/migrations/0040_invoice_deposit_entry_type.sql`
 
 ```sql
 CREATE TABLE invoice_deposits (
@@ -2257,6 +2257,8 @@ CREATE TABLE invoice_deposits (
   description TEXT,
   status TEXT NOT NULL DEFAULT 'pending'
     CHECK(status IN ('pending', 'paid', 'claimed')),
+  entry_type TEXT NOT NULL DEFAULT 'deposit'
+    CHECK(entry_type IN ('deposit', 'refund')),
   created_by TEXT REFERENCES users(id) ON DELETE SET NULL,
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL
@@ -2272,22 +2274,29 @@ CREATE INDEX idx_invoice_deposits_invoice_id
 | -------------- | ---- | ----------------------------------- | ---------------------------------------------------------------------- |
 | `id`           | TEXT | PRIMARY KEY                         | UUID of the deposit                                                    |
 | `invoice_id`   | TEXT | NOT NULL, FK invoices(id) CASCADE   | Parent invoice; deleting the invoice removes this deposit              |
-| `amount`       | REAL | NOT NULL, > 0                       | Deposit amount (must be positive)                                      |
+| `amount`       | REAL | NOT NULL, > 0                       | Deposit or refund amount (stored positive; sign from entry_type)       |
 | `due_date`     | TEXT | NOT NULL                            | Due date in YYYY-MM-DD format                                          |
 | `paid_date`    | TEXT | nullable                            | Set when status transitions to `paid` or `claimed`. YYYY-MM-DD format. |
 | `claimed_date` | TEXT | nullable                            | Set only when status is `claimed`. YYYY-MM-DD format.                  |
 | `description`  | TEXT | nullable, max 500 chars (app-level) | Optional description of the deposit                                    |
 | `status`       | TEXT | NOT NULL, DEFAULT 'pending'         | One of: `pending`, `paid`, `claimed`                                   |
+| `entry_type`   | TEXT | NOT NULL, DEFAULT 'deposit'         | One of: `deposit`, `refund`. Story #1876: Immutable after creation.    |
 | `created_by`   | TEXT | FK users(id) SET NULL               | User who created the deposit; nullable if user deleted                 |
 | `created_at`   | TEXT | NOT NULL                            | ISO 8601 timestamp when created                                        |
 | `updated_at`   | TEXT | NOT NULL                            | ISO 8601 timestamp of last update                                      |
 
 **Invariants:**
 
-- `amount > 0` enforced at the database level
-- `SUM(invoice_deposits.amount) ≤ invoices.amount` for any invoice_id (enforced application-side at create + update)
+- `amount > 0` enforced at the database level (refunds stored as positive; negation is display-time)
+- `SUM(invoice_deposits.amount WHERE entry_type='deposit') ≤ invoices.amount` (enforced application-side at create + update) → `DEPOSITS_EXCEED_INVOICE_TOTAL`
+- `SUM(invoice_deposits.amount WHERE entry_type='refund') ≤ invoices.amount` (enforced application-side at create + update) → `REFUND_EXCEEDS_INVOICE`
 - `paid_date` is set (non-null) when `status IN ('paid', 'claimed')`
 - `claimed_date` is set (non-null) only when `status = 'claimed'`
+- `entry_type` is immutable after creation — PATCH requests including `entryType` succeed (200) but the field is silently stripped by AJV's `removeAdditional: true` before validation, leaving the stored value unchanged.
+
+**Refund Semantics (Story #1876):**
+
+Refund entries represent money returning from the vendor. Amounts are entered positive; the application treats them as negative contributions in aggregations. A pending refund has not yet returned money, so it does not reduce the final payment amount. Only `paid` or `claimed` refunds reduce the final payment amount.
 
 **State Machine:**
 
