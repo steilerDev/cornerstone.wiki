@@ -3520,9 +3520,177 @@ Deletes an invoice.
 
 ---
 
+### Source Reports
+
+Source reports provide detailed cost tracking for a specific budget source, filtered by status. Reports include invoices linked to the source through budget lines, their allocations, and associated documents (Paperless-ngx references with archive serial numbers and titles). Reports degrade gracefully when Paperless-ngx is unreachable—documents show with null metadata rather than failing the entire request.
+
+All source report endpoints require authentication. Both admin and member roles can perform all operations (no role restriction).
+
+#### `GET /api/source-reports`
+
+Generate a source report for a given budget source and report type.
+
+**Auth required**: Yes
+
+**Query parameters:**
+
+| Parameter  | Type   | Required | Description                                                                                            |
+| ---------- | ------ | -------- | ------------------------------------------------------------------------------------------------------ |
+| `type`     | string | Yes      | Report type: `budget-overview` (all statuses), `claim` (pending+paid), `proof-of-funds` (claimed only) |
+| `sourceId` | string | Yes      | Budget source UUID                                                                                     |
+
+**Response** (200 OK):
+
+```json
+{
+  "report": {
+    "type": "claim",
+    "source": {
+      "id": "src-1",
+      "name": "Bank Loan A",
+      "sourceType": "bank_loan",
+      "reference": "Loan #2026-001",
+      "contactAddress": "123 Finance St, City"
+    },
+    "invoices": [
+      {
+        "invoiceId": "inv-1",
+        "vendorId": "v-1",
+        "vendorName": "Builder Co",
+        "invoiceNumber": "INV-2026-001",
+        "date": "2026-03-01",
+        "status": "paid",
+        "invoiceAmount": 5000.0,
+        "allocatedAmount": 2500.0,
+        "lineKind": "invoice",
+        "isSplit": false,
+        "documents": [
+          {
+            "documentId": 42,
+            "archiveSerialNumber": 1042,
+            "title": "Invoice from Builder Co",
+            "attachmentType": "invoice"
+          }
+        ]
+      }
+    ],
+    "totalAmount": 2500.0,
+    "unallocatedInvoices": [
+      {
+        "invoiceId": "inv-2",
+        "vendorId": "v-2",
+        "vendorName": "Supplier B",
+        "invoiceNumber": "INV-2026-002",
+        "date": "2026-03-05",
+        "status": "pending",
+        "invoiceAmount": 1000.0
+      }
+    ],
+    "generatedAt": "2026-03-20T14:30:00.000Z"
+  }
+}
+```
+
+| Field                                        | Type           | Description                                                                                                          |
+| -------------------------------------------- | -------------- | -------------------------------------------------------------------------------------------------------------------- |
+| `type`                                       | string         | Echoed report type (`budget-overview`, `claim`, or `proof-of-funds`)                                                 |
+| `source`                                     | object         | Budget source summary (id, name, sourceType, reference, contactAddress)                                              |
+| `invoices`                                   | array          | Invoices with budget lines linked to this source, filtered by report status slice                                    |
+| `invoices[].invoiceId`                       | string         | Invoice UUID                                                                                                         |
+| `invoices[].vendorId`                        | string         | Vendor UUID                                                                                                          |
+| `invoices[].vendorName`                      | string         | Vendor display name                                                                                                  |
+| `invoices[].invoiceNumber`                   | string \| null | Invoice number from the vendor (may be null)                                                                         |
+| `invoices[].date`                            | string         | Invoice date (YYYY-MM-DD)                                                                                            |
+| `invoices[].status`                          | string         | Invoice status (unchanged; shows the invoice's own status, not per-piece status)                                     |
+| `invoices[].invoiceAmount`                   | number         | Total invoice amount                                                                                                 |
+| `invoices[].allocatedAmount`                 | number         | Net contribution to this source for the report's status slice, rounded to 2dp. Negative for refund-adjustment lines. |
+| `invoices[].lineKind`                        | string         | `invoice` if allocatedAmount > 0, `refund-adjustment` if < 0                                                         |
+| `invoices[].isSplit`                         | boolean        | True iff this invoice's budget lines reference more than one distinct budget source                                  |
+| `invoices[].documents`                       | array          | Paperless-ngx document references for this invoice (filtered by document stage)                                      |
+| `invoices[].documents[].documentId`          | number         | Paperless-ngx document ID                                                                                            |
+| `invoices[].documents[].archiveSerialNumber` | number \| null | Archive serial number from Paperless-ngx (null if Paperless unreachable/unconfigured)                                |
+| `invoices[].documents[].title`               | string \| null | Document title from Paperless-ngx (null if Paperless unreachable/unconfigured)                                       |
+| `invoices[].documents[].attachmentType`      | string \| null | Document stage: `quotation`, `deposit`, `invoice`, or null for untagged                                              |
+| `totalAmount`                                | number         | Sum of all `allocatedAmount` values, computed from rounded per-line values                                           |
+| `unallocatedInvoices`                        | array          | Invoices matching the status slice but with no budget lines (not itemized to any source)                             |
+| `generatedAt`                                | string         | ISO 8601 timestamp when the report was generated                                                                     |
+
+**Paperless-ngx Degradation:**
+
+- If Paperless-ngx is unreachable or unconfigured, all document fields (`archiveSerialNumber`, `title`) are `null`
+- The endpoint returns 200 OK; it never returns 5xx due to Paperless failures
+- Documents are never omitted; they always appear with null metadata
+
+**Error responses:**
+
+| HTTP Status | Error Code         | When                                        |
+| ----------- | ------------------ | ------------------------------------------- |
+| 400         | `VALIDATION_ERROR` | Invalid report type or missing query params |
+| 401         | `UNAUTHORIZED`     | No valid session                            |
+| 404         | `NOT_FOUND`        | Budget source does not exist                |
+
+---
+
+#### `POST /api/source-reports/mark-claimed`
+
+Mark a batch of invoices as claimed. Updates both the invoices and their deposits in a single transaction. All work is atomic—any error rolls back all changes.
+
+**Auth required**: Yes
+
+**Request body:**
+
+```json
+{
+  "invoiceIds": ["inv-1", "inv-2"]
+}
+```
+
+| Field        | Type  | Required | Validation                               |
+| ------------ | ----- | -------- | ---------------------------------------- |
+| `invoiceIds` | array | Yes      | Array of invoice UUIDs. Must have ≥1 ID. |
+
+**Response** (200 OK):
+
+```json
+{
+  "claimedInvoiceIds": ["inv-1", "inv-2"],
+  "claimedDepositIds": ["dep-1", "dep-3"]
+}
+```
+
+| Field               | Type  | Description                                                  |
+| ------------------- | ----- | ------------------------------------------------------------ |
+| `claimedInvoiceIds` | array | Invoice UUIDs that were flipped from pending/paid to claimed |
+| `claimedDepositIds` | array | Deposit UUIDs that were flipped to claimed status            |
+
+**Claimability Rules:**
+
+An invoice is claimable if:
+
+1. Status is `pending` or `paid`, OR
+2. Status is `claimed` AND it has ≥1 deposit whose current status allows claiming (per ALLOWED_TRANSITIONS)
+
+Quotation-status invoices and already-claimed invoices with no claimable deposits are non-claimable.
+
+**Behavior:**
+
+- Invoices with status `pending` or `paid` → flipped to `claimed`; diary event fired (if enabled)
+- Invoices with status `claimed` but claimable deposits → invoices left unchanged; only claimable deposits flipped to `claimed`
+- All deposits whose ALLOWED_TRANSITIONS include `claimed` → flipped to `claimed`; `claimedDate = today()` (YYYY-MM-DD); `paidDate` preserved (never cleared)
+
+**Error responses:**
+
+| HTTP Status | Error Code               | When                                                                                                                                     |
+| ----------- | ------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------- |
+| 400         | `VALIDATION_ERROR`       | Empty `invoiceIds` array or missing field                                                                                                |
+| 401         | `UNAUTHORIZED`           | No valid session                                                                                                                         |
+| 409         | `INVOICES_NOT_CLAIMABLE` | One or more invoices are not claimable. Details: `{ invoiceIds: [...offending IDs...] }` — NO rows are modified if this error is thrown. |
+
+---
+
 ### Invoice Deposits
 
-Invoice deposits track staged partial payments within a single invoice. A deposit goes through a state machine: `pending → paid`, `paid → claimed`, `paid → pending`, `claimed → paid`. Deposits are ordered by `dueDate` ascending, then `createdAt` ascending in response bodies.
+Invoice deposits track staged partial payments within a single invoice. A deposit goes through a state machine: `pending → paid`, `paid → claimed`, `paid → pending`, `claimed → paid`. As of Story #1878, `pending → claimed` is also allowed (deposits can be claimed directly without going through `paid` first). Deposits are ordered by `dueDate` ascending, then `createdAt` ascending in response bodies.
 
 All deposit endpoints require authentication. Both admin and member roles can perform all operations (no role restriction).
 
@@ -3692,11 +3860,12 @@ Updates a deposit. All fields are optional; only provided fields are updated. Th
 Allowed transitions:
 
 - `pending → paid`: Auto-sets `paidDate = today()` unless `paidDate` is supplied in the request. Clears `claimedDate`.
+- `pending → claimed` (Story #1878): Auto-sets both `paidDate = today()` and `claimedDate = today()` unless supplied in the request.
 - `paid → claimed`: Auto-sets `claimedDate = today()` unless `claimedDate` is supplied in the request. Preserves `paidDate`.
 - `paid → pending`: Clears both `paidDate` and `claimedDate`.
 - `claimed → paid`: Clears `claimedDate`, preserves `paidDate`.
 
-Any other transition (e.g., `pending → claimed`, `pending → pending`) is disallowed and returns 400 `INVALID_DEPOSIT_STATUS_TRANSITION`.
+Any other transition (e.g., `pending → pending`) is disallowed and returns 400 `INVALID_DEPOSIT_STATUS_TRANSITION`.
 
 **Response** (200 OK):
 
@@ -6052,6 +6221,55 @@ List all correspondents from Paperless-ngx. Used to populate the searchable corr
 | 503         | `PAPERLESS_NOT_CONFIGURED` | Paperless-ngx integration not set up |
 | 502         | `PAPERLESS_UNREACHABLE`    | Cannot connect to Paperless-ngx      |
 | 502         | `PAPERLESS_ERROR`          | Paperless-ngx returned an error      |
+
+---
+
+#### `POST /api/paperless/documents`
+
+Upload a PDF document to Paperless-ngx's consumption pipeline for processing and archival.
+
+**Auth required**: Yes
+
+**Content-Type**: `multipart/form-data`
+
+**Request body** (multipart fields):
+
+| Field      | Type   | Required | Description                                     |
+| ---------- | ------ | -------- | ----------------------------------------------- |
+| `document` | file   | Yes      | PDF file to upload (must be `application/pdf`)  |
+| `title`    | string | Yes      | Display title for the document in Paperless-ngx |
+
+**Response** (201 Created):
+
+```json
+{
+  "taskId": "12345678-1234-5678-1234-567812345678"
+}
+```
+
+| Field    | Type   | Description                                                                                                                                                       |
+| -------- | ------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `taskId` | string | Paperless-ngx consumption task UUID. Upload processes asynchronously; no document ID returned. The document appears in Paperless-ngx after consumption completes. |
+
+**Notes:**
+
+- Only PDF files are accepted. Non-PDF uploads return 400 `VALIDATION_ERROR`.
+- File must be provided in the `document` multipart field. Missing file returns 400 `VALIDATION_ERROR`.
+- Title must be provided in the `title` multipart field. Missing title returns 400 `VALIDATION_ERROR`.
+- If `PAPERLESS_FILTER_TAG` is configured and valid, the document is automatically tagged with that tag. If the tag cannot be resolved, the upload proceeds untagged and logs a warning.
+- Documents do NOT appear immediately in Paperless-ngx; they are queued for consumption. Query the consumption task status in Paperless-ngx to track progress.
+- File size is limited by the global multipart limit (default 50MB); oversized files return 413 `PAYLOAD_TOO_LARGE`.
+
+**Error responses:**
+
+| HTTP Status | Error Code                 | When                                         |
+| ----------- | -------------------------- | -------------------------------------------- |
+| 400         | `VALIDATION_ERROR`         | Non-PDF file, missing file, or missing title |
+| 401         | `UNAUTHORIZED`             | No valid session                             |
+| 413         | `PAYLOAD_TOO_LARGE`        | File exceeds the multipart size limit        |
+| 503         | `PAPERLESS_NOT_CONFIGURED` | Paperless-ngx integration not set up         |
+| 502         | `PAPERLESS_UNREACHABLE`    | Cannot connect to Paperless-ngx              |
+| 502         | `PAPERLESS_ERROR`          | Paperless-ngx returned an error              |
 
 ---
 
