@@ -3955,6 +3955,8 @@ interface BudgetSourceResponse {
   interestRate: number | null;
   terms: string | null;
   notes: string | null;
+  reference: string | null; // Reference identifier (e.g., account number, contract ID) for Bank Report Wizard; Story #1877
+  contactAddress: string | null; // Contact address for the source (e.g., bank address) for Bank Report Wizard; Story #1877
   status: BudgetSourceStatus;
   createdBy: UserSummary | null;
   createdAt: string; // ISO 8601
@@ -4053,15 +4055,17 @@ Creates a new budget source.
 }
 ```
 
-| Field          | Type           | Required | Validation                                                                                    |
-| -------------- | -------------- | -------- | --------------------------------------------------------------------------------------------- |
-| `name`         | string         | Yes      | 1-200 characters                                                                              |
-| `sourceType`   | string         | Yes      | One of: `bank_loan`, `credit_line`, `savings`, `other` (note: `discretionary` is not allowed) |
-| `totalAmount`  | number         | Yes      | Must be > 0                                                                                   |
-| `interestRate` | number \| null | No       | 0-100 if provided                                                                             |
-| `terms`        | string \| null | No       | Free text                                                                                     |
-| `notes`        | string \| null | No       | Free text                                                                                     |
-| `status`       | string         | No       | One of: `active`, `exhausted`, `closed`. Default: `active`                                    |
+| Field            | Type           | Required | Validation                                                                                    |
+| ---------------- | -------------- | -------- | --------------------------------------------------------------------------------------------- |
+| `name`           | string         | Yes      | 1-200 characters                                                                              |
+| `sourceType`     | string         | Yes      | One of: `bank_loan`, `credit_line`, `savings`, `other` (note: `discretionary` is not allowed) |
+| `totalAmount`    | number         | Yes      | Must be > 0                                                                                   |
+| `interestRate`   | number \| null | No       | 0-100 if provided                                                                             |
+| `terms`          | string \| null | No       | Free text                                                                                     |
+| `notes`          | string \| null | No       | Free text                                                                                     |
+| `reference`      | string \| null | No       | 0-200 characters; reference identifier (account number, contract ID) for Bank Report Wizard   |
+| `contactAddress` | string \| null | No       | 0-500 characters; contact address (e.g., bank address) for Bank Report Wizard                 |
+| `status`         | string         | No       | One of: `active`, `exhausted`, `closed`. Default: `active`                                    |
 
 The `createdBy` field is automatically set to the authenticated user's ID. The `discretionary` source type is reserved for the system-seeded Discretionary Funding source and cannot be used in create requests.
 
@@ -4183,15 +4187,17 @@ Updates a budget source's fields. All fields are optional; only provided fields 
 }
 ```
 
-| Field          | Type           | Validation                                                                                    |
-| -------------- | -------------- | --------------------------------------------------------------------------------------------- |
-| `name`         | string         | 1-200 characters                                                                              |
-| `sourceType`   | string         | One of: `bank_loan`, `credit_line`, `savings`, `other` (note: `discretionary` is not allowed) |
-| `totalAmount`  | number         | Must be > 0                                                                                   |
-| `interestRate` | number \| null | 0-100 if provided; null clears the field                                                      |
-| `terms`        | string \| null | null clears the field                                                                         |
-| `notes`        | string \| null | null clears the field                                                                         |
-| `status`       | string         | One of: `active`, `exhausted`, `closed`                                                       |
+| Field            | Type           | Validation                                                                                    |
+| ---------------- | -------------- | --------------------------------------------------------------------------------------------- |
+| `name`           | string         | 1-200 characters                                                                              |
+| `sourceType`     | string         | One of: `bank_loan`, `credit_line`, `savings`, `other` (note: `discretionary` is not allowed) |
+| `totalAmount`    | number         | Must be > 0                                                                                   |
+| `interestRate`   | number \| null | 0-100 if provided; null clears the field                                                      |
+| `terms`          | string \| null | null clears the field                                                                         |
+| `notes`          | string \| null | null clears the field                                                                         |
+| `reference`      | string \| null | 0-200 characters; null clears the field                                                       |
+| `contactAddress` | string \| null | 0-500 characters; null clears the field                                                       |
+| `status`         | string         | One of: `active`, `exhausted`, `closed`                                                       |
 
 **Response** (200 OK):
 
@@ -6063,17 +6069,19 @@ Create a link between a Cornerstone entity and a Paperless-ngx document.
 
 ```json
 {
-  "entityType": "work_item",
+  "entityType": "invoice",
   "entityId": "550e8400-e29b-41d4-a716-446655440000",
-  "paperlessDocumentId": 42
+  "paperlessDocumentId": 42,
+  "attachmentType": "quotation"
 }
 ```
 
-| Field                 | Type   | Validation                                                     |
-| --------------------- | ------ | -------------------------------------------------------------- |
-| `entityType`          | string | Required. One of: `work_item`, `household_item`, `invoice`.    |
-| `entityId`            | string | Required. Must reference an existing entity of the given type. |
-| `paperlessDocumentId` | number | Required. Must be a positive integer.                          |
+| Field                 | Type                        | Validation                                                                                                                                                        |
+| --------------------- | --------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `entityType`          | string                      | Required. One of: `work_item`, `household_item`, `invoice`, `budget_source`, `subsidy_program`.                                                                   |
+| `entityId`            | string                      | Required. Must reference an existing entity of the given type.                                                                                                    |
+| `paperlessDocumentId` | number                      | Required. Must be a positive integer.                                                                                                                             |
+| `attachmentType`      | string \| null \| undefined | Optional. Only meaningful for `entityType='invoice'`. One of: `quotation`, `deposit`, `invoice`. Ignored for other entity types (normalized to null). Story #1877 |
 
 **Response** (201 Created):
 
@@ -6081,9 +6089,10 @@ Create a link between a Cornerstone entity and a Paperless-ngx document.
 {
   "documentLink": {
     "id": "a1b2c3d4-e5f6-7890-abcd-ef1234567890",
-    "entityType": "work_item",
+    "entityType": "invoice",
     "entityId": "550e8400-e29b-41d4-a716-446655440000",
     "paperlessDocumentId": 42,
+    "attachmentType": "quotation",
     "createdBy": {
       "id": "user-uuid",
       "displayName": "Admin User"
@@ -6111,10 +6120,10 @@ List all document links for a given entity, enriched with Paperless-ngx document
 
 **Query parameters:**
 
-| Parameter    | Type   | Required | Description                                      |
-| ------------ | ------ | -------- | ------------------------------------------------ |
-| `entityType` | string | Yes      | One of: `work_item`, `household_item`, `invoice` |
-| `entityId`   | string | Yes      | ID of the entity to get links for                |
+| Parameter    | Type   | Required | Description                                                                          |
+| ------------ | ------ | -------- | ------------------------------------------------------------------------------------ |
+| `entityType` | string | Yes      | One of: `work_item`, `household_item`, `invoice`, `budget_source`, `subsidy_program` |
+| `entityId`   | string | Yes      | ID of the entity to get links for                                                    |
 
 **Response** (200 OK):
 
@@ -6123,9 +6132,10 @@ List all document links for a given entity, enriched with Paperless-ngx document
   "documentLinks": [
     {
       "id": "a1b2c3d4-e5f6-7890-abcd-ef1234567890",
-      "entityType": "work_item",
+      "entityType": "invoice",
       "entityId": "550e8400-e29b-41d4-a716-446655440000",
       "paperlessDocumentId": 42,
+      "attachmentType": "invoice",
       "createdBy": {
         "id": "user-uuid",
         "displayName": "Admin User"
@@ -6196,6 +6206,61 @@ Returns an empty array `[]` when no documents are linked anywhere.
 | HTTP Status | Error Code     | When             |
 | ----------- | -------------- | ---------------- |
 | 401         | `UNAUTHORIZED` | No valid session |
+
+---
+
+#### `PATCH /api/document-links/:id`
+
+Tag, retag, or untag (clear) a document link's attachment type. This is used to categorize invoice source documents by their role (quotation, deposit, or invoice) in the cost claim report.
+
+Non-invoice entity types ignore the provided value and always store null (attachment typing is only meaningful for invoices). Story #1877.
+
+**Auth required**: Yes
+
+**URL parameters:**
+
+| Parameter | Type   | Description      |
+| --------- | ------ | ---------------- |
+| `id`      | string | Document link ID |
+
+**Request body:**
+
+```json
+{
+  "attachmentType": "quotation"
+}
+```
+
+| Field            | Type           | Validation                                                                        |
+| ---------------- | -------------- | --------------------------------------------------------------------------------- |
+| `attachmentType` | string \| null | Required. One of: `quotation`, `deposit`, `invoice`, or `null` to remove the tag. |
+
+**Response** (200 OK):
+
+```json
+{
+  "documentLink": {
+    "id": "a1b2c3d4-e5f6-7890-abcd-ef1234567890",
+    "entityType": "invoice",
+    "entityId": "550e8400-e29b-41d4-a716-446655440000",
+    "paperlessDocumentId": 42,
+    "attachmentType": "quotation",
+    "createdBy": {
+      "id": "user-uuid",
+      "displayName": "Admin User"
+    },
+    "createdAt": "2026-03-01T10:00:00.000Z"
+  }
+}
+```
+
+**Error responses:**
+
+| HTTP Status | Error Code         | When                         |
+| ----------- | ------------------ | ---------------------------- |
+| 400         | `VALIDATION_ERROR` | Invalid attachmentType value |
+| 401         | `UNAUTHORIZED`     | No valid session             |
+| 404         | `NOT_FOUND`        | Document link not found      |
 
 ---
 
@@ -7665,6 +7730,107 @@ Deletes a single preference by key.
 | ----------- | -------------- | ----------------------------------------------------- |
 | 401         | `UNAUTHORIZED` | No valid session                                      |
 | 404         | `NOT_FOUND`    | No preference with the given key exists for this user |
+
+---
+
+### Household Settings
+
+Application-level settings for household metadata consumed by the Bank Report Wizard and other features. These settings apply to the entire household (not per-user).
+
+#### Shared Types
+
+```typescript
+/** Household-wide settings for Bank Report Wizard and other features. */
+interface HouseholdSettings {
+  householdName: string | null;
+  householdAddress: string | null;
+}
+
+/** Request body for updating household settings. */
+interface UpdateHouseholdSettingsRequest {
+  householdName?: string | null;
+  householdAddress?: string | null;
+}
+```
+
+**Notes on settings:**
+
+- Both fields are nullable and optional in requests (partial updates supported)
+- Setting a field to `null` clears it; omitting a field leaves it unchanged
+- Settings return nulls before any values have been written (lazy initialization)
+- Story #1877: Initial use case is Bank Report Wizard sender metadata
+
+---
+
+#### `GET /api/settings`
+
+Returns current household settings.
+
+**Auth required**: Yes
+
+**Response** (200 OK):
+
+```json
+{
+  "settings": {
+    "householdName": "Johnson Family",
+    "householdAddress": "123 Main Street, Springfield, IL 62701, USA"
+  }
+}
+```
+
+**Notes:**
+
+- Returns nulls for any settings not yet configured
+- Does not require prior writes (settings are lazily initialized)
+
+**Error responses:**
+
+| HTTP Status | Error Code     | When             |
+| ----------- | -------------- | ---------------- |
+| 401         | `UNAUTHORIZED` | No valid session |
+
+---
+
+#### `PATCH /api/settings`
+
+Updates household settings. All fields are optional; only provided fields are updated.
+
+**Auth required**: Yes
+
+**Request body:**
+
+```json
+{
+  "householdName": "Johnson Family",
+  "householdAddress": "123 Main Street, Springfield, IL 62701, USA"
+}
+```
+
+| Field              | Type           | Validation                                           |
+| ------------------ | -------------- | ---------------------------------------------------- |
+| `householdName`    | string \| null | Optional. Max 200 characters; null clears the field. |
+| `householdAddress` | string \| null | Optional. Max 500 characters; null clears the field. |
+
+At least one field must be provided.
+
+**Response** (200 OK):
+
+```json
+{
+  "settings": {
+    "householdName": "Johnson Family",
+    "householdAddress": "123 Main Street, Springfield, IL 62701, USA"
+  }
+}
+```
+
+**Error responses:**
+
+| HTTP Status | Error Code         | When                                                   |
+| ----------- | ------------------ | ------------------------------------------------------ |
+| 400         | `VALIDATION_ERROR` | No fields provided, fields too long, or invalid values |
+| 401         | `UNAUTHORIZED`     | No valid session                                       |
 
 ---
 
