@@ -3606,14 +3606,25 @@ Generate a source report for a given budget source and report type.
 | `invoices[].allocatedAmount`                 | number         | Net contribution to this source for the report's status slice, rounded to 2dp. Negative for refund-adjustment lines. |
 | `invoices[].lineKind`                        | string         | `invoice` if allocatedAmount > 0, `refund-adjustment` if < 0                                                         |
 | `invoices[].isSplit`                         | boolean        | True iff this invoice's budget lines reference more than one distinct budget source                                  |
-| `invoices[].documents`                       | array          | Paperless-ngx document references for this invoice (filtered by document stage)                                      |
+| `invoices[].documents`                       | array          | Paperless-ngx document references for this invoice (filtered by document stage rule below)                           |
 | `invoices[].documents[].documentId`          | number         | Paperless-ngx document ID                                                                                            |
 | `invoices[].documents[].archiveSerialNumber` | number \| null | Archive serial number from Paperless-ngx (null if Paperless unreachable/unconfigured)                                |
 | `invoices[].documents[].title`               | string \| null | Document title from Paperless-ngx (null if Paperless unreachable/unconfigured)                                       |
 | `invoices[].documents[].attachmentType`      | string \| null | Document stage: `quotation`, `deposit`, `invoice`, or null for untagged                                              |
-| `totalAmount`                                | number         | Sum of all `allocatedAmount` values, computed from rounded per-line values                                           |
-| `unallocatedInvoices`                        | array          | Invoices matching the status slice but with no budget lines (not itemized to any source)                             |
-| `generatedAt`                                | string         | ISO 8601 timestamp when the report was generated                                                                     |
+
+**Document Filtering Rule:**
+
+Documents included in a report are determined by their `attachmentType` tag and the report type:
+
+- **Quotation-status invoices** (`invoice.status == 'quotation'`): Include documents tagged as `quotation`, plus all untagged documents
+- **In-slice deposit portions** (deposits whose status is in the report's target statuses): Include documents tagged as `deposit`, plus all untagged documents
+- **Residual non-quotation status** (invoices not in quotation status, with residual amount under in-slice statuses): Include documents tagged as `invoice`, plus all untagged documents
+- **Untagged documents** (attachmentType == null): Always included regardless of report type or status
+
+If an invoice has no documents or none survive filtering, the `documents` array is empty. Documents are never omitted entirely; they always appear (with null metadata if Paperless is unreachable).
+| `totalAmount` | number | Sum of all `allocatedAmount` values, computed from rounded per-line values |
+| `unallocatedInvoices` | array | Invoices matching the status slice but with no budget lines (not itemized to any source) |
+| `generatedAt` | string | ISO 8601 timestamp when the report was generated |
 
 **Paperless-ngx Degradation:**
 
