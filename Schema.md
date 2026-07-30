@@ -2269,7 +2269,7 @@ CREATE INDEX idx_invoices_date ON invoices(date);
 
 **Cascade behavior**: Deleting the parent invoice removes all associated deposits via `ON DELETE CASCADE`.
 
-**Migration files**: `server/src/db/migrations/0032_invoice_deposits.sql`, `server/src/db/migrations/0040_invoice_deposit_entry_type.sql`
+**Migration files**: `server/src/db/migrations/0032_invoice_deposits.sql`, `server/src/db/migrations/0040_invoice_deposit_entry_type.sql`, `server/src/db/migrations/0044_invoice_deposit_budget_source.sql`
 
 ```sql
 CREATE TABLE invoice_deposits (
@@ -2284,6 +2284,7 @@ CREATE TABLE invoice_deposits (
     CHECK(status IN ('pending', 'paid', 'claimed')),
   entry_type TEXT NOT NULL DEFAULT 'deposit'
     CHECK(entry_type IN ('deposit', 'refund')),
+  budget_source_id TEXT REFERENCES budget_sources(id) ON DELETE SET NULL,
   created_by TEXT REFERENCES users(id) ON DELETE SET NULL,
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL
@@ -2291,24 +2292,27 @@ CREATE TABLE invoice_deposits (
 
 CREATE INDEX idx_invoice_deposits_invoice_id
   ON invoice_deposits (invoice_id);
+CREATE INDEX idx_invoice_deposits_budget_source_id
+  ON invoice_deposits (budget_source_id);
 ```
 
 **Columns:**
 
-| Column         | Type | Constraints                         | Description                                                            |
-| -------------- | ---- | ----------------------------------- | ---------------------------------------------------------------------- |
-| `id`           | TEXT | PRIMARY KEY                         | UUID of the deposit                                                    |
-| `invoice_id`   | TEXT | NOT NULL, FK invoices(id) CASCADE   | Parent invoice; deleting the invoice removes this deposit              |
-| `amount`       | REAL | NOT NULL, > 0                       | Deposit or refund amount (stored positive; sign from entry_type)       |
-| `due_date`     | TEXT | NOT NULL                            | Due date in YYYY-MM-DD format                                          |
-| `paid_date`    | TEXT | nullable                            | Set when status transitions to `paid` or `claimed`. YYYY-MM-DD format. |
-| `claimed_date` | TEXT | nullable                            | Set only when status is `claimed`. YYYY-MM-DD format.                  |
-| `description`  | TEXT | nullable, max 500 chars (app-level) | Optional description of the deposit                                    |
-| `status`       | TEXT | NOT NULL, DEFAULT 'pending'         | One of: `pending`, `paid`, `claimed`                                   |
-| `entry_type`   | TEXT | NOT NULL, DEFAULT 'deposit'         | One of: `deposit`, `refund`. Story #1876: Immutable after creation.    |
-| `created_by`   | TEXT | FK users(id) SET NULL               | User who created the deposit; nullable if user deleted                 |
-| `created_at`   | TEXT | NOT NULL                            | ISO 8601 timestamp when created                                        |
-| `updated_at`   | TEXT | NOT NULL                            | ISO 8601 timestamp of last update                                      |
+| Column             | Type | Constraints                              | Description                                                                                   |
+| ------------------ | ---- | ---------------------------------------- | --------------------------------------------------------------------------------------------- |
+| `id`               | TEXT | PRIMARY KEY                              | UUID of the deposit                                                                           |
+| `invoice_id`       | TEXT | NOT NULL, FK invoices(id) CASCADE        | Parent invoice; deleting the invoice removes this deposit                                     |
+| `amount`           | REAL | NOT NULL, > 0                            | Deposit or refund amount (stored positive; sign from entry_type)                              |
+| `due_date`         | TEXT | NOT NULL                                 | Due date in YYYY-MM-DD format                                                                 |
+| `paid_date`        | TEXT | nullable                                 | Set when status transitions to `paid` or `claimed`. YYYY-MM-DD format.                        |
+| `claimed_date`     | TEXT | nullable                                 | Set only when status is `claimed`. YYYY-MM-DD format.                                         |
+| `description`      | TEXT | nullable, max 500 chars (app-level)      | Optional description of the deposit                                                           |
+| `status`           | TEXT | NOT NULL, DEFAULT 'pending'              | One of: `pending`, `paid`, `claimed`                                                          |
+| `entry_type`       | TEXT | NOT NULL, DEFAULT 'deposit'              | One of: `deposit`, `refund`. Story #1876: Immutable after creation.                           |
+| `budget_source_id` | TEXT | nullable, FK budget_sources(id) SET NULL | Optional direct link to a budget source (Story #1891). Tagged deposits are indexed by source. |
+| `created_by`       | TEXT | FK users(id) SET NULL                    | User who created the deposit; nullable if user deleted                                        |
+| `created_at`       | TEXT | NOT NULL                                 | ISO 8601 timestamp when created                                                               |
+| `updated_at`       | TEXT | NOT NULL                                 | ISO 8601 timestamp of last update                                                             |
 
 **Invariants:**
 
@@ -2318,6 +2322,7 @@ CREATE INDEX idx_invoice_deposits_invoice_id
 - `paid_date` is set (non-null) when `status IN ('paid', 'claimed')`
 - `claimed_date` is set (non-null) only when `status = 'claimed'`
 - `entry_type` is immutable after creation — PATCH requests including `entryType` succeed (200) but the field is silently stripped by AJV's `removeAdditional: true` before validation, leaving the stored value unchanged.
+- `budget_source_id` is optional and nullable. When non-null, the deposit is **tagged** to that budget source. Tagged deposits contribute 100% of their amount to their source in source-specific aggregations (independent of budget lines), even with zero budget lines for that source (Story #1891).
 
 **Refund Semantics (Story #1876):**
 
@@ -2398,6 +2403,29 @@ PRAGMA foreign_keys = ON;
 2. Migrates existing rows with `is_discretionary = 0`
 3. Seeds the system "Discretionary Funding" row with a well-known id (`discretionary-system`)
 4. Uses `WHERE NOT EXISTS` guard to be idempotent
+
+### Migration File (0044 -- Invoice Deposit Budget Source Link)
+
+`server/src/db/migrations/0044_invoice_deposit_budget_source.sql`
+
+```sql
+-- EPIC-18 Story #1891: Add direct optional deposit→source link (Story #1891)
+-- Nullable budget_source_id FK. No backfill — existing data defaults to NULL (untagged).
+-- Tagged deposits contribute 100% of their amount to their source in status-sliced
+-- rollups, even with zero budget lines for that source (independent aggregation rail).
+--
+-- ROLLBACK: ALTER TABLE invoice_deposits DROP COLUMN budget_source_id;
+
+ALTER TABLE invoice_deposits ADD COLUMN budget_source_id TEXT REFERENCES budget_sources(id) ON DELETE SET NULL;
+CREATE INDEX idx_invoice_deposits_budget_source_id ON invoice_deposits (budget_source_id);
+```
+
+Design rationale:
+
+- **`ON DELETE SET NULL`**: Deleting a budget source un-tags deposits; no changes to `deleteBudgetSource` endpoint.
+- **Nullable field**: Untagged deposits (budget_source_id = NULL) contribute pro-rata across deposit statuses. Tagged deposits contribute 100% to their source.
+- **Indexing**: Fast lookup of deposits by source for aggregations (source-report generation and budget source claimed/unclaimed calculations).
+- **No backfill**: Existing deposits remain untagged. New aggregation logic (Rail A + Rail B) handles mixed tagged/untagged sets.
 
 ---
 

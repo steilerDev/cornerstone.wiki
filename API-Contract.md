@@ -3216,6 +3216,7 @@ interface InvoiceDeposit {
   description: string | null; // max 500 chars
   status: InvoiceDepositStatus;
   entryType: InvoiceDepositEntryType; // 'deposit' | 'refund', default 'deposit', immutable after creation (Story #1876)
+  budgetSourceId: string | null; // Story #1891: optional direct link to a budget source; tagged deposits contribute 100% to their source
   createdBy: UserSummary | null;
   createdAt: string; // ISO 8601 datetime
   updatedAt: string; // ISO 8601 datetime
@@ -3591,29 +3592,43 @@ Generate a source report for a given budget source and report type.
 }
 ```
 
-| Field                                        | Type           | Description                                                                                                          |
-| -------------------------------------------- | -------------- | -------------------------------------------------------------------------------------------------------------------- |
-| `type`                                       | string         | Echoed report type (`budget-overview`, `claim`, or `proof-of-funds`)                                                 |
-| `source`                                     | object         | Budget source summary (id, name, sourceType, reference, contactAddress)                                              |
-| `invoices`                                   | array          | Invoices with budget lines linked to this source, filtered by report status slice                                    |
-| `invoices[].invoiceId`                       | string         | Invoice UUID                                                                                                         |
-| `invoices[].vendorId`                        | string         | Vendor UUID                                                                                                          |
-| `invoices[].vendorName`                      | string         | Vendor display name                                                                                                  |
-| `invoices[].invoiceNumber`                   | string \| null | Invoice number from the vendor (may be null)                                                                         |
-| `invoices[].date`                            | string         | Invoice date (YYYY-MM-DD)                                                                                            |
-| `invoices[].status`                          | string         | Invoice status (unchanged; shows the invoice's own status, not per-piece status)                                     |
-| `invoices[].invoiceAmount`                   | number         | Total invoice amount                                                                                                 |
-| `invoices[].allocatedAmount`                 | number         | Net contribution to this source for the report's status slice, rounded to 2dp. Negative for refund-adjustment lines. |
-| `invoices[].lineKind`                        | string         | `invoice` if allocatedAmount > 0, `refund-adjustment` if < 0                                                         |
-| `invoices[].isSplit`                         | boolean        | True iff this invoice's budget lines reference more than one distinct budget source                                  |
-| `invoices[].documents`                       | array          | Paperless-ngx document references for this invoice (filtered by document stage rule below)                           |
-| `invoices[].documents[].documentId`          | number         | Paperless-ngx document ID                                                                                            |
-| `invoices[].documents[].archiveSerialNumber` | number \| null | Archive serial number from Paperless-ngx (null if Paperless unreachable/unconfigured)                                |
-| `invoices[].documents[].title`               | string \| null | Document title from Paperless-ngx (null if Paperless unreachable/unconfigured)                                       |
-| `invoices[].documents[].attachmentType`      | string \| null | Document stage: `quotation`, `deposit`, `invoice`, or null for untagged                                              |
-| `totalAmount`                                | number         | Sum of all `allocatedAmount` values, computed from rounded per-line values                                           |
-| `unallocatedInvoices`                        | array          | Invoices matching the status slice but with no budget lines (not itemized to any source)                             |
-| `generatedAt`                                | string         | ISO 8601 timestamp when the report was generated                                                                     |
+| Field                                        | Type           | Description                                                                                                                                                                                                               |
+| -------------------------------------------- | -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `type`                                       | string         | Echoed report type (`budget-overview`, `claim`, or `proof-of-funds`)                                                                                                                                                      |
+| `source`                                     | object         | Budget source summary (id, name, sourceType, reference, contactAddress)                                                                                                                                                   |
+| `invoices`                                   | array          | Invoices with budget lines linked to this source, filtered by report status slice                                                                                                                                         |
+| `invoices[].invoiceId`                       | string         | Invoice UUID                                                                                                                                                                                                              |
+| `invoices[].vendorId`                        | string         | Vendor UUID                                                                                                                                                                                                               |
+| `invoices[].vendorName`                      | string         | Vendor display name                                                                                                                                                                                                       |
+| `invoices[].invoiceNumber`                   | string \| null | Invoice number from the vendor (may be null)                                                                                                                                                                              |
+| `invoices[].date`                            | string         | Invoice date (YYYY-MM-DD)                                                                                                                                                                                                 |
+| `invoices[].status`                          | string         | Invoice status (unchanged; shows the invoice's own status, not per-piece status)                                                                                                                                          |
+| `invoices[].invoiceAmount`                   | number         | Total invoice amount                                                                                                                                                                                                      |
+| `invoices[].allocatedAmount`                 | number         | Net contribution to this source for the report's status slice, rounded to 2dp. Negative for refund-adjustment lines. Combines Rail A (line-derived, excluding tagged deposits) + Rail B (tagged deposits 100% to source). |
+| `invoices[].lineKind`                        | string         | `invoice` if allocatedAmount > 0, `refund-adjustment` if < 0                                                                                                                                                              |
+| `invoices[].isSplit`                         | boolean        | True iff this invoice's budget lines reference more than one distinct budget source                                                                                                                                       |
+| `invoices[].budgetLines`                     | array          | Budget line subtraction rows: all ibl lines per invoice (even portion 0). Deposit-only invoices: []. Used client-side for exclusions (client subtracts from allocatedAmount).                                             |
+| `invoices[].budgetLines[].id`                | string         | Budget line ID                                                                                                                                                                                                            |
+| `invoices[].budgetLines[].description`       | string \| null | Budget line description or null                                                                                                                                                                                           |
+| `invoices[].budgetLines[].allocatedPortion`  | number         | Contribution of this line to the source in this report's status slice (subtraction-only, never independently summed)                                                                                                      |
+| `invoices[].budgetLines[].linkedItem`        | object \| null | Linked work item or household item: `{ type: 'work_item' \| 'household_item', id, name }` or null if unassigned                                                                                                           |
+| `invoices[].documents`                       | array          | Paperless-ngx document references for this invoice (filtered by document stage rule below)                                                                                                                                |
+| `invoices[].documents[].documentId`          | number         | Paperless-ngx document ID                                                                                                                                                                                                 |
+| `invoices[].documents[].archiveSerialNumber` | number \| null | Archive serial number from Paperless-ngx (null if Paperless unreachable/unconfigured)                                                                                                                                     |
+| `invoices[].documents[].title`               | string \| null | Document title from Paperless-ngx (null if Paperless unreachable/unconfigured)                                                                                                                                            |
+| `invoices[].documents[].attachmentType`      | string \| null | Document stage: `quotation`, `deposit`, `invoice`, or null for untagged                                                                                                                                                   |
+| `invoices[].deposits`                        | array          | Deposit rows: all deposits for this invoice, filtered server-side to untagged-or-this-source only. Informational (never summed).                                                                                          |
+| `invoices[].deposits[].id`                   | string         | Deposit ID                                                                                                                                                                                                                |
+| `invoices[].deposits[].amount`               | number         | Deposit/refund amount (stored positive; display logic applies sign from entryType)                                                                                                                                        |
+| `invoices[].deposits[].status`               | string         | Deposit status: `pending`, `paid`, `claimed`                                                                                                                                                                              |
+| `invoices[].deposits[].entryType`            | string         | `deposit` or `refund` (Story #1876)                                                                                                                                                                                       |
+| `invoices[].deposits[].dueDate`              | string         | Due date (YYYY-MM-DD)                                                                                                                                                                                                     |
+| `invoices[].deposits[].paidDate`             | string \| null | Paid date (YYYY-MM-DD) or null                                                                                                                                                                                            |
+| `invoices[].deposits[].claimedDate`          | string \| null | Claimed date (YYYY-MM-DD) or null                                                                                                                                                                                         |
+| `invoices[].deposits[].budgetSourceId`       | string \| null | Budget source UUID (if tagged to this source) or null (if untagged or tagged to another source). Story #1891.                                                                                                             |
+| `totalAmount`                                | number         | Sum of all `allocatedAmount` values, computed from rounded per-line values (Rail A + Rail B)                                                                                                                              |
+| `unallocatedInvoices`                        | array          | Invoices matching the status slice with zero budget lines for this source AND no tagged deposits to this source                                                                                                           |
+| `generatedAt`                                | string         | ISO 8601 timestamp when the report was generated                                                                                                                                                                          |
 
 **Document Filtering Rule:**
 
@@ -3774,19 +3789,21 @@ Creates a new deposit or refund for an invoice. The `createdBy` is automatically
   "entryType": "deposit",
   "status": "pending",
   "paidDate": null,
-  "claimedDate": null
+  "claimedDate": null,
+  "budgetSourceId": null
 }
 ```
 
-| Field         | Type   | Required | Validation                                                                 |
-| ------------- | ------ | -------- | -------------------------------------------------------------------------- |
-| `amount`      | number | Yes      | Must be > 0 (refunds stored positive; negation is display-time)            |
-| `dueDate`     | string | Yes      | ISO 8601 date (YYYY-MM-DD)                                                 |
-| `description` | string | No       | Max 500 characters                                                         |
-| `entryType`   | string | No       | One of: `deposit`, `refund`. Default: `deposit`. Immutable after creation. |
-| `status`      | string | No       | One of: `pending`, `paid`, `claimed`. Default: `pending`                   |
-| `paidDate`    | string | No       | ISO 8601 date (YYYY-MM-DD). Only valid when status is `paid` or `claimed`  |
-| `claimedDate` | string | No       | ISO 8601 date (YYYY-MM-DD). Only valid when status is `claimed`            |
+| Field            | Type   | Required | Validation                                                                                 |
+| ---------------- | ------ | -------- | ------------------------------------------------------------------------------------------ |
+| `amount`         | number | Yes      | Must be > 0 (refunds stored positive; negation is display-time)                            |
+| `dueDate`        | string | Yes      | ISO 8601 date (YYYY-MM-DD)                                                                 |
+| `description`    | string | No       | Max 500 characters                                                                         |
+| `entryType`      | string | No       | One of: `deposit`, `refund`. Default: `deposit`. Immutable after creation.                 |
+| `status`         | string | No       | One of: `pending`, `paid`, `claimed`. Default: `pending`                                   |
+| `paidDate`       | string | No       | ISO 8601 date (YYYY-MM-DD). Only valid when status is `paid` or `claimed`                  |
+| `claimedDate`    | string | No       | ISO 8601 date (YYYY-MM-DD). Only valid when status is `claimed`                            |
+| `budgetSourceId` | string | No       | Budget source UUID or null. Links this deposit to a source for aggregations (Story #1891). |
 
 **Invariants** (two independent sum limits):
 
@@ -3853,18 +3870,20 @@ Updates a deposit. All fields are optional; only provided fields are updated. Th
   "dueDate": "2026-04-05",
   "description": "Revised first installment",
   "status": "paid",
-  "paidDate": "2026-04-02"
+  "paidDate": "2026-04-02",
+  "budgetSourceId": null
 }
 ```
 
-| Field         | Type           | Validation                                                                |
-| ------------- | -------------- | ------------------------------------------------------------------------- |
-| `amount`      | number         | Must be > 0. Sum of all deposits must not exceed invoice total.           |
-| `dueDate`     | string         | ISO 8601 date (YYYY-MM-DD)                                                |
-| `description` | string \| null | Max 500 characters; null clears the field                                 |
-| `status`      | string         | One of: `pending`, `paid`, `claimed`. Transitions must be allowed.        |
-| `paidDate`    | string \| null | ISO 8601 date (YYYY-MM-DD). Only valid when status is `paid` or `claimed` |
-| `claimedDate` | string \| null | ISO 8601 date (YYYY-MM-DD). Only valid when status is `claimed`           |
+| Field            | Type           | Validation                                                                                    |
+| ---------------- | -------------- | --------------------------------------------------------------------------------------------- |
+| `amount`         | number         | Must be > 0. Sum of all deposits must not exceed invoice total.                               |
+| `dueDate`        | string         | ISO 8601 date (YYYY-MM-DD)                                                                    |
+| `description`    | string \| null | Max 500 characters; null clears the field                                                     |
+| `status`         | string         | One of: `pending`, `paid`, `claimed`. Transitions must be allowed.                            |
+| `paidDate`       | string \| null | ISO 8601 date (YYYY-MM-DD). Only valid when status is `paid` or `claimed`                     |
+| `claimedDate`    | string \| null | ISO 8601 date (YYYY-MM-DD). Only valid when status is `claimed`                               |
+| `budgetSourceId` | string \| null | Budget source UUID or null. Editable regardless of deposit status or edit-mode (Story #1891). |
 
 **State Machine & Date Side-Effects:**
 
@@ -4161,6 +4180,12 @@ interface BudgetSourceResponse {
 - The residual contributes `ibl.itemizedAmount × ((invoice.amount − Σ d.amount) / invoice.amount)` under the parent invoice's `status`.
 - Zero-deposit invoices behave identically to before: 100% of `ibl.itemizedAmount` contributes under the parent invoice's `status`.
 - Implemented in `server/src/services/shared/depositAggregateUtils.ts`.
+
+**Tagged-deposit aggregation (Story #1891):** Source reports use two independent aggregation rails:
+
+- **Rail A (line-derived, pro-rata excluding tagged)**: Each `invoice_budget_lines` row's contribution for the source uses the pro-rata split above, BUT deposits with non-null `budget_source_id` are excluded from the pro-rata pool entirely. The residual (unaccounted invoice portion) uses the remaining deposits + pro-rata. This rail produces zero contribution to the source if the invoice has zero budget lines for that source and only tagged deposits to other sources.
+- **Rail B (deposit-direct, 100% to source)**: The sum of all `invoice_deposits` rows where `budget_source_id = sourceId`, signed by `entryType` (`deposit` = +, `refund` = -), filtered to the report's target status slice (e.g., `claimed`, `paid`, or `pending` depending on report type). These deposits contribute 100% of their amount to their source, independent of budget lines. A deposit-only invoice (zero ibls for source) appears in the report if it has ≥1 tagged deposit.
+- **Combined**: `allocatedAmount = round2dp(railA + railB)`. `lineKind` derives from the combined sign. `unallocatedInvoices` excludes invoices with ≥1 tagged deposit to the source.
 
 ---
 
