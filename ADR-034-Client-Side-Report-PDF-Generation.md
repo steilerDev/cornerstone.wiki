@@ -12,7 +12,7 @@ The Bank Report Wizard (mini-epic "Bank Report Wizard", stories #1878/#1879) pro
 2. An **overview table** — one row per invoice/budget line (vendor, invoice number, date, invoice amount, allocated amount, budget source, appendix marker), plus footnotes for documents that could not be attached.
 3. An **appendix** — the original invoice PDFs, fetched from Paperless-ngx and appended page-for-page behind the generated pages.
 
-Part 3 is the constraint that shapes everything else: the deliverable is not a rendered document, it is a **generated document merged with foreign PDFs that already exist in Paperless**. Any solution must both *author* pages and *splice in* pages from arbitrary third-party PDFs.
+Part 3 is the constraint that shapes everything else: the deliverable is not a rendered document, it is a **generated document merged with foreign PDFs that already exist in Paperless**. Any solution must both _author_ pages and _splice in_ pages from arbitrary third-party PDFs.
 
 The wizard is also interactive. Step 4 offers options (attach documents on/off, include zero-allocation lines, grouping) and shows a live preview in an iframe. The product requirement is **"whatever is previewed is what ships"** — the bytes in the preview must be byte-identical to the bytes that are downloaded or uploaded back to Paperless. This rules out any design where preview and export are separate render passes.
 
@@ -20,13 +20,13 @@ Deployment context matters as much as the feature: Cornerstone is a **single Doc
 
 ### Alternatives Considered
 
-| Option                                              | Where it runs | Can merge foreign PDFs   | Container cost                                        | Native binaries          | Preview fidelity                              |
-| --------------------------------------------------- | ------------- | ------------------------ | ----------------------------------------------------- | ------------------------ | --------------------------------------------- |
-| **pdfmake + pdf-lib in the browser** (chosen)       | Client        | Yes (pdf-lib `copyPages`) | None                                                  | No (pure JS)             | Exact — preview *is* the artifact              |
-| Puppeteer / headless Chromium HTML→PDF              | Server        | No (needs a second tool)  | Very high (~300MB+ Chromium, sandbox/`--no-sandbox`)   | Yes (Chromium binary)    | Approximate (re-render per request)            |
-| PDFKit (or pdfmake) on the server                   | Server        | No (needs pdf-lib anyway) | Moderate (CPU/RSS spikes on the only process)         | No                       | Approximate (needs a preview endpoint + cache) |
-| Server-side pdfmake **+ pdf-lib**                   | Server        | Yes                       | Moderate; adds a stateful preview/temp-file lifecycle | No                       | Only via a cached-artifact endpoint            |
-| jsPDF in the browser                                | Client        | Partial/awkward           | None                                                  | No                       | Exact                                          |
+| Option                                        | Where it runs | Can merge foreign PDFs    | Container cost                                        | Native binaries       | Preview fidelity                               |
+| --------------------------------------------- | ------------- | ------------------------- | ----------------------------------------------------- | --------------------- | ---------------------------------------------- |
+| **pdfmake + pdf-lib in the browser** (chosen) | Client        | Yes (pdf-lib `copyPages`) | None                                                  | No (pure JS)          | Exact — preview _is_ the artifact              |
+| Puppeteer / headless Chromium HTML→PDF        | Server        | No (needs a second tool)  | Very high (~300MB+ Chromium, sandbox/`--no-sandbox`)  | Yes (Chromium binary) | Approximate (re-render per request)            |
+| PDFKit (or pdfmake) on the server             | Server        | No (needs pdf-lib anyway) | Moderate (CPU/RSS spikes on the only process)         | No                    | Approximate (needs a preview endpoint + cache) |
+| Server-side pdfmake **+ pdf-lib**             | Server        | Yes                       | Moderate; adds a stateful preview/temp-file lifecycle | No                    | Only via a cached-artifact endpoint            |
+| jsPDF in the browser                          | Client        | Partial/awkward           | None                                                  | No                    | Exact                                          |
 
 ### Evaluation
 
@@ -40,7 +40,7 @@ Deployment context matters as much as the feature: Cornerstone is a **single Doc
 
 **Puppeteer / headless Chromium (rejected).** Adds a platform-specific Chromium binary — a direct violation of the dependency policy's no-native-binaries rule for build/render tooling (CLAUDE.md, ADR-004), and a known hazard in the ARM64-emulated dev environment. It would multiply the image size several-fold, add a sandbox/`--no-sandbox` security decision to the container, and become a recurring CVE-patching surface. It still cannot append foreign PDF pages, so pdf-lib (or similar) would be needed anyway. Rejected outright.
 
-**PDFKit / pdfmake on the server (rejected).** Pure JS and dependency-policy-clean, but it buys nothing the client does not already provide while costing: (a) a new preview endpoint with an artifact cache or temp-file lifecycle, (b) a per-toggle round trip that ships every generated PDF over the wire twice (preview, then export), (c) render CPU and peak RSS on the single process, and (d) the loss of the byte-identity guarantee unless the preview artifact is itself retained and re-served. Since a server-side design would *still* need pdf-lib for the appendix, the only difference from the chosen design is where the bytes are built — and the server is the worse place at this scale.
+**PDFKit / pdfmake on the server (rejected).** Pure JS and dependency-policy-clean, but it buys nothing the client does not already provide while costing: (a) a new preview endpoint with an artifact cache or temp-file lifecycle, (b) a per-toggle round trip that ships every generated PDF over the wire twice (preview, then export), (c) render CPU and peak RSS on the single process, and (d) the loss of the byte-identity guarantee unless the preview artifact is itself retained and re-served. Since a server-side design would _still_ need pdf-lib for the appendix, the only difference from the chosen design is where the bytes are built — and the server is the worse place at this scale.
 
 **jsPDF (rejected).** Viable for simple output, but its declarative table/layout story is weaker than pdfmake's document-definition model (which the cover letter and 7-column overview lean on heavily), and it does not solve foreign-page merging either.
 
@@ -63,13 +63,13 @@ No server-side PDF dependency is added, and no new API endpoint is introduced �
 
 | Module              | Role                                                                      |
 | ------------------- | ------------------------------------------------------------------------- |
-| `loader.ts`         | Lazy `import()` of both packages, promise-cached; owns vfs/font wiring     |
-| `shared.ts`         | Page header/footer builders, table layout constants, PDF-local formatters  |
-| `coverLetterPdf.ts` | Pure function: report -> cover-letter `Content[]`                          |
-| `overviewPdf.ts`    | Pure function: report -> overview-table `Content[]`                        |
-| `merge.ts`          | Orchestration: fetch documents, build, pdfmake render, pdf-lib merge       |
-| `sinks.ts`          | Output: browser download / preview blob URL / upload to Paperless          |
-| `types.ts`          | `ReportPdfOptions`, `GeneratedReport`, `SkippedDocument`                   |
+| `loader.ts`         | Lazy `import()` of both packages, promise-cached; owns vfs/font wiring    |
+| `shared.ts`         | Page header/footer builders, table layout constants, PDF-local formatters |
+| `coverLetterPdf.ts` | Pure function: report -> cover-letter `Content[]`                         |
+| `overviewPdf.ts`    | Pure function: report -> overview-table `Content[]`                       |
+| `merge.ts`          | Orchestration: fetch documents, build, pdfmake render, pdf-lib merge      |
+| `sinks.ts`          | Output: browser download / preview blob URL / upload to Paperless         |
+| `types.ts`          | `ReportPdfOptions`, `GeneratedReport`, `SkippedDocument`                  |
 
 The content builders are **pure functions**. They therefore cannot call React hooks, which has a direct consequence: anything locale- or configuration-dependent must be **threaded in as a parameter**, not read from a module default. Builders take `t: TFunction` and a resolved `{ formatCurrency, formatDate }` pair supplied by the page from `useFormatters()`. Reaching for the bare `formatCurrency`/`formatDate` module exports inside a builder silently falls back to `en-US` + `EUR`, ignoring both the user's locale and the `CURRENCY` env config — see the Lessons section.
 
@@ -114,11 +114,44 @@ Minimum bar for a generated-document pipeline:
 Each of these was found by probing the real libraries, and each maps to one of the rules above:
 
 - **B1 — unbounded regeneration loop.** `regeneratePdf`'s `useCallback` deps included `previewUrl`, and the callback itself set `previewUrl` from `URL.createObjectURL` — which returns a **unique** string per call. The debounce effect depended on the callback, closing a self-retriggering cycle: 6 full report generations in 2.5s idle, growing without bound, each one re-fetching every linked Paperless document over HTTP. The suite was green solely because the test mocked `createPreviewUrl` with a **constant** return: React bails out of re-render on `Object.is`-equal state, so the cycle terminated at 2 calls in the test and never in the browser. **Generalizable rule:** when a mocked function's return value flows into `setState` and that state sits in a `useCallback` dep array that an effect depends on, the mock must return unique values and the test must assert idle stability.
-- **B2 — German overview table overflowed A4 and clipped its last column.** `widths: ['auto', …]` imposes no total constraint. Measured on the real layout: `en` `_minWidth` 504.4pt (2% headroom against 515.28pt), **`de` 553.7pt — overflows by 38pt**, leaving ~4pt for the final column. The driver was header labels (`Zugeordneter Betrag` vs `Allocated Amount`), not data. **Generalizable rule:** layout bugs in generated documents are locale-dependent and German is consistently the worst case; assert real-layout widths for every locale. Note that long *multi-word* values do not widen an `auto` column (pdfmake's `_minWidth` is the widest single word, so it wraps) — headers are the risk.
+- **B2 — German overview table overflowed A4 and clipped its last column.** `widths: ['auto', …]` imposes no total constraint. Measured on the real layout: `en` `_minWidth` 504.4pt (2% headroom against 515.28pt), **`de` 553.7pt — overflows by 38pt**, leaving ~4pt for the final column. The driver was header labels (`Zugeordneter Betrag` vs `Allocated Amount`), not data. **Generalizable rule:** layout bugs in generated documents are locale-dependent and German is consistently the worst case; assert real-layout widths for every locale. Note that long _multi-word_ values do not widen an `auto` column (pdfmake's `_minWidth` is the widest single word, so it wraps) — headers are the risk.
 - **B3 — amounts and dates ignored locale and `CURRENCY`.** Two causes: (a) `t(bodyKey, { total: report.totalAmount })` — the i18n config sets only `escapeValue: false` with no `format` function, so i18next interpolated a bare `1234.56` as the headline figure of a bank-facing letter; (b) the pure builders called the module-default `formatCurrency`/`formatDate` exports, so a `de` instance with `CURRENCY=CHF` rendered `€1,234.56` / `Jan 10, 2026` in the PDF while the screen beside it showed `CHF 1.234,56` / `10.01.2026`. **Generalizable rule:** pure export/report builders cannot use `useFormatters()`, so resolved formatters must be threaded in as parameters, and interpolated money/date placeholders must be pre-formatted before reaching `t()`.
 - **B4 — marker namespace collision.** `*N` was used for two independent counters in one document (appendix numbers and skipped-document footnotes), and the footnotes were orphaned — no row referenced them and the owning invoice id was discarded. **Generalizable rule:** a document has one marker/footnote numbering source, and every footnote is referenced from the row that owns it.
 - **B5 — stale export after failed regeneration.** The catch path nulled `previewUrl` but kept `previewBlob`, and the export buttons were gated only on `isRegenerating`. So "uncheck Attach documents → generation fails → download" yielded a PDF that still had the documents attached — breaking the exact invariant the feature exists to guarantee. **Generalizable rule:** the preview-equals-export invariant must hold on the error path too.
 - **M4 — the root cause.** No test rendered the real builders through the real library; `loader.test.ts` rendered only `{ text: 'hello' }`. That single gap is why B2 and B3 survived three review rounds. One integration test piping `buildCoverLetterContent` + `buildOverviewContent` into a real `pdfMake.createPdf(...).getBlob()` for both locales closes the whole class.
+
+## Addendum: report language is decoupled from the UI locale (story #1899)
+
+The report's language is chosen per-run in the wizard's Settings step and is **independent of the app's ambient locale**. Exactly two locale-bound artifacts are built in `ReportWizardPage.tsx` and threaded into the pipeline; nothing inside `reportPdf/` is locale-aware on its own:
+
+- `reportT = i18n.getFixedT(reportLanguage, 'budget')` — synchronous because `client/src/i18n/index.ts` statically imports both the `en` and `de` bundles into one `resources` object. **Never call `i18n.changeLanguage()` to switch report language** — that mutates the app UI.
+- `reportFormatters = createFormatters(localeTag, currency)` (`client/src/lib/formatters.ts`). `useFormatters()` is a thin wrapper over the same factory, so screen and report formatting cannot diverge in implementation, only in bound locale.
+
+Two properties of `reportPdf/` make this work and **must be preserved**: no module under it uses ambient `i18n`, raw `Intl.`, or `toLocale*`; and every translation key it passes to `t` is bare (`sourceReports.*` in the `budget` namespace), never namespace-prefixed. A single `t('common:…')` call or raw `Intl` use inside `reportPdf/` silently leaks the UI locale into the exported PDF.
+
+**Discriminator for new strings — the export test:** does this exact string appear in the exported PDF? If yes it follows the **report** language wherever it captions that data (including responsive/mobile variants of the same caption — otherwise the language flips at a breakpoint). Screen-reader affordance sentences (`ariaLabel`, `resetAriaLabel`) are wholly **UI** language. Never splice a report-language noun into a UI-language sentence.
+
+## Addendum: content layers — baseline → AI → user overrides (stories #1900, #1901)
+
+An editable content model sits between the API response and the pdfmake builders. The layer order is load-bearing:
+
+```
+SourceReportResponse
+  --buildReportContent(report, includedIds, useCase, reportT, reportFormatters, opts)-->  ReportContent   (layer 1: baseline)
+  --applyAiContent(content, aiContent | null)-->                                          ReportContent   (layer 2: AI, optional)
+  --applyOverrides(content, overrides)-->                                                 ReportContent   (layer 3: user edits)
+  --generateReportPdf(...)-->                                                             Blob
+```
+
+- **`buildReportContent` owns all text derivation**, including `includedTotal` and per-status subtotals. `merge.ts` / `overviewPdf.ts` / `coverLetterPdf.ts` are pure layout with zero derivation.
+- **`applyAiContent` folds AI output into the baseline, not into the overrides map.** This is deliberate: overrides carry "the user edited this" semantics (the edited-dot indicator, per-field reset, and the discard-confirm guard). AI text placed in `overrides` would mark every generated field as user-edited, offer a reset that reverts to non-AI text, and be silently wiped by the step 1–4 change guard. Empty strings from the generator fall back to the baseline value rather than blanking a field.
+- **`applyOverrides` is pure**, ignores unknown keys, and recomputes `coverLetter.signature` from `sender` (the one derived-field invariant). Override keys: `coverLetter.{sender,recipient,reference,subject,body}` and `row.<invoiceId>.{usageText,attachmentsNote}`.
+- **Translated labels live in the model.** `ReportContentLabels` is built once with `reportT` in `buildReportContent` and consumed by both the on-screen editor and `overviewPdf`, so a second consumer cannot drift. When adding a consumer, check which `t` it receives.
+- **Two independent references by design:** `coverLetter.reference` (editable) vs `sourceInfo.referenceText` (the overview block's read-only Reference line). Both baseline off `report.source.reference`; editing the letter does not change the table.
+
+**AI generation is server-side and stateless** (`POST /api/source-reports/generate-content`, story #1901). The server re-fetches the report from the database rather than trusting client-supplied invoice data; the client sends only selection (`includedInvoiceIds`, `excludedLineIds`), report `type`, `sourceId`, and `language`. Nothing is persisted — the response exists only to seed layer 2. It reuses the single LLM gateway (`server/src/services/budgetExtraction/`) rather than introducing a second provider path; the system prompt treats all invoice-derived text as untrusted data and forbids acting on instructions embedded in it.
+
+**Monetary-unit invariant across the AI seam.** Report amounts (`allocatedAmount`, `totalAmount`, `allocatedPortion`) are **major currency units rounded to 2 dp**, never minor units/cents. Any value handed to the prompt builder must already be in that convention and must be rendered without a further scale factor. The included total shown in the letter and the total shown in the overview table are the same number, so the server's total must mirror `applyLineExclusions` + `buildReportContent` exactly: round per invoice (`Math.round((allocatedAmount − excludedPortion) * 100) / 100`), then sum. **Generalizable rule:** when a monetary value crosses a module boundary, its unit belongs in the type's JSDoc, and a test must assert the rendered string, not just the numeric field.
 
 ## Consequences
 
@@ -134,7 +167,7 @@ Each of these was found by probing the real libraries, and each maps to one of t
 **More difficult:**
 
 - **~2MB of lazily-loaded JavaScript**, dominated by the base64 Roboto vfs. It is kept out of the initial bundle by a **fragile, easily-broken invariant** (`import type` only outside `loader.ts`) that must be re-verified with the grep guard on every change. A single careless static import regresses initial load for every page in the app.
-- **Merge memory is client-side and unbounded by design.** Every appendix document is fetched fully into memory and parsed by pdf-lib. The practical ceiling is the browser tab, with the server's 50MB multipart cap (`server/src/app.ts`) bounding only the *upload* of the finished report — a merged report larger than that cannot be pushed back into Paperless even though it generated fine. Large-claim reports (dozens of multi-megabyte invoices) are the risk case; document fetching is currently serial, which is slow but keeps peak memory lower than a parallel fetch would.
+- **Merge memory is client-side and unbounded by design.** Every appendix document is fetched fully into memory and parsed by pdf-lib. The practical ceiling is the browser tab, with the server's 50MB multipart cap (`server/src/app.ts`) bounding only the _upload_ of the finished report — a merged report larger than that cannot be pushed back into Paperless even though it generated fine. Large-claim reports (dozens of multi-megabyte invoices) are the risk case; document fetching is currently serial, which is slow but keeps peak memory lower than a parallel fetch would.
 - **Typography is Roboto-only.** Any other family requires shipping and registering additional font files, adding further weight to the async chunk. Font choice is therefore effectively frozen for generated documents, independent of the app's on-screen type (Style Guide, ux-designer's domain).
 - **Generation quality depends on the client.** Old or memory-constrained browsers, and mobile tabs in particular, may struggle with a large merge. There is no server-side fallback path.
 - **Two libraries to keep current** rather than one, and their combined 27-package subtree must be re-verified as pure-JS on every upgrade (Dependabot handles the bumps).
