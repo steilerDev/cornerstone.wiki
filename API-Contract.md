@@ -49,7 +49,7 @@ Returns deployment-level configuration that the client needs for rendering. This
 | `currency`           | string  | ISO 4217 currency code configured via the `CURRENCY` environment variable.                                                |
 | `vatRate`            | number  | VAT/sales-tax rate as a fraction (e.g. `0.19` = 19%) configured via the `VAT_RATE` environment variable. Default: `0.19`. |
 | `autoItemizeEnabled` | boolean | `true` when `LLM_BASE_URL`, `LLM_API_KEY`, and `LLM_MODEL` are all set. Controls visibility of the auto-itemize UI.       |
-| `llmEnabled`         | boolean | Same condition as `autoItemizeEnabled`, under a name that is not auto-itemize-specific. Story #1901.                       |
+| `llmEnabled`         | boolean | Same condition as `autoItemizeEnabled`, under a name that is not auto-itemize-specific. Story #1901.                      |
 
 > **Which flag to use.** `llmEnabled` and `autoItemizeEnabled` are always equal — both mean "`LLM_BASE_URL`, `LLM_API_KEY`, and `LLM_MODEL` are all set". `llmEnabled` is the preferred field for any new LLM-backed feature; `autoItemizeEnabled` is retained only for the existing auto-itemize UI and should be treated as deprecated. New code must not introduce a third alias — if the two ever need to diverge (per-feature LLM toggles), that is a contract change requiring an ADR, not a new boolean.
 
@@ -3663,7 +3663,7 @@ If an invoice has no documents or none survive filtering, the `documents` array 
 
 #### `POST /api/source-reports/mark-claimed`
 
-Mark a batch of invoices as claimed. Updates both the invoices and their deposits in a single transaction. All work is atomic—any error rolls back all changes.
+Mark invoices as claimed within a budget source scope, with source-scoped deposit sweep. Updates both invoices and their deposits in a single transaction. All work is atomic—any error rolls back all changes.
 
 **Auth required**: Yes
 
@@ -3671,13 +3671,17 @@ Mark a batch of invoices as claimed. Updates both the invoices and their deposit
 
 ```json
 {
-  "invoiceIds": ["inv-1", "inv-2"]
+  "sourceId": "src-123",
+  "invoiceIds": ["inv-1", "inv-2"],
+  "depositIds": ["dep-1", "dep-2", "dep-3"]
 }
 ```
 
-| Field        | Type  | Required | Validation                               |
-| ------------ | ----- | -------- | ---------------------------------------- |
-| `invoiceIds` | array | Yes      | Array of invoice UUIDs. Must have ≥1 ID. |
+| Field        | Type   | Required | Validation                                                                                                                                         |
+| ------------ | ------ | -------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `sourceId`   | string | Yes      | Budget source UUID (1+ chars)                                                                                                                      |
+| `invoiceIds` | array  | Yes      | Array of invoice UUIDs. Must have ≥1 ID.                                                                                                           |
+| `depositIds` | array  | Yes      | Array of deposit UUIDs. May be empty (always required field). Server filters to sweep-eligible deposits (budgetSourceId === null OR === sourceId). |
 
 **Response** (200 OK):
 
@@ -3695,18 +3699,24 @@ Mark a batch of invoices as claimed. Updates both the invoices and their deposit
 
 **Claimability Rules:**
 
-An invoice is claimable if:
+An invoice (from `invoiceIds`) is claimable if:
 
 1. Status is `pending` or `paid`, OR
-2. Status is `claimed` AND it has ≥1 deposit whose current status allows claiming (per ALLOWED_TRANSITIONS)
+2. It has ≥1 sweep-eligible deposit whose current status allows claiming (per ALLOWED_TRANSITIONS)
 
-Quotation-status invoices and already-claimed invoices with no claimable deposits are non-claimable.
+This makes quotation invoices with sweepable deposits claimable (Story #1896), and already-claimed invoices with claimable deposits claimable.
+
+**Deposit Sweep Scope:**
+
+Only deposits with `budgetSourceId === null` (untagged) OR `budgetSourceId === sourceId` (tagged to this source) are swept. Deposits tagged to another budget source are never modified by this operation.
 
 **Behavior:**
 
-- Invoices with status `pending` or `paid` → flipped to `claimed`; diary event fired (if enabled)
-- Invoices with status `claimed` but claimable deposits → invoices left unchanged; only claimable deposits flipped to `claimed`
-- All deposits whose ALLOWED_TRANSITIONS include `claimed` → flipped to `claimed`; `claimedDate = today()` (YYYY-MM-DD); `paidDate` preserved (never cleared)
+- **Invoices with status `pending` or `paid` AND no other-source budget line interest** → flipped to `claimed`; diary event fired (if enabled)
+- **Invoices with status `pending` or `paid` BUT other-source budget line interest** → left unchanged; only sweep-eligible deposits flipped (deposit-only close-out; see Story #1895)
+- **Quotation-status invoices** → left unchanged; only sweep-eligible deposits flipped (deposit-only close-out; see Story #1896)
+- **Already-claimed invoices** → left unchanged; only sweep-eligible deposits flipped (deposit-only close-out)
+- **All sweep-eligible deposits whose ALLOWED_TRANSITIONS include `claimed`** → flipped to `claimed`; `claimedDate = today()` (YYYY-MM-DD); `paidDate` preserved (never cleared); diary event fired (if enabled)
 
 **Error responses:**
 
