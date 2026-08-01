@@ -3679,8 +3679,8 @@ Mark invoices as claimed within a budget source scope, with source-scoped deposi
 
 | Field        | Type   | Required | Validation                                                                                                                                         |
 | ------------ | ------ | -------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `sourceId`   | string | Yes      | Budget source UUID (1+ chars)                                                                                                                      |
-| `invoiceIds` | array  | Yes      | Array of invoice UUIDs. Must have ≥1 ID.                                                                                                           |
+| `sourceId`   | string | Yes      | Budget source UUID (1+ chars). Must exist in the system.                                                                                            |
+| `invoiceIds` | array  | Yes      | Array of invoice UUIDs. May be empty (see validation rules below).                                                                                  |
 | `depositIds` | array  | Yes      | Array of deposit UUIDs. May be empty (always required field). Server filters to sweep-eligible deposits (budgetSourceId === null OR === sourceId). |
 
 **Response** (200 OK):
@@ -3706,6 +3706,10 @@ An invoice (from `invoiceIds`) is claimable if:
 
 This makes quotation invoices with sweepable deposits claimable (Story #1896), and already-claimed invoices with claimable deposits claimable.
 
+**Other-Source Budget Line Interest:**
+
+The "other-source budget line interest" check (used to determine the invoice flip rule in **Behavior** below) examines only budget lines with a non-null `budget_source_id` that differs from the operation's `sourceId`. Budget lines with a NULL `budget_source_id` (unattributed to any specific source) are deliberately NOT counted as "other-source interest" — they do not prevent the invoice from being claimed.
+
 **Deposit Sweep Scope:**
 
 Only deposits with `budgetSourceId === null` (untagged) OR `budgetSourceId === sourceId` (tagged to this source) are swept. Deposits tagged to another budget source are never modified by this operation.
@@ -3718,12 +3722,18 @@ Only deposits with `budgetSourceId === null` (untagged) OR `budgetSourceId === s
 - **Already-claimed invoices** → left unchanged; only sweep-eligible deposits flipped (deposit-only close-out)
 - **All sweep-eligible deposits whose ALLOWED_TRANSITIONS include `claimed`** → flipped to `claimed`; `claimedDate = today()` (YYYY-MM-DD); `paidDate` preserved (never cleared); diary event fired (if enabled)
 
+**Request Validation Rules:**
+
+- At least one of `invoiceIds` or `depositIds` must be non-empty; it is an error to provide both as empty arrays.
+- `sourceId` must refer to an existing budget source; if not found, the request returns 404.
+
 **Error responses:**
 
 | HTTP Status | Error Code               | When                                                                                                                                     |
 | ----------- | ------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------- |
-| 400         | `VALIDATION_ERROR`       | Empty `invoiceIds` array or missing field                                                                                                |
+| 400         | `VALIDATION_ERROR`       | Both `invoiceIds` and `depositIds` arrays are empty, or missing required field                                                            |
 | 401         | `UNAUTHORIZED`           | No valid session                                                                                                                         |
+| 404         | `NOT_FOUND`              | `sourceId` does not refer to an existing budget source                                                                                   |
 | 409         | `INVOICES_NOT_CLAIMABLE` | One or more invoices are not claimable. Details: `{ invoiceIds: [...offending IDs...] }` — NO rows are modified if this error is thrown. |
 
 ---
