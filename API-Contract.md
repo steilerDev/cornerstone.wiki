@@ -3618,7 +3618,7 @@ Generate a source report for a given budget source and report type.
 | `invoices[].budgetLines[].linkedItem`        | object \| null | Linked work item or household item: `{ type: 'work_item' \| 'household_item', id, name, areaId, areaName }` or null if unassigned                                                                                                                                                                                                                             |
 | `invoices[].budgetLines[].linkedItem.areaId` | string \| null | ID of the item's own leaf area (the direct area assignment), or null if the item has no area assignment                                                                                                                                                      |
 | `invoices[].budgetLines[].linkedItem.areaName` | string \| null | Name of the item's own leaf area (the direct area assignment), or null if the item has no area assignment. Never a parent-area path — always the leaf area name only.                                                                                             |
-| `invoices[].documents`                       | array          | Paperless-ngx document references for this invoice (filtered by document stage rule below)                                                                                                                                                                                                                                                                     |
+| `invoices[].documents`                       | array          | Paperless-ngx document references for this invoice (filtered by the attachment-tier rule below, Story #1930)                                                                                                                                                                                                                                                    |
 | `invoices[].documents[].documentId`          | number         | Paperless-ngx document ID                                                                                                                                                                                                                                                                                                                                      |
 | `invoices[].documents[].archiveSerialNumber` | number \| null | Archive serial number from Paperless-ngx (null if Paperless unreachable/unconfigured)                                                                                                                                                                                                                                                                          |
 | `invoices[].documents[].title`               | string \| null | Document title from Paperless-ngx (null if Paperless unreachable/unconfigured)                                                                                                                                                                                                                                                                                 |
@@ -3636,16 +3636,27 @@ Generate a source report for a given budget source and report type.
 | `unallocatedInvoices`                        | array          | Invoices matching the status slice with zero budget lines for this source AND no tagged deposits to this source                                                                                                                                                                                                                                                |
 | `generatedAt`                                | string         | ISO 8601 timestamp when the report was generated                                                                                                                                                                                                                                                                                                               |
 
-**Document Filtering Rule:**
+**Attachment Tier Rule (Story #1930):**
 
-Documents included in a report are determined by their `attachmentType` tag and the report type:
+Documents form an ordered evidentiary tier, and each report type declares a tier floor. A document is embedded in the report iff its tier is at or above the report type's floor:
 
-- **Quotation-status invoices** (`invoice.status == 'quotation'`): Include documents tagged as `quotation`, plus all untagged documents
-- **In-slice deposit portions** (deposits whose status is in the report's target statuses): Include documents tagged as `deposit`, plus all untagged documents
-- **Residual non-quotation status** (invoices not in quotation status, with residual amount under in-slice statuses): Include documents tagged as `invoice`, plus all untagged documents
-- **Untagged documents** (attachmentType == null): Always included regardless of report type or status
+| Tier | `attachmentType` |
+| ---- | ----------------- |
+| 1 (weakest) | `quotation` |
+| 2 | `deposit` |
+| 3 (strongest) | `invoice` |
 
-If an invoice has no documents or none survive filtering, the `documents` array is empty. Documents are never omitted entirely; they always appear (with null metadata if Paperless is unreachable).
+| Report type | Tier floor | Embeds |
+| ----------- | ---------- | ------ |
+| `budget-overview` | quotation (1) | `quotation`, `deposit`, `invoice` |
+| `claim` | deposit (2) | `deposit`, `invoice` — never `quotation` |
+| `proof-of-funds` | invoice (3) | `invoice` only |
+
+`attachmentType: null` (untagged/legacy) is treated as **tier `invoice` (3)** — the strongest tier — so untagged documents are included in every report type. This is deliberate: null links are legacy/ambiguous data (pre-Story-#1877 links, or the invoice detail page's "Add Document" picker when the user skipped the type choice), not known-weak evidence; treating null as the weakest tier would silently drop attachments from claim/proof-of-funds reports for existing data.
+
+The rule depends only on the report `type` and the document's own `attachmentType` — it does **not** consult the invoice's status, the deposit split, or the report's target-status slice. Implemented once, in `server/src/services/shared/attachmentTierUtils.ts` (`isDocumentIncludedForReportType`) — do not hard-code a report type's floor at a second site.
+
+If an invoice has no documents or none survive filtering, the `documents` array is empty. Documents are never omitted for any other reason; they always appear (with null metadata if Paperless is unreachable).
 
 **Paperless-ngx Degradation:**
 
