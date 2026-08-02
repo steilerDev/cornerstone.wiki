@@ -3828,6 +3828,7 @@ Generate AI-assisted report content: a cover letter and factual descriptions for
 - Currency is sourced from the `CURRENCY` environment variable (exposed via `/api/config`)
 - `descriptions` is keyed by the invoice IDs the server accepted from `includedInvoiceIds`; a client must not assume a key exists for an ID that was filtered out
 - Length limits: `letterSubject` 150, `letterBody` 2000, per-invoice `description` 200 characters. The limit stated in the prompt and the limit enforced by the response validator are the same value by construction — both derive from `REPORT_CONTENT_LIMITS` in `server/src/services/budgetExtraction/contentLimits.ts` (#1931). An overlong field is truncated to the limit, never rejected; a response omitting any requested invoice ID is rejected with `LLM_INVALID_RESPONSE`
+- `letterBody` is plain prose: no markdown, no bullet or numbered lists, no HTML tags, no bold/italic markers, paragraphs separated by a single blank line only. This is instructed at the prompt level in `REPORT_CONTENT_SYSTEM_PROMPT` rule 4 (`server/src/services/budgetExtraction/prompts.ts`, #1932) — it is not an enforced guarantee. The response validator truncates for length but does not strip markup, so a model that drifts from the instruction can still return formatting characters in `letterBody`
 - Requires the LLM gateway to be configured. Clients should gate the UI on `llmEnabled` from `GET /api/config` rather than relying on the `LLM_NOT_CONFIGURED` error path
 
 ---
