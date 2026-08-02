@@ -3753,7 +3753,7 @@ Only deposits with `budgetSourceId === null` (untagged) OR `budgetSourceId === s
 
 #### `POST /api/source-reports/generate-content`
 
-Generate AI-assisted report content: a cover letter and factual descriptions for invoices. Story #1901.
+Generate AI-assisted report content: a cover letter and factual descriptions for invoices. Story #1901, revised by #1931.
 
 **Auth required**: Yes
 
@@ -3790,11 +3790,11 @@ Generate AI-assisted report content: a cover letter and factual descriptions for
 }
 ```
 
-| Field           | Type   | Description                                                                                                          |
-| --------------- | ------ | -------------------------------------------------------------------------------------------------------------------- |
-| `letterSubject` | string | Professional cover letter subject line (max 200 chars, truncated if exceeded).                                       |
-| `letterBody`    | string | Formal cover letter body (max 3000 chars, truncated if exceeded). Generated in requested language.                   |
-| `descriptions`  | object | Map of `invoiceId` → factual description (max 300 chars each, truncated if exceeded). Only included invoices appear. |
+| Field           | Type   | Description                                                                        |
+| --------------- | ------ | ----------------------------------------------------------------------------------- |
+| `letterSubject` | string | Professional cover letter subject line.                                            |
+| `letterBody`    | string | Formal cover letter body. Generated in requested language.                         |
+| `descriptions`  | object | Map of `invoiceId` → usage description. Only included invoices appear.             |
 
 **Behavior:**
 
@@ -3827,7 +3827,7 @@ Generate AI-assisted report content: a cover letter and factual descriptions for
 - Language selection controls the generated letter's language, independent of input data language
 - Currency is sourced from the `CURRENCY` environment variable (exposed via `/api/config`)
 - `descriptions` is keyed by the invoice IDs the server accepted from `includedInvoiceIds`; a client must not assume a key exists for an ID that was filtered out
-- Length limits are two-tier and deliberately slack: the prompt instructs the model to stay within 150 / 2000 / 200 characters (subject / body / description), while the response validator truncates at 200 / 3000 / 300. A model that slightly overshoots is truncated rather than rejected; a model that omits any requested invoice ID is rejected with `LLM_INVALID_RESPONSE`
+- Length limits: `letterSubject` 150, `letterBody` 2000, per-invoice `description` 200 characters. The limit stated in the prompt and the limit enforced by the response validator are the same value by construction — both derive from `REPORT_CONTENT_LIMITS` in `server/src/services/budgetExtraction/contentLimits.ts` (#1931). An overlong field is truncated to the limit, never rejected; a response omitting any requested invoice ID is rejected with `LLM_INVALID_RESPONSE`
 - Requires the LLM gateway to be configured. Clients should gate the UI on `llmEnabled` from `GET /api/config` rather than relying on the `LLM_NOT_CONFIGURED` error path
 
 ---
@@ -9887,3 +9887,4 @@ interface BackupSchedulerStatusResponse {
 | 2026-03-06 | Household Item Response Shapes, Household Item Endpoints, Budget Endpoints | PR #516 (Issue #509) replaced `HouseholdItemCategory` enum with string type (FK to `household_item_categories` table). Added 5 CRUD endpoints for `/api/household-item-categories`. Updated category field docs in GET/POST/PATCH to reference category IDs. Added `budgetCategoryId` auto-assign note to HI budget POST. Wiki was not updated alongside the implementation. | Updated `HouseholdItemCategory` type from enum to string. Added `HouseholdItemCategoryEntity` interface. Added "Household Item Category Endpoints" section. Updated category filter, POST, and PATCH field docs to reference category IDs. Updated JSON examples. Added `budgetCategoryId` auto-assign note to HI budget POST endpoint.                                                                                           |
 | 2026-06-16 | Orientation Endpoints                                                      | The full `/api/orientations` CRUD surface (added by Issue #1674 / PR #1676) was never documented in the API Contract. PR #1725 (Issue #1723) then expanded the `GET /api/orientations` `search` parameter from name-only to name-OR-description matching, surfacing the gap.                                                                                                 | Backfilled the entire "Orientation Endpoints" section (response shape + all five CRUD endpoints) with the current `search` semantics documented as name-or-description, case-insensitive. Source of truth: `server/src/routes/orientations.ts` + `orientationService.listOrientations`.                                                                                                                                           |
 | 2026-07-30 | Source Report Response Shape, Tagged-deposit aggregation                   | PR #1894 review found the wiki's Rail A description encoded the pre-fix, double-counting residual semantics ("deposits with non-null `budget_source_id` are excluded from the pro-rata pool entirely"), and `invoices[].isSplit` was documented as budget-line-derived only, while commit 86a9770a widened it to a UNION over budget lines AND tagged deposits.              | Rewrote the Rail A bullet: a tagged deposit loses only its pro-rata line apportionment and stays in the residual denominator (matching legacy `splitByDeposits`); added the cross-source reconciliation invariant with a worked example. Rewrote `isSplit` to the union-of-both-arms definition. Source of truth: `splitByDepositsExcludingTagged` + the isSplit UNION query in `sourceReportService.ts`.                         |
+| 2026-08-02 | `POST /api/source-reports/generate-content` Response Shape                | PR #1944 review found the page still documented the pre-#1931 two-tier length caps (`letterSubject` 200, `letterBody` 3000, `descriptions` 300) and described the prompt/validator divergence as deliberate ("Length limits are two-tier and deliberately slack"), inviting its reintroduction after PR #1944 collapsed both to a single source of truth.                    | Updated the response field table to plain descriptions with no restated numbers. Rewrote the length-limits bullet to state the single set of values (150/2000/200) and name `REPORT_CONTENT_LIMITS` in `server/src/services/budgetExtraction/contentLimits.ts` as the sole source of truth. Updated the endpoint's story reference to "Story #1901, revised by #1931". Left the unrelated prompt-input truncation note (500/300 chars, `reportContentGenerationService.ts`) untouched.                                        |
