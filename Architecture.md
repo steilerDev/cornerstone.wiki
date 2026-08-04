@@ -403,11 +403,25 @@ All configuration is via environment variables:
 
 OIDC is enabled when all four OIDC variables are set.
 
-The login rate limit (`POST /api/auth/login`) is keyed on the client IP. Behind a reverse proxy,
-`TRUST_PROXY=true` is required for the real client IP to be resolved — otherwise every request
-appears to come from the proxy and the limit is effectively shared across all clients. The
-first-user setup endpoint (`POST /api/auth/setup`) has a separate, fixed limit of 5 requests per
-15 minutes and is not configurable.
+The login rate limit (`POST /api/auth/login`) is keyed on the client address **after
+normalization** — IPv4 addresses key per-address, IPv4-mapped IPv6 addresses are unwrapped to their
+dotted IPv4 form, and all other IPv6 addresses are truncated to their **/64 network prefix** so that
+an entire IPv6 allocation shares one bucket. Behind a reverse proxy, `TRUST_PROXY=true` is required
+for the real client address to be resolved — otherwise every request appears to come from the proxy
+and the limit is effectively shared across all clients. The first-user setup endpoint
+(`POST /api/auth/setup`) has a separate, fixed limit of 5 requests per 15 minutes and is not
+configurable.
+
+Normalization is `@fastify/rate-limit`'s `normalizeIP` (subnet width from its `ipv6Subnet` option,
+default `64`). **The invariant is that the rate-limit key is always `normalizeIP`-normalized**;
+`rateLimitPlugin` satisfies it by defining **no** `keyGenerator`, leaving the library's default
+(`normalizeIP(req.ip, params.ipv6Subnet)`) in force. A `keyGenerator` that returns `request.ip`
+verbatim skips the /64 truncation and lets an attacker rotate addresses within their own prefix to
+bypass the limit — that regression was **CVE-2026-15144** (issue #1995, fixed in PR #1998 by removing
+the override). Hand-rolling `X-Forwarded-For` / `X-Real-IP` parsing inside a `keyGenerator` is also
+unnecessary, since `TRUST_PROXY` already makes `request.ip` reflect those headers. See
+[API Contract → Rate-Limit Key](API-Contract#rate-limit-key) for the per-form key table and the rules
+any future `keyGenerator` must follow.
 
 ### Paperless-ngx
 
@@ -507,3 +521,11 @@ The database schema and API contract evolve incrementally as each epic is implem
 
 - [Schema](Schema) -- current database schema documentation
 - [API Contract](API-Contract) -- current REST API specification
+
+---
+
+## Deviation Log
+
+| Date       | Page Section                 | Deviation                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         | Resolution                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
+| ---------- | ---------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 2026-08-04 | Environment Variables (Auth) | The login rate-limit paragraph said the limit "is keyed on the client IP", presenting the raw address as the bucket key. That was never accurate for IPv6 under `@fastify/rate-limit` 11.2.0, whose default `keyGenerator` normalizes `request.ip` (IPv4-mapped unwrapping plus /64 truncation). The wording also invited the CVE-2026-15144 regression (issue #1995): a custom `keyGenerator` returning `request.ip` verbatim reads as a faithful implementation of the documented behaviour while silently removing the /64 grouping that prevents bypass via address rotation within an attacker's own prefix. | Wiki was outdated and misleading; code (after PR #1998) is correct. Rewrote the paragraph to describe the normalized key (IPv4 per-address, IPv4-mapped unwrapped, other IPv6 truncated to the /64 prefix), recorded that `rateLimitPlugin` intentionally defines no `keyGenerator`, noted that hand-rolled `X-Forwarded-For`/`X-Real-IP` parsing is redundant under `TRUST_PROXY`, and cross-linked the API Contract's "Rate-Limit Key" table. Source of truth: `normalizeIP`/`defaultKeyGenerator` in `@fastify/rate-limit` 11.2.0 (`defaultIPv6Subnet = 64`) and `server/src/plugins/rateLimitPlugin.ts`. This Deviation Log table did not previously exist on this page and was created by this entry. |
