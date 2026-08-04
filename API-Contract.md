@@ -8778,7 +8778,7 @@ Unlike `POST /api/invoices/:invoiceId/auto-itemize` (which is keyed on an existi
 | 502         | `LLM_INVALID_RESPONSE`     | LLM returned malformed extraction result                   |
 | 502         | `LLM_UPSTREAM_ERROR`       | LLM service error                                          |
 | 502         | `PAPERLESS_UNREACHABLE`    | Cannot fetch the document from Paperless-ngx               |
-| 503         | `LLM_NOT_CONFIGURED`       | LLM gateway not configured (`autoItemizeEnabled` is false) |
+| 503         | `LLM_NOT_CONFIGURED`       | LLM gateway not configured (`llmEnabled` is false) |
 | 503         | `PAPERLESS_NOT_CONFIGURED` | Paperless-ngx integration not configured                   |
 
 ---
@@ -8959,7 +8959,7 @@ This endpoint is **client-orchestrated**: all numeric fields (`totalAmount`, `qu
 | 502         | `LLM_UNREACHABLE`      | LLM service unavailable                                                                                                         |
 | 502         | `LLM_INVALID_RESPONSE` | LLM returned a malformed summarization result                                                                                   |
 | 502         | `LLM_UPSTREAM_ERROR`   | LLM service error                                                                                                               |
-| 503         | `LLM_NOT_CONFIGURED`   | LLM gateway not configured (`autoItemizeEnabled` is false)                                                                      |
+| 503         | `LLM_NOT_CONFIGURED`   | LLM gateway not configured (`llmEnabled` is false)                                                                              |
 
 ---
 
