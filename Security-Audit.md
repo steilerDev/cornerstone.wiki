@@ -85,14 +85,22 @@ Send unlimited POST requests to `/api/auth/login` with varying passwords; no thr
 Install `@fastify/rate-limit` and apply a preHandler on auth endpoints:
 
 ```typescript
-await app.register(import('@fastify/rate-limit'), {
+import rateLimit, { normalizeIP } from '@fastify/rate-limit';
+
+await fastify.register(rateLimit, {
   max: 10,
   timeWindow: '1 minute',
-  keyGenerator: (req) => req.ip,
+  // Always normalize the key via the library's own normalizeIP so that IPv6 /64
+  // normalization is applied regardless of the identity-check gate in the library.
+  // The ?? 'unknown' guard prevents TypeError when request.ip is null at runtime.
+  keyGenerator: (request) => normalizeIP(request.ip ?? 'unknown'),
 });
 ```
 
 Apply with `{ config: { rateLimit: { max: 5, timeWindow: '1 minute' } } }` on login and setup routes.
+
+> **Note (updated 2026-08-04)**: Do not use `keyGenerator: (req) => req.ip` — that pattern was
+> the root cause of CVE-2026-15144 (GHSA-grpc-p53c-r64v, CVSS 7.3). Always use `normalizeIP`.
 
 **Risk if Unaddressed**:
 Credential brute-force is technically possible, though mitigated by bcrypt/Argon2 cost and the self-hosted, low-exposure deployment model.
@@ -1712,7 +1720,12 @@ Each distinct host-part address within the same /64 allocation receives a full, 
 **Remediation**:
 Remove the custom `keyGenerator` entirely, allowing `@fastify/rate-limit` 11.2.0's default key generator to apply /64 normalization automatically. The default generator uses `req.ip` (which respects Fastify's `trustProxy` configuration) and normalizes any IPv6 address to its /64 prefix before keying.
 
-Fixed in PR #1998 — the 13-line custom `keyGenerator` was deleted, restoring the library default. A regression test was added asserting that two addresses in the same /64 subnet (`2001:db8::1` and `2001:db8::2`) share a single rate-limit bucket and decrement it together.
+Fixed across two PRs:
+
+- **PR #1998** — deleted the 13-line custom `keyGenerator`, restoring the library default. A regression test was added asserting that two addresses in the same /64 subnet (`2001:db8::1` and `2001:db8::2`) share a single rate-limit bucket and decrement it together.
+- **PR #1999** (follow-up) — the deletion exposed that `normalizeIP(undefined)` throws a TypeError (`ip.toLowerCase()` on line 1 of the library). Fastify's `request.ip` is typed `string` but can be `undefined` at runtime (destroyed socket, empty `proxyAddr.all()` list). A null-safe `keyGenerator: (request) => normalizeIP(request.ip ?? 'unknown')` was added, preserving /64 normalization while guarding the null path.
+
+The invariant is: **the rate-limit key must always be produced by `normalizeIP`** (from `@fastify/rate-limit`) to guarantee IPv6 /64 normalization. The `?? 'unknown'` fallback is required because the library's type says `string` but the runtime value can be `undefined`.
 
 **Risk if Unaddressed**:
 An attacker with a single IPv6 /64 allocation (assigned to any ordinary residential or cloud customer) could perform unlimited credential stuffing against login, password-change, and DAV token endpoints, fully bypassing the brute-force protection that was believed to be in place.
@@ -1765,3 +1778,4 @@ _No separate design-phase findings; security was reviewed inline with each imple
 | 2026-06-15 | Story #1679 — Paperless-first invoice creation with LLM auto-itemize (PR #1681) — 4 informational findings; findings #29 (OCR cap) and #30 (lines maxItems) resolved | security-engineer |
 | 2026-06-15 | Story #1674 — Mobile photo upload / Orientations entity (PR #1676) — 2 informational findings (param minLength, Member write access)                                 | security-engineer |
 | 2026-08-04 | fix(security): IPv6 /64 rate-limit bypass CVE-2026-15144 (PR #1998) — High finding, resolved same day                                                                | security-engineer |
+| 2026-08-04 | fix(security): null-safe normalizeIP keyGenerator follow-up (PR #1999) — APPROVED; 1 low (null path untested), 1 informational (ipv6Subnet drift risk); stale L91 snippet corrected in this page | security-engineer |
