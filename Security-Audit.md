@@ -57,6 +57,7 @@ This page documents all security findings for Cornerstone, maintained by the `se
 | [lines array in commit mode has no maxItems bound](#informational-lines-array-in-commit-mode-has-no-maxitems-bound)                                                  | Informational | Resolved | #1550 #1681       |
 | [Move fields (newWorkItemId / newHouseholdItemId) allow empty string](#low-move-fields-newworkitemid--newhouseholditemid-allow-empty-string)                         | Low           | Open     | #1554             |
 | [WIB and HIB PATCH schemas missing minProperties: 1](#informational-wib-and-hib-patch-schemas-missing-minproperties-1)                                               | Informational | Open     | #1554             |
+| [IPv6 /64 subnet rate-limit bypass via custom keyGenerator (CVE-2026-15144)](#high-ipv6-64-subnet-rate-limit-bypass-via-custom-keygenerator-cve-2026-15144)           | High          | Resolved | #1998             |
 
 ---
 
@@ -1674,6 +1675,50 @@ No data loss or corruption. Spurious no-op updates with a stale `updatedAt` touc
 
 ---
 
+### [HIGH] IPv6 /64 Subnet Rate-Limit Bypass via Custom keyGenerator (CVE-2026-15144)
+
+**OWASP Category**: A07 — Identification & Authentication Failures
+**Severity**: High
+**Status**: Resolved
+**Date Found**: 2026-08-04
+**Date Resolved**: 2026-08-04
+
+**Description**:
+The custom `keyGenerator` in `rateLimitPlugin.ts` returned `request.ip` verbatim (e.g., `2001:db8::1`) as the rate-limit key. Because the key was the full IPv6 address string rather than its /64 subnet prefix, an attacker on a /64 allocation could rotate through up to 2^64 distinct source addresses — each treated as a separate bucket — and bypass rate limits on all auth endpoints entirely. This is classified as GHSA-grpc-p53c-r64v (CVSS 7.3, CWE-307 Brute Force / CWE-770 Unrestricted Resource Allocation) and assigned CVE-2026-15144.
+
+Endpoints affected:
+- `POST /api/auth/setup` (max 5 per 15 minutes)
+- `POST /api/auth/login` (max 20 per 15 minutes, configurable)
+- `PUT /api/users/:id/password` (max 10 per 15 minutes)
+- `POST /api/dav-tokens` (max 10 per hour)
+
+`@fastify/rate-limit` 11.2.0 introduced built-in IPv6 /64 normalization in its default key generator, but the custom `keyGenerator` that was in place bypassed this normalization entirely.
+
+**Affected Files**:
+
+- `server/src/plugins/rateLimitPlugin.ts` — custom `keyGenerator` returned raw `request.ip` string without /64 normalization
+
+**Proof of Concept**:
+
+```
+POST /api/auth/login (from 2001:db8::1) → 200/401, x-ratelimit-remaining: 19
+POST /api/auth/login (from 2001:db8::2) → 200/401, x-ratelimit-remaining: 19  # separate bucket — bypass
+...
+POST /api/auth/login (from 2001:db8::ffff) → 200/401, x-ratelimit-remaining: 19  # still fresh bucket
+```
+
+Each distinct host-part address within the same /64 allocation receives a full, unshared rate-limit window, allowing unlimited credential stuffing from a single IPv6 /64 prefix.
+
+**Remediation**:
+Remove the custom `keyGenerator` entirely, allowing `@fastify/rate-limit` 11.2.0's default key generator to apply /64 normalization automatically. The default generator uses `req.ip` (which respects Fastify's `trustProxy` configuration) and normalizes any IPv6 address to its /64 prefix before keying.
+
+Fixed in PR #1998 — the 13-line custom `keyGenerator` was deleted, restoring the library default. A regression test was added asserting that two addresses in the same /64 subnet (`2001:db8::1` and `2001:db8::2`) share a single rate-limit bucket and decrement it together.
+
+**Risk if Unaddressed**:
+An attacker with a single IPv6 /64 allocation (assigned to any ordinary residential or cloud customer) could perform unlimited credential stuffing against login, password-change, and DAV token endpoints, fully bypassing the brute-force protection that was believed to be in place.
+
+---
+
 ## Design Review Phase
 
 _No separate design-phase findings; security was reviewed inline with each implementation PR._
@@ -1719,3 +1764,4 @@ _No separate design-phase findings; security was reviewed inline with each imple
 | 2026-05-22 | Story #1553 — Full edit + linked-item move for invoice budget lines (PR #1554)                                                                                       | security-engineer |
 | 2026-06-15 | Story #1679 — Paperless-first invoice creation with LLM auto-itemize (PR #1681) — 4 informational findings; findings #29 (OCR cap) and #30 (lines maxItems) resolved | security-engineer |
 | 2026-06-15 | Story #1674 — Mobile photo upload / Orientations entity (PR #1676) — 2 informational findings (param minLength, Member write access)                                 | security-engineer |
+| 2026-08-04 | fix(security): IPv6 /64 rate-limit bypass CVE-2026-15144 (PR #1998) — High finding, resolved same day                                                                | security-engineer |
