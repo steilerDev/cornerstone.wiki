@@ -102,16 +102,29 @@ The cookie is set on successful login (local or OIDC) and cleared on logout.
 
 ### Environment Variables (Auth)
 
-| Variable             | Default  | Description                                                                        |
-| -------------------- | -------- | ---------------------------------------------------------------------------------- |
-| `SESSION_DURATION`   | `604800` | Session lifetime in seconds (default: 7 days)                                      |
-| `SECURE_COOKIES`     | `true`   | Set `Secure` flag on cookies; set to `false` for local dev without TLS             |
-| `OIDC_ISSUER`        | (none)   | OIDC provider issuer URL (e.g., `https://auth.example.com/realms/main`)            |
-| `OIDC_CLIENT_ID`     | (none)   | OIDC client ID                                                                     |
-| `OIDC_CLIENT_SECRET` | (none)   | OIDC client secret                                                                 |
-| `OIDC_REDIRECT_URI`  | (none)   | OIDC callback URL (e.g., `https://cornerstone.example.com/api/auth/oidc/callback`) |
+| Variable                 | Default      | Description                                                                           |
+| ------------------------ | ------------ | ------------------------------------------------------------------------------------- |
+| `SESSION_DURATION`       | `604800`     | Session lifetime in seconds (default: 7 days)                                         |
+| `SECURE_COOKIES`         | `true`       | Set `Secure` flag on cookies; set to `false` for local dev without TLS                |
+| `TRUST_PROXY`            | `false`      | Trust `X-Forwarded-*` headers from a reverse proxy                                    |
+| `AUTH_RATE_LIMIT_MAX`    | `20`         | Login endpoint rate limit: max requests per IP per window (positive integer)          |
+| `AUTH_RATE_LIMIT_WINDOW` | `15 minutes` | Login endpoint rate limit: time window (`ms`-library format, e.g. `15 minutes`, `1h`) |
+| `OIDC_ISSUER`            | (none)       | OIDC provider issuer URL (e.g., `https://auth.example.com/realms/main`)               |
+| `OIDC_CLIENT_ID`         | (none)       | OIDC client ID                                                                        |
+| `OIDC_CLIENT_SECRET`     | (none)       | OIDC client secret                                                                    |
+| `OIDC_REDIRECT_URI`      | (none)       | OIDC callback URL (e.g., `https://cornerstone.example.com/api/auth/oidc/callback`)    |
 
 OIDC is enabled when all four OIDC variables (`OIDC_ISSUER`, `OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET`, `OIDC_REDIRECT_URI`) are set. If any are missing, OIDC endpoints return 404.
+
+### Rate Limiting (Auth)
+
+`POST /api/auth/login` is rate limited per client IP, configured via `AUTH_RATE_LIMIT_MAX` and
+`AUTH_RATE_LIMIT_WINDOW`. Exceeding the limit returns `429` with the standard error shape and code
+`RATE_LIMIT_EXCEEDED`, alongside the standard `x-ratelimit-limit`, `x-ratelimit-remaining`,
+`x-ratelimit-reset`, and `retry-after` response headers. Behind a reverse proxy, `TRUST_PROXY=true`
+is required for the limit to be keyed on the real client IP rather than the proxy's.
+
+`POST /api/auth/setup` has a separate, fixed limit of 5 requests per 15 minutes (not configurable).
 
 ---
 
@@ -9891,3 +9904,4 @@ interface BackupSchedulerStatusResponse {
 | 2026-06-16 | Orientation Endpoints                                                      | The full `/api/orientations` CRUD surface (added by Issue #1674 / PR #1676) was never documented in the API Contract. PR #1725 (Issue #1723) then expanded the `GET /api/orientations` `search` parameter from name-only to name-OR-description matching, surfacing the gap.                                                                                                 | Backfilled the entire "Orientation Endpoints" section (response shape + all five CRUD endpoints) with the current `search` semantics documented as name-or-description, case-insensitive. Source of truth: `server/src/routes/orientations.ts` + `orientationService.listOrientations`.                                                                                                                                                                                                |
 | 2026-07-30 | Source Report Response Shape, Tagged-deposit aggregation                   | PR #1894 review found the wiki's Rail A description encoded the pre-fix, double-counting residual semantics ("deposits with non-null `budget_source_id` are excluded from the pro-rata pool entirely"), and `invoices[].isSplit` was documented as budget-line-derived only, while commit 86a9770a widened it to a UNION over budget lines AND tagged deposits.              | Rewrote the Rail A bullet: a tagged deposit loses only its pro-rata line apportionment and stays in the residual denominator (matching legacy `splitByDeposits`); added the cross-source reconciliation invariant with a worked example. Rewrote `isSplit` to the union-of-both-arms definition. Source of truth: `splitByDepositsExcludingTagged` + the isSplit UNION query in `sourceReportService.ts`.                                                                              |
 | 2026-08-02 | `POST /api/source-reports/generate-content` Response Shape                 | PR #1944 review found the page still documented the pre-#1931 two-tier length caps (`letterSubject` 200, `letterBody` 3000, `descriptions` 300) and described the prompt/validator divergence as deliberate ("Length limits are two-tier and deliberately slack"), inviting its reintroduction after PR #1944 collapsed both to a single source of truth.                    | Updated the response field table to plain descriptions with no restated numbers. Rewrote the length-limits bullet to state the single set of values (150/2000/200) and name `REPORT_CONTENT_LIMITS` in `server/src/services/budgetExtraction/contentLimits.ts` as the sole source of truth. Updated the endpoint's story reference to "Story #1901, revised by #1931". Left the unrelated prompt-input truncation note (500/300 chars, `reportContentGenerationService.ts`) untouched. |
+| 2026-08-04 | Environment Variables (Auth)                                               | While documenting the new `AUTH_RATE_LIMIT_MAX`/`AUTH_RATE_LIMIT_WINDOW` variables (PR #1989), the auth env-var table was found to be missing `TRUST_PROXY`, which has existed since the session work and is load-bearing for the per-IP login rate limit. Separately, the table still documents `OIDC_REDIRECT_URI`, which does not exist in `server/src/plugins/config.ts` — the callback URL is derived from `EXTERNAL_URL` (falling back to the request host), and OIDC is enabled by three variables, not four.                                                     | Added the `TRUST_PROXY` row plus a "Rate Limiting (Auth)" subsection covering the 429 shape, headers, and the proxy caveat. Source of truth: `server/src/plugins/config.ts`, `server/src/plugins/rateLimitPlugin.ts`, `server/src/routes/auth.ts`. The `OIDC_REDIRECT_URI` / `EXTERNAL_URL` discrepancy is **not yet resolved** — it spans this page, the Architecture page, and the CLAUDE.md env-var table, and was left out of PR #1989 to keep that PR scoped. Flagged for a dedicated follow-up.                                                                        |

@@ -389,16 +389,25 @@ All configuration is via environment variables:
 
 ### Authentication & Sessions
 
-| Variable             | Default  | Description                                                                        |
-| -------------------- | -------- | ---------------------------------------------------------------------------------- |
-| `SESSION_DURATION`   | `604800` | Session lifetime in seconds (default: 7 days)                                      |
-| `SECURE_COOKIES`     | `true`   | Set `Secure` flag on cookies; set to `false` for local dev without TLS             |
-| `OIDC_ISSUER`        | (none)   | OIDC provider issuer URL                                                           |
-| `OIDC_CLIENT_ID`     | (none)   | OIDC client ID                                                                     |
-| `OIDC_CLIENT_SECRET` | (none)   | OIDC client secret                                                                 |
-| `OIDC_REDIRECT_URI`  | (none)   | OIDC callback URL (e.g., `https://cornerstone.example.com/api/auth/oidc/callback`) |
+| Variable                 | Default      | Description                                                                           |
+| ------------------------ | ------------ | ------------------------------------------------------------------------------------- |
+| `SESSION_DURATION`       | `604800`     | Session lifetime in seconds (default: 7 days)                                         |
+| `SECURE_COOKIES`         | `true`       | Set `Secure` flag on cookies; set to `false` for local dev without TLS                |
+| `TRUST_PROXY`            | `false`      | Trust `X-Forwarded-*` headers from a reverse proxy                                    |
+| `AUTH_RATE_LIMIT_MAX`    | `20`         | Login endpoint rate limit: max requests per IP per window (positive integer)          |
+| `AUTH_RATE_LIMIT_WINDOW` | `15 minutes` | Login endpoint rate limit: time window (`ms`-library format, e.g. `15 minutes`, `1h`) |
+| `OIDC_ISSUER`            | (none)       | OIDC provider issuer URL                                                              |
+| `OIDC_CLIENT_ID`         | (none)       | OIDC client ID                                                                        |
+| `OIDC_CLIENT_SECRET`     | (none)       | OIDC client secret                                                                    |
+| `OIDC_REDIRECT_URI`      | (none)       | OIDC callback URL (e.g., `https://cornerstone.example.com/api/auth/oidc/callback`)    |
 
 OIDC is enabled when all four OIDC variables are set.
+
+The login rate limit (`POST /api/auth/login`) is keyed on the client IP. Behind a reverse proxy,
+`TRUST_PROXY=true` is required for the real client IP to be resolved — otherwise every request
+appears to come from the proxy and the limit is effectively shared across all clients. The
+first-user setup endpoint (`POST /api/auth/setup`) has a separate, fixed limit of 5 requests per
+15 minutes and is not configurable.
 
 ### Paperless-ngx
 
