@@ -1564,8 +1564,8 @@ The `invoiceDate`, `vendorName`, and `locale` hint fields currently come from se
 
 **Affected Files**:
 
-- `server/src/services/budgetExtraction/prompts.ts:37-55` — no truncation of `ocrText` before embedding
-- `server/src/services/budgetExtraction/openAICompatibleProvider.ts:168` — `buildUserPrompt()` result goes directly into `messages[1].content`
+- `server/src/services/llmGateway/prompts.ts:37-55` — no truncation of `ocrText` before embedding
+- `server/src/services/llmGateway/openAICompatibleProvider.ts:168` — `buildUserPrompt()` result goes directly into `messages[1].content`
 
 **Remediation**:
 When Story #1547 implements the auto-itemize route, add a maximum OCR length guard in the service layer before calling `extract()`. A reasonable cap is 32 000 characters (covering ~20-page German invoices). Truncation with a warning is preferable to rejection:
