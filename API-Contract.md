@@ -4691,9 +4691,9 @@ interface BudgetSourceBudgetLinesResponse {
   - `parentId`: The work item or household item ID that owns this budget line
   - `parentName`: The title (work item) or name (household item) of the parent entity
   - `area`: The area that the parent entity is assigned to (null if parent has no area)
-  - `hasClaimedInvoice`: Boolean indicating whether any linked invoice has status `'claimed'`
+  - `hasClaimedInvoice`: Boolean — `true` if any linked invoice has `status = 'claimed'` OR any deposit on a linked invoice has `status = 'claimed'`. This is a status-existence check (not an amount threshold): a pending invoice with a claimed deposit returns `true`; a claimed invoice whose residual is fully absorbed by non-claimed deposits also returns `true`. Fixed in #1897 to be deposit-aware.
 - `actualCost`: Sum of itemized amounts from all linked invoices including quotations (any status). For quotation-linked lines, treat as a point estimate and apply ±5% (`CONFIDENCE_MARGINS.quote`) when surfacing a min/max range. See "Quotation handling for `actualCost`".
-- `actualCostPaid`: Sum of linked invoices with status `'paid'` or `'claimed'`. Quotations are always excluded.
+- `actualCostPaid`: Deposit-aware proportional sum for 'paid'/'claimed' statuses. Each linked invoice's itemized amount is split proportionally across its deposits; each portion is counted if its contributing status is 'paid' or 'claimed'. When an invoice has no deposits the full itemized amount counts if the invoice's own status is 'paid' or 'claimed'. Quotations are always excluded. Fixed in #1897 to be deposit-aware (was previously whole-invoice-by-parent-status).
 - `invoiceLink`: The first linked invoice summary (null if no invoices linked); reflects the primary invoice for the budget line. Includes denormalized `vendorId` / `vendorName` so callers do not need a separate vendor fetch.
 - The `area` field in the response is null if the parent work item/household item has no area assignment
 - All invoice and related data is computed at query time (not stored)
