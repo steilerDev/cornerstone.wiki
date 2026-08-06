@@ -421,8 +421,10 @@ the OIDC endpoints are unavailable.
 `OIDC_REDIRECT_URI`, and the server never reads one. The redirect URI sent to the provider is derived
 per request as `<EXTERNAL_URL>/api/auth/oidc/callback`, falling back to the incoming request's own
 origin (`request.protocol` + `request.host`) when `EXTERNAL_URL` is unset. Behind a reverse proxy,
-set `EXTERNAL_URL`: the fallback reflects whatever host and scheme the proxy forwarded, and
-`request.protocol` honours `X-Forwarded-Proto` only when `TRUST_PROXY=true`. The redirect URI
+set `EXTERNAL_URL`: **both halves of the fallback are gated on `TRUST_PROXY`** — `request.protocol`
+reads `X-Forwarded-Proto` and `request.host` reads `X-Forwarded-Host` only when `TRUST_PROXY=true`,
+so with it unset the fallback yields the container's own internal scheme and host, not the public
+one. A correct scheme is therefore not sufficient to make the fallback safe. The redirect URI
 registered with the OIDC provider must match the derived value exactly.
 
 The login rate limit (`POST /api/auth/login`) is keyed on the client address **after
@@ -553,6 +555,18 @@ The database schema and API contract evolve incrementally as each epic is implem
 ---
 
 ## Deviation Log
+
+This log records where the page drifted from the implementation and how the drift was resolved. It
+carries two payloads: what is true now, and what we previously believed and how we got it wrong. Only
+the second justifies keeping a log instead of a changelog.
+
+**Corrections are made forward.** The **Deviation** cell of an existing row — the observation — is
+immutable. Once entries can be silently rewritten, no reader can tell whether a claim was ever made,
+and an instrument built to catch recurring drift starts erasing its own misses. When a row turns out
+to be wrong, append to its **Resolution** cell, leading with `Correction to the observation above:`,
+and name the wrong claim, state what is actually true, and cite the source. A wholly spurious entry is
+**withdrawn** in its Resolution, never deleted. Typographical fixes and cell re-padding are editable
+in place.
 
 | Date       | Page Section                 | Deviation                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         | Resolution                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
 | ---------- | ---------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
