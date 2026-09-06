@@ -3323,6 +3323,7 @@ interface InvoiceResponse {
   remainingAmount: number; // amount - SUM(budgetLines[].itemizedAmount)
   deposits: InvoiceDeposit[]; // ordered by dueDate ASC, createdAt ASC
   finalPaymentAmount: number; // amount - SUM(deposits[].amount), >= 0
+  openAmount?: number; // Story #2046: only present on GET /api/invoices rows when openOnly=true
   createdBy: UserSummary | null;
   createdAt: string; // ISO 8601
   updatedAt: string; // ISO 8601
@@ -3337,8 +3338,8 @@ interface InvoiceResponse {
 
 **Notes on `deposits` and `finalPaymentAmount`:**
 
-- `deposits` is ordered by `dueDate` ascending, then `createdAt` ascending. In list responses (e.g., `GET /api/invoices`, `GET /api/vendors/:vendorId/invoices`), this field is always an empty array but `finalPaymentAmount` is now refund-aware (computed from the full deposits data).
-- `finalPaymentAmount` is computed server-side: `invoice.amount - Σ(deposit-type entries) - Σ(refund-type entries where status is paid or claimed)`. It represents the amount still awaiting payment after all deposit installments and received refunds. With no refund entries, this is identical to the pre-refund formula.
+- `deposits` is ordered by `dueDate` ascending, then `createdAt` ascending. In list responses (`GET /api/vendors/:vendorId/invoices`), this field is always an empty array. On `GET /api/invoices`, it is also always an empty array **except** when `openOnly=true` (Story #2046), in which case it is populated with the invoice's full deposit list (not filtered to pending — see the `openOnly` note above). In all cases `finalPaymentAmount` is refund-aware (computed from the full deposits data) regardless of whether `deposits` itself is populated.
+- `finalPaymentAmount` is computed server-side: `invoice.amount - Σ(deposit-type entries) - Σ(refund-type entries where status is paid or claimed)`. It represents the amount still awaiting payment after all deposit installments and received refunds. With no refund entries, this is identical to the pre-refund formula. `openAmount` (Story #2046, see the `openOnly` note above) is a separate, additive figure — it is not a replacement for `finalPaymentAmount`.
 
 **Notes on invoice status:**
 
@@ -4216,8 +4217,9 @@ Returns a paginated list of all invoices across all vendors. Supports filtering 
 | `dateTo`      | string (YYYY-MM-DD)                                           | --      | --          | Filter: latest invoice date (inclusive)     |
 | `dueDateFrom` | string (YYYY-MM-DD)                                           | --      | --          | Filter: earliest due date (inclusive)       |
 | `dueDateTo`   | string (YYYY-MM-DD)                                           | --      | --          | Filter: latest due date (inclusive)         |
-| `sortBy`      | `date` \| `amount` \| `status` \| `vendor_name` \| `due_date` | `date`  | --          | Sort field                                  |
+| `sortBy`      | `date` \| `amount` \| `status` \| `vendor_name` \| `due_date` | `date`  | --          | Sort field. See note below on `openOnly`'s default ordering. |
 | `sortOrder`   | `asc` \| `desc`                                               | `desc`  | --          | Sort direction                              |
+| `openOnly`    | boolean                                                       | `false` | --          | Story #2046: return only open items — invoices with `status = 'pending'` or at least one deposit with `status = 'pending'` (of either `entryType`) |
 
 **Response** (200 OK):
 
@@ -4267,7 +4269,11 @@ Returns a paginated list of all invoices across all vendors. Supports filtering 
     "paid": { "count": 30, "totalAmount": 75000.0 },
     "claimed": { "count": 7, "totalAmount": 17500.0 },
     "quotation": { "count": 0, "totalAmount": 0.0 },
-    "overdue": { "count": 2, "totalAmount": 5000.0 }
+    "overdue": { "count": 2, "totalAmount": 5000.0 },
+    "claimable": { "count": 5, "totalAmount": 12500.0 },
+    "quotationCoveredByDeposits": 0.0,
+    "openPayable": { "count": 5, "totalAmount": 25310.0 },
+    "refundsDue": { "count": 1, "totalAmount": 1200.0 }
   },
   "filterMeta": {
     "amount": { "min": 150.0, "max": 25000.0 }
@@ -4277,10 +4283,15 @@ Returns a paginated list of all invoices across all vendors. Supports filtering 
 
 **Notes:**
 
-- The `summary` field is always the **global** unfiltered summary across all invoices, regardless of the current filter or search parameters. This provides consistent dashboard-level totals.
+- The `summary` field is always the **global** unfiltered summary across all invoices, regardless of the current filter or search parameters. This provides consistent dashboard-level totals. This also applies to `summary.openPayable` and `summary.refundsDue` (Story #2046) — they do not change when `openOnly` or any other filter is applied.
 - `summary.overdue` includes pending invoices with a `dueDate` before today (local time). This is a subset of `summary.pending` and helps highlight invoices requiring immediate attention.
-- Results are sorted by `date` descending by default (newest invoices first).
+- Results are sorted by `date` descending by default (newest invoices first). **Exception**: when `openOnly=true` and `sortBy` is omitted, results are instead sorted **ascending by earliest open due date** — the minimum of the invoice's own `dueDate` (when the invoice is `pending`) and the `dueDate`s of its `pending` deposits. Invoices with no dated open item sort last. Passing an explicit `sortBy` overrides this and behaves as usual.
 - The `q` parameter searches invoice numbers using case-insensitive substring matching.
+- **Story #2046 — `openOnly`:** when `true`, only invoices that are themselves `pending` or that carry at least one `pending` deposit (either `entryType`) are returned. Pagination (`totalItems`/`totalPages`) counts invoices only — deposits never consume page capacity. On these responses only, each invoice's `deposits` array is populated (see the note on `deposits` above) and each invoice carries an additional `openAmount` field:
+  - `openAmount` = `(status === 'pending' ? max(0, amount − Σ deposit-type entries of any status) : 0) + Σ (pending deposit-type entries)`. Pending refunds are excluded from `openAmount` — they are reported separately via `summary.refundsDue`.
+  - `summary.openPayable` = `{ count, totalAmount }` over **all** invoices (not just the current page/filter): `totalAmount` is the sum of every invoice's `openAmount`, `count` is the number of invoices with `openAmount > 0`. This total is computed from the exact same per-invoice figures returned in `openAmount` — summing `invoices[].openAmount` across every page of an `openOnly=true` result set reproduces `summary.openPayable.totalAmount` exactly.
+  - `summary.refundsDue` = `{ count, totalAmount }`: `totalAmount` is the sum of pending refund-type deposit amounts (positive), `count` is the number of invoices carrying at least one pending refund. Refunds are never netted into `openPayable`.
+  - A `quotation` invoice with a pending deposit is returned (its pending deposit is an open item), but the invoice's own amount contributes nothing to `openAmount` or `openPayable`.
 
 **Error responses:**
 
