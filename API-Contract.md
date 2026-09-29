@@ -6297,6 +6297,7 @@ Search and browse documents in Paperless-ngx.
 - The `searchHit` field is only present when a `query` parameter is provided. It is `null` for non-search listings.
 - The `content` field may be truncated for list views. Use the detail endpoint for full content.
 - Tag, correspondent, and document type names are resolved server-side (the Paperless-ngx API returns IDs; the proxy resolves them to names).
+- **Page stability (#2101):** for listings without `query`, the proxy sends Paperless-ngx `ordering=<sortBy>,id` (both keys in the same direction as `sortOrder`). The `id` tiebreaker makes the order total, so consecutive `page` requests neither repeat nor skip documents. This matters because `created` is date-only (API v9+), so ties are common. Full-text searches (`query` set) are ranked by Paperless-ngx's search index, which accepts only a single sort field, so **no tiebreaker is sent and page boundaries are not guaranteed stable**. Clients that accumulate pages (the infinite-scroll document browser) must de-duplicate by `id`.
 
 **Error responses:**
 
