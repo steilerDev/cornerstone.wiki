@@ -3977,7 +3977,7 @@ All deposit endpoints require authentication. Both admin and member roles can pe
 - **Refund-type entries (gross rule, unchanged):** rejected with `REFUND_EXCEEDS_INVOICE` when `Σ refund-type (other entries + requested amount) > invoice.amount`.
 - **Increase-only gate on `PATCH`:** the check runs only when the entry's amount **increases** (compared in cents). Decreases, and edits that leave the amount unchanged (status, dates, description, source), always succeed.
 
-**Residual gap (not guarded):** lowering a refund's amount or deleting a refund is not checked against the net rule. If net deposits then exceed `invoice.amount`, new deposit-type entries and deposit-type amount increases are rejected with `DEPOSITS_EXCEED_INVOICE_TOTAL` until the state is resolved (raise the invoice amount, lower a deposit, or record a refund). Decreases and status/date edits still succeed.
+**Residual gap (not guarded, tracked in #2127):** lowering a refund's amount or deleting a refund is not checked against the net rule. If net deposits then exceed `invoice.amount`, new deposit-type entries and deposit-type amount increases are rejected with `DEPOSITS_EXCEED_INVOICE_TOTAL` until the state is resolved (raise the invoice amount, lower a deposit, or record a refund). Decreases and status/date edits still succeed.
 
 #### `GET /api/invoices/:invoiceId/deposits`
 
