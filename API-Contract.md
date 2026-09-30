@@ -6149,40 +6149,68 @@ The `details` field is omitted entirely (not `null`) when there is no additional
 
 All error codes are defined as an `ErrorCode` string literal union type in `@cornerstone/shared`. The `code` field in every error response is constrained to one of these values.
 
-| Error Code                          | HTTP Status | Description                       | When Used                                                                                                                             |
-| ----------------------------------- | ----------- | --------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
-| `NOT_FOUND`                         | 404         | Resource not found                | A specific entity (by ID) does not exist                                                                                              |
-| `ROUTE_NOT_FOUND`                   | 404         | API route not found               | The requested `/api/*` path does not match any registered route                                                                       |
-| `VALIDATION_ERROR`                  | 400         | Request validation failed         | Request body, query params, or path params fail JSON schema validation; or business logic validation fails                            |
-| `UNAUTHORIZED`                      | 401         | Not authenticated                 | No valid session/token provided                                                                                                       |
-| `FORBIDDEN`                         | 403         | Not authorized                    | Authenticated but insufficient permissions                                                                                            |
-| `CONFLICT`                          | 409         | Resource conflict                 | Duplicate unique constraint, optimistic locking conflict                                                                              |
-| `INTERNAL_ERROR`                    | 500         | Internal server error             | Unhandled/unexpected server errors                                                                                                    |
-| `SETUP_REQUIRED`                    | --          | Setup needed                      | No users exist (returned in `GET /api/auth/me` response body, not as an error)                                                        |
-| `SETUP_COMPLETE`                    | 403         | Setup already done                | `POST /api/auth/setup` called when users already exist                                                                                |
-| `INVALID_CREDENTIALS`               | 401         | Authentication failed             | Wrong email/password on login or password change                                                                                      |
-| `ACCOUNT_DEACTIVATED`               | 401         | Account disabled                  | Deactivated user attempting to log in                                                                                                 |
-| `SELF_DEACTIVATION`                 | 409         | Cannot deactivate self            | Admin trying to deactivate their own account                                                                                          |
-| `LAST_ADMIN`                        | 409         | Cannot remove last admin          | Attempting to demote or deactivate the only remaining admin                                                                           |
-| `OIDC_NOT_CONFIGURED`               | 404         | OIDC not available                | OIDC env vars not set                                                                                                                 |
-| `OIDC_ERROR`                        | 502         | OIDC provider error               | OIDC provider returned an error or is unreachable                                                                                     |
-| `OIDC_MISSING_EMAIL`                | 403         | OIDC email claim missing          | OIDC callback: no account bound to the subject and the ID token has no email claim (surfaced as redirect `missing_email`) |
-| `OIDC_EMAIL_UNVERIFIED`             | 403         | OIDC email not verified           | OIDC callback: no account bound to the subject and the ID token's `email_verified` is not `true` (surfaced as redirect `oidc_email_unverified`) |
-| `OIDC_NO_MATCHING_ACCOUNT`          | 403         | No account for OIDC identity      | OIDC callback: no account bound to the subject and no unambiguous email match; OIDC never provisions (redirect `oidc_no_matching_account`) |
-| `CIRCULAR_DEPENDENCY`               | 409         | Circular dependency detected      | Adding a work item dependency would create a cycle in the dependency graph                                                            |
-| `DUPLICATE_DEPENDENCY`              | 409         | Duplicate dependency              | A dependency between the same predecessor and successor already exists                                                                |
-| `CATEGORY_IN_USE`                   | 409         | Budget category in use            | Budget category is referenced by work items or subsidy programs and cannot be deleted                                                 |
-| `VENDOR_IN_USE`                     | 409         | Vendor in use                     | Vendor has invoices or is referenced by budget lines and cannot be deleted                                                            |
-| `BUDGET_SOURCE_IN_USE`              | 409         | Budget source in use              | Budget source is referenced by budget lines and cannot be deleted                                                                     |
-| `SUBSIDY_PROGRAM_IN_USE`            | 409         | Subsidy program in use            | Subsidy program is referenced by work items and cannot be deleted                                                                     |
-| `BUDGET_LINE_IN_USE`                | 409         | Budget line in use                | Budget line has linked invoices and cannot be deleted                                                                                 |
-| `DEPOSITS_EXCEED_INVOICE_TOTAL`     | 400         | Deposits exceed invoice total     | Deposits net of refunds would exceed the invoice total (deposit create/increase, invoice amount decrease, convert-quotation) |
-| `INVALID_DEPOSIT_STATUS_TRANSITION` | 400         | Invalid deposit status transition | Attempted status transition is not allowed by the state machine                                                                       |
-| `INVALID_DEPOSIT_DATE_FOR_STATUS`   | 400         | Invalid date for deposit status   | `paidDate` or `claimedDate` set when the status does not support it                                                                   |
-| `ITEMIZED_SUM_EXCEEDS_INVOICE`      | 400         | Itemized sum exceeds invoice      | Sum of `invoice_budget_lines.itemized_amount` would exceed the invoice amount                                                         |
-| `DUPLICATE_DOCUMENT_LINK`           | 409         | Duplicate document link           | The document is already linked to the entity (on `convert-quotation`: on the `quotation`/`deposit` tier)                              |
-| `REFUND_EXCEEDS_INVOICE`            | 400         | Refunds exceed invoice total      | Sum of refund-type deposit entries would exceed the invoice total amount                                                              |
-| `INVOICE_NOT_QUOTATION`             | 409         | Invoice is not a quotation        | `POST /api/invoices/:invoiceId/convert-quotation` on an invoice whose status is not `quotation` (Story #2107)                         |
+| Error Code                          | HTTP Status | Description                       | When Used                                                                                                                                                                                                  |
+| ----------------------------------- | ----------- | --------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `NOT_FOUND`                         | 404         | Resource not found                | A specific entity (by ID) does not exist                                                                                                                                                                   |
+| `ROUTE_NOT_FOUND`                   | 404         | API route not found               | The requested `/api/*` path does not match any registered route                                                                                                                                            |
+| `VALIDATION_ERROR`                  | 400         | Request validation failed         | Request body, query params, or path params fail JSON schema validation; business logic validation fails; or an unmapped Fastify/plugin error with a status below 500                                       |
+| `UNAUTHORIZED`                      | 401         | Not authenticated                 | No valid session/token provided                                                                                                                                                                            |
+| `FORBIDDEN`                         | 403         | Not authorized                    | Authenticated but insufficient permissions                                                                                                                                                                 |
+| `CONFLICT`                          | 409         | Resource conflict                 | Duplicate unique constraint, optimistic locking conflict; also the dependency-create endpoints, which carry the specific reason in `details.code` (see `CIRCULAR_DEPENDENCY`, `DUPLICATE_DEPENDENCY`)      |
+| `INTERNAL_ERROR`                    | 500         | Internal server error             | Unhandled/unexpected server errors, and unmapped Fastify/plugin errors with a status of 500 or above                                                                                                       |
+| `SETUP_COMPLETE`                    | 403         | Setup already done                | `POST /api/auth/setup` called when users already exist                                                                                                                                                     |
+| `INVALID_CREDENTIALS`               | 401         | Authentication failed             | Wrong email/password on login or password change                                                                                                                                                           |
+| `ACCOUNT_DEACTIVATED`               | 401         | Account disabled                  | Deactivated user attempting to log in                                                                                                                                                                      |
+| `ACCOUNT_LOCKED`                    | 423         | Account temporarily locked        | Local login after too many failed attempts; `details.lockedUntil` carries the unlock timestamp                                                                                                             |
+| `RATE_LIMIT_EXCEEDED`               | 429         | Too many requests                 | Login endpoint rate limit exceeded (`AUTH_RATE_LIMIT_MAX` per `AUTH_RATE_LIMIT_WINDOW`)                                                                                                                    |
+| `SELF_DEACTIVATION`                 | 409         | Cannot deactivate self            | Admin trying to deactivate their own account                                                                                                                                                               |
+| `LAST_ADMIN`                        | 409         | Cannot remove last admin          | Attempting to demote or deactivate the only remaining admin                                                                                                                                                |
+| `OIDC_NOT_CONFIGURED`               | 404         | OIDC not available                | OIDC env vars not set                                                                                                                                                                                      |
+| `OIDC_ERROR`                        | 502         | OIDC provider error               | Reserved: declared in the union but no server path currently emits it — OIDC provider failures surface as the callback redirect `oidc_error` instead                                                                  |
+| `OIDC_MISSING_EMAIL`                | 403         | OIDC email claim missing          | OIDC callback: no account bound to the subject and the ID token has no email claim (surfaced as redirect `missing_email`)                                                                                  |
+| `OIDC_EMAIL_UNVERIFIED`             | 403         | OIDC email not verified           | OIDC callback: no account bound to the subject and the ID token's `email_verified` is not `true` (surfaced as redirect `oidc_email_unverified`)                                                            |
+| `OIDC_NO_MATCHING_ACCOUNT`          | 403         | No account for OIDC identity      | OIDC callback: no account bound to the subject and no unambiguous email match; OIDC never provisions (redirect `oidc_no_matching_account`)                                                                 |
+| `CIRCULAR_DEPENDENCY`               | 409         | Circular dependency detected      | Top-level code only from the scheduling endpoint when the dependency graph contains a cycle. Work-item and household-item dependency creation return `CONFLICT` with `details.code: 'CIRCULAR_DEPENDENCY'` |
+| `DUPLICATE_DEPENDENCY`              | 409         | Duplicate dependency              | Never a top-level code: dependency creation returns `CONFLICT` with `details.code: 'DUPLICATE_DEPENDENCY'` when the same predecessor/successor pair already exists                                         |
+| `CATEGORY_IN_USE`                   | 409         | Budget category in use            | Budget category is referenced by work items or subsidy programs and cannot be deleted                                                                                                                      |
+| `VENDOR_IN_USE`                     | 409         | Vendor in use                     | Vendor has invoices or is referenced by budget lines and cannot be deleted                                                                                                                                 |
+| `BUDGET_SOURCE_IN_USE`              | 409         | Budget source in use              | Budget source is referenced by budget lines and cannot be deleted                                                                                                                                          |
+| `DISCRETIONARY_SOURCE`              | 409         | Discretionary source is protected | Attempt to delete the Discretionary Funding budget source                                                                                                                                                  |
+| `SUBSIDY_PROGRAM_IN_USE`            | 409         | Subsidy program in use            | Subsidy program is referenced by work items and cannot be deleted                                                                                                                                          |
+| `BUDGET_LINE_IN_USE`                | 409         | Budget line in use                | Budget line has linked invoices and cannot be deleted                                                                                                                                                      |
+| `AREA_IN_USE`                       | 409         | Area in use                       | Area is still referenced and cannot be deleted                                                                                                                                                             |
+| `TRADE_IN_USE`                      | 409         | Trade in use                      | Trade is still referenced and cannot be deleted                                                                                                                                                            |
+| `SAME_SOURCE`                       | 400         | Same source and target            | Budget-line move between sources where source and target are the same budget source                                                                                                                        |
+| `EMPTY_SELECTION`                   | 400         | Nothing selected                  | Budget-line move with no budget line IDs, or report-content generation with no invoices selected                                                                                                           |
+| `STALE_OWNERSHIP`                   | 409         | Stale budget-line ownership       | Budget-line move where one or more IDs do not exist or no longer belong to the specified source                                                                                                            |
+| `INVOICES_NOT_CLAIMABLE`            | 409         | Invoices not claimable            | Source-report claim where one or more invoices are not in a claimable state; `details.invoiceIds` lists them                                                                                               |
+| `PAPERLESS_NOT_CONFIGURED`          | 503         | Paperless-ngx not configured      | `/api/paperless/*` (except `/status`) and invoice auto-itemize when `PAPERLESS_URL`/`PAPERLESS_API_TOKEN` are not set                                                                                      |
+| `PAPERLESS_UNREACHABLE`             | 502         | Paperless-ngx unreachable         | Network failure connecting to the Paperless-ngx instance                                                                                                                                                   |
+| `PAPERLESS_ERROR`                   | 502         | Paperless-ngx upstream error      | Paperless-ngx returned a non-success status                                                                                                                                                                |
+| `DUPLICATE_DOCUMENT_LINK`           | 409         | Duplicate document link           | The document is already linked to the entity (on `convert-quotation`: on the `quotation`/`deposit` tier)                                                                                                   |
+| `MUTUALLY_EXCLUSIVE_BUDGET_LINK`    | 400         | Mutually exclusive budget link    | Reserved: declared in the union (and `AppError` subclass) but no server path currently throws it                                                                                                           |
+| `ITEMIZED_SUM_EXCEEDS_INVOICE`      | 400         | Itemized sum exceeds invoice      | Sum of `invoice_budget_lines.itemized_amount` would exceed the invoice amount                                                                                                                              |
+| `BUDGET_LINE_ALREADY_LINKED`        | 409         | Budget line linked elsewhere      | Linking a budget line to an invoice when it is already linked to a different invoice                                                                                                                       |
+| `BUDGET_LINE_ALREADY_ASSIGNED`      | 409         | Budget line already assigned      | Assigning an orphan budget line to a parent item when it already has one                                                                                                                                   |
+| `DEPOSITS_EXCEED_INVOICE_TOTAL`     | 400         | Deposits exceed invoice total     | Deposits net of refunds would exceed the invoice total (deposit create/increase, invoice amount decrease, convert-quotation)                                                                               |
+| `INVALID_DEPOSIT_STATUS_TRANSITION` | 400         | Invalid deposit status transition | Attempted status transition is not allowed by the state machine                                                                                                                                            |
+| `INVALID_DEPOSIT_DATE_FOR_STATUS`   | 400         | Invalid date for deposit status   | `paidDate` or `claimedDate` set when the status does not support it                                                                                                                                        |
+| `REFUND_EXCEEDS_INVOICE`            | 400         | Refunds exceed invoice total      | Sum of refund-type deposit entries would exceed the invoice total amount                                                                                                                                   |
+| `INVOICE_NOT_QUOTATION`             | 409         | Invoice is not a quotation        | `POST /api/invoices/:invoiceId/convert-quotation` on an invoice whose status is not `quotation` (Story #2107)                                                                                              |
+| `INVALID_METADATA`                  | 400         | Invalid diary metadata            | Diary entry `metadata` fails the per-entry-type shape rules (e.g. `daily_log` weather, signatures)                                                                                                         |
+| `INVALID_ENTRY_TYPE`                | 400         | Invalid diary entry type          | Creating a diary entry with a non-manual (automatic-only) entry type                                                                                                                                       |
+| `IMMUTABLE_ENTRY`                   | 403         | Diary entry is immutable          | Updating an automatic or signed diary entry, or promoting an automatic entry                                                                                                                               |
+| `ALREADY_SAVED`                     | 400         | Diary entry already saved         | Promoting a diary entry whose status is already `saved`                                                                                                                                                    |
+| `PAYLOAD_TOO_LARGE`                 | 413         | Payload too large                 | Photo upload exceeds `PHOTO_MAX_FILE_SIZE_MB`, or Fastify body/multipart limits are exceeded                                                                                                               |
+| `BACKUP_NOT_CONFIGURED`             | 503         | Backups not configured            | Reserved: unreachable under env-derived config because `BACKUP_DIR` defaults to `/backups`, so backups are always enabled (see [Backup & Restore Endpoints](#backup--restore-endpoints))                   |
+| `BACKUP_IN_PROGRESS`                | 409         | Backup/restore running            | Another backup or restore is already in progress                                                                                                                                                           |
+| `BACKUP_NOT_FOUND`                  | 404         | Backup not found                  | The named backup archive does not exist in `BACKUP_DIR`                                                                                                                                                    |
+| `BACKUP_FAILED`                     | 500         | Backup failed                     | Creating the backup archive failed                                                                                                                                                                         |
+| `RESTORE_FAILED`                    | 500         | Restore failed                    | Restoring from a backup archive failed                                                                                                                                                                     |
+| `LLM_NOT_CONFIGURED`                | 503         | LLM not configured                | LLM-backed endpoint called while the `LLM_*` variables are not set                                                                                                                                         |
+| `LLM_UNREACHABLE`                   | 502         | LLM provider unreachable          | Network failure calling the LLM provider (`details` suppressed from the response)                                                                                                                          |
+| `LLM_INVALID_RESPONSE`              | 502         | LLM invalid response              | LLM returned output that cannot be parsed/validated (`details` suppressed)                                                                                                                                 |
+| `LLM_UPSTREAM_ERROR`                | 502         | LLM upstream error                | LLM provider returned an error status (`details` suppressed)                                                                                                                                               |
 
 ### Validation Error Details
 
@@ -6223,19 +6251,23 @@ In production mode (`NODE_ENV=production`), `INTERNAL_ERROR` responses always re
 
 ### HTTP Status Codes
 
-| Code | Usage                                                      |
-| ---- | ---------------------------------------------------------- |
-| 200  | Successful retrieval or update                             |
-| 201  | Successful creation                                        |
-| 204  | Successful deletion or action with no response body        |
-| 302  | OIDC redirects                                             |
-| 400  | Validation error (malformed request)                       |
-| 401  | Not authenticated or invalid credentials                   |
-| 403  | Not authorized (insufficient role) or action not permitted |
-| 404  | Resource not found or route not found                      |
-| 409  | Conflict (duplicate, self-deactivation, last admin)        |
-| 500  | Internal server error                                      |
-| 502  | Bad gateway (OIDC provider error)                          |
+| Code | Usage                                                              |
+| ---- | ------------------------------------------------------------------ |
+| 200  | Successful retrieval or update                                     |
+| 201  | Successful creation                                                |
+| 204  | Successful deletion or action with no response body                |
+| 302  | OIDC redirects                                                     |
+| 400  | Validation error (malformed request)                               |
+| 401  | Not authenticated or invalid credentials                           |
+| 403  | Not authorized (insufficient role) or action not permitted         |
+| 404  | Resource not found or route not found                              |
+| 409  | Conflict (duplicate, self-deactivation, last admin, entity in use) |
+| 413  | Payload too large (upload/body limits)                             |
+| 423  | Account temporarily locked                                         |
+| 429  | Rate limit exceeded                                                |
+| 500  | Internal server error                                              |
+| 502  | Bad gateway (Paperless-ngx or LLM upstream failure)                |
+| 503  | Optional integration not configured (Paperless-ngx, LLM)           |
 
 ### Content Type
 
@@ -9943,7 +9975,7 @@ Returns a vCard (.vcf) file containing all vendors as contacts.
 
 ## Backup & Restore Endpoints
 
-All backup endpoints require admin role. Returns `503 BACKUP_NOT_CONFIGURED` when `BACKUP_DIR` environment variable is not set.
+All backup endpoints require admin role. Backups are always enabled: `BACKUP_DIR` defaults to `/backups` (an empty value is treated as unset and also falls back to `/backups`), and `backupEnabled` is derived from that always-non-empty value. The route handlers still guard on `backupEnabled` and would return `503 BACKUP_NOT_CONFIGURED`, but no environment configuration can reach that branch — it is kept only as a defensive check. A `BACKUP_DIR` that equals or sits inside the app data directory is rejected at startup (config validation error), not at request time.
 
 ### `POST /api/backups`
 
@@ -9973,7 +10005,6 @@ Create a manual backup of the application data.
 | ------ | ----------------------- | --------------------------------- |
 | 403    | `FORBIDDEN`             | Non-admin user                    |
 | 409    | `BACKUP_IN_PROGRESS`    | Another backup/restore is running |
-| 503    | `BACKUP_NOT_CONFIGURED` | `BACKUP_DIR` not set              |
 
 ---
 
@@ -10002,7 +10033,6 @@ List all available backup archives, sorted newest-first.
 | Status | Code                    | Condition            |
 | ------ | ----------------------- | -------------------- |
 | 403    | `FORBIDDEN`             | Non-admin user       |
-| 503    | `BACKUP_NOT_CONFIGURED` | `BACKUP_DIR` not set |
 
 ---
 
@@ -10044,7 +10074,6 @@ When scheduler is disabled (no valid `BACKUP_CADENCE`):
 | Status | Code                    | Condition            |
 | ------ | ----------------------- | -------------------- |
 | 403    | `FORBIDDEN`             | Non-admin user       |
-| 503    | `BACKUP_NOT_CONFIGURED` | `BACKUP_DIR` not set |
 
 ---
 
@@ -10077,7 +10106,6 @@ Restore application data from a backup archive. The server will restart after in
 | 403    | `FORBIDDEN`             | Non-admin user                    |
 | 404    | `BACKUP_NOT_FOUND`      | Archive file does not exist       |
 | 409    | `BACKUP_IN_PROGRESS`    | Another backup/restore is running |
-| 503    | `BACKUP_NOT_CONFIGURED` | `BACKUP_DIR` not set              |
 
 ---
 
@@ -10101,7 +10129,6 @@ Delete a specific backup archive.
 | ------ | ----------------------- | -------------------------------------- |
 | 403    | `FORBIDDEN`             | Non-admin user                         |
 | 404    | `BACKUP_NOT_FOUND`      | Archive file does not exist or invalid |
-| 503    | `BACKUP_NOT_CONFIGURED` | `BACKUP_DIR` not set                   |
 
 ---
 
@@ -10144,11 +10171,11 @@ interface BackupSchedulerStatusResponse {
 
 ### Configuration
 
-| Variable           | Default | Description                                                             |
-| ------------------ | ------- | ----------------------------------------------------------------------- |
-| `BACKUP_DIR`       | (none)  | Backup destination directory (must not be app data dir or subdirectory) |
-| `BACKUP_CADENCE`   | (none)  | Cron expression for automatic backups (e.g., `0 2 * * *`)               |
-| `BACKUP_RETENTION` | (none)  | Maximum number of backup archives to retain                             |
+| Variable           | Default    | Description                                                             |
+| ------------------ | ---------- | ----------------------------------------------------------------------- |
+| `BACKUP_DIR`       | `/backups` | Backup destination directory (must not be app data dir or subdirectory) |
+| `BACKUP_CADENCE`   | (none)     | Cron expression for automatic backups (e.g., `0 2 * * *`)               |
+| `BACKUP_RETENTION` | (none)     | Maximum number of backup archives to retain                             |
 
 ---
 
@@ -10187,3 +10214,5 @@ in place.
 | 2026-09-30 | Authentication (overview, local login, `GET /api/auth/oidc/callback`, User Response Shape, Error Codes) | Issues #1865 and #2026. The page documented automatic provisioning of a `member` account on first OIDC login, a lookup keyed on `(auth_provider='oidc', oidc_subject)`, and an `email_conflict` redirect / `EMAIL_CONFLICT` (409) code for an OIDC email matching a local account. `EMAIL_CONFLICT` was never emitted by the server, and the conflict behaviour locked the setup admin out of OIDC entirely. Separately (#2026), the callback leg built the token-exchange `redirect_uri` from the request origin only, ignoring `EXTERNAL_URL`, so the "Environment Variables (Auth)" paragraph describing a single derivation was true for the login leg only. | Contract changed deliberately (ADR-035): OIDC never self-registers; the callback resolves subject match, then an email-present check (`OIDC_MISSING_EMAIL`, 403, redirect `missing_email` — moved after the subject lookup so a bound subject needs no email claim), then a verified-email gate, then a case-insensitive email match (exact preferred, ambiguous = no match), then links by setting `oidc_subject`. Redirect codes `oidc_email_unverified` and `oidc_no_matching_account` and error codes `OIDC_EMAIL_UNVERIFIED`/`OIDC_NO_MATCHING_ACCOUNT` (403) added; `email_conflict`/`EMAIL_CONFLICT` removed. `oidcLinked: boolean` added to every user response; local login documented as working for linked accounts. For #2026 the Environment Variables (Auth) paragraph needed no rewording — the fix makes it true for both legs; step 2 of the callback behaviour now says so. Source of truth: `server/src/routes/oidc.ts`, `server/src/services/userService.ts`, `shared/src/types/`. |
 | 2026-09-30 | `GET /api/auth/oidc/callback` step 3, User Response Shape                                     | PR #2121 architect review. Step 3 said the callback extracts `name`/`preferred_username`; the implementation stopped reading any name claim once OIDC no longer creates accounts. The User Response Shape showed `oidcLinked: boolean` without saying that the shared TypeScript type declares it optional.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  | Step 3 now lists only `sub`, `email` and `email_verified`, and states the strict `true` rule. A note under the User Response Shape says the server always emits `oidcLinked` and that the shared type is optional only for fixture compatibility (#2123 tracks making it required). Source of truth: `server/src/services/oidcService.ts`, `shared/src/types/user.ts`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
 | 2026-09-30 | Invoices and Invoice Deposits (`PATCH /api/vendors/:vendorId/invoices/:invoiceId`, `POST`/`PATCH /api/invoices/:invoiceId/deposits`, `convert-quotation`, auto-itemize commit, Error Codes) | Resolves #2108, #2109 and #2113. The earlier 2026-09-30 #2108 entry marked the invoice `amount` rule as intended but not enforced; this page also described a gross per-type deposit rule with a known gap (#2109), and `isValidIsoDate` accepted impossible dates such as `2026-02-31` because `new Date()` rolls them over (#2113). | **Code fixed; qualifiers removed.** `updateInvoice` now rejects an amount decrease below the itemized total (`ITEMIZED_SUM_EXCEEDS_INVOICE`) or below deposits net of refunds (`DEPOSITS_EXCEED_INVOICE_TOTAL`), in one transaction with the write. Deposit-type entries use the net rule on create and on amount increase; refunds keep the gross rule; decreases are never checked. `DEPOSITS_EXCEED_INVOICE_TOTAL` details on the deposit endpoints gained `refundTotal`, `netDeposits` and a net `availableHeadroom`. One shared UTC round-trip `isValidIsoDate` now backs invoice, deposit and auto-itemize dates. Residual gap (lowering or deleting a refund) documented in the Invoice Deposits intro. |
+| 2026-09-30 | Error Codes (central table), HTTP Status Codes | Issue #2110. The central Error Codes table listed 32 codes against a 60-member `ErrorCode` union: 29 union members were missing (`ACCOUNT_LOCKED`, `RATE_LIMIT_EXCEEDED`, the five `BACKUP_*`/`RESTORE_*` codes, the three `PAPERLESS_*` codes, the four `LLM_*` codes, `PAYLOAD_TOO_LARGE`, the four diary codes, `AREA_IN_USE`, `TRADE_IN_USE`, `DISCRETIONARY_SOURCE`, `SAME_SOURCE`, `EMPTY_SELECTION`, `STALE_OWNERSHIP`, `INVOICES_NOT_CLAIMABLE`, `MUTUALLY_EXCLUSIVE_BUDGET_LINK`, `BUDGET_LINE_ALREADY_LINKED`, `BUDGET_LINE_ALREADY_ASSIGNED`), and one row (`SETUP_REQUIRED`) is not in the union at all — setup state is the `setupRequired` boolean on `GET /api/auth/me`. The rows for `CIRCULAR_DEPENDENCY` and `DUPLICATE_DEPENDENCY` presented them as the top-level `code` of dependency-create responses, but those services throw `ConflictError` with the reason in `details.code`, so the wire `code` is `CONFLICT`. The HTTP Status Codes table omitted 413, 423, 429 and 503, and scoped 502 to OIDC only. | Table re-derived from `shared/src/types/errors.ts` on `beta`; now 60 rows, one per union member, none extra. Each status is taken from the code's `AppError` subclass or `new AppError(...)` call site (`server/src/errors/AppError.ts`, `routes/auth.ts`, `routes/users.ts`, `routes/oidc.ts`, `routes/paperless.ts`, `routes/invoiceAutoItemize.ts`, `services/paperlessService.ts`, `plugins/rateLimitPlugin.ts`), not from per-endpoint tables. Three members have no emitting path and are marked Reserved: `OIDC_ERROR` (provider failures redirect with `oidc_error`), `MUTUALLY_EXCLUSIVE_BUDGET_LINK` (subclass exists, never thrown), and `BACKUP_NOT_CONFIGURED` (guard unreachable, see the Backup row below). `CIRCULAR_DEPENDENCY` is top-level only from `routes/schedule.ts`. `CONFLICT`, `VALIDATION_ERROR` and `INTERNAL_ERROR` rows now mention the `details.code` carrier and the errorHandler's FST_* fallback mapping. HTTP Status Codes table extended. Whether the dependency services should emit the specific code at top level (the client already has `errors.json` keys for both) is a code question, not a doc one, and is left to a follow-up. |
+| 2026-09-30 | Backup & Restore Endpoints (intro, five per-endpoint error tables, Configuration) | Issue #2023. The section said every backup endpoint returns `503 BACKUP_NOT_CONFIGURED` when `BACKUP_DIR` is not set, listed that 503 in each endpoint's error table, and gave `BACKUP_DIR` no default. `server/src/plugins/config.ts` defaults it to `/backups` (`getValue('BACKUP_DIR') ?? '/backups'`, and `getValue` maps an empty string to `undefined`), so `backupEnabled = !!backupDir` is always `true` and the 503 cannot fire from any environment configuration. | User decision 2026-09-30 (issue #2023 AC4): the code is right, the docs are wrong — backups are on by default. Default set to `/backups`; intro rewritten to state backups are always enabled, that the `backupEnabled` guard in `routes/backups.ts` / `services/backupService.ts` is retained only defensively, and that a `BACKUP_DIR` inside the data directory fails at startup; the five unreachable 503 rows removed. `BACKUP_NOT_CONFIGURED` stays in the Error Codes table (it is still a union member) marked Reserved. The stale file header comment in `server/src/routes/backups.ts` ("All endpoints return 503 BACKUP_NOT_CONFIGURED if BACKUP_DIR is not set") and the client `errors.json` message are code-side and not changed by this wiki-only pass. Mirrored on the Architecture page's Deviation Log. |
