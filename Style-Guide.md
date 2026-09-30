@@ -557,6 +557,42 @@ Three button variants — primary, danger, and outline:
 }
 ```
 
+### Disabled vs. Busy Buttons
+
+**Rule (house pattern, decided under #2065 AC6):** the choice depends on what the control is doing, not on a global preference.
+
+| Situation                                                                                                                                                           | Mechanism                                                                          |
+| ------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------- |
+| **In-place async button** — triggers async work, stays mounted in the same spot, and may be activated again afterwards (load-more / retry, save-and-stay, refresh) | `aria-disabled="true"` while busy + handler early-return guard. **Do not** use `disabled`. |
+| **Validity-gated or permanently unavailable control** (required field empty, no permission, form invalid, submit that navigates away or unmounts the control)        | Native `disabled` (keeps the ~500 existing uses; no migration required)            |
+| **Disabled-with-reason** (user should be able to focus it to read why)                                                                                              | `aria-disabled="true"` + `aria-describedby`/tooltip, as in `DataTableHeader`       |
+
+**Why:** a natively `disabled` button that has focus drops it (focus falls to `<body>`) the moment it becomes disabled. For an in-place control that re-enables a moment later, keyboard and screen-reader users lose their place and must re-navigate. `aria-disabled` keeps the element focusable and announces "dimmed/unavailable" without moving focus.
+
+Required pieces for an in-place async button (all five):
+
+1. `aria-disabled={busy}` (`'true'` while busy; omit or `false` otherwise) — never also set `disabled`.
+2. Handler early-return: `onClick={() => { if (busy) return; ... }}`. `aria-disabled` does not block clicks or Enter/Space.
+3. Busy visual state keyed off the attribute, including a hover override, because `:hover:not(:disabled)` rules still match:
+
+```css
+.asyncButton[aria-disabled='true'] {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+/* keep the resting background; shared btn hover rules use :not(:disabled) and still match */
+.asyncButton[aria-disabled='true']:hover {
+  background-color: var(--color-bg-tertiary); /* the button's resting background token */
+}
+```
+
+4. `:focus-visible` ring stays visible while busy (`box-shadow: var(--shadow-focus)`; token flips in dark mode — verify in both themes). Do not suppress the ring or lower its opacity with the dimmed state's styling.
+5. If the control unmounts when work completes (e.g. end of list), move focus deliberately to a `tabIndex={-1}` target (heading, status row) — never let it fall to `<body>`. Announce state changes through an existing live region; do not rely on the attribute alone.
+
+Note: opacity 0.5 on text is exempt from contrast minimums for disabled controls under WCAG 1.4.3, but the focus ring and any surrounding status text must still meet 3:1 / 4.5:1.
+
+**Existing `aria-disabled` uses** (`MassMoveModal`, `AutoItemizeLineList`, `DiaryEntryCreatePage`, `InvoicesPage`) were added for mixed reasons and are not retrofitted by this rule; audit them opportunistically when touched. **Reference implementation:** `client/src/components/InfiniteScrollFooter/`.
+
 ### Touch Target Sizes
 
 All interactive elements on mobile and tablet must meet the 44px minimum touch target:
@@ -916,6 +952,22 @@ import { FormError } from '../components/FormError/index.js';
 ```
 
 **Accessibility**: The `banner` variant renders with `role="alert"`, which causes screen readers to announce the error immediately when it appears. The `field` variant omits the role — it is associated with its input through the label/input relationship and does not need live-region behavior.
+
+### InfiniteScrollFooter
+
+**File**: `client/src/components/InfiniteScrollFooter/InfiniteScrollFooter.tsx`
+**Hook**: `useInfiniteScroll` (`client/src/hooks/`) owns the `IntersectionObserver` and loading state machine.
+
+Scroll-driven batch-loading footer: sentinel, loading indicator, inline error, end-of-list row, and a load-more/retry button. Parameterized by label props and `testIdPrefix`; no hardcoded i18n namespace. Use it for every paginated/infinite list instead of hand-rolling a footer.
+
+**Button behavior (reference implementation of [Disabled vs. Busy Buttons](#disabled-vs-busy-buttons))**:
+
+- Load-more/retry button stays focusable during a batch: `aria-disabled="true"` + `onClick` early-return, never native `disabled`.
+- `.loadMoreButton[aria-disabled='true']`: `opacity: 0.5; cursor: not-allowed;` plus a `:hover` override restoring `--color-bg-tertiary` (shared `btnSecondary:hover:not(:disabled)` would otherwise still match).
+- On mobile (`max-width: 767px`) the button is full width with `min-height: 44px`.
+- When the list ends, the button unmounts and focus is handed to the end-of-list row (`tabIndex={-1}`, `:focus-visible` uses `--shadow-focus`; plain `:focus` shows no ring).
+
+**Accessibility**: loading, error, and end-of-list changes must be reachable by assistive tech via the component's status/alert semantics; the focus target on list end prevents focus loss to `<body>`.
 
 ---
 
