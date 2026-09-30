@@ -37,17 +37,21 @@ If that is ever needed, it will get its own decision, with an allow-list of doma
 ### 2. Resolution order in `GET /api/auth/oidc/callback`
 
 1. **Subject match.** An account with `oidc_subject = sub`, under any `auth_provider`, signs in. The
-   callback does not require `email_verified` here, because the binding was established under the gate
-   in step 2 (or by a legacy provisioning row).
-2. **Verified-email gate.** No subject match and `email_verified !== true` → `OIDC_EMAIL_UNVERIFIED`
-   (403, redirect `oidc_email_unverified`). The gate runs **before any email lookup**, so an unverified
-   token cannot tell which emails have accounts. The gate applies to the **link path only**. It has no
-   opt-out flag.
-3. **Case-insensitive email match.** An exact match is preferred. If there is no exact match and more
+   callback requires neither an email claim nor `email_verified` here, because the binding was
+   established under the gate in step 3 (or by a legacy provisioning row). A deactivated account is
+   refused (`account_deactivated`).
+2. **Email present.** No subject match and an empty or missing email claim → `OIDC_MISSING_EMAIL`
+   (403, redirect `missing_email`). This check sits after the subject lookup on purpose, so a bound
+   subject never depends on the provider continuing to send an email.
+3. **Verified-email gate.** `email_verified !== true` → `OIDC_EMAIL_UNVERIFIED` (403, redirect
+   `oidc_email_unverified`). The gate runs **before any email lookup**, so an unverified token cannot
+   tell which emails have accounts. The gate applies to the **link path only**. It has no opt-out flag.
+4. **Case-insensitive email match.** An exact match is preferred. If there is no exact match and more
    than one account matches case-insensitively, the match is ambiguous and treated as **no match**
-   (`OIDC_NO_MATCHING_ACCOUNT`). The callback never guesses between accounts.
-4. **Deactivated accounts** are never linked and never signed in (`account_deactivated`).
-5. **Link.** The callback sets `oidc_subject = sub` on the matched account. `id`, `role`, `auth_provider`
+   (`OIDC_NO_MATCHING_ACCOUNT`, 403, redirect `oidc_no_matching_account`). The callback never guesses
+   between accounts.
+5. **Deactivated accounts** are never linked and never signed in (`account_deactivated`).
+6. **Link.** The callback sets `oidc_subject = sub` on the matched account. `id`, `role`, `auth_provider`
    and `password_hash` do not change, so local password sign-in keeps working and all data stays
    attached. If the account was already bound to a **different** subject, the callback accepts the
    re-bind and logs it at `warn`. The previous subject then stops resolving.
