@@ -49,7 +49,8 @@ If that is ever needed, it will get its own decision, with an allow-list of doma
 4. **Case-insensitive email match.** An exact match is preferred. If there is no exact match and more
    than one account matches case-insensitively, the match is ambiguous and treated as **no match**
    (`OIDC_NO_MATCHING_ACCOUNT`, 403, redirect `oidc_no_matching_account`). The callback never guesses
-   between accounts.
+   between accounts. Case folding uses SQLite `lower()`, which folds ASCII letters only, so
+   emails that differ only in the case of a non-ASCII letter do not match. That fails closed.
 5. **Deactivated accounts** are never linked and never signed in (`account_deactivated`).
 6. **Link.** The callback sets `oidc_subject = sub` on the matched account. `id`, `role`, `auth_provider`
    and `password_hash` do not change, so local password sign-in keeps working and all data stays
