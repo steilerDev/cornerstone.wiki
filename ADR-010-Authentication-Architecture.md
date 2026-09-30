@@ -2,7 +2,9 @@
 
 ## Status
 
-Accepted
+Accepted. The OIDC account model (automatic provisioning on first login) is **superseded by
+[ADR-035](ADR-035-OIDC-Account-Linking)**: OIDC never self-registers and links existing accounts by
+verified email instead. All other decisions on this page stand.
 
 ## Context
 

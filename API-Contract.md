@@ -83,7 +83,7 @@ Returns deployment-level configuration that the client needs for rendering. This
 Cornerstone supports two authentication methods:
 
 1. **Local authentication** -- Email/password login for the initial admin account (setup flow) and as a fallback
-2. **OIDC authentication** -- OpenID Connect for all other users, with automatic provisioning on first login
+2. **OIDC authentication** -- OpenID Connect sign-in for **existing** accounts. OIDC never creates accounts: a first OIDC login links the provider identity to the existing account whose email matches the provider's verified email claim (see `GET /api/auth/oidc/callback` and [ADR-035](ADR-035-OIDC-Account-Linking))
 
 All authenticated API requests use a server-side session. The session token is delivered as an HttpOnly cookie (`cornerstone_session`). There are no bearer tokens or API keys.
 
@@ -216,6 +216,7 @@ Returns the current authentication state. This is the first endpoint the client 
     "displayName": "Admin User",
     "role": "admin",
     "authProvider": "local",
+    "oidcLinked": false,
     "createdAt": "2026-02-08T10:00:00.000Z"
   },
   "oidcEnabled": true
@@ -282,6 +283,7 @@ Creates the first admin user. Only works when zero users exist in the database.
     "displayName": "Admin User",
     "role": "admin",
     "authProvider": "local",
+    "oidcLinked": false,
     "createdAt": "2026-02-08T10:00:00.000Z"
   }
 }
@@ -328,6 +330,7 @@ Authenticates a local user with email and password.
     "displayName": "Admin User",
     "role": "admin",
     "authProvider": "local",
+    "oidcLinked": false,
     "createdAt": "2026-02-08T10:00:00.000Z"
   }
 }
@@ -340,14 +343,15 @@ The response also sets the `cornerstone_session` cookie.
 | HTTP Status | Error Code            | When                                                                            |
 | ----------- | --------------------- | ------------------------------------------------------------------------------- |
 | 400         | `VALIDATION_ERROR`    | Missing email or password                                                       |
-| 401         | `INVALID_CREDENTIALS` | Wrong email/password, or user is OIDC-only (no information leakage about which) |
+| 401         | `INVALID_CREDENTIALS` | Wrong email/password, or user has no password (no information leakage about which) |
 | 401         | `ACCOUNT_DEACTIVATED` | User account has been deactivated                                               |
 
 **Security notes:**
 
 - The `INVALID_CREDENTIALS` error uses a generic message ("Invalid email or password") that does not reveal whether the email exists or the password was wrong.
 - Deactivated users receive `ACCOUNT_DEACTIVATED` to distinguish from invalid credentials (the user should contact an admin).
-- OIDC users attempting local login receive `INVALID_CREDENTIALS` (they have no password_hash).
+- Accounts without a `password_hash` (created through OIDC, `authProvider: "oidc"`) attempting local login receive `INVALID_CREDENTIALS`.
+- Local accounts that have been **linked** to OIDC (`oidcLinked: true`) keep their password and can still sign in here. Linking never changes an account's `id`, `role`, `authProvider`, or `password_hash`.
 
 ---
 
@@ -417,29 +421,47 @@ Handles the OIDC provider's redirect after the user authenticates.
 **Behavior:**
 
 1. Validates the `state` parameter against the stored value
-2. Exchanges the `code` for tokens using the OIDC token endpoint
-3. Extracts `sub`, `email`, `name`/`preferred_username` from the ID token
-4. Looks up the user by `(auth_provider='oidc', oidc_subject=sub)`
-5. If no user exists, provisions a new user with role `member` (Story 1.5)
-6. If the user exists but is deactivated, redirects to `/login?error=account_deactivated`
-7. Creates a session and sets the cookie
-8. Redirects to the app
+2. Exchanges the `code` for tokens using the OIDC token endpoint. The `redirect_uri` sent in this
+   exchange is derived by the **same expression** as the login leg (`<EXTERNAL_URL>` or the request
+   origin, + `/api/auth/oidc/callback`, keeping the callback's query string) — see
+   [Environment Variables (Auth)](#environment-variables-auth)
+3. Extracts `sub`, `email`, `email_verified`, `name`/`preferred_username` from the ID token; a missing
+   email claim redirects with `missing_email`
+4. **Subject match.** Looks up the user by `oidc_subject = sub` (any `auth_provider`). If found, that
+   account signs in — `email_verified` is **not** required on this path (the subject is already bound)
+5. **Verified-email gate.** No subject match: if `email_verified !== true`, redirects with
+   `oidc_email_unverified`. This check runs **before any email lookup**, so an unverified token can
+   never probe which emails have accounts
+6. **Email match.** Looks up the account by email, **case-insensitively**. An exact (case-sensitive)
+   match is preferred. If there is no exact match and more than one account matches case-insensitively,
+   the result is ambiguous and treated as no match. No match redirects with `oidc_no_matching_account`
+   — **OIDC never provisions a new account**; accounts are created only by initial setup
+   (`POST /api/auth/setup`) or by an admin (`POST /api/users`)
+7. **Link.** Sets the matched account's `oidc_subject` to `sub`. If the account was already linked to a
+   different subject, the re-bind is accepted (gated by step 5) and logged at `warn`. `id`, `role`,
+   `authProvider`, and `password_hash` are unchanged
+8. If the resolved account is deactivated (step 4 or 6), redirects with `account_deactivated`. A
+   deactivated account is **never** linked
+9. Creates a session and sets the cookie
+10. Redirects to the app
 
 **Error responses** (all via redirect to `/login?error=<code>`):
 
-| Redirect Error        | When                                            |
-| --------------------- | ----------------------------------------------- |
-| `oidc_not_configured` | OIDC env vars not set                           |
-| `oidc_error`          | OIDC provider returned an error                 |
-| `invalid_state`       | State parameter mismatch (CSRF)                 |
-| `missing_email`       | ID token does not contain an email claim        |
-| `email_conflict`      | Email already used by a different auth provider |
-| `account_deactivated` | User account has been deactivated               |
+| Redirect Error             | When                                                                                  |
+| -------------------------- | ------------------------------------------------------------------------------------- |
+| `oidc_not_configured`      | OIDC env vars not set                                                                 |
+| `oidc_error`               | OIDC provider returned an error, or the token exchange failed                         |
+| `invalid_state`            | State parameter mismatch (CSRF)                                                       |
+| `missing_email`            | ID token does not contain an email claim                                              |
+| `oidc_email_unverified`    | No account is bound to this subject and the token's `email_verified` is not `true`    |
+| `oidc_no_matching_account` | No account is bound to this subject and none (or an ambiguous set) matches the email  |
+| `account_deactivated`      | The matched account has been deactivated                                              |
 
 **Notes:**
 
 - OIDC callback errors redirect to the login page with a query parameter rather than returning JSON, because this endpoint is called via browser redirect (not AJAX).
-- The `email_conflict` case occurs when an OIDC user's email matches an existing local user's email. This prevents account confusion.
+- The two OIDC-specific rejections map to the error codes `OIDC_EMAIL_UNVERIFIED` (403) and `OIDC_NO_MATCHING_ACCOUNT` (403) in the [Error Codes](#error-codes) table; the endpoint surfaces them only as the redirect codes above.
+- The earlier `email_conflict` redirect (and the `EMAIL_CONFLICT` error code) no longer exist: an OIDC identity whose verified email matches a local account is linked to it rather than rejected.
 
 ---
 
@@ -460,6 +482,7 @@ Returns the full profile of the currently authenticated user.
   "displayName": "Admin User",
   "role": "admin",
   "authProvider": "local",
+  "oidcLinked": false,
   "createdAt": "2026-02-08T10:00:00.000Z",
   "updatedAt": "2026-02-08T10:00:00.000Z"
 }
@@ -500,6 +523,7 @@ Updates the current user's profile. Only `displayName` can be changed by the use
   "displayName": "New Display Name",
   "role": "admin",
   "authProvider": "local",
+  "oidcLinked": false,
   "createdAt": "2026-02-08T10:00:00.000Z",
   "updatedAt": "2026-02-08T12:00:00.000Z"
 }
@@ -543,7 +567,7 @@ Changes the current user's password. Only available for local auth users.
 | 400         | `VALIDATION_ERROR`    | Missing fields or newPassword too short             |
 | 401         | `UNAUTHORIZED`        | No valid session                                    |
 | 401         | `INVALID_CREDENTIALS` | Current password is incorrect                       |
-| 403         | `FORBIDDEN`           | User is OIDC-authenticated (cannot change password) |
+| 403         | `FORBIDDEN`           | User's `authProvider` is `oidc` (no local password) |
 
 ---
 
@@ -570,6 +594,8 @@ Returns a list of all users. Supports search filtering.
       "displayName": "Admin User",
       "role": "admin",
       "authProvider": "local",
+      "oidcLinked": false,
+      "oidcLinked": false,
       "createdAt": "2026-02-08T10:00:00.000Z",
       "deactivatedAt": null
     },
@@ -579,6 +605,7 @@ Returns a list of all users. Supports search filtering.
       "displayName": "Member User",
       "role": "member",
       "authProvider": "oidc",
+      "oidcLinked": true,
       "createdAt": "2026-02-08T11:00:00.000Z",
       "deactivatedAt": null
     }
@@ -638,6 +665,7 @@ Updates a user's role or display name. Admins can also update a user's email.
   "displayName": "Updated Name",
   "role": "admin",
   "authProvider": "oidc",
+  "oidcLinked": true,
   "createdAt": "2026-02-08T11:00:00.000Z",
   "deactivatedAt": null
 }
@@ -6129,7 +6157,8 @@ All error codes are defined as an `ErrorCode` string literal union type in `@cor
 | `LAST_ADMIN`                        | 409         | Cannot remove last admin          | Attempting to demote or deactivate the only remaining admin                                                                           |
 | `OIDC_NOT_CONFIGURED`               | 404         | OIDC not available                | OIDC env vars not set                                                                                                                 |
 | `OIDC_ERROR`                        | 502         | OIDC provider error               | OIDC provider returned an error or is unreachable                                                                                     |
-| `EMAIL_CONFLICT`                    | 409         | Email already in use              | OIDC user's email matches a different auth provider's user                                                                            |
+| `OIDC_EMAIL_UNVERIFIED`             | 403         | OIDC email not verified           | OIDC callback: no account bound to the subject and the ID token's `email_verified` is not `true` (surfaced as redirect `oidc_email_unverified`) |
+| `OIDC_NO_MATCHING_ACCOUNT`          | 403         | No account for OIDC identity      | OIDC callback: no account bound to the subject and no unambiguous email match; OIDC never provisions (redirect `oidc_no_matching_account`) |
 | `CIRCULAR_DEPENDENCY`               | 409         | Circular dependency detected      | Adding a work item dependency would create a cycle in the dependency graph                                                            |
 | `DUPLICATE_DEPENDENCY`              | 409         | Duplicate dependency              | A dependency between the same predecessor and successor already exists                                                                |
 | `CATEGORY_IN_USE`                   | 409         | Budget category in use            | Budget category is referenced by work items or subsidy programs and cannot be deleted                                                 |
@@ -6265,7 +6294,9 @@ List endpoints support filtering and sorting via query parameters:
 
 ### User Response Shape
 
-All user objects returned by the API follow a consistent shape. The `password_hash` and `oidc_subject` fields are **never** included in API responses.
+All user objects returned by the API follow a consistent shape. The `password_hash` and `oidc_subject` fields are **never** included in API responses; whether a subject is bound is exposed only as the derived boolean `oidcLinked`.
+
+`authProvider` and `oidcLinked` are independent: `authProvider` records how the account was created (`local` = setup/admin-created with a password, `oidc` = created without a password), while `oidcLinked` records whether an OIDC identity is currently bound. A local account that has signed in via OIDC once is `authProvider: "local"`, `oidcLinked: true`, and can use both sign-in methods. See [ADR-035](ADR-035-OIDC-Account-Linking).
 
 ```typescript
 interface UserResponse {
@@ -6273,7 +6304,8 @@ interface UserResponse {
   email: string;
   displayName: string;
   role: 'admin' | 'member';
-  authProvider: 'local' | 'oidc';
+  authProvider: 'local' | 'oidc'; // how the account was CREATED — never changes on linking
+  oidcLinked: boolean; // derived: oidc_subject IS NOT NULL — the account can sign in via OIDC
   createdAt: string; // ISO 8601
   updatedAt?: string; // ISO 8601 (included in profile endpoints)
   deactivatedAt?: string | null; // ISO 8601 or null (included in admin list)
@@ -10138,3 +10170,4 @@ in place.
 | 2026-09-30 | Error Codes table                                                                             | While adding `INVOICE_NOT_QUOTATION` (#2107), a cross-check against the `ErrorCode` union in `shared/src/types/errors.ts` (58 members) found that the central table, which says it lists that union, was missing 33 codes. These included `REFUND_EXCEEDS_INVOICE`, `ITEMIZED_SUM_EXCEEDS_INVOICE` and `DUPLICATE_DOCUMENT_LINK`, which are documented only in per-endpoint tables.                                                                                                                                                                                                                                                                                                                                                                                                                          | Added `ITEMIZED_SUM_EXCEEDS_INVOICE` (400), `DUPLICATE_DOCUMENT_LINK` (409), `REFUND_EXCEEDS_INVOICE` (400) and `INVOICE_NOT_QUOTATION` (409), with statuses verified against `server/src/errors/AppError.ts` and `documentLinkService.ts`. Widened the `DEPOSITS_EXCEED_INVOICE_TOTAL` description to cover the net-of-refunds use. The other 29 codes are tracked in #2110.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
 | 2026-09-30 | `POST /api/invoices/:invoiceId/convert-quotation` (request body, `VALIDATION_ERROR`)          | The first version of this section (wiki `ff8c899`) had three errors. It listed "unknown field" as a `400 VALIDATION_ERROR` cause, but Fastify's default AJV `removeAdditional: true` strips unknown properties despite `additionalProperties: false`, and the request succeeds (the QA route test asserts 200). It said an omitted `dueDate` is kept without being checked against the new `date`, which described an interim backend. And it said a date need only "parse", although `new Date()` rolls `2026-02-31` over to March 3.                                                                                                                                                                                                                                                                       | Found in the dev-team-lead round-1 review of #2107. Removed "unknown field" from the 400 row and added a note that unknown properties are silently dropped. The backend now checks the **effective** due date (sent or stored) against `date` and validates dates by round-trip (`toISOString().slice(0, 10) === value`) in `server/src/services/quotationConversionService.ts`. The `date`, `dueDate` and error rows now describe this behaviour.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
 | 2026-09-30 | `POST /api/invoices/:invoiceId/convert-quotation` (validation order)                          | The PR #2112 architect review (F1/F2) found two problems in the order list. It started at the status check, leaving out the request-schema validation (400) and the invoice-not-found check (404) that run first. And the implementation looked up the document link and made its 409 decision **after** the invoice and line writes (the transaction still rolled back), so "every validation runs before any write" was false.                                                                                                                                                                                                                                                                                                                                                                             | Listed all nine checks, with schema validation and not-found at the top. The backend moved the document-link lookup and 409 decision to right after the deposit check, before any write, and the list and the atomicity bullet now say so.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
+| 2026-09-30 | Authentication (overview, local login, `GET /api/auth/oidc/callback`, User Response Shape, Error Codes) | Issues #1865 and #2026. The page documented automatic provisioning of a `member` account on first OIDC login, a lookup keyed on `(auth_provider='oidc', oidc_subject)`, and an `email_conflict` redirect / `EMAIL_CONFLICT` (409) code for an OIDC email matching a local account. `EMAIL_CONFLICT` was never emitted by the server, and the conflict behaviour locked the setup admin out of OIDC entirely. Separately (#2026), the callback leg built the token-exchange `redirect_uri` from the request origin only, ignoring `EXTERNAL_URL`, so the "Environment Variables (Auth)" paragraph describing a single derivation was true for the login leg only. | Contract changed deliberately (ADR-035): OIDC never self-registers; the callback resolves subject match, then a verified-email gate, then a case-insensitive email match (exact preferred, ambiguous = no match), then links by setting `oidc_subject`. Redirect codes `oidc_email_unverified` and `oidc_no_matching_account` and error codes `OIDC_EMAIL_UNVERIFIED`/`OIDC_NO_MATCHING_ACCOUNT` (403) added; `email_conflict`/`EMAIL_CONFLICT` removed. `oidcLinked: boolean` added to every user response; local login documented as working for linked accounts. For #2026 the Environment Variables (Auth) paragraph needed no rewording — the fix makes it true for both legs; step 2 of the callback behaviour now says so. Source of truth: `server/src/routes/oidc.ts`, `server/src/services/userService.ts`, `shared/src/types/`. |

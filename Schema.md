@@ -27,9 +27,9 @@ Stores all user accounts (both local and OIDC-authenticated).
 | `email`          | TEXT | UNIQUE NOT NULL                                             | User's email address (unique across all auth providers) |
 | `display_name`   | TEXT | NOT NULL                                                    | User's display name                                     |
 | `role`           | TEXT | NOT NULL DEFAULT 'member' CHECK(role IN ('admin','member')) | Authorization role                                      |
-| `auth_provider`  | TEXT | NOT NULL CHECK(auth_provider IN ('local','oidc'))           | Authentication method                                   |
+| `auth_provider`  | TEXT | NOT NULL CHECK(auth_provider IN ('local','oidc'))           | How the account was **created**; never changed by OIDC linking |
 | `password_hash`  | TEXT | nullable                                                    | Argon2id hash; only for local users                     |
-| `oidc_subject`   | TEXT | nullable                                                    | OIDC provider's subject claim; only for OIDC users      |
+| `oidc_subject`   | TEXT | nullable                                                    | OIDC `sub` bound to the account; non-NULL = can sign in via OIDC (any `auth_provider`) |
 | `deactivated_at` | TEXT | nullable                                                    | ISO 8601 timestamp; NULL = active, set = soft-deleted   |
 | `created_at`     | TEXT | NOT NULL                                                    | ISO 8601 timestamp, set on insert                       |
 | `updated_at`     | TEXT | NOT NULL                                                    | ISO 8601 timestamp, updated on every modification       |
@@ -39,15 +39,15 @@ Stores all user accounts (both local and OIDC-authenticated).
 | Index                      | Columns                       | Type                                             | Rationale                                                            |
 | -------------------------- | ----------------------------- | ------------------------------------------------ | -------------------------------------------------------------------- |
 | `sqlite_autoindex_users_1` | `email`                       | UNIQUE                                           | Enforced by UNIQUE constraint; fast email lookups for login          |
-| `idx_users_oidc_lookup`    | `auth_provider, oidc_subject` | UNIQUE (partial: WHERE oidc_subject IS NOT NULL) | Fast OIDC user lookup; prevents duplicate OIDC subjects per provider |
+| `idx_users_oidc_lookup`    | `oidc_subject` | UNIQUE (partial: WHERE oidc_subject IS NOT NULL) | Fast OIDC lookup by subject; a subject binds to at most one account (migration 0046) |
 
 **Design rationale:**
 
 - **TEXT primary key (UUID)**: Avoids auto-increment integer IDs that could leak information about user count or creation order. UUIDs are generated at the application layer using Node.js `crypto.randomUUID()` for portability.
 - **`deactivated_at` instead of `is_active`**: Provides both the active/inactive state and the timestamp of deactivation for audit purposes. Active users are queried with `WHERE deactivated_at IS NULL`.
-- **`auth_provider` + `oidc_subject` composite unique index**: Allows efficient OIDC user lookup during login. The partial index (WHERE oidc_subject IS NOT NULL) avoids indexing local users who have NULL oidc_subject.
-- **`email` is globally unique**: A single email can only belong to one user, regardless of auth provider. This prevents confusion and simplifies the user model. If an OIDC user has the same email as a local user, the OIDC callback must handle this conflict explicitly (Story 1.5).
-- **Nullable `password_hash` / `oidc_subject`**: These are mutually exclusive by auth_provider. Local users have password_hash but no oidc_subject; OIDC users have oidc_subject but no password_hash. Application-layer validation enforces this invariant.
+- **`oidc_subject` unique index (migration 0046)**: The OIDC callback resolves an account by `oidc_subject` alone, regardless of `auth_provider`, because a linked local account keeps `auth_provider = 'local'`. Uniqueness is therefore on the subject alone — the former `(auth_provider, oidc_subject)` key would have allowed the same subject to be bound to one `local` and one `oidc` account. The partial index (WHERE oidc_subject IS NOT NULL) skips unlinked accounts. See [ADR-035](ADR-035-OIDC-Account-Linking).
+- **`email` is globally unique**: A single email can only belong to one user, regardless of auth provider. The constraint uses SQLite's default `BINARY` collation, so it is **case-sensitive** — `A@x.com` and `a@x.com` can coexist. The OIDC callback matches emails case-insensitively and treats more than one case-variant match (with no exact match) as no match (ADR-035); it never provisions an account and never rejects a match as a conflict — a verified email match links the OIDC identity to the existing account.
+- **Nullable `password_hash` / `oidc_subject`**: These are **independent**, not mutually exclusive. `auth_provider = 'local'` accounts always have a `password_hash` and may additionally have an `oidc_subject` once linked (both sign-in methods then work). `auth_provider = 'oidc'` accounts (legacy auto-provisioned rows; OIDC no longer creates accounts) have an `oidc_subject` and no `password_hash`. The API exposes the subject only as the derived `oidcLinked = oidc_subject IS NOT NULL`.
 
 ### `sessions`
 
@@ -116,6 +116,24 @@ CREATE INDEX idx_sessions_expires_at ON sessions (expires_at);
 -- DROP INDEX IF EXISTS idx_users_oidc_lookup;
 -- DROP TABLE IF EXISTS users;
 ```
+
+---
+
+### Migration File (0046 -- OIDC Subject Uniqueness)
+
+`server/src/db/migrations/0046_users_oidc_subject_unique.sql` (issue #1865)
+
+```sql
+DROP INDEX IF EXISTS idx_users_oidc_lookup;
+
+CREATE UNIQUE INDEX idx_users_oidc_lookup
+  ON users (oidc_subject)
+  WHERE oidc_subject IS NOT NULL;
+```
+
+No backfill: legacy `auth_provider = 'oidc'` rows keep their subject. The new index cannot fail on
+existing data — before this migration only `auth_provider = 'oidc'` rows ever carried a subject, and
+the old index already made subjects unique among them.
 
 ---
 
@@ -2990,3 +3008,4 @@ ALTER TABLE photos ADD COLUMN annotated_at TEXT;
 | 2026-03-04 | `household_items` table, Delivery Date Columns          | PR #456 replaced `expected_delivery_date` with three-part model: `target_delivery_date` (computed), `earliest_delivery_date`/`latest_delivery_date` (user-editable constraints), and `is_late` flag. Wiki had outdated column docs and was missing Migration 0015.                                                                                                                                      | Updated `household_items` table schema to reflect new columns, updated design rationale, added Migration 0015 section, updated indexes.                                                                                                                                                  |
 | 2026-03-06 | `household_items` table, Migration 0016, EPIC-09        | PR #516 (Issue #509) replaced `household_items.category` CHECK constraint enum with `category_id` FK to new `household_item_categories` lookup table. Migration 0016 was previously documented as `user_preferences` but the actual 0016 is `household_item_categories`. Also seeds `bc-household-items` budget category. Wiki was not updated alongside the implementation.                            | Added `household_item_categories` table, updated `household_items` to show `category_id` instead of `category`, replaced migration 0016 with `household_item_categories`, renumbered `user_preferences` to 0017 (not yet implemented). Added HI category CRUD endpoints to API Contract. |
 | 2026-03-09 | `invoice_budget_lines` FK constraints, Migration number | Two deviations: (1) Schema.md documented `ON DELETE SET NULL` for `work_item_budget_id` and `household_item_budget_id` FKs, but actual migration 0017 and Drizzle schema use `ON DELETE CASCADE` (required due to XOR CHECK constraint incompatibility with SET NULL, see Bug #611). (2) `user_preferences` migration was documented as 0017 but 0017 is `invoice_budget_lines`; actual number is 0018. | Fixed FK constraints to `ON DELETE CASCADE` with rationale. Renumbered user_preferences migration to 0018.                                                                                                                                                                               |
+| 2026-09-30 | `users` table, `idx_users_oidc_lookup`, Migration 0046 | Issue #1865. The page described `password_hash`/`oidc_subject` as mutually exclusive by `auth_provider`, keyed OIDC lookup on `(auth_provider, oidc_subject)`, and said an OIDC email matching a local user was a conflict. OIDC linking (ADR-035) binds a subject to a `local` account, so the invariant, the index key, and the conflict rationale no longer hold. | Deliberate schema change: migration 0046 rebuilds `idx_users_oidc_lookup` as UNIQUE on `oidc_subject` alone (partial, no backfill). Column descriptions, index table, and rationale rewritten; the mutual-exclusion invariant inverted to independence; the case-sensitive `email` collation documented. Source of truth: `server/src/db/migrations/0046_users_oidc_subject_unique.sql`, `server/src/db/schema.ts`. |
