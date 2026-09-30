@@ -34,3 +34,4 @@ Architectural Decision Records for the Cornerstone project. Each ADR documents a
 | [ADR-033](ADR-033-Floating-Element-Positioning-Library)     | Floating Element Positioning Library: Floating UI                          | Accepted |
 | [ADR-034](ADR-034-Client-Side-Report-PDF-Generation)        | Client-Side Report PDF Generation: pdfmake + pdf-lib                       | Accepted |
 | [ADR-035](ADR-035-OIDC-Account-Linking)                     | OIDC Account Linking by Verified Email, No Self-Registration               | Accepted |
+| [ADR-036](ADR-036-Scoped-Projections-And-Predicate-Scope)   | Scoped Projections and Predicate Scope: Ship Wider-Scope Predicates        | Accepted |
