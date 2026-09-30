@@ -3479,8 +3479,8 @@ Creates a new invoice for a vendor. The `createdBy` is automatically set to the 
 | --------------- | ------ | -------- | --------------------------------------------------------------------- |
 | `invoiceNumber` | string | No       | Max 100 characters                                                    |
 | `amount`        | number | Yes      | Must be > 0                                                           |
-| `date`          | string | Yes      | ISO 8601 date (YYYY-MM-DD)                                            |
-| `dueDate`       | string | No       | ISO 8601 date (YYYY-MM-DD). Must be >= `date` if provided.            |
+| `date`          | string | Yes      | ISO 8601 calendar date (YYYY-MM-DD); impossible dates such as `2026-02-31` are rejected with `VALIDATION_ERROR` |
+| `dueDate`       | string | No       | ISO 8601 calendar date (YYYY-MM-DD); impossible dates such as `2026-02-31` are rejected with `VALIDATION_ERROR`. Must be >= `date` if provided. |
 | `status`        | string | No       | One of: `pending`, `paid`, `claimed`, `quotation`. Default: `pending` |
 | `notes`         | string | No       | Max 10000 characters                                                  |
 
@@ -3551,9 +3551,9 @@ Updates an invoice. All fields are optional; only provided fields are updated. T
 | Field           | Type           | Validation                                                                                                                                                                                                                       |
 | --------------- | -------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `invoiceNumber` | string \| null | Max 100 characters; null clears the field                                                                                                                                                                                        |
-| `amount`        | number         | Must be > 0. **Intended:** the sum of linked `itemizedAmount` values must not exceed the new amount. **Not currently enforced** by `updateInvoice` (see #2108 and the Deviation Log).                                            |
-| `date`          | string         | ISO 8601 date (YYYY-MM-DD)                                                                                                                                                                                                       |
-| `dueDate`       | string \| null | ISO 8601 date (YYYY-MM-DD); null clears the field. Must be >= `date` if both are set (uses existing date if not being updated).                                                                                                  |
+| `amount` | number | Must be > 0. When the new amount is **lower** than the current one (compared in cents), two checks run in order: (1) the sum of linked `itemizedAmount` values must not exceed the new amount (`ITEMIZED_SUM_EXCEEDS_INVOICE`); (2) deposits net of refunds, `Σ deposit-type − Σ refund-type` over entries in every status, must not exceed the new amount (`DEPOSITS_EXCEED_INVOICE_TOTAL`). This is the same pair of rules `convert-quotation` applies. An unchanged or raised amount is not checked. The checks and the write run in one transaction. |
+| `date` | string | ISO 8601 calendar date (YYYY-MM-DD); impossible dates such as `2026-02-31` are rejected with `VALIDATION_ERROR` |
+| `dueDate` | string \| null | ISO 8601 calendar date (YYYY-MM-DD); impossible dates such as `2026-02-31` are rejected with `VALIDATION_ERROR`; null clears the field. Must be >= `date` if both are set (uses existing date if not being updated).                                                                                                  |
 | `status`        | string         | One of: `pending`, `paid`, `claimed`, `quotation`                                                                                                                                                                                |
 | `notes`         | string \| null | Max 10000 characters; null clears the field                                                                                                                                                                                      |
 | `vendorId`      | string         | Min length 1. **Target** vendor to reassign the invoice to. Omit to leave the vendor unchanged (backward compatible). If it references a vendor that does not exist, the endpoint returns 404 and the invoice is left unchanged. |
@@ -3600,8 +3600,9 @@ Updates an invoice. All fields are optional; only provided fields are updated. T
 
 | HTTP Status | Error Code                     | When                                                                                                                                                                                                      |
 | ----------- | ------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 400         | `VALIDATION_ERROR`             | No fields provided, amount <= 0, invalid date format, dueDate < date, invalid status                                                                                                                      |
-| 400         | `ITEMIZED_SUM_EXCEEDS_INVOICE` | **Intended, not currently returned** (#2108): reducing amount would cause linked itemized amounts to exceed the new invoice total. Today the new amount is written and `remainingAmount` can go negative. |
+| 400 | `VALIDATION_ERROR` | No fields provided, amount <= 0, malformed or impossible date (e.g. `2026-02-31`), dueDate < date, invalid status |
+| 400 | `ITEMIZED_SUM_EXCEEDS_INVOICE` | `amount` is lowered below the sum of linked itemized amounts. `details`: `{ invoiceTotal, itemizedTotal }`, where `invoiceTotal` is the requested new amount |
+| 400 | `DEPOSITS_EXCEED_INVOICE_TOTAL` | `amount` is lowered below deposits net of refunds (checked after the itemized rule). `details`: `{ invoiceTotal, depositTotal, refundTotal, netDeposits, shortfall }`, where `invoiceTotal` is the requested new amount and `shortfall = netDeposits − invoiceTotal`, rounded to 2 decimals |
 | 401         | `UNAUTHORIZED`                 | No valid session                                                                                                                                                                                          |
 | 404         | `NOT_FOUND`                    | Source vendor (path `vendorId`) or invoice ID does not exist, the invoice does not belong to the source vendor, or the target vendor (body `vendorId`) does not exist (message: "Vendor not found")       |
 
@@ -3970,7 +3971,13 @@ Invoice deposits track staged partial payments within a single invoice. A deposi
 
 All deposit endpoints require authentication. Both admin and member roles can perform all operations (no role restriction).
 
-**Sum invariant and its known gap (#2109):** `POST` and `PATCH` below check, per entry type, that the sum of the entries plus the new amount is at most `invoice.amount`. The check is gross (not net of refunds), and on `PATCH` it runs on any amount edit, including a decrease. An invoice can legitimately end up with `Σ deposit-type amounts > invoice.amount`: after a `convert-quotation` accepted under its net-of-refunds rule, or after an invoice `PATCH` that lowers `amount`. On such an invoice, every deposit-type amount edit and every new deposit-type entry is rejected with `DEPOSITS_EXCEED_INVOICE_TOTAL` until the invoice amount is raised. Status and date edits are unaffected.
+**Sum invariants (#2109):** `POST` and `PATCH` below apply one rule per entry type. Both sums include entries in **every** status, and both use the tolerant `exceedsAmount` comparison (cent precision).
+
+- **Deposit-type entries (net rule):** rejected with `DEPOSITS_EXCEED_INVOICE_TOTAL` when `Σ deposit-type (other entries + requested amount) − Σ refund-type > invoice.amount`. Recording a refund therefore frees headroom for further deposits. This is the same net rule that `PATCH /api/vendors/:vendorId/invoices/:invoiceId` (on an amount decrease) and `POST /api/invoices/:invoiceId/convert-quotation` apply.
+- **Refund-type entries (gross rule, unchanged):** rejected with `REFUND_EXCEEDS_INVOICE` when `Σ refund-type (other entries + requested amount) > invoice.amount`.
+- **Increase-only gate on `PATCH`:** the check runs only when the entry's amount **increases** (compared in cents). Decreases, and edits that leave the amount unchanged (status, dates, description, source), always succeed.
+
+**Residual gap (not guarded):** lowering a refund's amount or deleting a refund is not checked against the net rule. If net deposits then exceed `invoice.amount`, new deposit-type entries and deposit-type amount increases are rejected with `DEPOSITS_EXCEED_INVOICE_TOTAL` until the state is resolved (raise the invoice amount, lower a deposit, or record a refund). Decreases and status/date edits still succeed.
 
 #### `GET /api/invoices/:invoiceId/deposits`
 
@@ -4049,18 +4056,18 @@ Creates a new deposit or refund for an invoice. The `createdBy` is automatically
 | Field            | Type   | Required | Validation                                                                                 |
 | ---------------- | ------ | -------- | ------------------------------------------------------------------------------------------ |
 | `amount`         | number | Yes      | Must be > 0 (refunds stored positive; negation is display-time)                            |
-| `dueDate`        | string | Yes      | ISO 8601 date (YYYY-MM-DD)                                                                 |
+| `dueDate` | string | Yes | ISO 8601 calendar date (YYYY-MM-DD); impossible dates such as `2026-02-31` are rejected with `VALIDATION_ERROR` |
 | `description`    | string | No       | Max 500 characters                                                                         |
 | `entryType`      | string | No       | One of: `deposit`, `refund`. Default: `deposit`. Immutable after creation.                 |
 | `status`         | string | No       | One of: `pending`, `paid`, `claimed`. Default: `pending`                                   |
-| `paidDate`       | string | No       | ISO 8601 date (YYYY-MM-DD). Only valid when status is `paid` or `claimed`                  |
-| `claimedDate`    | string | No       | ISO 8601 date (YYYY-MM-DD). Only valid when status is `claimed`                            |
+| `paidDate` | string | No | ISO 8601 calendar date (YYYY-MM-DD); impossible dates such as `2026-02-31` are rejected with `VALIDATION_ERROR`. Only valid when status is `paid` or `claimed` |
+| `claimedDate` | string | No | ISO 8601 calendar date (YYYY-MM-DD); impossible dates such as `2026-02-31` are rejected with `VALIDATION_ERROR`. Only valid when status is `claimed` |
 | `budgetSourceId` | string | No       | Budget source UUID or null. Links this deposit to a source for aggregations (Story #1891). |
 
-**Invariants** (two independent sum limits):
+**Invariants** (see "Sum invariants" in the section intro):
 
-- `SUM(entries[entryType='deposit'].amount) ≤ invoice.amount` must hold for all deposits of a given invoice.
-- `SUM(entries[entryType='refund'].amount) ≤ invoice.amount` must hold for all refunds of a given invoice.
+- Deposit-type entry: `Σ deposit-type (existing) + amount − Σ refund-type ≤ invoice.amount` (net of refunds, all statuses).
+- Refund-type entry: `Σ refund-type (existing) + amount ≤ invoice.amount` (gross, all statuses).
 
 **Response** (201 Created):
 
@@ -4091,9 +4098,9 @@ Creates a new deposit or refund for an invoice. The `createdBy` is automatically
 
 | HTTP Status | Error Code                          | When                                                                 |
 | ----------- | ----------------------------------- | -------------------------------------------------------------------- |
-| 400         | `VALIDATION_ERROR`                  | Missing amount or dueDate, amount <= 0, invalid date format          |
-| 400         | `DEPOSITS_EXCEED_INVOICE_TOTAL`     | Sum of deposit-type entries would exceed invoice total               |
-| 400         | `REFUND_EXCEEDS_INVOICE`            | Sum of refund-type entries would exceed invoice total                |
+| 400 | `VALIDATION_ERROR` | Missing amount or dueDate, amount <= 0, malformed or impossible date (e.g. `2026-02-31`) in `dueDate`/`paidDate`/`claimedDate` |
+| 400 | `DEPOSITS_EXCEED_INVOICE_TOTAL` | Deposit-type entry: deposits net of refunds would exceed the invoice total. `details`: `{ invoiceTotal, currentDepositSum, refundTotal, requestedAmount, netDeposits, availableHeadroom }`, where `netDeposits = currentDepositSum + requestedAmount − refundTotal` and `availableHeadroom = max(0, invoiceTotal + refundTotal − currentDepositSum)`, both rounded to cents |
+| 400 | `REFUND_EXCEEDS_INVOICE` | Refund-type entry: gross sum of refunds would exceed the invoice total. `details`: `{ invoiceTotal, currentRefundSum, requestedAmount, availableHeadroom }`, where `availableHeadroom = max(0, invoiceTotal − currentRefundSum)` |
 | 400         | `INVALID_DEPOSIT_STATUS_TRANSITION` | Status transition not allowed (e.g., creating with status `claimed`) |
 | 400         | `INVALID_DEPOSIT_DATE_FOR_STATUS`   | paidDate/claimedDate set when status doesn't support them            |
 | 401         | `UNAUTHORIZED`                      | No valid session                                                     |
@@ -4129,12 +4136,12 @@ Updates a deposit. All fields are optional; only provided fields are updated. Th
 
 | Field            | Type           | Validation                                                                                    |
 | ---------------- | -------------- | --------------------------------------------------------------------------------------------- |
-| `amount`         | number         | Must be > 0. Sum of all deposits must not exceed invoice total.                               |
-| `dueDate`        | string         | ISO 8601 date (YYYY-MM-DD)                                                                    |
+| `amount` | number | Must be > 0. When the amount **increases**, the entry-type rule from the section intro applies: net of refunds for a deposit, gross for a refund. The sums exclude this entry's current amount. A decrease or unchanged amount is not checked. |
+| `dueDate` | string | ISO 8601 calendar date (YYYY-MM-DD); impossible dates such as `2026-02-31` are rejected with `VALIDATION_ERROR` |
 | `description`    | string \| null | Max 500 characters; null clears the field                                                     |
 | `status`         | string         | One of: `pending`, `paid`, `claimed`. Transitions must be allowed.                            |
-| `paidDate`       | string \| null | ISO 8601 date (YYYY-MM-DD). Only valid when status is `paid` or `claimed`                     |
-| `claimedDate`    | string \| null | ISO 8601 date (YYYY-MM-DD). Only valid when status is `claimed`                               |
+| `paidDate` | string \| null | ISO 8601 calendar date (YYYY-MM-DD); impossible dates such as `2026-02-31` are rejected with `VALIDATION_ERROR`. Only valid when status is `paid` or `claimed` |
+| `claimedDate` | string \| null | ISO 8601 calendar date (YYYY-MM-DD); impossible dates such as `2026-02-31` are rejected with `VALIDATION_ERROR`. Only valid when status is `claimed` |
 | `budgetSourceId` | string \| null | Budget source UUID or null. Editable regardless of deposit status or edit-mode (Story #1891). |
 
 **State Machine & Date Side-Effects:**
@@ -4178,8 +4185,9 @@ Any other transition (e.g., `pending → pending`) is disallowed and returns 400
 
 | HTTP Status | Error Code                          | When                                                                     |
 | ----------- | ----------------------------------- | ------------------------------------------------------------------------ |
-| 400         | `VALIDATION_ERROR`                  | Invalid field values (amount <= 0, invalid date format, etc.)            |
-| 400         | `DEPOSITS_EXCEED_INVOICE_TOTAL`     | Sum of deposits would exceed invoice total                               |
+| 400 | `VALIDATION_ERROR` | Invalid field values (amount <= 0, malformed or impossible date such as `2026-02-31`, etc.) |
+| 400 | `DEPOSITS_EXCEED_INVOICE_TOTAL` | Deposit-type entry, amount increased: deposits net of refunds would exceed the invoice total. `details` as on `POST` (`currentDepositSum` excludes this entry) |
+| 400 | `REFUND_EXCEEDS_INVOICE` | Refund-type entry, amount increased: gross sum of refunds would exceed the invoice total. `details` as on `POST` (`currentRefundSum` excludes this entry) |
 | 400         | `INVALID_DEPOSIT_STATUS_TRANSITION` | Transition not allowed                                                   |
 | 400         | `INVALID_DEPOSIT_DATE_FOR_STATUS`   | paidDate/claimedDate set when status doesn't support them                |
 | 401         | `UNAUTHORIZED`                      | No valid session                                                         |
@@ -4454,9 +4462,7 @@ The stored `notes` is `base + "\n\n" + conversionNote.trim()`, where `base` is t
 
 **Deposit rule (net of refunds):**
 
-The call is rejected with `400 DEPOSITS_EXCEED_INVOICE_TOTAL` when `Σ amount of deposit-type entries − Σ amount of refund-type entries > amount`, compared with `exceedsAmount`. Both sums include entries in **every** status. This is deliberately not the gross per-type rule that `POST`/`PATCH /api/invoices/:invoiceId/deposits` enforce: it is the reading under which recording a refund can clear the block. Deposits are **never** modified by this endpoint.
-
-> **Known consequence (#2109):** a conversion accepted under this rule can leave `Σ deposit-type amounts > invoice.amount`. On such an invoice the per-type check in `POST`/`PATCH .../deposits` then rejects every deposit-type amount edit (even a decrease) and every new deposit-type entry. Status and date edits are unaffected. The same state is already reachable today by lowering `amount` through `PATCH /api/vendors/:vendorId/invoices/:invoiceId`.
+The call is rejected with `400 DEPOSITS_EXCEED_INVOICE_TOTAL` when `Σ amount of deposit-type entries − Σ amount of refund-type entries > amount`, compared with `exceedsAmount`. Both sums include entries in **every** status. This is the same net rule that `POST`/`PATCH /api/invoices/:invoiceId/deposits` apply to deposit-type entries and that `PATCH /api/vendors/:vendorId/invoices/:invoiceId` applies when lowering `amount` (#2109). Deposits are **never** modified by this endpoint.
 
 **Document link (`paperlessDocumentId`):**
 
@@ -6170,7 +6176,7 @@ All error codes are defined as an `ErrorCode` string literal union type in `@cor
 | `BUDGET_SOURCE_IN_USE`              | 409         | Budget source in use              | Budget source is referenced by budget lines and cannot be deleted                                                                     |
 | `SUBSIDY_PROGRAM_IN_USE`            | 409         | Subsidy program in use            | Subsidy program is referenced by work items and cannot be deleted                                                                     |
 | `BUDGET_LINE_IN_USE`                | 409         | Budget line in use                | Budget line has linked invoices and cannot be deleted                                                                                 |
-| `DEPOSITS_EXCEED_INVOICE_TOTAL`     | 400         | Deposits exceed invoice total     | Sum of deposit amounts would exceed the invoice total amount; on `convert-quotation`, deposits net of refunds exceed the final amount |
+| `DEPOSITS_EXCEED_INVOICE_TOTAL`     | 400         | Deposits exceed invoice total     | Deposits net of refunds would exceed the invoice total (deposit create/increase, invoice amount decrease, convert-quotation) |
 | `INVALID_DEPOSIT_STATUS_TRANSITION` | 400         | Invalid deposit status transition | Attempted status transition is not allowed by the state machine                                                                       |
 | `INVALID_DEPOSIT_DATE_FOR_STATUS`   | 400         | Invalid date for deposit status   | `paidDate` or `claimedDate` set when the status does not support it                                                                   |
 | `ITEMIZED_SUM_EXCEEDS_INVOICE`      | 400         | Itemized sum exceeds invoice      | Sum of `invoice_budget_lines.itemized_amount` would exceed the invoice amount                                                         |
@@ -9066,7 +9072,7 @@ Unlike `POST /api/invoices/:invoiceId/auto-itemize` (which is keyed on an existi
 | --------------------- | ---------------------- | -------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `paperlessDocumentId` | integer                | Yes      | The Paperless document to link to the new invoice.                                                                                                                            |
 | `vendorId`            | string                 | Yes      | Reviewed/overridden vendor. **Required** — the invoice cannot be created without one (AC21). Returns 404 if the vendor does not exist.                                        |
-| `invoice`             | `CreateInvoiceRequest` | Yes      | Reviewed invoice metadata (same shape/validation as `POST /api/vendors/:vendorId/invoices`). `amount` > 0, `date` ISO, `dueDate` ≥ `date`.                                    |
+| `invoice`             | `CreateInvoiceRequest` | Yes      | Reviewed invoice metadata (same shape/validation as `POST /api/vendors/:vendorId/invoices`). `amount` > 0, `date`/`dueDate` ISO 8601 calendar dates (impossible dates such as `2026-02-31` rejected), `dueDate` ≥ `date`.                                    |
 | `lines`               | `ExtractedLine[]`      | Yes      | Reviewed line items to itemize. May be empty (creates an un-itemized invoice + document link). Max 200 items. Same per-line assignment semantics as the invoice-keyed commit. |
 
 **Response (201 Created):**
@@ -9132,7 +9138,7 @@ If **any** step throws (validation, `ITEMIZED_SUM_EXCEEDS_INVOICE`, transient DB
 
 | HTTP Status | Error Code                     | When                                                                                     |
 | ----------- | ------------------------------ | ---------------------------------------------------------------------------------------- |
-| 400         | `VALIDATION_ERROR`             | Missing/invalid fields (`amount` ≤ 0, malformed date, `dueDate` < `date`), `lines` > 200 |
+| 400 | `VALIDATION_ERROR` | Missing/invalid fields (`amount` ≤ 0, malformed or impossible date such as `2026-02-31`, `dueDate` < `date`), `lines` > 200 |
 | 400         | `ITEMIZED_SUM_EXCEEDS_INVOICE` | Σ `line.totalAmount` exceeds `invoice.amount`                                            |
 | 401         | `UNAUTHORIZED`                 | No valid session                                                                         |
 | 404         | `NOT_FOUND`                    | `vendorId`, a referenced budget line, or budget source does not exist                    |
@@ -10180,3 +10186,4 @@ in place.
 | 2026-09-30 | `POST /api/invoices/:invoiceId/convert-quotation` (validation order)                          | The PR #2112 architect review (F1/F2) found two problems in the order list. It started at the status check, leaving out the request-schema validation (400) and the invoice-not-found check (404) that run first. And the implementation looked up the document link and made its 409 decision **after** the invoice and line writes (the transaction still rolled back), so "every validation runs before any write" was false.                                                                                                                                                                                                                                                                                                                                                                             | Listed all nine checks, with schema validation and not-found at the top. The backend moved the document-link lookup and 409 decision to right after the deposit check, before any write, and the list and the atomicity bullet now say so.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
 | 2026-09-30 | Authentication (overview, local login, `GET /api/auth/oidc/callback`, User Response Shape, Error Codes) | Issues #1865 and #2026. The page documented automatic provisioning of a `member` account on first OIDC login, a lookup keyed on `(auth_provider='oidc', oidc_subject)`, and an `email_conflict` redirect / `EMAIL_CONFLICT` (409) code for an OIDC email matching a local account. `EMAIL_CONFLICT` was never emitted by the server, and the conflict behaviour locked the setup admin out of OIDC entirely. Separately (#2026), the callback leg built the token-exchange `redirect_uri` from the request origin only, ignoring `EXTERNAL_URL`, so the "Environment Variables (Auth)" paragraph describing a single derivation was true for the login leg only. | Contract changed deliberately (ADR-035): OIDC never self-registers; the callback resolves subject match, then an email-present check (`OIDC_MISSING_EMAIL`, 403, redirect `missing_email` — moved after the subject lookup so a bound subject needs no email claim), then a verified-email gate, then a case-insensitive email match (exact preferred, ambiguous = no match), then links by setting `oidc_subject`. Redirect codes `oidc_email_unverified` and `oidc_no_matching_account` and error codes `OIDC_EMAIL_UNVERIFIED`/`OIDC_NO_MATCHING_ACCOUNT` (403) added; `email_conflict`/`EMAIL_CONFLICT` removed. `oidcLinked: boolean` added to every user response; local login documented as working for linked accounts. For #2026 the Environment Variables (Auth) paragraph needed no rewording — the fix makes it true for both legs; step 2 of the callback behaviour now says so. Source of truth: `server/src/routes/oidc.ts`, `server/src/services/userService.ts`, `shared/src/types/`. |
 | 2026-09-30 | `GET /api/auth/oidc/callback` step 3, User Response Shape                                     | PR #2121 architect review. Step 3 said the callback extracts `name`/`preferred_username`; the implementation stopped reading any name claim once OIDC no longer creates accounts. The User Response Shape showed `oidcLinked: boolean` without saying that the shared TypeScript type declares it optional.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  | Step 3 now lists only `sub`, `email` and `email_verified`, and states the strict `true` rule. A note under the User Response Shape says the server always emits `oidcLinked` and that the shared type is optional only for fixture compatibility (#2123 tracks making it required). Source of truth: `server/src/services/oidcService.ts`, `shared/src/types/user.ts`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
+| 2026-09-30 | Invoices and Invoice Deposits (`PATCH /api/vendors/:vendorId/invoices/:invoiceId`, `POST`/`PATCH /api/invoices/:invoiceId/deposits`, `convert-quotation`, auto-itemize commit, Error Codes) | Resolves #2108, #2109 and #2113. The earlier 2026-09-30 #2108 entry marked the invoice `amount` rule as intended but not enforced; this page also described a gross per-type deposit rule with a known gap (#2109), and `isValidIsoDate` accepted impossible dates such as `2026-02-31` because `new Date()` rolls them over (#2113). | **Code fixed; qualifiers removed.** `updateInvoice` now rejects an amount decrease below the itemized total (`ITEMIZED_SUM_EXCEEDS_INVOICE`) or below deposits net of refunds (`DEPOSITS_EXCEED_INVOICE_TOTAL`), in one transaction with the write. Deposit-type entries use the net rule on create and on amount increase; refunds keep the gross rule; decreases are never checked. `DEPOSITS_EXCEED_INVOICE_TOTAL` details on the deposit endpoints gained `refundTotal`, `netDeposits` and a net `availableHeadroom`. One shared UTC round-trip `isValidIsoDate` now backs invoice, deposit and auto-itemize dates. Residual gap (lowering or deleting a refund) documented in the Invoice Deposits intro. |
