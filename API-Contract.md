@@ -6002,7 +6002,9 @@ Makes a work item depend on this milestone. Equivalent to `POST /api/work-items/
 
 ```json
 {
-  "dependentWorkItems": [{ "id": "a1b2c3d4-e5f6-7890-abcd-ef1234567890", "title": "Pour foundation" }]
+  "dependentWorkItems": [
+    { "id": "a1b2c3d4-e5f6-7890-abcd-ef1234567890", "title": "Pour foundation" }
+  ]
 }
 ```
 
@@ -9398,17 +9400,17 @@ Full `InvoiceBudgetLineListDetailResponse` shape (same as `GET /api/invoices/:in
 
 **Error responses:**
 
-| HTTP Status | Error Code                     | When                                                                                                                                                                                                                                                                                       |
-| ----------- | ------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| 400         | `VALIDATION_ERROR`             | Missing/invalid fields, `dryRun: false` without `lines`, `lines` exceeds 200 items, empty `invoicePatch` (no properties), or `invoicePatch` field fails validation (e.g., negative `amount`, malformed date)                                                                               |
-| 400         | `ITEMIZED_SUM_EXCEEDS_INVOICE` | When `dryRun: false`, the invoice's total itemized amount after the call (surviving junction rows plus this call's VAT-effective `line.totalAmount` values) would exceed `invoice.amount` (computed against the patched `amount` if `invoicePatch.amount` is also set in the same request) |
-| 401         | `UNAUTHORIZED`                 | No valid session                                                                                                                                                                                                                                                                           |
-| 404         | `NOT_FOUND`                    | Invoice ID does not exist, or Paperless document is not linked to this invoice                                                                                                                                                                                                             |
+| HTTP Status | Error Code                     | When                                                                                                                                                                                                                                                                                                                  |
+| ----------- | ------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 400         | `VALIDATION_ERROR`             | Missing/invalid fields, `dryRun: false` without `lines`, `lines` exceeds 200 items, empty `invoicePatch` (no properties), or `invoicePatch` field fails validation (e.g., negative `amount`, malformed date)                                                                                                          |
+| 400         | `ITEMIZED_SUM_EXCEEDS_INVOICE` | When `dryRun: false`, the invoice's total itemized amount after the call (surviving junction rows plus this call's VAT-effective `line.totalAmount` values) would exceed `invoice.amount` (computed against the patched `amount` if `invoicePatch.amount` is also set in the same request)                            |
+| 401         | `UNAUTHORIZED`                 | No valid session                                                                                                                                                                                                                                                                                                      |
+| 404         | `NOT_FOUND`                    | Invoice ID does not exist, or Paperless document is not linked to this invoice                                                                                                                                                                                                                                        |
 | 409         | `BUDGET_LINE_ALREADY_LINKED`   | An `assign-existing` line is referenced twice in `lines`, is linked to a different invoice, or (`append` mode) is already linked to this invoice. `details: { budgetLineId, budgetLineType, reason }`, `reason` ∈ `duplicate_in_request` \| `linked_to_other_invoice` \| `linked_to_this_invoice`. Nothing is written |
-| 502         | `LLM_UNREACHABLE`              | LLM service (upstream) is unavailable                                                                                                                                                                                                                                                      |
-| 502         | `LLM_INVALID_RESPONSE`         | LLM returned malformed or incomplete extraction result                                                                                                                                                                                                                                     |
-| 502         | `LLM_UPSTREAM_ERROR`           | LLM service error during extraction                                                                                                                                                                                                                                                        |
-| 503         | `LLM_NOT_CONFIGURED`           | `PAPERLESS_URL` not configured (LLM extraction disabled)                                                                                                                                                                                                                                   |
+| 502         | `LLM_UNREACHABLE`              | LLM service (upstream) is unavailable                                                                                                                                                                                                                                                                                 |
+| 502         | `LLM_INVALID_RESPONSE`         | LLM returned malformed or incomplete extraction result                                                                                                                                                                                                                                                                |
+| 502         | `LLM_UPSTREAM_ERROR`           | LLM service error during extraction                                                                                                                                                                                                                                                                                   |
+| 503         | `LLM_NOT_CONFIGURED`           | `PAPERLESS_URL` not configured (LLM extraction disabled)                                                                                                                                                                                                                                                              |
 
 **Workflow example:**
 
@@ -9537,12 +9539,12 @@ Unlike `POST /api/invoices/:invoiceId/auto-itemize` (which is keyed on an existi
 }
 ```
 
-| Field                 | Type                   | Required | Notes                                                                                                                                                                                                                     |
-| --------------------- | ---------------------- | -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `paperlessDocumentId` | integer                | Yes      | The Paperless document to link to the new invoice.                                                                                                                                                                        |
-| `vendorId`            | string                 | Yes      | Reviewed/overridden vendor. **Required** — the invoice cannot be created without one (AC21). Returns 404 if the vendor does not exist.                                                                                    |
-| `invoice`             | `CreateInvoiceRequest` | Yes      | Reviewed invoice metadata (same shape/validation as `POST /api/vendors/:vendorId/invoices`). `amount` > 0, `date`/`dueDate` ISO 8601 calendar dates (impossible dates such as `2026-02-31` rejected), `dueDate` ≥ `date`. |
-| `lines`               | `ExtractedLine[]`      | Yes      | Reviewed line items to itemize. May be empty (creates an un-itemized invoice + document link). Max 200 items. Same per-line assignment semantics as the invoice-keyed commit (each budget line at most once; see Assignment modes).                                             |
+| Field                 | Type                   | Required | Notes                                                                                                                                                                                                                               |
+| --------------------- | ---------------------- | -------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `paperlessDocumentId` | integer                | Yes      | The Paperless document to link to the new invoice.                                                                                                                                                                                  |
+| `vendorId`            | string                 | Yes      | Reviewed/overridden vendor. **Required** — the invoice cannot be created without one (AC21). Returns 404 if the vendor does not exist.                                                                                              |
+| `invoice`             | `CreateInvoiceRequest` | Yes      | Reviewed invoice metadata (same shape/validation as `POST /api/vendors/:vendorId/invoices`). `amount` > 0, `date`/`dueDate` ISO 8601 calendar dates (impossible dates such as `2026-02-31` rejected), `dueDate` ≥ `date`.           |
+| `lines`               | `ExtractedLine[]`      | Yes      | Reviewed line items to itemize. May be empty (creates an un-itemized invoice + document link). Max 200 items. Same per-line assignment semantics as the invoice-keyed commit (each budget line at most once; see Assignment modes). |
 
 **Response (201 Created):**
 
@@ -9605,12 +9607,12 @@ If **any** step throws (validation, `ITEMIZED_SUM_EXCEEDS_INVOICE`, transient DB
 
 **Error responses:**
 
-| HTTP Status | Error Code                     | When                                                                                                                        |
-| ----------- | ------------------------------ | --------------------------------------------------------------------------------------------------------------------------- |
-| 400         | `VALIDATION_ERROR`             | Missing/invalid fields (`amount` ≤ 0, malformed or impossible date such as `2026-02-31`, `dueDate` < `date`), `lines` > 200 |
-| 400         | `ITEMIZED_SUM_EXCEEDS_INVOICE` | Σ VAT-effective `line.totalAmount` exceeds `invoice.amount`                                                                 |
-| 401         | `UNAUTHORIZED`                 | No valid session                                                                                                            |
-| 404         | `NOT_FOUND`                    | `vendorId`, a referenced budget line, or budget source does not exist                                                       |
+| HTTP Status | Error Code                     | When                                                                                                                                                                                                                                                                      |
+| ----------- | ------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 400         | `VALIDATION_ERROR`             | Missing/invalid fields (`amount` ≤ 0, malformed or impossible date such as `2026-02-31`, `dueDate` < `date`), `lines` > 200                                                                                                                                               |
+| 400         | `ITEMIZED_SUM_EXCEEDS_INVOICE` | Σ VAT-effective `line.totalAmount` exceeds `invoice.amount`                                                                                                                                                                                                               |
+| 401         | `UNAUTHORIZED`                 | No valid session                                                                                                                                                                                                                                                          |
+| 404         | `NOT_FOUND`                    | `vendorId`, a referenced budget line, or budget source does not exist                                                                                                                                                                                                     |
 | 409         | `BUDGET_LINE_ALREADY_LINKED`   | An `assign-existing` line is referenced twice in `lines` (`reason: 'duplicate_in_request'`) or is linked to another invoice (`reason: 'linked_to_other_invoice'`). `details: { budgetLineId, budgetLineType, reason }`. Nothing is written (no invoice, no document link) |
 
 **Workflow example (Paperless-first):**
@@ -10176,7 +10178,7 @@ Photos are attached to diary entries using the existing photo API (`/api/photos`
 | Annotate photo   | `PUT /api/photos/:id/annotation`                                     | See below                                 |
 | Clear annotation | `DELETE /api/photos/:id/annotation`                                  | See below                                 |
 
-No new endpoints are needed for diary photo management.
+No new endpoints are needed for diary photo management. Cross-entry browsing by spot (area × orientation) is served by `GET /api/photos/spots` and `GET /api/photos/spots/photos` (see [Photo Spots](#photo-spots-story-2162)).
 
 **Signature lock on photos (#2124, #2125):** every photo mutation above (upload, `PATCH /:id`, delete, reorder, annotation `PUT`/`DELETE`) returns `403 IMMUTABLE_ENTRY` when the photo's entity is a diary entry that is **saved with at least one signature**. Photos on a signed **draft** can still be uploaded, deleted, annotated, re-captioned and reordered. Photos on unsigned entries and non-diary entities are unaffected. `GET` endpoints are never blocked, and deleting the whole diary entry still removes its photos.
 
@@ -10205,7 +10207,7 @@ Automatic diary entries are created internally by the `diaryEventService`. These
 
 ## Photo Endpoints
 
-Photos are polymorphic attachments addressed by `entity_type` + `entity_id`. They are uploaded once and may be referenced by diary entries, rooms, surfaces, and other entities. Each photo is persisted on disk as `original.<ext>` plus a derived `thumbnail.webp`; an optional `annotated.png` variant carries a baked-in markup overlay.
+Photos are polymorphic attachments addressed by `entity_type` + `entity_id`. They are uploaded once and may be referenced by diary entries, rooms, surfaces, and other entities. Each photo is persisted on disk as `original.<ext>` plus a derived `thumbnail.webp`; an optional `annotated.webp` variant carries a baked-in markup overlay.
 
 ### Photo Response Shape
 
@@ -10221,13 +10223,16 @@ interface Photo {
   height: number | null;
   takenAt: string | null; // ISO timestamp from EXIF, if available
   caption: string | null;
+  areaId: string | null;
+  orientationId: string | null;
+  orientation: OrientationSummary | null; // { id, name, description }; null when orientationId is null
   sortOrder: number;
   createdBy: { id: string; displayName: string } | null;
   createdAt: string;
   updatedAt: string;
   annotatedAt: string | null; // ISO timestamp of the last successful annotation save; non-null means an annotated variant exists
-  fileUrl: string; // `/api/photos/:id/file`
-  thumbnailUrl: string; // `/api/photos/:id/thumbnail`
+  fileUrl: string; // `/api/photos/:id/file` (no cache-buster)
+  thumbnailUrl: string; // `/api/photos/:id/thumbnail?v=<annotatedAt ?? updatedAt>` (server-supplied cache-buster)
 }
 ```
 
@@ -10235,7 +10240,7 @@ interface Photo {
 
 - decide whether to show an "annotated" badge on the photo card;
 - determine whether `DELETE /api/photos/:id/annotation` should be offered;
-- bust browser caches on `fileUrl`/`thumbnailUrl` (e.g. `?v=<annotatedAt-millis>`) after an annotation save or clear.
+- bust browser caches on `fileUrl` (e.g. `?v=<annotatedAt-millis>`) after an annotation save or clear. `thumbnailUrl` already carries a server-supplied `?v=` derived from `annotatedAt ?? updatedAt`.
 
 ### `GET /api/photos/:id/file`
 
@@ -10253,7 +10258,7 @@ Unknown query parameters (e.g. `?v=<timestamp>` for cache-busting) are ignored.
 
 **Response headers:**
 
-- `Content-Type`: `image/png` when serving `annotated.png`; otherwise the photo's stored `mime_type`.
+- `Content-Type`: `image/webp` when serving `annotated.webp`; otherwise the photo's stored `mime_type`.
 - `Cache-Control`: `public, max-age=31536000, immutable`. Because the URL itself is stable, clients SHOULD append a cache-buster (e.g. `?v=<annotatedAt-millis>` or `?v=<updatedAt-millis>`) when the annotated variant is saved or cleared, so the previously cached body is bypassed.
 
 **Errors:**
@@ -10265,15 +10270,15 @@ Unknown query parameters (e.g. `?v=<timestamp>` for cache-busting) are ignored.
 
 ### `PUT /api/photos/:id/annotation`
 
-Save (or replace) the annotated variant for a photo. The client uploads the fully-baked PNG produced by the annotation editor — the server does not compose the overlay, it only persists what it is given and regenerates the thumbnail.
+Save (or replace) the annotated variant for a photo. The client uploads the fully-baked WebP image produced by the annotation editor — the server does not compose the overlay, it only persists what it is given and regenerates the thumbnail.
 
 **Auth:** any authenticated user.
 
 **Request:** `multipart/form-data` with a single field:
 
-| Field  | Type | Required | Description                                 |
-| ------ | ---- | -------- | ------------------------------------------- |
-| `file` | blob | Yes      | The annotated image as a PNG. MIME ignored. |
+| Field  | Type | Required | Description                                                             |
+| ------ | ---- | -------- | ----------------------------------------------------------------------- |
+| `file` | blob | Yes      | The annotated image as WebP. The part's MIME type must be `image/webp`. |
 
 **Constraints:**
 
@@ -10291,18 +10296,19 @@ The returned `Photo` carries the freshly-updated `annotatedAt`.
 
 **Side effects:**
 
-- Writes `annotated.png` into the photo's storage directory, atomically replacing any prior annotated file.
+- Writes `annotated.webp` into the photo's storage directory, atomically replacing any prior annotated file.
 - Regenerates `thumbnail.webp` from the annotated image so list views immediately reflect the markup.
 - Sets `photos.annotated_at = NOW()` in the database.
 
 **Errors:**
 
-| Status | Code               | When                                                                  |
-| ------ | ------------------ | --------------------------------------------------------------------- |
-| 400    | `VALIDATION_ERROR` | `file` missing, or the uploaded PNG exceeds `PHOTO_MAX_FILE_SIZE_MB`  |
-| 401    | `UNAUTHORIZED`     | No active session                                                     |
-| 404    | `NOT_FOUND`        | Photo record does not exist                                           |
-| 403    | `IMMUTABLE_ENTRY`  | Photo belongs to a diary entry saved with signatures (drafts allowed) |
+| Status | Code                | When                                                                  |
+| ------ | ------------------- | --------------------------------------------------------------------- |
+| 400    | `VALIDATION_ERROR`  | `file` missing, or its MIME type is not `image/webp`                  |
+| 401    | `UNAUTHORIZED`      | No active session                                                     |
+| 403    | `IMMUTABLE_ENTRY`   | Photo belongs to a diary entry saved with signatures (drafts allowed) |
+| 404    | `NOT_FOUND`         | Photo record does not exist                                           |
+| 413    | `PAYLOAD_TOO_LARGE` | The uploaded file exceeds `PHOTO_MAX_FILE_SIZE_MB`                    |
 
 ### `DELETE /api/photos/:id/annotation`
 
@@ -10316,7 +10322,7 @@ Clear the annotated variant for a photo. The original file and metadata are unto
 
 **Side effects:**
 
-- Deletes `annotated.png` from the photo's storage directory (idempotent — succeeds even if no annotated variant exists).
+- Deletes `annotated.webp` from the photo's storage directory (idempotent — succeeds even if no annotated variant exists).
 - Regenerates `thumbnail.webp` from the original image (`original.<ext>`).
 - Sets `photos.annotated_at = NULL`.
 
@@ -10329,6 +10335,95 @@ Clear the annotated variant for a photo. The original file and metadata are unto
 | 403    | `IMMUTABLE_ENTRY` | Photo belongs to a diary entry saved with signatures (drafts allowed) |
 
 > The annotation endpoints are available to any caller that owns a photo entity (diary, room, surface, …) — they are not diary-specific.
+
+### Photo Spots (Story #2162)
+
+A **spot** is an (area × orientation) combination. Spot endpoints cover **only photos attached to diary entries whose status is `saved`** (`entity_type = 'diary_entry'`, drafts excluded per ADR-022). Photos of other entity types and photos whose diary entry no longer exists are never counted. Every date is the **diary entry's `entryDate`**, never the photo's EXIF `takenAt` or `createdAt`.
+
+**Canonical ordering (newest first)** used by both endpoints: `diary_entries.entry_date DESC, diary_entries.created_at DESC, photos.sort_order ASC, photos.created_at ASC, photos.id ASC`. It is total, so `latestPhotoId` in the aggregate always equals `photos[0].id` of the spot listing.
+
+**Sentinel**: `__none__` (exported from `@cornerstone/shared` as `PHOTO_SPOT_NONE`) selects photos with a `NULL` area or orientation, matching the `areaId=__none__` convention used by list filters.
+
+#### `GET /api/photos/spots`
+
+Aggregates diary photos per spot, plus the full area and orientation lists the client needs to lay out the matrix (areas with no photos still render as rows).
+
+**Auth:** any authenticated user. **Query parameters:** none.
+
+**Success:** `200 OK`
+
+```typescript
+interface PhotoSpotsResponse {
+  spots: PhotoSpotSummary[]; // one per spot with >= 1 photo; no ordering guarantee — key by (areaId, orientationId)
+  areas: AreaResponse[]; // ALL areas, sort_order ASC, name ASC (same as GET /api/areas)
+  orientations: OrientationResponse[]; // ALL orientations, sort_order ASC, name ASC (same as GET /api/orientations)
+}
+
+interface PhotoSpotSummary {
+  areaId: string | null; // null = photos without an area (explicit, never omitted)
+  orientationId: string | null; // null = photos without an orientation (explicit, never omitted)
+  photoCount: number; // >= 1
+  latestEntryDate: string; // YYYY-MM-DD — diary entry date of the latest photo
+  latestPhotoId: string;
+  latestThumbnailUrl: string; // `/api/photos/:id/thumbnail?v=<annotatedAt ?? updatedAt>`
+}
+```
+
+When no diary photos exist, `spots` is `[]` (areas/orientations are still returned).
+
+**Errors:**
+
+| Status | Code           | When              |
+| ------ | -------------- | ----------------- |
+| 401    | `UNAUTHORIZED` | No active session |
+
+#### `GET /api/photos/spots/photos`
+
+Lists every diary photo of exactly one spot (no descendant-area expansion), newest first.
+
+**Auth:** any authenticated user.
+
+**Query parameters:**
+
+| Parameter       | Type   | Required | Description                                                                  |
+| --------------- | ------ | -------- | ---------------------------------------------------------------------------- |
+| `areaId`        | string | Yes      | Area id, or `__none__` for photos without an area (1–36 chars)               |
+| `orientationId` | string | Yes      | Orientation id, or `__none__` for photos without an orientation (1–36 chars) |
+
+**Success:** `200 OK`
+
+```typescript
+interface PhotoSpotPhotosResponse {
+  area: AreaSummary | null; // null when areaId=__none__; ancestors root-first (for the area path)
+  orientation: OrientationSummary | null; // null when orientationId=__none__
+  photos: PhotoSpotPhoto[]; // canonical order, newest first; [] if the spot exists but has no photos
+}
+
+interface PhotoSpotPhoto {
+  id: string;
+  caption: string | null;
+  width: number | null;
+  height: number | null;
+  fileUrl: string; // `/api/photos/:id/file?v=<annotatedAt ?? updatedAt>`
+  thumbnailUrl: string; // `/api/photos/:id/thumbnail?v=<annotatedAt ?? updatedAt>`
+  diaryEntry: {
+    id: string;
+    entryType: DiaryEntryType;
+    title: string | null;
+    entryDate: string; // YYYY-MM-DD
+  };
+}
+```
+
+**Errors:**
+
+| Status | Code               | When                                                                                                                                                                                         |
+| ------ | ------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 400    | `VALIDATION_ERROR` | `areaId` or `orientationId` missing, empty, or longer than 36 chars                                                                                                                          |
+| 401    | `UNAUTHORIZED`     | No active session                                                                                                                                                                            |
+| 404    | `NOT_FOUND`        | `areaId` is not `__none__` and no such area exists ("Area not found"), or `orientationId` is not `__none__` and no such orientation exists ("Orientation not found"). Area is checked first. |
+
+`GET /api/photos` (requires `entityType` + `entityId`) is unchanged.
 
 ---
 
@@ -10720,4 +10815,5 @@ in place.
 | 2026-10-01 | Diary Metadata Validation (`signedAt` row)                                                                                                                                                                                                                       | PR #2152 round-3 architecture review (finding 1). Correction to the same-day F4 entry: `signedAt` was documented as capped at 64 characters (`MAX_SIGNED_AT_LENGTH`) and required to parse as a date. The implementation now validates the timestamp fields themselves; the length constant and the `Date.parse` check are gone (the anchored pattern bounds the length).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          | Rewrote the row to the implemented rule: `YYYY-MM-DDTHH:mm[:ss[.fff]](Z\|±HH:MM)`, an existing calendar day (leap years honoured), hour 00–23, minute/second 00–59, offset at most ±23:59. Source of truth: `shared/src/lib/diarySignatures.ts`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
 | 2026-10-01 | Error Codes (table + note); dependency POSTs (work item, household item); Milestone-Work Item Link Endpoints; new Milestone Dependent and Work Item Milestone Endpoints; Milestone Response Shapes; Backup & Restore intro                                       | Issues #2131, #2132, #2129. (a) Dependency-create services threw `CONFLICT` with the reason in `details.code`, though work-item dependency create already promised top-level `CIRCULAR_DEPENDENCY`/`DUPLICATE_DEPENDENCY`; the central table had been edited to describe the bug. The milestone link services threw plain `CONFLICT` for both "already linked" and a cycle, so the UI said "already linked" for a cycle. (b) `OIDC_ERROR`, `MUTUALLY_EXCLUSIVE_BUDGET_LINK` and `BACKUP_NOT_CONFIGURED` had no emitting path and were kept as Reserved. (c) Nothing said clients must not render `message`. (d) Found while routing: `POST`/`DELETE /api/milestones/:id/dependents/:workItemId`, `GET /api/milestones/:id/dependent-household-items` and the five `/api/work-items/:workItemId/milestones` endpoints were never documented, and `MilestoneDetail` omitted `dependentWorkItems`; work-item `dependent-household-items` documented an `isLate` it never returns.                                                     | Code changed to match the contract; status stays 409. `DuplicateDependencyError`/`CircularDependencyError` now give top-level codes from both dependency-create endpoints, the four milestone link endpoints (D2) and schedule; work-item dependency `details` is `{ cycle }` only. The three dead codes are deleted from `ErrorCode`, `AppError.ts` and the table, and `backupEnabled` with its guards is gone, so the backup intro states there is no 503. A note under the Error Codes table makes translate-by-`code` the rule, names the ESLint guard and its `ApiClientError#message` blind spot, bans `details.code` as a reason carrier, and records the `ERROR_CODES` lockstep test. The eight endpoints and `WorkItemDependentSummary` are documented from `routes/milestones.ts`, `routes/workItemMilestones.ts` and the services; that `isLate` is removed. Supersedes the Reserved markings and "left to a follow-up" note of the 2026-09-30 #2110 row and the defensive-guard wording of the 2026-09-30 #2023 row. Mirrored in an ADR-009 amendment and on the Architecture page.                                                                                                                                                                                                                              |
 | 2026-10-01 | `POST /api/household-items/:id/dependencies`; Error Codes (`CIRCULAR_DEPENDENCY`)                                                                                                                                                                                | Issue #2131, same day as the row above. That row added a `409 CIRCULAR_DEPENDENCY` to household-item dependency create and listed it in the central table, mirroring a `detectCycle` call in `householdItemDepService`. The path was dead: household items are terminal nodes (`household_item_deps.predecessor_type` is `work_item` or `milestone`, and nothing can depend on a household item), so no cycle through one can form.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                | Code and wiki corrected together: the backend removed `detectCycle` and the `CircularDependencyError` throw from `householdItemDepService`. The per-endpoint row is removed and the central `CIRCULAR_DEPENDENCY` entry no longer lists household-item dependency create. `DUPLICATE_DEPENDENCY` is unchanged there.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
-| 2026-10-01 | `POST /api/invoices/:invoiceId/auto-itemize` (Assignment modes, error table); `POST /api/invoices/auto-itemize/commit` (error table) | Issue #2149 / PR #2151. The previous row recorded an orchestrator decision, pending user confirmation, that assigning an already-linked budget line (by an earlier save or an earlier row of the same request) **accumulated** into the existing junction row, with a `replace`-mode reset-then-accumulate rule. | User decision 2026-10-01: "a budget line should not be linked twice". Accumulation removed. A budget line is linked to at most one invoice and at most once per request; violations (same line twice in `lines`, line linked to another invoice, `append` on a line already linked to this invoice) reject the whole request with 409 `BUDGET_LINE_ALREADY_LINKED` (`details: { budgetLineId, budgetLineType, reason }`), validated before any write. In `replace` mode a surviving link to this invoice has its `itemizedAmount` overwritten, never summed. The client picker hides lines linked to any invoice and lines chosen by another row of the draft. |
+| 2026-10-01 | `POST /api/invoices/:invoiceId/auto-itemize` (Assignment modes, error table); `POST /api/invoices/auto-itemize/commit` (error table)                                                                                                                             | Issue #2149 / PR #2151. The previous row recorded an orchestrator decision, pending user confirmation, that assigning an already-linked budget line (by an earlier save or an earlier row of the same request) **accumulated** into the existing junction row, with a `replace`-mode reset-then-accumulate rule.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   | User decision 2026-10-01: "a budget line should not be linked twice". Accumulation removed. A budget line is linked to at most one invoice and at most once per request; violations (same line twice in `lines`, line linked to another invoice, `append` on a line already linked to this invoice) reject the whole request with 409 `BUDGET_LINE_ALREADY_LINKED` (`details: { budgetLineId, budgetLineType, reason }`), validated before any write. In `replace` mode a surviving link to this invoice has its `itemizedAmount` overwritten, never summed. The client picker hides lines linked to any invoice and lines chosen by another row of the draft.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
+| 2026-10-01 | Photo Endpoints (intro, Photo Response Shape, `GET /api/photos/:id/file`, `PUT`/`DELETE /api/photos/:id/annotation`), Photo Attachments for Diary Entries, new Photo Spots subsection                                                                            | Story #2162 architecture pass. `Photo` omitted the `areaId`, `orientationId` and `orientation` fields the code returns, and documented `thumbnailUrl` without the server-supplied `?v=<annotatedAt ?? updatedAt>` cache-buster. The annotated variant was documented as `annotated.png` / `image/png` with the upload MIME type ignored; the code stores and serves `annotated.webp` / `image/webp` and rejects any other part MIME type with 400. The `PUT` error table listed an oversized upload as 400 `VALIDATION_ERROR`; the code throws `PayloadTooLargeError` (413 `PAYLOAD_TOO_LARGE`).                                                                                                                                                                                                                                                                                                                                                                                                                                   | Drift: the code is right. Added the three fields and the real `thumbnailUrl` shape, corrected every `annotated.png`/`image/png` reference and the `PUT` request field, added the 413 row and the non-WebP 400 row, and ordered the error table by status. Added the Photo Spots subsection (`GET /api/photos/spots`, `GET /api/photos/spots/photos`) and a pointer to it from the diary photo section. Source of truth: `shared/src/types/photo.ts`, `server/src/services/photoService.ts` (`toPhoto`), `server/src/routes/photos.ts`, `server/src/errors/AppError.ts`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
