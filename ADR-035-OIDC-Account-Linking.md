@@ -162,9 +162,13 @@ Even with the flag on, the callback refuses with `OIDC_NO_MATCHING_ACCOUNT` in t
    only runs while there are no users, so provisioning a `member` first would block setup for good and
    leave the instance without an admin.
 
-**Concurrency.** The insert runs in the same transaction as the lookup. If two callbacks for the same
-`sub` race, the second insert hits the unique index on `oidc_subject` (migration 0046). The callback
-catches that violation, re-reads the account by subject, and signs in with outcome `matched_subject`.
+**Concurrency.** The insert runs in the same transaction as the lookup. Within one process,
+better-sqlite3 transactions are synchronous and run one at a time, so a second sign-in for the same
+`sub` finds the new account at the subject-match step and never reaches the insert. The unique index
+on `oidc_subject` (migration 0046) is the backstop for writes from outside this process, such as a
+second instance on the same database file or an external tool. If the insert hits that index, the
+callback catches the violation, re-reads the account by subject, and signs in with outcome
+`matched_subject`.
 
 ### Why this reverses §1
 

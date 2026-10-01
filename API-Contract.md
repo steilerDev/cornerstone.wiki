@@ -457,9 +457,11 @@ Handles the OIDC provider's redirect after the user authenticates.
    `POST /api/auth/setup`). The new account has `role = 'member'` (never `admin`),
    `authProvider = 'oidc'`, `oidc_subject = sub`, the claim's `email`, and no password. `displayName`
    is the first non-empty of `name`, `preferred_username`, then the email, trimmed and capped at 100
-   code points. The insert runs in the step 7 transaction. If a concurrent callback already bound the
-   same `sub` (unique index on `oidc_subject`), the unique violation is caught, the account is re-read
-   by subject, and it signs in as a subject match. The server logs provisioning at `info` with the new
+   code points. The insert runs in the step 7 transaction. Transactions serialize within the process,
+   so a second sign-in for the same `sub` finds the account at step 4 and never inserts. If a write
+   from outside the process (another instance or an external tool) already bound the `sub`, the insert
+   hits the unique index on `oidc_subject`. The violation is caught, the account is re-read by
+   subject, and it signs in as a subject match. The server logs provisioning at `info` with the new
    `userId` only. Continues at step 11
 9. **Deactivated.** If the matched account is deactivated, redirects with `account_deactivated` and
    does **not** link. (A deactivated account found in step 4 is refused the same way.) A deactivated
