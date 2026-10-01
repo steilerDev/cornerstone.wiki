@@ -598,11 +598,12 @@ Changes the current user's password. Only available for local auth users.
 
 ---
 
-#### `GET /api/users` (Admin only)
+#### `GET /api/users`
 
 Returns a list of all users. Supports search filtering.
 
-**Auth required**: Yes (admin role)
+**Auth required**: Yes (any authenticated user; the route has no role check, so members can list users
+too)
 
 **Query parameters:**
 
@@ -621,7 +622,6 @@ Returns a list of all users. Supports search filtering.
       "displayName": "Admin User",
       "role": "admin",
       "authProvider": "local",
-      "oidcLinked": false,
       "oidcLinked": false,
       "createdAt": "2026-02-08T10:00:00.000Z",
       "deactivatedAt": null
@@ -648,10 +648,81 @@ Returns a list of all users. Supports search filtering.
 
 **Error responses:**
 
-| HTTP Status | Error Code     | When                 |
-| ----------- | -------------- | -------------------- |
-| 401         | `UNAUTHORIZED` | No valid session     |
-| 403         | `FORBIDDEN`    | User is not an admin |
+| HTTP Status | Error Code         | When                                          |
+| ----------- | ------------------ | --------------------------------------------- |
+| 400         | `VALIDATION_ERROR` | Unknown query parameter (only `q` is allowed) |
+| 401         | `UNAUTHORIZED`     | No valid session                              |
+
+---
+
+#### `POST /api/users` (Admin only)
+
+Creates a new local-authentication account with a password. Besides initial setup (`POST /api/auth/setup`)
+and opt-in OIDC just-in-time provisioning (`OIDC_JIT_PROVISIONING`, see [ADR-035](ADR-035-OIDC-Account-Linking)),
+this is the only way an account is created.
+
+**Auth required**: Yes (admin role)
+
+**Request body** (all fields required, no additional properties):
+
+```json
+{
+  "email": "member@example.com",
+  "displayName": "Member User",
+  "password": "a-long-password",
+  "role": "member"
+}
+```
+
+| Field         | Type   | Validation                                   |
+| ------------- | ------ | -------------------------------------------- |
+| `email`       | string | `format: email`, max 255 characters          |
+| `displayName` | string | 1-255 characters                             |
+| `password`    | string | 8-255 characters                             |
+| `role`        | string | `"admin"` or `"member"` (no default applied) |
+
+**Response** (201 Created): the new user wrapped in a `user` key (unlike `PATCH /api/users/:id`, which
+returns the bare object). The shape is the [User Response Shape](#user-response-shape).
+
+```json
+{
+  "user": {
+    "id": "770e8400-e29b-41d4-a716-446655440002",
+    "email": "member@example.com",
+    "displayName": "Member User",
+    "role": "member",
+    "authProvider": "local",
+    "createdAt": "2026-10-01T10:00:00.000Z",
+    "updatedAt": "2026-10-01T10:00:00.000Z",
+    "deactivatedAt": null,
+    "oidcLinked": false
+  }
+}
+```
+
+**Error responses:**
+
+| HTTP Status | Error Code         | When                                                                                     |
+| ----------- | ------------------ | ---------------------------------------------------------------------------------------- |
+| 400         | `VALIDATION_ERROR` | Missing/invalid field or unknown property (`details.fields[]` lists the schema failures) |
+| 401         | `UNAUTHORIZED`     | No valid session                                                                         |
+| 403         | `FORBIDDEN`        | User is not an admin                                                                     |
+| 409         | `CONFLICT`         | `email` exactly matches an existing account's email (`details.email` echoes it)          |
+
+**Notes:**
+
+- `authProvider` is always `"local"`; the password is hashed with scrypt (ADR-010) before storage. No
+  session is created for the new user and the calling admin's session is unchanged.
+- Check order: the authentication hook runs at `preValidation` (401), then body schema validation (400),
+  then the admin role check at `preHandler` (403). A non-admin sending an invalid body therefore gets
+  `400`, not `403`.
+- The uniqueness check is an exact, case-sensitive comparison (`findByEmail`), and it includes
+  deactivated accounts: an email held by a deactivated user returns `409`. Case variants
+  (`Member@example.com` vs `member@example.com`) can coexist, consistent with
+  [ADR-035](ADR-035-OIDC-Account-Linking).
+- The `displayName` limit here (255) is wider than on `PATCH /api/users/me` and `PATCH /api/users/:id` (100).
+- This endpoint has no route-specific rate limit; the minimum password length (8) is lower than the
+  self-service change-password minimum (12, `POST /api/users/me/password`).
 
 ---
 
@@ -744,19 +815,58 @@ Deactivates a user account (soft delete). Sets `deactivated_at` and invalidates 
 
 ---
 
+#### `POST /api/users/:id/unlock` (Admin only)
+
+Clears a login lockout. Local login locks an account for 15 minutes after 10 consecutive failed
+attempts (`423 ACCOUNT_LOCKED`, see the Error Codes table); this endpoint resets
+`failed_login_attempts` to `0` and `locked_until` to `NULL` immediately.
+
+**Auth required**: Yes (admin role)
+
+**Path parameters:**
+
+| Parameter | Type   | Description |
+| --------- | ------ | ----------- |
+| `id`      | string | User UUID   |
+
+**Request body**: None (the route declares no body schema; a body, if sent, is ignored).
+
+**Response** (204 No Content): Empty body.
+
+**Error responses:**
+
+| HTTP Status | Error Code     | When                   |
+| ----------- | -------------- | ---------------------- |
+| 401         | `UNAUTHORIZED` | No valid session       |
+| 403         | `FORBIDDEN`    | User is not an admin   |
+| 404         | `NOT_FOUND`    | User ID does not exist |
+
+**Notes:**
+
+- Idempotent: unlocking an account that is not locked also returns `204` (and bumps `updated_at`).
+- The endpoint does not check `deactivated_at`; unlocking a deactivated account returns `204` but does
+  not reactivate it.
+- Sessions are not touched.
+
+---
+
 ### Route Protection
 
-All `/api/*` routes are protected by a Fastify `preHandler` hook except:
+All `/api/*` routes are protected by a Fastify `preValidation` hook (`server/src/plugins/auth.ts`), so an
+unauthenticated request gets `401` before body validation runs. Role checks (`requireRole`) run later, at
+`preHandler`, after validation. The hook skips these routes (`PUBLIC_ROUTES`, matched on the route pattern):
 
-| Unprotected Routes            | Reason                                          |
-| ----------------------------- | ----------------------------------------------- |
-| `GET /api/config`             | Client needs currency config before auth        |
-| `GET /api/health`             | Health check for Docker/monitoring              |
-| `GET /api/auth/me`            | Must work without auth to detect setup state    |
-| `POST /api/auth/setup`        | Must work without auth (no users exist yet)     |
-| `POST /api/auth/login`        | Must work without auth (logging in)             |
-| `GET /api/auth/oidc/login`    | Must work without auth (initiating OIDC flow)   |
-| `GET /api/auth/oidc/callback` | Must work without auth (OIDC provider callback) |
+| Unprotected Routes            | Reason                                                 |
+| ----------------------------- | ------------------------------------------------------ |
+| `GET /api/config`             | Client needs currency config before auth               |
+| `GET /api/health`             | Health check for Docker/monitoring                     |
+| `GET /api/health/ready`       | Readiness check for Docker/monitoring                  |
+| `GET /api/auth/me`            | Must work without auth to detect setup state           |
+| `POST /api/auth/setup`        | Must work without auth (no users exist yet)            |
+| `POST /api/auth/login`        | Must work without auth (logging in)                    |
+| `POST /api/auth/logout`       | Must succeed even when the session has already expired |
+| `GET /api/auth/oidc/login`    | Must work without auth (initiating OIDC flow)          |
+| `GET /api/auth/oidc/callback` | Must work without auth (OIDC provider callback)        |
 
 Admin-only routes additionally check `user.role === 'admin'` via a `requireRole('admin')` decorator.
 
@@ -6400,7 +6510,9 @@ interface UserResponse {
 }
 ```
 
-The server emits `oidcLinked` on every user object. `shared/src/types/user.ts` currently types it as
+The server emits `oidcLinked`, `updatedAt` and `deactivatedAt` on every user object (`toUserResponse` in
+`server/src/services/userService.ts` has a single shape); the optional markers above mirror the shared
+type, not what any endpoint omits. `shared/src/types/user.ts` currently types `oidcLinked` as
 optional (`oidcLinked?: boolean`) only so older test fixtures compile, and clients treat an absent value
 as `false`. Issue #2123 tracks making it required.
 
@@ -10264,3 +10376,4 @@ in place.
 | 2026-09-30 | Backup & Restore Endpoints (intro, five per-endpoint error tables, Configuration) | Issue #2023. The section said every backup endpoint returns `503 BACKUP_NOT_CONFIGURED` when `BACKUP_DIR` is not set, listed that 503 in each endpoint's error table, and gave `BACKUP_DIR` no default. `server/src/plugins/config.ts` defaults it to `/backups` (`getValue('BACKUP_DIR') ?? '/backups'`, and `getValue` maps an empty string to `undefined`), so `backupEnabled = !!backupDir` is always `true` and the 503 cannot fire from any environment configuration. | User decision 2026-09-30 (issue #2023 AC4): the code is right, the docs are wrong — backups are on by default. Default set to `/backups`; intro rewritten to state backups are always enabled, that the `backupEnabled` guard in `routes/backups.ts` / `services/backupService.ts` is retained only defensively, and that a `BACKUP_DIR` inside the data directory fails at startup; the five unreachable 503 rows removed. `BACKUP_NOT_CONFIGURED` stays in the Error Codes table (it is still a union member) marked Reserved. The stale file header comment in `server/src/routes/backups.ts` ("All endpoints return 503 BACKUP_NOT_CONFIGURED if BACKUP_DIR is not set") and the client `errors.json` message are code-side and not changed by this wiki-only pass. Mirrored on the Architecture page's Deviation Log. |
 | 2026-09-30 | Budget Source Reports (`GET /api/source-reports`) | Issue #2017. While renaming `budgetLines`/`deposits` to `budgetLinesForSource`/`depositsVisibleToSource` (the rename itself is recorded in the section, not here), the row for `invoices[].deposits[].budgetSourceId` said the field is `null` "if untagged or tagged to another source". A deposit tagged to another source never reaches the array: the service filters to `budgetSourceId === null \|\| budgetSourceId === sourceId` before building rows, so the field is never `null` for a foreign-tagged deposit — that deposit is absent. The old wording invited exactly the misreading #2017 exists to prevent: that the array contains every deposit, with foreign ones masked. | Wiki was wrong; code is correct. The `budgetSourceId` row now says it is always either the requested `sourceId` or `null` (untagged), and that foreign-tagged deposits are filtered out entirely. The section also gained absence semantics for both arrays and cross-links to ADR-036. Source of truth: `server/src/services/sourceReportService.ts` (deposit filter in the per-invoice deposit fetch, `d.budgetSourceId === null \|\| d.budgetSourceId === sourceId`). |
 | 2026-10-01 | Authentication Flow Overview, `GET /api/auth/oidc/callback` (Behavior, redirect table), Error Codes (`OIDC_NO_MATCHING_ACCOUNT`) | Issue #2142. The page stated that OIDC never provisions an account and that the callback reads no name claim, both per ADR-035 §1. This was accurate until #2142, which adds opt-in provisioning; the deviation is a decision change, not drift. | Decision changed (ADR-035 amendment #2142, homeowner request). Behavior gains step 8 (reject or provision behind `OIDC_JIT_PROVISIONING`, default `false`), steps 9-12 renumbered, step 3 now reads `name` and `preferred_username`. Provisioning creates a `member`, `oidc` account with no password, refuses on an ambiguous email or an empty `users` table, and resolves a subject-index race by re-reading by subject. The `oidc_no_matching_account` redirect row and the `OIDC_NO_MATCHING_ACCOUNT` Error Codes row now list the three conditions. Mirrored on the Architecture page's Deviation Log. |
+| 2026-10-01 | User Endpoints (`POST /api/users`, `POST /api/users/:id/unlock`, `GET /api/users`), Route Protection, User Response Shape | Issue #2120. `server/src/routes/users.ts` implements `POST /api/users` (admin creates a local user) and `POST /api/users/:id/unlock` (admin clears a login lockout), but neither was documented, while ADR-035 and the OIDC callback section named `POST /api/users` as the account-creation path, a dangling reference. Adjacent drift found in the same pass: `GET /api/users` was labelled "Admin only" with a `403 FORBIDDEN` row, but the route has no `requireRole` and any authenticated user may call it; its example duplicated the `oidcLinked` key; Route Protection named a `preHandler` hook (the auth hook is `preValidation`) and omitted `POST /api/auth/logout` and `GET /api/health/ready` from the public list; User Response Shape implied `updatedAt`/`deactivatedAt` are emitted only by some endpoints. | Page was incomplete or wrong; code is the source of truth (`routes/users.ts`, `services/userService.ts` `createLocalUser`/`findByEmail`/`unlockUser`/`resetLoginAttempts`, `plugins/auth.ts` `PUBLIC_ROUTES`/`requireRole`, `errors/AppError.ts`, on `beta`). Both endpoints added with body schema, response, error table and check order; recorded that `POST /api/users` wraps the user in `{ user }` (PATCH returns it bare), allows 255-char display names (PATCH caps at 100), requires 8-char passwords (self-service change requires 12), and compares email case-sensitively including deactivated accounts. `GET /api/users` relabelled to any authenticated user, `403` row replaced by the `400` an unknown query parameter produces, duplicate key removed. Route Protection rewritten from `PUBLIC_ROUTES`. Whether `GET /api/users` *should* be admin-only, and whether the two `displayName`/password limits should align, are product questions, not doc ones; the page now states what the code does. |
