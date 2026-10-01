@@ -22,6 +22,7 @@ This page is the canonical reference for the Cornerstone design system. It docum
 11. [Shared Components](#shared-components)
 12. [Dark Mode Implementation Guide](#dark-mode-implementation-guide)
 13. [Brand Identity](#brand-identity)
+14. [Accepted UX Deviations](#accepted-ux-deviations)
 
 ---
 
@@ -1013,6 +1014,20 @@ Thumbnail for a photo spot (area x orientation) used in the Photos browser. Vari
 - **Image failure/missing**: swaps to a `--color-bg-tertiary` fallback with a picture-off icon and an sr-only `imageUnavailableLabel`.
 - Hover/focus: 2px `--color-primary` ring on the thumb (inset on `card`), plus `--shadow-focus` on the link on focus-visible. Count pill uses `--color-photo-control-bg-hover` with `--color-white` text. `prefers-reduced-motion` disables the ring transition.
 
+### FileList
+
+**File**: `client/src/components/FileList/FileList.tsx` (story #2161)
+
+List of generated files, each with its own action (e.g. the split-report parts in the Source Reports wizard, step 5). Use it for any multi-file export instead of a bespoke list. All strings come from props (no i18n namespace). Props: `heading`, `summary`, `items: FileListItem[]` (`id`, `name`, `meta`, optional `badges`, optional `detail`, `actionLabel`, `actionAriaLabel`, `onAction`, `actionDisabled`), `headingRef`, `testIdPrefix` (default `file-list`), and `children` (rendered between summary and list, e.g. a stale-state notice).
+
+- **Structure**: `<section aria-labelledby>` with an `<h3 tabIndex={-1}>` (programmatic focus target after retry/update) and a summary `<p>` that the `<ul>` references via `aria-describedby`. Rows are `<li>`.
+- **Row**: `--color-bg-secondary` fill, `1px solid var(--color-border)`, `--radius-md`, `--spacing-3` padding, `--spacing-2` list gap; grid `1fr auto`. Name: `--font-size-sm`/`--font-weight-medium`/`--color-text-primary`, `overflow-wrap: anywhere`. Meta: `--font-size-xs`/`--color-text-muted`. Badges: flex-wrap row (use `Badge`; status always has a text label). Detail: `--font-size-xs`/`--color-text-secondary`.
+- **Action**: composes `btnSecondaryCompact`; `aria-label` must be unique per row (e.g. "Download {filename}").
+- **Responsive**: below 768px (`max-width: 767px`) rows stack and the action is full width with `min-height: 44px`. (The #2161 spec said 640px; implementation uses the app-wide 767px mobile breakpoint, accepted for consistency with `InfiniteScrollFooter`/`FilterChipGroup`.)
+- **Dark mode**: semantic tokens only; no local overrides.
+
+---
+
 ---
 
 ## Dark Mode Implementation Guide
@@ -1319,5 +1334,17 @@ Wrap all `transform` and `transition` rules in `@media (prefers-reduced-motion: 
 
 ---
 
-_Last updated: Photo Annotator a11y audit (Story #1478)_
+## Accepted UX Deviations
+
+### Story #2161 (split reports by max file size)
+
+Accepted deviations from the visual spec on issue #2161, requested by the dev-team-lead:
+
+1. **Limit field is `<input type="text" inputMode="decimal">` with live validation, not `type="number"`.** Rationale: `type=number` gives locale-inconsistent decimal handling (comma vs. point) and silently swallows invalid input, so the 1-decimal/min-1 rules cannot be reported. Requirements preserved: visible `<label>`, `aria-describedby` to helper and `FormError variant="field"`, `aria-invalid`, text (not color-only) errors, 44px min height on mobile. Applies as a pattern for any future decimal field that needs locale-aware validation messages.
+2. **Sizing failure card has an extra "Continue without them" action** alongside Retry/Back. Allows exporting without attachments that cannot be fetched. Must be a normal `btnSecondary` after Retry in tab order; focus still lands on Retry; the failure stays in the `role="alert"` banner.
+3. **Stale-files state with an "Update files" button.** When settings change after parts were generated, the `FileList` stays visible with a notice (passed as `children`) and an "Update files" action to regenerate. Use `bannerWarning` for the notice (not an error: the files are still downloadable); the notice is static, and focus returns to the list heading after the update.
+
+---
+
+_Last updated: FileList component and accepted deviations (Story #2161)_
 _Managed by the `ux-designer` agent_
