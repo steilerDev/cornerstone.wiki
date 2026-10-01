@@ -68,7 +68,29 @@ The Webpack dev server proxies `/api/*` requests to the Fastify server at `local
 
 Client bundling is configured in `client/webpack.config.cjs`:
 
-- `ts-loader` for TypeScript compilation
+- `babel-loader` (Babel 8) for TypeScript and JSX, with `@babel/preset-react` (`runtime: 'automatic'`) and
+  `@babel/preset-typescript`. It transpiles only. Type checking is `tsc --noEmit` (`npm run typecheck`).
+  Two preset options are **load-bearing** and must not be removed (#1823):
+  - `development: !isProduction` on `preset-react`. Babel 8 derives `development` from Babel's envName, and
+    `babel-loader` does not set envName from webpack's `--mode`. Without this option the production bundle
+    imports `jsxDEV` from `react/jsx-dev-runtime`. Under `NODE_ENV=production` that export is `void 0`, so the
+    app crashes on its first render while the build and Jest (ts-jest, which never runs `babel-loader`) both
+    stay green.
+  - `onlyRemoveTypeImports: false` on `preset-typescript`. Babel 8 defaults it to `true`, which compiles
+    `import { type X } from './a.js'` to the side-effect import `import './a.js'`. That changes the module
+    graph: it pulls extra modules and CSS into chunks and adds mini-css "Conflicting order" warnings.
+    `false` restores the Babel 7 elision.
+  - Do not pass `allowDeclareFields`. Babel 8 removed it, always enables it, and throws if it is passed.
+- Production `optimization`: `splitChunks: { chunks: 'all' }` (vendor and async chunks; ADR-034's lazy pdfmake
+  chunk depends on it) and `runtimeChunk: 'single'`. The second moves the webpack runtime into its own
+  `runtime.[contenthash].js`, which `html-webpack-plugin` injects. A change anywhere in the graph then no
+  longer rewrites `main.*.js`, and webpack 5.111's performance-recommendation warning goes away. Nothing in
+  `server/`, `e2e/`, `scripts/` or the Dockerfile depends on bundle file names.
+- `webpack-cli` and `babel-loader` resolve `webpack` and `@babel/core` from the **root** `node_modules`, not
+  from `client/`. Without an anchor, Docusaurus (`docs/`) can take the root slot with a different version
+  (`@babel/core` 7, or an older webpack 5 minor), and the client's pinned copy is never used. Root
+  `package.json` therefore declares both at the client's exact pins (CLAUDE.md > Dependency Policy). CI's `check-single-dep-version.sh konva webpack` step
+  enforces the `webpack` anchor (#2138).
 - `css-loader` with CSS Modules enabled (see ADR-006)
 - `html-webpack-plugin` for HTML template processing
 - Dev server proxy for `/api/*` to the Fastify backend
@@ -89,3 +111,9 @@ Client bundling is configured in `client/webpack.config.cjs`:
 - More verbose configuration compared to Vite (mitigated by stable, well-understood config patterns)
 - Slower builds than esbuild-based tools (acceptable for a project of this scale)
 - Two processes during development (webpack-dev-server + node --watch), managed by `concurrently`
+
+## Deviation Log
+
+| Date       | Section       | Deviation                                                                                                                                                                                                                                                                                                                              | Resolution                                                                                                                                                                                                                                                                                                                                                 |
+| ---------- | ------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 2026-10-01 | Configuration | Found in the PR #2155 architecture review (#1823, #2138). The section said the client compiles TypeScript with `ts-loader`. It actually uses `babel-loader`, which the Babel 8 migration reconfigures. The migration spec concluded no wiki change was needed because this page did not mention Babel, but that absence was the drift. | Wiki was outdated; `client/webpack.config.cjs` is correct. The `ts-loader` bullet is replaced with `babel-loader` and its presets. The section now documents the two load-bearing Babel 8 options and why they exist, the production `splitChunks` / `runtimeChunk: 'single'` optimization, and the root hoisting anchors for `webpack` and `@babel/core`. |
