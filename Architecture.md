@@ -379,6 +379,24 @@ client/src/i18n/
 </BrowserRouter>
 ```
 
+### Frontend Conventions
+
+#### DataTable dual mount and data-testid uniqueness
+
+`DataTable` always mounts **both** the desktop table and the mobile card list; CSS hides whichever does not
+match the viewport. Every `data-testid` a page emits through it therefore exists twice in the DOM unless
+the two surfaces produce different ids.
+
+- `ColumnDef.render(item, surface)` and `renderActions(item, surface)` receive `surface: 'table' | 'card'`.
+- Every testid emitted from those callbacks must come from
+  `dataTableTestId(prefix, id, surface)` (`client/src/components/DataTable/dataTableTestId.ts`), which
+  yields `prefix-id` on the table and `prefix-mobile-id` on the card.
+- `renderCard` and `expandableRows.renderChildCard` are card-only: they use the `-mobile-` form directly.
+- **Guard**: `findDuplicateTestIds` (`client/src/test/findDuplicateTestIds.ts`) is asserted in each
+  DataTable page's unit test.
+- **E2E**: a page-wide `getByTestId(...)` resolves to the desktop id. On mobile viewports target the
+  `-mobile-` id or scope the locator to the card.
+
 ### Areas & Trades (Structured Dimensions)
 
 See [ADR-028: Areas & Trades](ADR-028-Areas-Trades-Structured-Dimensions) for detailed rationale.
