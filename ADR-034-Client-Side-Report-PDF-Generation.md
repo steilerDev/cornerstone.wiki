@@ -64,7 +64,7 @@ No server-side PDF dependency is added, and no new API endpoint is introduced �
 | Module              | Role                                                                                                                                                                                                                                                                          |
 | ------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `loader.ts`         | Lazy `import()` of both packages, promise-cached; owns vfs/font wiring                                                                                                                                                                                                        |
-| `pageGeometry.ts`   | **Sole owner of the pt coordinate system**: `PAGE_WIDTH/HEIGHT`, `PAGE_MARGIN_*`, `CELL_PADDING_X`, `V_LINE_WIDTH`, font sizes, `PDF_STYLES`, `printableWidth/Height()`, `tableOffsetsTotal(cols)`, `usableColumnWidth(cols)`, `headerFootprint()`, derived `PAGE_TOP_MARGIN` |
+| `pageGeometry.ts`   | **Sole owner of the pt coordinate system**: `PAGE_WIDTH/HEIGHT`, `PAGE_MARGIN_*`, `CELL_PADDING_X`, `V_LINE_WIDTH`, font sizes, `PDF_STYLES`, `printableWidth/Height()`, `tableOffsetsTotal(cols)`, `usableColumnWidth(cols)`, `headerFootprint()`, derived `PAGE_TOP_MARGIN`, and (since #2161) `PDF_DEFAULT_STYLE`, shared by both orchestrators |
 | `shared.ts`         | Page header/footer builders, `TABLE_LAYOUT` callbacks (which read their numbers from `pageGeometry.ts`), PDF-local colours/sizes for cell annotations                                                                                                                         |
 | `coverLetterPdf.ts` | Pure function: `ReportContent` (+ optional `{ partsNotice }`, #2161) -> cover-letter `Content[]`                                                                                                                                                                                                                    |
 | `overviewPdf.ts`    | Pure function: `ReportContent` (+ `hiddenColumns`) -> overview-table `Content[]`; owns the per-subset column **geometry** (`computeColumnWidths`, the pinned width constants, the Usage word-break/chunk budgets), cell packing, and the `*N` skip notes                      |
@@ -314,12 +314,12 @@ The five new modules are listed in the module table above. Their dependency shap
 | `partPlan.ts` | nothing | Input parsing and planning are pure arithmetic over `{ key, size }[]`, unit-testable without a render, and safe for the page to import statically (`parseMaxFileSizeInput`). |
 | `partNaming.ts` | nothing | File names are needed by the page before and after generation; pure and statically importable. |
 | `attachments.ts` | `loader.ts`, `paperlessApi.ts`, types | The only module that fetches. Fills a **caller-owned** cache, so the cache's lifetime is the page's decision, not the library's. |
-| `continuationLetterPdf.ts` | `pdfmake` types, `ReportContent` type | Pure builder like `coverLetterPdf.ts`; receives every string pre-resolved (`ContinuationLetterText`). |
+| `continuationLetterPdf.ts` | `pdfmake` types, `ReportContent` type | Pure builder like `coverLetterPdf.ts`; receives every string pre-resolved (`ContinuationLetterText`). The invoice list is **always** a bulleted list (`ul`), whatever its length, so the letter's layout does not change shape at a line-count threshold. |
 | `parts.ts` | `loader`, `shared`, the three builders, `pageGeometry`, `partPlan`, types | Orchestration only. Imports **no value from `merge.ts`**: the multi-PDF path is a second orchestrator beside the single-PDF one, not a wrapper around it. Re-exports `attachments.ts`. |
 
 `coverLetterPdf.ts` gained one optional parameter, `{ partsNotice?: string }`, printed as the last body paragraph. It is pre-resolved text, so it is not a locale channel.
 
-**Rule: one document definition, two orchestrators.** `merge.ts` and `parts.ts` both render text pages with `pdfMake.createPdf`. The page size, margins, header/footer callbacks and default style must come from one shared definition in `pageGeometry.ts` / `shared.ts`. Neither orchestrator may hold its own copy. A copy drifts silently: a part-1 PDF that differs typographically from the single-PDF report is a valid PDF and fails no assertion.
+**Rule: one document definition, two orchestrators.** `merge.ts` and `parts.ts` both render text pages with `pdfMake.createPdf`. Page geometry, `PDF_STYLES` and `PDF_DEFAULT_STYLE` come from `pageGeometry.ts`, and the header/footer builders come from `shared.ts`. `PDF_DEFAULT_STYLE` moved from `merge.ts` to `pageGeometry.ts` in #2161 so that both orchestrators import it rather than `parts.ts` keeping a copy. Neither orchestrator may hold its own copy of any of these values. A copy drifts silently: a part-1 PDF that differs typographically from the single-PDF report is a valid PDF and fails no assertion.
 
 ### Lazy-load contract: `parts.js` is reached only through `import()`
 
@@ -327,13 +327,12 @@ The five new modules are listed in the module table above. Their dependency shap
 - **`parts.js` is reached only through dynamic `import('../../lib/reportPdf/parts.js')`**, at exactly two sites in `pages/ReportWizardPage/useReportParts.ts` (`startSizing` and `ensureParts`). `useReportParts.ts` has no other static imports beyond React and types.
 - **`partPlan.ts` and `partNaming.ts` are the only multi-PDF modules the page imports statically.** Both have zero imports, so this is safe.
 
-This contract does **not** protect the ~2MB pdfmake/pdf-lib cost; `loader.ts` already does that (see the lazy-loading contract above), and `parts.ts`, like `merge.ts`, reaches both libraries only through `loadPdfLibs()`. The contract does three narrower things:
+This contract does **not** protect the ~2MB pdfmake/pdf-lib cost; `loader.ts` already does that (see the lazy-loading contract above), and `parts.ts`, like `merge.ts`, reaches both libraries only through `loadPdfLibs()`. Its two reasons are narrower:
 
-1. It keeps the multi-PDF orchestration code in an async chunk that is fetched only when a user actually sets a limit.
-2. It gives the page a type-only static dependency on the whole multi-PDF pipeline.
-3. It gives tests a single module seam (`jest.unstable_mockModule('…/reportPdf/parts.js', …)`).
+1. **Test isolation.** The existing wizard page tests partially mock `reportPdf/index.js`. Keeping `parts.js` out of `index.ts` and off the page's static graph keeps `parts.js` and its module graph out of those partial mocks. Each multi-PDF test mocks `parts.js` explicitly, with `jest.unstable_mockModule('…/reportPdf/parts.js', …)`.
+2. **Load on demand.** The multi-PDF pipeline code is fetched only when a user actually sets a size limit.
 
-It is _not_ about keeping `paperlessApi` out of the wizard's static graph, which some code comments suggest: the wizard already reaches `paperlessApi` statically via `index.ts` → `merge.ts` and `sinks.ts`.
+It is **not** about keeping `paperlessApi` off the page, despite what earlier code comments claimed: `ReportWizardPage.tsx` already imports `paperlessApi` statically (through `reportPdf/index.ts` → `merge.ts` / `sinks.ts`), and `attachments.ts` imports it as well.
 
 Guard (must return nothing; type-only imports and tests are allowed):
 
@@ -370,10 +369,14 @@ The resolution is **closures**. `ReportContentPartTexts` (`reportContent/types.t
 
 ### The planner: ordered greedy, then a bounded verification pass
 
-**Estimate.** Two overheads are measured by real renders, as conservative upper bounds:
+**Estimate.** Overheads are measured by real renders, not computed:
 
-- **Part 1:** the part-1 text pages rendered with a worst-case part count of 99.
-- **Continuation:** a continuation letter rendered as part 99 of 99, listing **every** attachment's invoice.
+- **Single-part attempt first.** The part-1 text pages are rendered **without** a multi-part notice. If those pages plus all attachments fit within the limit, the report is one part, and it is exactly the single-part document. The worst-case estimate below is never applied to a report that fits in one PDF.
+- **Fallback, only if one part does not fit:**
+  - **Part 1:** the part-1 text pages rendered with the multi-part notice at a worst-case part count of 99.
+  - **Continuation:** a continuation letter rendered as part 99 of 99, listing **every** attachment's invoice.
+
+  Both are conservative upper bounds.
 
 **Plan** (`planReportParts`). An **ordered greedy** pass over the attachments in report order:
 
@@ -459,3 +462,4 @@ Generation always yields at least one part.
 | 2026-10-01 | **Module table and builder-signature rule pre-dated the multi-PDF split (#2161).** `types.ts` was listed as holding only `ReportPdfOptions` / `GeneratedReport` / `SkippedDocument`; `index.ts` was described as "the public surface of the pipeline" although the multi-PDF modules are deliberately kept out of it; `merge.ts` was described as "the" orchestrator; `coverLetterPdf.ts` did not mention its new `partsNotice` option; the five new modules were missing. The rule "a new generation-time string is a new `ReportContentLabels` field" had no answer for strings whose interpolation values (part number/count) only exist after planning. | Wiki was outdated; code is correct. Added the five modules to the module table, re-scoped `merge.ts` / `index.ts` to the single-PDF path, extended `types.ts` and `coverLetterPdf.ts`, and extended the builder-signature rule with the `ReportContent.partTexts` closure exception. Added the multi-PDF addendum. |
 | 2026-10-01 | **Two grep guards documented as "must return nothing" did not.** The lazy-loading guard matched `realRender.test.ts` (and, since #2161, `parts.realRender.test.ts`), which import `PDFDocument` from `pdf-lib` by value to inspect rendered output. The invariant-1 guard has matched `buildReportContent.ts`'s `import { I18N_UNION_KEYS } from '../../i18n/unionKeys.js'` since #2029, because `/i18n/` is a path substring. Neither hit is a violation, but a guard that is always non-empty trains readers to ignore its output, which is how a real hit gets missed. Found while verifying #2161. | Wiki was outdated; code is correct. Added `\| grep -v '\.test\.'` to the lazy-loading guard and `\| grep -v "i18n/unionKeys.js"` to the invariant-1 guard, each with the reason the exclusion is exact. Both guards (and the invariant-5 guard) re-run against the #2161 branch and return nothing. |
 | 2026-10-01 | **The merge-memory consequence did not account for parts mode (#2161).** It said a merged report larger than the server's 50MB multipart cap cannot be uploaded, which is still true of the single-PDF path, but parts mode now uploads per part and holds every fetched document for the whole wizard session. | Extended the bullet: parts mode makes every part uploadable when the limit is at or below the cap (except an `oversizedAttachment` / `reportExceedsLimit` part), at the cost of session-long retention of attachment bytes. |
+| 2026-10-01 | **Correction to the #2161 addendum (PR #2167 review), before merge.** The first version said the `parts.js` dynamic import mainly gave the page a type-only dependency and a test seam. It also described the overhead estimate as always the N=99 worst case, and implied `PDF_DEFAULT_STYLE` would merely be required to be shared. | Rewrote the lazy-load rationale: (1) it keeps `parts.js` and its module graph out of the existing page tests' partial mocks of `reportPdf/index.js`; (2) the pipeline code loads only when a size limit is set. Recorded the PR #2167 fixes: `PDF_DEFAULT_STYLE` moved to `pageGeometry.ts` and is shared by `merge.ts` and `parts.ts`; planning first tries a single part using the part-1 size without the notice and falls back to the N=99 estimate only if one part does not fit; the continuation letter's invoice list is always bulleted. |
