@@ -83,7 +83,7 @@ Returns deployment-level configuration that the client needs for rendering. This
 Cornerstone supports two authentication methods:
 
 1. **Local authentication** -- Email/password login for the initial admin account (setup flow) and as a fallback
-2. **OIDC authentication** -- OpenID Connect sign-in for **existing** accounts. OIDC never creates accounts: a first OIDC login links the provider identity to the existing account whose email matches the provider's verified email claim (see `GET /api/auth/oidc/callback` and [ADR-035](ADR-035-OIDC-Account-Linking))
+2. **OIDC authentication** -- OpenID Connect sign-in for **existing** accounts. By default OIDC never creates accounts (opt-in just-in-time provisioning of `member` accounts via `OIDC_JIT_PROVISIONING`, default `false`; see ADR-035's #2142 amendment): a first OIDC login links the provider identity to the existing account whose email matches the provider's verified email claim (see `GET /api/auth/oidc/callback` and [ADR-035](ADR-035-OIDC-Account-Linking))
 
 All authenticated API requests use a server-side session. The session token is delivered as an HttpOnly cookie (`cornerstone_session`). There are no bearer tokens or API keys.
 
@@ -112,12 +112,20 @@ The cookie is set on successful login (local or OIDC) and cleared on logout.
 | `OIDC_ISSUER`            | (none)       | OIDC provider issuer URL (e.g., `https://auth.example.com/realms/main`)               |
 | `OIDC_CLIENT_ID`         | (none)       | OIDC client ID                                                                        |
 | `OIDC_CLIENT_SECRET`     | (none)       | OIDC client secret                                                                    |
+| `OIDC_JIT_PROVISIONING`  | `false`      | Opt-in: create a `member` account when an OIDC sign-in matches no account             |
 | `EXTERNAL_URL`           | (none)       | Public base URL (e.g., `https://cornerstone.example.com`); OIDC callback origin       |
 
 OIDC is enabled when the **three** variables `OIDC_ISSUER`, `OIDC_CLIENT_ID`, and
 `OIDC_CLIENT_SECRET` are set (`server/src/plugins/config.ts`, `oidcEnabled`). If any of the three is
 missing, `GET /api/auth/oidc/login` returns `404 OIDC_NOT_CONFIGURED` and
 `GET /api/auth/oidc/callback` redirects to `/login?error=oidc_not_configured`.
+
+`OIDC_JIT_PROVISIONING` does not take part in enabling OIDC and has no effect while OIDC is disabled.
+It accepts `true` or `false` (case-insensitive); any other value fails startup. With `true`, an OIDC
+sign-in that resolves to no account creates a `member` account (see the callback's Behavior, step 8).
+**Enable it only with a provider that restricts who can sign in**: there is no domain or email
+allow-list, so with an open provider such as consumer Google anyone who finds the login URL can
+register.
 
 **The callback URL is not configured through a dedicated environment variable** — there is no
 `OIDC_REDIRECT_URI`, and the server never reads one. The redirect URI sent to the provider is derived
@@ -425,8 +433,9 @@ Handles the OIDC provider's redirect after the user authenticates.
    exchange is derived by the **same expression** as the login leg (`<EXTERNAL_URL>` or the request
    origin, + `/api/auth/oidc/callback`, keeping the callback's query string) — see
    [Environment Variables (Auth)](#environment-variables-auth)
-3. Extracts `sub`, `email` and `email_verified` from the ID token (only a boolean `true` counts as
-   verified; an absent claim is unverified). No name claim is read, because OIDC never creates an account
+3. Extracts `sub`, `email`, `email_verified`, `name` and `preferred_username` from the ID token (only
+   a boolean `true` counts as verified; an absent claim is unverified). The two name claims are used
+   only by step 8 (provisioning)
 4. **Subject match.** Looks up the user by `oidc_subject = sub` (any `auth_provider`). If found, that
    account signs in — neither an email claim nor `email_verified` is required on this path (the
    subject is already bound)
@@ -437,16 +446,29 @@ Handles the OIDC provider's redirect after the user authenticates.
    never probe which emails have accounts
 7. **Email match.** Looks up the account by email, **case-insensitively**. An exact (case-sensitive)
    match is preferred. If there is no exact match and more than one account matches case-insensitively,
-   the result is ambiguous and treated as no match. No match redirects with `oidc_no_matching_account`
-   — **OIDC never provisions a new account**; accounts are created only by initial setup
-   (`POST /api/auth/setup`) or by an admin (`POST /api/users`)
-8. **Deactivated.** If the matched account is deactivated, redirects with `account_deactivated` and
-   does **not** link. (A deactivated account found in step 4 is refused the same way.)
-9. **Link.** Sets the matched account's `oidc_subject` to `sub`. If the account was already linked to a
-   different subject, the re-bind is accepted (gated by step 6) and logged at `warn`. `id`, `role`,
-   `authProvider`, and `password_hash` are unchanged
-10. Creates a session and sets the cookie
-11. Redirects to the app
+   the result is ambiguous and treated as no match. A match continues at step 9; no match continues at
+   step 8
+8. **No match: reject or provision.** With `OIDC_JIT_PROVISIONING` unset or `false` (the default),
+   redirects with `oidc_no_matching_account`: OIDC does not create the account, which only initial
+   setup (`POST /api/auth/setup`) or an admin (`POST /api/users`) can do. With the flag `true`, the
+   callback creates the account (outcome `provisioned`), except that it still redirects with
+   `oidc_no_matching_account` when the email was **ambiguous** in step 7 (fail closed) or the `users`
+   table is **empty** (initial setup has not run; provisioning a member first would permanently block
+   `POST /api/auth/setup`). The new account has `role = 'member'` (never `admin`),
+   `authProvider = 'oidc'`, `oidc_subject = sub`, the claim's `email`, and no password. `displayName`
+   is the first non-empty of `name`, `preferred_username`, then the email, trimmed and capped at 100
+   code points. The insert runs in the step 7 transaction. If a concurrent callback already bound the
+   same `sub` (unique index on `oidc_subject`), the unique violation is caught, the account is re-read
+   by subject, and it signs in as a subject match. The server logs provisioning at `info` with the new
+   `userId` only. Continues at step 11
+9. **Deactivated.** If the matched account is deactivated, redirects with `account_deactivated` and
+   does **not** link. (A deactivated account found in step 4 is refused the same way.) A deactivated
+   match is never replaced by a provisioned account
+10. **Link.** Sets the matched account's `oidc_subject` to `sub`. If the account was already linked to a
+    different subject, the re-bind is accepted (gated by step 6) and logged at `warn`. `id`, `role`,
+    `authProvider`, and `password_hash` are unchanged
+11. Creates a session and sets the cookie
+12. Redirects to the app
 
 **Error responses** (all via redirect to `/login?error=<code>`):
 
@@ -457,7 +479,7 @@ Handles the OIDC provider's redirect after the user authenticates.
 | `invalid_state`            | State parameter mismatch (CSRF)                                                       |
 | `missing_email`            | No account is bound to this subject and the ID token has no (or an empty) email claim |
 | `oidc_email_unverified`    | No account is bound to this subject and the token's `email_verified` is not `true`    |
-| `oidc_no_matching_account` | No account is bound to this subject and none (or an ambiguous set) matches the email  |
+| `oidc_no_matching_account` | No subject or email match, and provisioning is off, ambiguous, or blocked (step 8)    |
 | `account_deactivated`      | The matched account has been deactivated                                              |
 
 **Notes:**
@@ -6191,7 +6213,7 @@ All error codes are defined as an `ErrorCode` string literal union type in `@cor
 | `OIDC_ERROR`                        | 502         | OIDC provider error               | Reserved: declared in the union but no server path currently emits it — OIDC provider failures surface as the callback redirect `oidc_error` instead                                                                  |
 | `OIDC_MISSING_EMAIL`                | 403         | OIDC email claim missing          | OIDC callback: no account bound to the subject and the ID token has no email claim (surfaced as redirect `missing_email`)                                                                                  |
 | `OIDC_EMAIL_UNVERIFIED`             | 403         | OIDC email not verified           | OIDC callback: no account bound to the subject and the ID token's `email_verified` is not `true` (surfaced as redirect `oidc_email_unverified`)                                                            |
-| `OIDC_NO_MATCHING_ACCOUNT`          | 403         | No account for OIDC identity      | OIDC callback: no account bound to the subject and no unambiguous email match; OIDC never provisions (redirect `oidc_no_matching_account`)                                                                 |
+| `OIDC_NO_MATCHING_ACCOUNT`          | 403         | No account for OIDC identity      | OIDC callback: no subject or unambiguous email match, and JIT provisioning is off, the email is ambiguous, or setup has not run (redirect `oidc_no_matching_account`)                                      |
 | `CIRCULAR_DEPENDENCY`               | 409         | Circular dependency detected      | Top-level code only from the scheduling endpoint when the dependency graph contains a cycle. Work-item and household-item dependency creation return `CONFLICT` with `details.code: 'CIRCULAR_DEPENDENCY'` |
 | `DUPLICATE_DEPENDENCY`              | 409         | Duplicate dependency              | Never a top-level code: dependency creation returns `CONFLICT` with `details.code: 'DUPLICATE_DEPENDENCY'` when the same predecessor/successor pair already exists                                         |
 | `CATEGORY_IN_USE`                   | 409         | Budget category in use            | Budget category is referenced by work items or subsidy programs and cannot be deleted                                                                                                                      |
@@ -10239,3 +10261,4 @@ in place.
 | 2026-09-30 | Error Codes (central table), HTTP Status Codes | Issue #2110. The central Error Codes table listed 32 codes against a 60-member `ErrorCode` union: 29 union members were missing (`ACCOUNT_LOCKED`, `RATE_LIMIT_EXCEEDED`, the five `BACKUP_*`/`RESTORE_*` codes, the three `PAPERLESS_*` codes, the four `LLM_*` codes, `PAYLOAD_TOO_LARGE`, the four diary codes, `AREA_IN_USE`, `TRADE_IN_USE`, `DISCRETIONARY_SOURCE`, `SAME_SOURCE`, `EMPTY_SELECTION`, `STALE_OWNERSHIP`, `INVOICES_NOT_CLAIMABLE`, `MUTUALLY_EXCLUSIVE_BUDGET_LINK`, `BUDGET_LINE_ALREADY_LINKED`, `BUDGET_LINE_ALREADY_ASSIGNED`), and one row (`SETUP_REQUIRED`) is not in the union at all — setup state is the `setupRequired` boolean on `GET /api/auth/me`. The rows for `CIRCULAR_DEPENDENCY` and `DUPLICATE_DEPENDENCY` presented them as the top-level `code` of dependency-create responses, but those services throw `ConflictError` with the reason in `details.code`, so the wire `code` is `CONFLICT`. The HTTP Status Codes table omitted 413, 423, 429 and 503, and scoped 502 to OIDC only. | Table re-derived from `shared/src/types/errors.ts` on `beta`; now 60 rows, one per union member, none extra. Each status is taken from the code's `AppError` subclass or `new AppError(...)` call site (`server/src/errors/AppError.ts`, `routes/auth.ts`, `routes/users.ts`, `routes/oidc.ts`, `routes/paperless.ts`, `routes/invoiceAutoItemize.ts`, `services/paperlessService.ts`, `plugins/rateLimitPlugin.ts`), not from per-endpoint tables. Three members have no emitting path and are marked Reserved: `OIDC_ERROR` (provider failures redirect with `oidc_error`), `MUTUALLY_EXCLUSIVE_BUDGET_LINK` (subclass exists, never thrown), and `BACKUP_NOT_CONFIGURED` (guard unreachable, see the Backup row below). `CIRCULAR_DEPENDENCY` is top-level only from `routes/schedule.ts`. `CONFLICT`, `VALIDATION_ERROR` and `INTERNAL_ERROR` rows now mention the `details.code` carrier and the errorHandler's FST_* fallback mapping. HTTP Status Codes table extended. Whether the dependency services should emit the specific code at top level (the client already has `errors.json` keys for both) is a code question, not a doc one, and is left to a follow-up. |
 | 2026-09-30 | Backup & Restore Endpoints (intro, five per-endpoint error tables, Configuration) | Issue #2023. The section said every backup endpoint returns `503 BACKUP_NOT_CONFIGURED` when `BACKUP_DIR` is not set, listed that 503 in each endpoint's error table, and gave `BACKUP_DIR` no default. `server/src/plugins/config.ts` defaults it to `/backups` (`getValue('BACKUP_DIR') ?? '/backups'`, and `getValue` maps an empty string to `undefined`), so `backupEnabled = !!backupDir` is always `true` and the 503 cannot fire from any environment configuration. | User decision 2026-09-30 (issue #2023 AC4): the code is right, the docs are wrong — backups are on by default. Default set to `/backups`; intro rewritten to state backups are always enabled, that the `backupEnabled` guard in `routes/backups.ts` / `services/backupService.ts` is retained only defensively, and that a `BACKUP_DIR` inside the data directory fails at startup; the five unreachable 503 rows removed. `BACKUP_NOT_CONFIGURED` stays in the Error Codes table (it is still a union member) marked Reserved. The stale file header comment in `server/src/routes/backups.ts` ("All endpoints return 503 BACKUP_NOT_CONFIGURED if BACKUP_DIR is not set") and the client `errors.json` message are code-side and not changed by this wiki-only pass. Mirrored on the Architecture page's Deviation Log. |
 | 2026-09-30 | Budget Source Reports (`GET /api/source-reports`) | Issue #2017. While renaming `budgetLines`/`deposits` to `budgetLinesForSource`/`depositsVisibleToSource` (the rename itself is recorded in the section, not here), the row for `invoices[].deposits[].budgetSourceId` said the field is `null` "if untagged or tagged to another source". A deposit tagged to another source never reaches the array: the service filters to `budgetSourceId === null \|\| budgetSourceId === sourceId` before building rows, so the field is never `null` for a foreign-tagged deposit — that deposit is absent. The old wording invited exactly the misreading #2017 exists to prevent: that the array contains every deposit, with foreign ones masked. | Wiki was wrong; code is correct. The `budgetSourceId` row now says it is always either the requested `sourceId` or `null` (untagged), and that foreign-tagged deposits are filtered out entirely. The section also gained absence semantics for both arrays and cross-links to ADR-036. Source of truth: `server/src/services/sourceReportService.ts` (deposit filter in the per-invoice deposit fetch, `d.budgetSourceId === null \|\| d.budgetSourceId === sourceId`). |
+| 2026-10-01 | Authentication Flow Overview, `GET /api/auth/oidc/callback` (Behavior, redirect table), Error Codes (`OIDC_NO_MATCHING_ACCOUNT`) | Issue #2142. The page stated that OIDC never provisions an account and that the callback reads no name claim, both per ADR-035 §1. This was accurate until #2142, which adds opt-in provisioning; the deviation is a decision change, not drift. | Decision changed (ADR-035 amendment #2142, homeowner request). Behavior gains step 8 (reject or provision behind `OIDC_JIT_PROVISIONING`, default `false`), steps 9-12 renumbered, step 3 now reads `name` and `preferred_username`. Provisioning creates a `member`, `oidc` account with no password, refuses on an ambiguous email or an empty `users` table, and resolves a subject-index race by re-reading by subject. The `oidc_no_matching_account` redirect row and the `OIDC_NO_MATCHING_ACCOUNT` Error Codes row now list the three conditions. Mirrored on the Architecture page's Deviation Log. |

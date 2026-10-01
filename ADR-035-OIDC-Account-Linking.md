@@ -3,7 +3,9 @@
 ## Status
 
 Accepted (2026-09-30). Amends [ADR-010](ADR-010-Authentication-Architecture): supersedes its
-"automatic user provisioning on first OIDC login" requirement.
+"automatic user provisioning on first OIDC login" requirement. Amended 2026-10-01 (#2142): opt-in
+just-in-time provisioning behind `OIDC_JIT_PROVISIONING` (default `false`). See
+[Amendment (#2142)](#amendment-2142-2026-10-01-opt-in-jit-provisioning).
 
 ## Context
 
@@ -26,13 +28,17 @@ not allow a password-confirmation or manual linking step.
 
 ## Decision
 
-### 1. OIDC never creates accounts
+### 1. OIDC never creates accounts (by default)
 
 Accounts are created only by initial setup (`POST /api/auth/setup`) or by an admin (`POST /api/users`,
 which creates a `local` account with a password). An OIDC
 identity that resolves to no account is rejected with `OIDC_NO_MATCHING_ACCOUNT` (403), surfaced as the
-redirect `/login?error=oidc_no_matching_account`. There is no opt-in flag to bring provisioning back.
-If that is ever needed, it will get its own decision, with an allow-list of domains or emails.
+redirect `/login?error=oidc_no_matching_account`.
+
+> **Amended by #2142.** The original text said there was no opt-in flag, and that one would only come
+> with a domain/email allow-list. The homeowner asked for the flag without the allow-list. It now
+> exists as `OIDC_JIT_PROVISIONING`, default `false`, and the default behaviour above is unchanged.
+> See the [Amendment](#amendment-2142-2026-10-01-opt-in-jit-provisioning) for the trade-off.
 
 ### 2. Resolution order in `GET /api/auth/oidc/callback`
 
@@ -85,9 +91,10 @@ proxy without `TRUST_PROXY`.
 
 ## Alternatives Considered
 
-- **Keep provisioning behind a flag** (`OIDC_AUTO_PROVISION`). Rejected: the safe default would be off,
-  and an allow-list is the only safe form of "on". That is more configuration than current requirements
-  justify.
+- **Keep provisioning behind a flag** (`OIDC_AUTO_PROVISION`). Rejected on 2026-09-30: the safe default
+  would be off, and an allow-list is the only safe form of "on". That is more configuration than current
+  requirements justify. **Adopted in a narrower form by #2142** as `OIDC_JIT_PROVISIONING` (default
+  off, `member` only), **without** the allow-list. See the Amendment.
 - **Require a password confirmation before linking.** Ruled out by the issue's trust-model decision.
   It also cannot work for `auth_provider = 'oidc'` accounts, which have no password.
 - **Switch `auth_provider` to `oidc` on link.** Rejected: `auth_provider` would then stop describing the
@@ -121,3 +128,65 @@ proxy without `TRUST_PROXY`.
   account's OIDC binding. This is inherent in the accepted trust model and is bounded by the operator's
   choice of provider.
 - There is no unlink operation. An admin can only remove a binding in the database.
+
+## Amendment (#2142, 2026-10-01): opt-in JIT provisioning
+
+### Decision
+
+A new environment variable, `OIDC_JIT_PROVISIONING` (boolean, default `false`), lets an OIDC identity
+that matches no account create one. With the flag off, the callback behaves exactly as in §1 and §2.
+
+Provisioning is the **last** step of §2. It runs only after every existing guard has passed: no
+subject match, an email claim is present (`OIDC_MISSING_EMAIL` otherwise), `email_verified` is `true`
+(`OIDC_EMAIL_UNVERIFIED` otherwise), and the case-insensitive email lookup found no account. A
+deactivated email match still counts as "not linked" and is still rejected. An active match still
+links. Provisioning never overrides a refusal from an earlier step.
+
+When it runs, the callback creates a user with:
+
+- `role = 'member'`. Never `admin`, and there is no setting to change that.
+- `auth_provider = 'oidc'`, `oidc_subject = sub`, and no password.
+- `email` from the claim.
+- `display_name` from the first non-empty of `name`, then `preferred_username`, then the email. The
+  value is trimmed and capped at 100 code points. `handleCallback` now also reads the `name` and
+  `preferred_username` claims. The requested scope is already `openid email profile`.
+
+The outcome is `provisioned`. The server writes an `info` log that carries the new `userId` only, with
+no email or other claims.
+
+Even with the flag on, the callback refuses with `OIDC_NO_MATCHING_ACCOUNT` in two cases:
+
+1. **Ambiguous email.** The email matches more than one stored case variant (the §2 ambiguity rule).
+   The callback fails closed rather than add another variant.
+2. **No users yet.** If the `users` table is empty, initial setup has not run. `POST /api/auth/setup`
+   only runs while there are no users, so provisioning a `member` first would block setup for good and
+   leave the instance without an admin.
+
+**Concurrency.** The insert runs in the same transaction as the lookup. If two callbacks for the same
+`sub` race, the second insert hits the unique index on `oidc_subject` (migration 0046). The callback
+catches that violation, re-reads the account by subject, and signs in with outcome `matched_subject`.
+
+### Why this reverses §1
+
+§1 rejected a flag because "on" is only safe with an allow-list. The homeowner asked for the flag
+anyway (#2142). When the provider already restricts who can sign in (a self-hosted Authentik or
+Keycloak realm, or a Google Workspace tenant), the provider acts as the allow-list. Requiring an admin
+to pre-create every account is the friction the issue reports. The default stays off, so no existing
+deployment changes behaviour.
+
+### Accepted risk
+
+There is **no domain or email allow-list**; #2142 keeps it out of scope. With an open provider (for
+example consumer Google), turning the flag on lets anyone who finds the login URL register as a
+`member`. That is the self-registration hazard described under Context. The flag is only safe when
+the provider itself restricts sign-in, and the operator docs carry that warning. Provisioned accounts
+are always `member`, so the hazard never grants admin access, and an admin can deactivate an unwanted
+account. An allow-list can be added later as a separate variable without changing this decision.
+
+### Consequences
+
+- Household members can be onboarded by signing in once, without an admin creating their account.
+- The "More Difficult" note that admin-created accounts get an unused password does not apply to
+  provisioned accounts. They are `oidc` accounts with no password.
+- An operator who enables the flag with an open provider re-opens self-registration. The code cannot
+  detect that configuration error.
