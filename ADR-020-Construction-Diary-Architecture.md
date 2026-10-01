@@ -47,7 +47,7 @@ This decoupled pattern means that a failure to create a diary entry never causes
 
 ### 4. Signatures as Base64 Data URLs in Metadata
 
-Signatures are captured as canvas drawings and stored as base64-encoded data URLs in the metadata JSON (within the `signatureDataUrl` field). Maximum size: 500 KB per signature.
+Signatures are captured as canvas drawings and stored as base64-encoded data URLs in the metadata JSON (within the `signatureDataUrl` field). Maximum size: 512 KB per signature (enforced server-side since the #2124/#2125 security review, which also restricts the type to `data:image/(png|jpeg|webp)` and caps an entry at 10 signatures).
 
 **Alternatives considered:**
 
@@ -94,6 +94,7 @@ The diary export endpoint (`GET /api/diary-entries/export`) generates a PDF docu
 
 ## Deviation Log
 
-| Date       | Section                     | Deviation                                                                                                                                                                                    | Resolution                                                                                                                                                                                         |
-| ---------- | --------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 2026-10-01 | 6. Entry Immutability Rules | Said automatic entries cannot be deleted. Story #808 deliberately allows it (`server/src/routes/diary.ts`, asserted by `diary.test.ts`), and the section did not mention the signature lock. | Rule amended in place: automatic entries can be deleted; signed entries lock only once saved (#2124, see ADR-022). This table did not previously exist on this page and was created by this entry. |
+| Date       | Section                                       | Deviation                                                                                                                                                                                    | Resolution                                                                                                                                                                                         |
+| ---------- | --------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 2026-10-01 | 6. Entry Immutability Rules                   | Said automatic entries cannot be deleted. Story #808 deliberately allows it (`server/src/routes/diary.ts`, asserted by `diary.test.ts`), and the section did not mention the signature lock. | Rule amended in place: automatic entries can be deleted; signed entries lock only once saved (#2124, see ADR-022). This table did not previously exist on this page and was created by this entry. |
+| 2026-10-01 | 4. Signatures as Base64 Data URLs in Metadata | PR #2152 architecture and security review. Stated a 500 KB maximum per signature that was never enforced.                                                                                    | Amended to the enforced 512 KB cap, with the image-type and 10-per-entry rules from the #2124/#2125 security review.                                                                               |
