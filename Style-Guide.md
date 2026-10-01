@@ -219,6 +219,25 @@ Reference these tokens in all component CSS. They automatically adapt to dark mo
 | `--color-overlay-danger` | `rgba(153,27,27,0.1)` | `rgba(239,68,68,0.15)` | Danger action overlay       |
 | `--color-overlay-delete` | `rgba(220,38,38,0.1)` | `rgba(239,68,68,0.15)` | Delete confirmation overlay |
 
+### Photo Viewer Tokens (`--color-photo-*`)
+
+Theme-invariant: defined once in `:root` and **not** overridden in `[data-theme="dark"]`, because the photo viewer and photo overlays always sit on a dark stage regardless of app theme. Use these (never `--color-text-*`/`--color-bg-*`, which flip with the theme) for any surface rendered on top of or beside a photo.
+
+| Token                                                                                               | Value                           | Usage                                                            |
+| --------------------------------------------------------------------------------------------------- | ------------------------------- | ---------------------------------------------------------------- |
+| `--color-photo-overlay-caption`                                                                     | `rgba(0,0,0,0.8)`               | Caption strip over a photo                                       |
+| `--color-photo-control-bg` / `--color-photo-control-bg-hover`                                       | `rgba(0,0,0,0.5/0.8)`           | Round overlay controls; count badge on thumbs                    |
+| `--color-photo-bar-bg`                                                                              | `rgba(0,0,0,0.7)`               | Viewer info/toolbar bar                                          |
+| `--color-photo-border`                                                                              | `rgba(255,255,255,0.1)`         | Hairlines on dark overlays                                       |
+| `--color-photo-focus-ring`                                                                          | `rgba(255,255,255,0.6)`         | Focus ring on dark surfaces (blue ring is low-contrast on black) |
+| `--color-photo-active-bg`                                                                           | `rgba(255,255,255,0.25)`        | Pressed/active overlay control                                   |
+| `--color-photo-action-primary-bg` / `--color-photo-action-danger-bg`                                | blue / red at 0.9 alpha         | Primary and destructive actions on overlays                      |
+| `--color-photo-stage-bg`                                                                            | `#0b0f17`                       | SpotViewer image stage                                           |
+| `--color-photo-panel-bg` / `--color-photo-panel-border`                                             | gray-900 / gray-800             | SpotViewer details panel and filmstrip                           |
+| `--color-photo-text` / `--color-photo-text-secondary` / `--color-photo-text-muted`                  | gray-50 / 300 / 400             | Text on the dark panel (all meet AA on panel-bg)                 |
+| `--color-photo-link`                                                                                | blue-300                        | Links on the dark panel                                          |
+| `--color-photo-item-hover-bg` / `--color-photo-item-current-bg` / `--color-photo-item-current-ring` | white 6% / white 12% / blue-400 | Filmstrip item hover, current item, current ring                 |
+
 ### Status Badge Tokens
 
 | Token                             | Light Value           | Dark Value              | Usage                        |
@@ -561,11 +580,11 @@ Three button variants — primary, danger, and outline:
 
 **Rule (house pattern, decided under #2065 AC6):** the choice depends on what the control is doing, not on a global preference.
 
-| Situation                                                                                                                                                           | Mechanism                                                                          |
-| ------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------- |
+| Situation                                                                                                                                                          | Mechanism                                                                                  |
+| ------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------ |
 | **In-place async button** — triggers async work, stays mounted in the same spot, and may be activated again afterwards (load-more / retry, save-and-stay, refresh) | `aria-disabled="true"` while busy + handler early-return guard. **Do not** use `disabled`. |
-| **Validity-gated or permanently unavailable control** (required field empty, no permission, form invalid, submit that navigates away or unmounts the control)        | Native `disabled` (keeps the ~500 existing uses; no migration required)            |
-| **Disabled-with-reason** (user should be able to focus it to read why)                                                                                              | `aria-disabled="true"` + `aria-describedby`/tooltip, as in `DataTableHeader`       |
+| **Validity-gated or permanently unavailable control** (required field empty, no permission, form invalid, submit that navigates away or unmounts the control)      | Native `disabled` (keeps the ~500 existing uses; no migration required)                    |
+| **Disabled-with-reason** (user should be able to focus it to read why)                                                                                             | `aria-disabled="true"` + `aria-describedby`/tooltip, as in `DataTableHeader`               |
 
 **Why:** a natively `disabled` button that has focus drops it (focus falls to `<body>`) the moment it becomes disabled. For an in-place control that re-enables a moment later, keyboard and screen-reader users lose their place and must re-navigate. `aria-disabled` keeps the element focusable and announces "dimmed/unavailable" without moving focus.
 
@@ -968,6 +987,31 @@ Scroll-driven batch-loading footer: sentinel, loading indicator, inline error, e
 - When the list ends, the button unmounts and focus is handed to the end-of-list row (`tabIndex={-1}`, `:focus-visible` uses `--shadow-focus`; plain `:focus` shows no ring).
 
 **Accessibility**: loading, error, and end-of-list changes must be reachable by assistive tech via the component's status/alert semantics; the focus target on list end prevents focus loss to `<body>`. Pages that must announce while the footer is unmounted (e.g. a 0-entry initial load, or an all-filtered end-of-list) use the `useInfiniteScrollAnnouncements` hook (`client/src/hooks/`) to drive their own `role="status"` region (which already implies `aria-live="polite"`; do not add both) rather than a slot on the footer.
+
+---
+
+### FilterChipGroup
+
+**File**: `client/src/components/FilterChipGroup/FilterChipGroup.tsx`
+
+Pick-one chip group (e.g. Photos page orientation filter). Props: `options: {value,label}[]`, `value`, `onChange`, `ariaLabel`, `testIdPrefix`. Each chip is a `<button type="button">` exposing `aria-pressed`; the wrapper is `role="group"` with `aria-label`. Use it for a small, always-visible single-select filter instead of a `<select>` or a bespoke button row.
+
+- Chips: `min-height: 2.75rem` (44px touch target), `--radius-full`, `--color-border-strong` border, `--color-bg-primary` fill; pressed state inverts to `--color-bg-inverse`/`--color-text-inverse`.
+- Focus: `box-shadow: var(--shadow-focus)`. The group scrolls horizontally (`overflow-x: auto`, which also clips vertically), so it carries `padding: var(--spacing-1)` with a matching negative margin to keep the 3px ring unclipped without shifting layout. Preserve this pairing if you change the focus ring size.
+- Not a segmented control for form fields; for a form "choose one" field use the radio group pattern.
+
+---
+
+### SpotThumbnail
+
+**File**: `client/src/components/SpotThumbnail/SpotThumbnail.tsx`
+
+Thumbnail for a photo spot (area x orientation) used in the Photos browser. Variants: `cell` (16:9, unbordered, for table cells) and `card` (4:3, bordered `--radius-lg` card with title and date lines, for the mobile layout). Rendering is data-driven:
+
+- **With `to`**: renders a router `<Link>` whose accessible name is `ariaLabel` (required); the image is decorative (`alt=""`, lazy), the photo-count pill is `aria-hidden` (the count belongs in `ariaLabel`).
+- **Without `to`**: non-interactive dashed placeholder showing `emptyLabel` (optional visually hidden `emptySrPrefix` for context); reserves the date line height so rows do not jump.
+- **Image failure/missing**: swaps to a `--color-bg-tertiary` fallback with a picture-off icon and an sr-only `imageUnavailableLabel`.
+- Hover/focus: 2px `--color-primary` ring on the thumb (inset on `card`), plus `--shadow-focus` on the link on focus-visible. Count pill uses `--color-photo-control-bg-hover` with `--color-white` text. `prefers-reduced-motion` disables the ring transition.
 
 ---
 
