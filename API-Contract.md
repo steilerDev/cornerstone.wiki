@@ -10168,15 +10168,15 @@ Delete a diary entry and its associated photos. This works for every entry: manu
 
 Photos are attached to diary entries using the existing photo API (`/api/photos`). Use `entity_type = 'diary_entry'` and `entity_id = <diary entry ID>`.
 
-| Operation        | Endpoint                                                             | Notes                                     |
-| ---------------- | -------------------------------------------------------------------- | ----------------------------------------- |
-| Upload photo     | `POST /api/photos` (multipart, `entityType=diary_entry`, `entityId`) | Existing photo upload endpoint            |
-| List photos      | `GET /api/photos?entityType=diary_entry&entityId=<id>`               | Returns photos for a specific diary entry |
-| Update photo     | `PATCH /api/photos/:id` (`{ caption?, sortOrder? }`)                 | Existing photo metadata endpoint          |
-| Delete photo     | `DELETE /api/photos/:id`                                             | Existing photo delete endpoint            |
-| Reorder photos   | `PATCH /api/photos/reorder` (`{ entityType, entityId, photoIds }`)   | Existing reorder endpoint                 |
-| Annotate photo   | `PUT /api/photos/:id/annotation`                                     | See below                                 |
-| Clear annotation | `DELETE /api/photos/:id/annotation`                                  | See below                                 |
+| Operation        | Endpoint                                                                      | Notes                                     |
+| ---------------- | ----------------------------------------------------------------------------- | ----------------------------------------- |
+| Upload photo     | `POST /api/photos` (multipart, `entityType=diary_entry`, `entityId`)          | Existing photo upload endpoint            |
+| List photos      | `GET /api/photos?entityType=diary_entry&entityId=<id>`                        | Returns photos for a specific diary entry |
+| Update photo     | `PATCH /api/photos/:id` (`{ caption?, areaId?, orientationId?, sortOrder? }`) | Existing photo metadata endpoint          |
+| Delete photo     | `DELETE /api/photos/:id`                                                      | Existing photo delete endpoint            |
+| Reorder photos   | `PATCH /api/photos/reorder` (`{ entityType, entityId, photoIds }`)            | Existing reorder endpoint                 |
+| Annotate photo   | `PUT /api/photos/:id/annotation`                                              | See below                                 |
+| Clear annotation | `DELETE /api/photos/:id/annotation`                                           | See below                                 |
 
 No new endpoints are needed for diary photo management. Cross-entry browsing by spot (area × orientation) is served by `GET /api/photos/spots` and `GET /api/photos/spots/photos` (see [Photo Spots](#photo-spots-story-2162)).
 
@@ -10242,6 +10242,79 @@ interface Photo {
 - determine whether `DELETE /api/photos/:id/annotation` should be offered;
 - bust browser caches on `fileUrl` (e.g. `?v=<annotatedAt-millis>`) after an annotation save or clear. `thumbnailUrl` already carries a server-supplied `?v=` derived from `annotatedAt ?? updatedAt`.
 
+### `POST /api/photos`
+
+Upload a photo and attach it to an entity. The server auto-rotates the image from its EXIF orientation, re-encodes it (HEIC/HEIF become JPEG; JPEG, PNG and WebP keep their format), stores it as `original.<ext>`, and generates a `thumbnail.webp` that fits inside 300 × 300 px.
+
+**Auth:** any authenticated user.
+
+**Request:** `multipart/form-data`. The text fields must come **before** the `file` part in the multipart stream, because the server reads the fields that have arrived when it reaches the file.
+
+| Field           | Type   | Required | Description                                                                                     |
+| --------------- | ------ | -------- | ----------------------------------------------------------------------------------------------- |
+| `entityType`    | string | Yes      | Owning entity type, e.g. `diary_entry`                                                          |
+| `entityId`      | string | Yes      | Owning entity id                                                                                |
+| `caption`       | string | No       | Photo caption                                                                                   |
+| `areaId`        | string | No       | Area id                                                                                         |
+| `orientationId` | string | No       | Orientation id                                                                                  |
+| `file`          | blob   | Yes      | The image. MIME type one of `image/jpeg`, `image/png`, `image/webp`, `image/heic`, `image/heif` |
+
+The server does not check that `entityType`/`entityId` name an existing entity. New photos get `sortOrder: 0`, and `takenAt` is always `null` (EXIF capture dates are not extracted).
+
+**Success:** `201 Created`
+
+```json
+{ "photo": { "id": "…", "entityType": "diary_entry", "…": "…" } }
+```
+
+**Errors** (checked in this order):
+
+| Status | Code                | When                                                                                                                                |
+| ------ | ------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
+| 401    | `UNAUTHORIZED`      | No active session                                                                                                                   |
+| 400    | `VALIDATION_ERROR`  | No `file` part, or `entityType`/`entityId` missing or empty                                                                         |
+| 403    | `IMMUTABLE_ENTRY`   | `entityType` is `diary_entry` and the entry is saved with signatures (drafts allowed)                                               |
+| 413    | `PAYLOAD_TOO_LARGE` | The file exceeds `PHOTO_MAX_FILE_SIZE_MB` (the multipart parser hard-caps at 50 MB)                                                 |
+| 400    | `VALIDATION_ERROR`  | MIME type not allowed, `areaId` names no area ("Area not found"), or `orientationId` names no orientation ("Orientation not found") |
+
+### `GET /api/photos`
+
+List the photos attached to one entity.
+
+**Auth:** any authenticated user.
+
+**Query parameters:**
+
+| Parameter    | Type   | Required | Description              |
+| ------------ | ------ | -------- | ------------------------ |
+| `entityType` | string | Yes      | Entity type (1–50 chars) |
+| `entityId`   | string | Yes      | Entity id (1–36 chars)   |
+
+**Success:** `200 OK` with `{ "photos": Photo[] }`, ordered `sort_order ASC, created_at ASC`. An entity with no photos (or an unknown entity) returns `[]`.
+
+**Errors:**
+
+| Status | Code               | When                                                   |
+| ------ | ------------------ | ------------------------------------------------------ |
+| 400    | `VALIDATION_ERROR` | `entityType` or `entityId` missing, empty, or too long |
+| 401    | `UNAUTHORIZED`     | No active session                                      |
+
+### `GET /api/photos/:id`
+
+Fetch one photo's metadata.
+
+**Auth:** any authenticated user.
+
+**Success:** `200 OK` with `{ "photo": Photo }`.
+
+**Errors:**
+
+| Status | Code               | When                          |
+| ------ | ------------------ | ----------------------------- |
+| 400    | `VALIDATION_ERROR` | `:id` is not a lowercase UUID |
+| 401    | `UNAUTHORIZED`     | No active session             |
+| 404    | `NOT_FOUND`        | Photo does not exist          |
+
 ### `GET /api/photos/:id/file`
 
 Serve the photo binary as a stream.
@@ -10250,11 +10323,11 @@ Serve the photo binary as a stream.
 
 **Query parameters:**
 
-| Parameter | Type   | Required | Description                                                                                                                                                                       |
-| --------- | ------ | -------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `variant` | string | No       | `original` forces serving the original even when an annotated variant exists. Omitted (or any other value) returns the annotated variant if `annotated_at` is set, else original. |
+| Parameter | Type   | Required | Description                                                                                                                                                                                                                                    |
+| --------- | ------ | -------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `variant` | string | No       | Only `original` is accepted; it forces serving the original even when an annotated variant exists. Omitted returns the annotated variant if `annotated_at` is set, else the original. Any other value is rejected with 400 `VALIDATION_ERROR`. |
 
-Unknown query parameters (e.g. `?v=<timestamp>` for cache-busting) are ignored.
+`v` (any string, e.g. `?v=<timestamp>` for cache-busting) is accepted and ignored. Other unknown query parameters are stripped.
 
 **Response headers:**
 
@@ -10267,6 +10340,99 @@ Unknown query parameters (e.g. `?v=<timestamp>` for cache-busting) are ignored.
 | ------ | -------------- | ----------------------------------------------------- |
 | 401    | `UNAUTHORIZED` | No active session                                     |
 | 404    | `NOT_FOUND`    | Photo record missing, or the requested file is absent |
+
+### `GET /api/photos/:id/thumbnail`
+
+Serve the photo's WebP thumbnail as a stream. After an annotation save the thumbnail is regenerated from the annotated image, so it always shows the current markup.
+
+**Auth:** any authenticated user.
+
+**Query parameters:** `v` (optional, any string) is a cache-buster and is ignored by the server. `Photo.thumbnailUrl` already includes it.
+
+**Response headers:**
+
+- `Content-Type`: `image/webp`.
+- `Cache-Control`: `public, max-age=31536000, immutable`.
+
+**Errors:**
+
+| Status | Code           | When                                                  |
+| ------ | -------------- | ----------------------------------------------------- |
+| 401    | `UNAUTHORIZED` | No active session                                     |
+| 404    | `NOT_FOUND`    | Photo record missing, or the thumbnail file is absent |
+
+### `PATCH /api/photos/:id`
+
+Update a photo's metadata. Bumps `updatedAt`, which also changes the `thumbnailUrl` cache-buster when the photo is not annotated.
+
+**Auth:** any authenticated user.
+
+**Request body** (at least one property; unknown properties are stripped):
+
+```typescript
+interface UpdatePhotoRequest {
+  caption?: string | null;
+  areaId?: string | null; // null clears the area
+  orientationId?: string | null; // null clears the orientation
+  sortOrder?: number; // integer >= 0
+}
+```
+
+**Success:** `200 OK` with `{ "photo": Photo }`.
+
+**Errors:**
+
+| Status | Code               | When                                                                                                                                                                              |
+| ------ | ------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 400    | `VALIDATION_ERROR` | Malformed `:id`, empty body, wrong field type, negative `sortOrder`, `areaId` names no area ("Area not found"), or `orientationId` names no orientation ("Orientation not found") |
+| 401    | `UNAUTHORIZED`     | No active session                                                                                                                                                                 |
+| 403    | `IMMUTABLE_ENTRY`  | Photo belongs to a diary entry saved with signatures (drafts allowed)                                                                                                             |
+| 404    | `NOT_FOUND`        | Photo does not exist                                                                                                                                                              |
+
+### `PATCH /api/photos/reorder`
+
+Set the display order of an entity's photos.
+
+**Auth:** any authenticated user.
+
+**Request body:**
+
+```typescript
+interface ReorderPhotosRequest {
+  entityType: string; // 1–50 chars
+  entityId: string; // 1–36 chars
+  photoIds: string[]; // each 1–36 chars; may be empty
+}
+```
+
+In one transaction, each photo in `photoIds` gets `sortOrder` = its array index and a new `updatedAt`. Ids that don't belong to the given entity are silently skipped, and the entity's photos that are left out keep their current `sortOrder`.
+
+**Success:** `204 No Content`.
+
+**Errors:**
+
+| Status | Code               | When                                                                                  |
+| ------ | ------------------ | ------------------------------------------------------------------------------------- |
+| 400    | `VALIDATION_ERROR` | A required field is missing or a field violates its length/type rule                  |
+| 401    | `UNAUTHORIZED`     | No active session                                                                     |
+| 403    | `IMMUTABLE_ENTRY`  | `entityType` is `diary_entry` and the entry is saved with signatures (drafts allowed) |
+
+### `DELETE /api/photos/:id`
+
+Delete a photo record and its storage directory (original, annotated variant, thumbnail).
+
+**Auth:** any authenticated user.
+
+**Success:** `204 No Content`.
+
+**Errors:**
+
+| Status | Code               | When                                                                  |
+| ------ | ------------------ | --------------------------------------------------------------------- |
+| 400    | `VALIDATION_ERROR` | `:id` is not a lowercase UUID                                         |
+| 401    | `UNAUTHORIZED`     | No active session                                                     |
+| 403    | `IMMUTABLE_ENTRY`  | Photo belongs to a diary entry saved with signatures (drafts allowed) |
+| 404    | `NOT_FOUND`        | Photo does not exist                                                  |
 
 ### `PUT /api/photos/:id/annotation`
 
@@ -10817,3 +10983,4 @@ in place.
 | 2026-10-01 | `POST /api/household-items/:id/dependencies`; Error Codes (`CIRCULAR_DEPENDENCY`)                                                                                                                                                                                | Issue #2131, same day as the row above. That row added a `409 CIRCULAR_DEPENDENCY` to household-item dependency create and listed it in the central table, mirroring a `detectCycle` call in `householdItemDepService`. The path was dead: household items are terminal nodes (`household_item_deps.predecessor_type` is `work_item` or `milestone`, and nothing can depend on a household item), so no cycle through one can form.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                | Code and wiki corrected together: the backend removed `detectCycle` and the `CircularDependencyError` throw from `householdItemDepService`. The per-endpoint row is removed and the central `CIRCULAR_DEPENDENCY` entry no longer lists household-item dependency create. `DUPLICATE_DEPENDENCY` is unchanged there.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
 | 2026-10-01 | `POST /api/invoices/:invoiceId/auto-itemize` (Assignment modes, error table); `POST /api/invoices/auto-itemize/commit` (error table)                                                                                                                             | Issue #2149 / PR #2151. The previous row recorded an orchestrator decision, pending user confirmation, that assigning an already-linked budget line (by an earlier save or an earlier row of the same request) **accumulated** into the existing junction row, with a `replace`-mode reset-then-accumulate rule.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   | User decision 2026-10-01: "a budget line should not be linked twice". Accumulation removed. A budget line is linked to at most one invoice and at most once per request; violations (same line twice in `lines`, line linked to another invoice, `append` on a line already linked to this invoice) reject the whole request with 409 `BUDGET_LINE_ALREADY_LINKED` (`details: { budgetLineId, budgetLineType, reason }`), validated before any write. In `replace` mode a surviving link to this invoice has its `itemizedAmount` overwritten, never summed. The client picker hides lines linked to any invoice and lines chosen by another row of the draft.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
 | 2026-10-01 | Photo Endpoints (intro, Photo Response Shape, `GET /api/photos/:id/file`, `PUT`/`DELETE /api/photos/:id/annotation`), Photo Attachments for Diary Entries, new Photo Spots subsection                                                                            | Story #2162 architecture pass. `Photo` omitted the `areaId`, `orientationId` and `orientation` fields the code returns, and documented `thumbnailUrl` without the server-supplied `?v=<annotatedAt ?? updatedAt>` cache-buster. The annotated variant was documented as `annotated.png` / `image/png` with the upload MIME type ignored; the code stores and serves `annotated.webp` / `image/webp` and rejects any other part MIME type with 400. The `PUT` error table listed an oversized upload as 400 `VALIDATION_ERROR`; the code throws `PayloadTooLargeError` (413 `PAYLOAD_TOO_LARGE`).                                                                                                                                                                                                                                                                                                                                                                                                                                   | Drift: the code is right. Added the three fields and the real `thumbnailUrl` shape, corrected every `annotated.png`/`image/png` reference and the `PUT` request field, added the 413 row and the non-WebP 400 row, and ordered the error table by status. Added the Photo Spots subsection (`GET /api/photos/spots`, `GET /api/photos/spots/photos`) and a pointer to it from the diary photo section. Source of truth: `shared/src/types/photo.ts`, `server/src/services/photoService.ts` (`toPhoto`), `server/src/routes/photos.ts`, `server/src/errors/AppError.ts`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
+| 2026-10-01 | Photo Endpoints (new `POST /api/photos`, `GET /api/photos`, `GET /api/photos/:id`, `GET /api/photos/:id/thumbnail`, `PATCH /api/photos/:id`, `PATCH /api/photos/reorder`, `DELETE /api/photos/:id` sections; `GET /api/photos/:id/file` `variant` row)           | Story #2162 architecture pass. Seven of the ten photo endpoints in `server/src/routes/photos.ts` had no section of their own, only one-line rows in the diary photo table, so their request fields, validation, status codes and ordering were documented nowhere. The `variant` row said any value other than `original` returns the annotated variant; the querystring schema is `enum: ['original']`, so any other value returns 400. `POST /api/photos` does not validate `areaId` (only `orientationId`), and because better-sqlite3 enables foreign keys, an unknown `areaId` fails the `photos.area_id` FK and returns 500 `INTERNAL_ERROR`, while `PATCH /api/photos/:id` returns 400 `VALIDATION_ERROR` "Area not found" for the same input.                                                                                                                                                                                                                                                                              | Drift plus one code defect. Added the seven sections, verified against `server/src/routes/photos.ts`, `server/src/services/photoService.ts`, `server/src/app.ts` (multipart 50 MB cap) and `server/src/plugins/errorHandler.ts`, and corrected the `variant` row and the unknown-query note. The upload `areaId` behaviour is a code bug, not a contract change: the contract states 400 `VALIDATION_ERROR` "Area not found" (consistent with `PATCH`), and `uploadPhoto` must add the same area lookup it already does for `orientationId`. Fixed in-session on story #2162.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
