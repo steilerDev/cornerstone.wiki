@@ -102,3 +102,44 @@ config -> errorHandler -> db -> routes
 
 - **Adding new error codes**: Requires updating the `ErrorCode` union in `@cornerstone/shared` and rebuilding the shared package. This is intentional friction -- new error codes should be deliberate decisions.
 - **Custom status codes**: To use an HTTP status not covered by a subclass, developers must use the base `AppError` directly with the desired code and status.
+
+## Amendment (#2129, #2131, #2132, 2026-10-01): codes are the client contract
+
+### Decision
+
+1. **Clients translate by `code`; `message` is never shown in the UI.** `message` is untranslated
+   English developer text, kept for logs and non-UI API consumers. The client maps `code` to copy
+   through `translateApiError()` and `errors.json`, or through a page-specific `t()` key where a
+   generic code (typically `CONFLICT`) has a page-specific meaning. In `client/src`, an ESLint
+   `no-restricted-syntax` rule rejects reading `.error.message` from an API error body, including
+   destructuring `message` from it. `ApiClientError#message` holds the same server text and is out
+   of the rule's reach, so review enforces that one.
+2. **A specific reason is the top-level `code`, never `details.code`.** A client cannot translate a
+   reason it has to dig for. `details` carries data only, for example `cycle` or `invoiceIds`. The
+   dependency and milestone-link services, which used to throw `ConflictError` with the reason in
+   `details.code` or with no reason at all, now throw `DuplicateDependencyError` /
+   `CircularDependencyError` (both 409).
+3. **The union is derived from a runtime tuple.** `ErrorCode` is now
+   `(typeof ERROR_CODES)[number]`, where `ERROR_CODES` is an `as const` tuple exported from
+   `@cornerstone/shared`. This reverses the "unions produce no runtime JavaScript" point above for
+   this one type: the tuple lets a client test fail when any code lacks an `errors.json` key in any
+   locale, which a type-only union cannot do. It is the project-wide union convention in CLAUDE.md
+   (Internationalization > Union-derived keys).
+4. **A code with no emitting path is deleted, not kept as Reserved.** `OIDC_ERROR`,
+   `MUTUALLY_EXCLUSIVE_BUDGET_LINK` and `BACKUP_NOT_CONFIGURED` were removed on this basis, along with
+   their `AppError` subclasses.
+
+### Consequences
+
+- Error copy is consistent and localized. A server wording change can no longer change UI text.
+- Server messages may stay terse and technical; they are no longer user-facing.
+- A page that needs more than the generic copy for a code needs its own key, or a more specific
+  server code. The second is preferred when the meaning is the same across pages.
+- Adding a code now means adding it to `ERROR_CODES` and to `errors.json` in every locale; CI fails
+  otherwise.
+
+## Deviation Log
+
+| Date       | Section                            | Deviation                                                                                                                                                                                                                                                            | Resolution                                                                                                                                                                                                                                |
+| ---------- | ---------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 2026-10-01 | Shared Error Code Type (code list) | The original code block lists seven codes and a type-only union. The union has since grown to dozens of members and, with this amendment, is derived from the runtime `ERROR_CODES` tuple, so neither the list nor the "no runtime JavaScript" rationale is current. | The block is kept as the original decision; the amendment records the tuple and why. The authoritative code list is the API Contract's Error Codes table. This table did not previously exist on this page and was created by this entry. |

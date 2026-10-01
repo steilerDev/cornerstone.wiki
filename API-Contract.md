@@ -2401,13 +2401,13 @@ Adds a dependency to a work item. The work item identified by `:id` becomes the 
 
 **Error responses:**
 
-| HTTP Status | Error Code             | When                                                                                                                             |
-| ----------- | ---------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
-| 400         | `VALIDATION_ERROR`     | Missing predecessorId, self-referencing dependency (predecessorId === :id), invalid dependencyType                               |
-| 401         | `UNAUTHORIZED`         | No valid session                                                                                                                 |
-| 404         | `NOT_FOUND`            | Either work item (successor or predecessor) does not exist                                                                       |
-| 409         | `CIRCULAR_DEPENDENCY`  | Adding this dependency would create a cycle. The `details` field includes `cycle` (array of work item IDs in the detected cycle) |
-| 409         | `DUPLICATE_DEPENDENCY` | A dependency between these two work items already exists                                                                         |
+| HTTP Status | Error Code             | When                                                                                                                                                              |
+| ----------- | ---------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 400         | `VALIDATION_ERROR`     | Missing predecessorId, self-referencing dependency (predecessorId === :id), invalid dependencyType                                                                |
+| 401         | `UNAUTHORIZED`         | No valid session                                                                                                                                                  |
+| 404         | `NOT_FOUND`            | Either work item (successor or predecessor) does not exist                                                                                                        |
+| 409         | `CIRCULAR_DEPENDENCY`  | Adding this dependency would create a cycle. `details` is `{ cycle }` (array of work item IDs in the detected cycle) and nothing else; there is no `details.code` |
+| 409         | `DUPLICATE_DEPENDENCY` | A dependency between these two work items already exists                                                                                                          |
 
 ---
 
@@ -2839,10 +2839,9 @@ Returns all household items that depend on this work item (via `household_item_d
     {
       "id": "hi-001",
       "name": "Kitchen Faucet",
-      "category": "fixtures",
+      "category": "hic-fixtures",
       "status": "ordered",
       "targetDeliveryDate": "2026-05-15",
-      "isLate": false,
       "earliestDeliveryDate": "2026-05-10",
       "latestDeliveryDate": "2026-05-20"
     }
@@ -2863,7 +2862,6 @@ interface WorkItemLinkedHouseholdItemSummary {
   category: HouseholdItemCategory;
   status: HouseholdItemStatus;
   targetDeliveryDate: string | null; // Computed by scheduling engine from constraints & dependencies
-  isLate: boolean; // Set when actual_delivery_date > target_delivery_date
   earliestDeliveryDate: string | null; // User-editable constraint
   latestDeliveryDate: string | null; // User-editable constraint
 }
@@ -5660,9 +5658,19 @@ interface MilestoneDetail {
   completedAt: string | null; // ISO 8601 timestamp
   color: string | null;
   workItems: WorkItemSummary[]; // Linked work items (full summary)
+  dependentWorkItems: WorkItemDependentSummary[]; // Work items that require this milestone to complete first
   createdBy: UserSummary | null;
   createdAt: string; // ISO 8601 timestamp
   updatedAt: string; // ISO 8601 timestamp
+}
+```
+
+**Dependent work item summary** (used in `MilestoneDetail.dependentWorkItems` and the `dependents` endpoints):
+
+```typescript
+interface WorkItemDependentSummary {
+  id: string;
+  title: string;
 }
 ```
 
@@ -5937,12 +5945,13 @@ Links a work item to a milestone.
 
 **Error responses:**
 
-| HTTP Status | Error Code         | When                                          |
-| ----------- | ------------------ | --------------------------------------------- |
-| 400         | `VALIDATION_ERROR` | Missing workItemId                            |
-| 401         | `UNAUTHORIZED`     | No valid session                              |
-| 404         | `NOT_FOUND`        | Milestone or work item does not exist         |
-| 409         | `CONFLICT`         | Work item is already linked to this milestone |
+| HTTP Status | Error Code             | When                                                                            |
+| ----------- | ---------------------- | ------------------------------------------------------------------------------- |
+| 400         | `VALIDATION_ERROR`     | Missing workItemId                                                              |
+| 401         | `UNAUTHORIZED`         | No valid session                                                                |
+| 404         | `NOT_FOUND`            | Milestone or work item does not exist                                           |
+| 409         | `DUPLICATE_DEPENDENCY` | Work item is already linked to (contributes to) this milestone                  |
+| 409         | `CIRCULAR_DEPENDENCY`  | Work item already depends on this milestone, so it cannot also contribute to it |
 
 ---
 
@@ -5967,6 +5976,250 @@ Unlinks a work item from a milestone.
 | ----------- | -------------- | ------------------------------------------------------------- |
 | 401         | `UNAUTHORIZED` | No valid session                                              |
 | 404         | `NOT_FOUND`    | Milestone, work item, or the link between them does not exist |
+
+---
+
+### Milestone Dependent Endpoints
+
+A milestone has two kinds of work-item relationship. A **linked** work item contributes to the milestone (`milestone_work_items`, managed by the Milestone-Work Item Link Endpoints above). A **dependent** work item requires the milestone to complete before it can start (`work_item_milestone_deps`). A work item cannot be both for the same milestone: that pair would be a cycle, and the second link is rejected with `409 CIRCULAR_DEPENDENCY`. The same two relationships are reachable from the work-item side through the Work Item Milestone Endpoints below.
+
+#### `POST /api/milestones/:id/dependents/:workItemId`
+
+Makes a work item depend on this milestone. Equivalent to `POST /api/work-items/:workItemId/milestones/required/:milestoneId`, with a different response shape.
+
+**Auth required**: Yes
+
+**Path parameters:**
+
+| Parameter    | Type    | Description          |
+| ------------ | ------- | -------------------- |
+| `id`         | integer | Milestone integer ID |
+| `workItemId` | string  | Work item UUID       |
+
+**Request body:** None.
+
+**Response** (201 Created): the milestone's full dependent list after the insert.
+
+```json
+{
+  "dependentWorkItems": [{ "id": "a1b2c3d4-e5f6-7890-abcd-ef1234567890", "title": "Pour foundation" }]
+}
+```
+
+`dependentWorkItems` is `WorkItemDependentSummary[]` (see Milestone Response Shapes).
+
+**Error responses:**
+
+| HTTP Status | Error Code             | When                                                                                           |
+| ----------- | ---------------------- | ---------------------------------------------------------------------------------------------- |
+| 400         | `VALIDATION_ERROR`     | `id` is not an integer                                                                         |
+| 401         | `UNAUTHORIZED`         | No valid session                                                                               |
+| 404         | `NOT_FOUND`            | Milestone or work item does not exist                                                          |
+| 409         | `DUPLICATE_DEPENDENCY` | Work item already depends on this milestone                                                    |
+| 409         | `CIRCULAR_DEPENDENCY`  | Work item already contributes to (is linked to) this milestone, so it cannot also depend on it |
+
+---
+
+#### `DELETE /api/milestones/:id/dependents/:workItemId`
+
+Removes a work item from the milestone's dependents.
+
+**Auth required**: Yes
+
+**Path parameters:** as for `POST /api/milestones/:id/dependents/:workItemId`.
+
+**Response** (204 No Content): Empty body.
+
+**Error responses:**
+
+| HTTP Status | Error Code         | When                                                                |
+| ----------- | ------------------ | ------------------------------------------------------------------- |
+| 400         | `VALIDATION_ERROR` | `id` is not an integer                                              |
+| 401         | `UNAUTHORIZED`     | No valid session                                                    |
+| 404         | `NOT_FOUND`        | Milestone, work item, or the dependency between them does not exist |
+
+---
+
+#### `GET /api/milestones/:id/dependent-household-items`
+
+Lists the household items that depend on this milestone (household-item dependencies with `predecessorType: "milestone"`).
+
+**Auth required**: Yes
+
+**Path parameters:**
+
+| Parameter | Type    | Description          |
+| --------- | ------- | -------------------- |
+| `id`      | integer | Milestone integer ID |
+
+**Response** (200 OK):
+
+```json
+{
+  "householdItems": [
+    {
+      "id": "hi-001",
+      "name": "Kitchen Cabinets",
+      "category": "hic-furniture",
+      "status": "planned",
+      "targetDeliveryDate": "2026-05-10",
+      "earliestDeliveryDate": null,
+      "latestDeliveryDate": null
+    }
+  ]
+}
+```
+
+`householdItems` is `WorkItemLinkedHouseholdItemSummary[]` (see the work-item household-items response). The milestone's existence is not checked: an unknown `id` returns `200` with an empty list, not `404`.
+
+**Error responses:**
+
+| HTTP Status | Error Code         | When                   |
+| ----------- | ------------------ | ---------------------- |
+| 400         | `VALIDATION_ERROR` | `id` is not an integer |
+| 401         | `UNAUTHORIZED`     | No valid session       |
+
+---
+
+### Work Item Milestone Endpoints
+
+Routes under `/api/work-items/:workItemId/milestones` manage the same two relationships as the milestone-side endpoints, from the work item's side. **Required** milestones are ones the work item depends on (`work_item_milestone_deps`). **Linked** milestones are ones it contributes to (`milestone_work_items`).
+
+**Response shape** (`WorkItemMilestones`, returned by `GET` and both `POST` endpoints):
+
+```typescript
+interface WorkItemMilestones {
+  required: MilestoneSummaryForWorkItem[]; // Milestones this work item depends on
+  linked: MilestoneSummaryForWorkItem[]; // Milestones this work item contributes to
+}
+
+interface MilestoneSummaryForWorkItem {
+  id: number;
+  name: string; // The milestone's `title`
+  targetDate: string | null; // ISO 8601 date
+}
+```
+
+#### `GET /api/work-items/:workItemId/milestones`
+
+Returns the work item's required and linked milestones.
+
+**Auth required**: Yes
+
+**Path parameters:**
+
+| Parameter    | Type   | Description    |
+| ------------ | ------ | -------------- |
+| `workItemId` | string | Work item UUID |
+
+**Response** (200 OK):
+
+```json
+{
+  "required": [{ "id": 1, "name": "Permits approved", "targetDate": "2026-03-01" }],
+  "linked": [{ "id": 2, "name": "Shell complete", "targetDate": "2026-06-30" }]
+}
+```
+
+**Error responses:**
+
+| HTTP Status | Error Code     | When                     |
+| ----------- | -------------- | ------------------------ |
+| 401         | `UNAUTHORIZED` | No valid session         |
+| 404         | `NOT_FOUND`    | Work item does not exist |
+
+---
+
+#### `POST /api/work-items/:workItemId/milestones/required/:milestoneId`
+
+Makes the work item depend on the milestone.
+
+**Auth required**: Yes
+
+**Path parameters:**
+
+| Parameter     | Type    | Description          |
+| ------------- | ------- | -------------------- |
+| `workItemId`  | string  | Work item UUID       |
+| `milestoneId` | integer | Milestone integer ID |
+
+**Request body:** None.
+
+**Response** (201 Created): the work item's full `WorkItemMilestones` after the insert.
+
+**Error responses:**
+
+| HTTP Status | Error Code             | When                                                                            |
+| ----------- | ---------------------- | ------------------------------------------------------------------------------- |
+| 400         | `VALIDATION_ERROR`     | `milestoneId` is not an integer                                                 |
+| 401         | `UNAUTHORIZED`         | No valid session                                                                |
+| 404         | `NOT_FOUND`            | Work item or milestone does not exist                                           |
+| 409         | `DUPLICATE_DEPENDENCY` | Work item already depends on this milestone                                     |
+| 409         | `CIRCULAR_DEPENDENCY`  | Work item already contributes to this milestone, so it cannot also depend on it |
+
+---
+
+#### `DELETE /api/work-items/:workItemId/milestones/required/:milestoneId`
+
+Removes the work item's dependency on the milestone.
+
+**Auth required**: Yes
+
+**Path parameters:** as for the `POST` above.
+
+**Response** (204 No Content): Empty body.
+
+**Error responses:**
+
+| HTTP Status | Error Code         | When                                                                     |
+| ----------- | ------------------ | ------------------------------------------------------------------------ |
+| 400         | `VALIDATION_ERROR` | `milestoneId` is not an integer                                          |
+| 401         | `UNAUTHORIZED`     | No valid session                                                         |
+| 404         | `NOT_FOUND`        | Work item, milestone, or the work item's dependency on it does not exist |
+
+---
+
+#### `POST /api/work-items/:workItemId/milestones/linked/:milestoneId`
+
+Links the work item to the milestone, so it contributes to the milestone's completion. Equivalent to `POST /api/milestones/:id/work-items`, with a different response shape.
+
+**Auth required**: Yes
+
+**Path parameters:** as for `POST .../milestones/required/:milestoneId`.
+
+**Request body:** None.
+
+**Response** (201 Created): the work item's full `WorkItemMilestones` after the insert.
+
+**Error responses:**
+
+| HTTP Status | Error Code             | When                                                                            |
+| ----------- | ---------------------- | ------------------------------------------------------------------------------- |
+| 400         | `VALIDATION_ERROR`     | `milestoneId` is not an integer                                                 |
+| 401         | `UNAUTHORIZED`         | No valid session                                                                |
+| 404         | `NOT_FOUND`            | Work item or milestone does not exist                                           |
+| 409         | `DUPLICATE_DEPENDENCY` | Work item is already linked to this milestone                                   |
+| 409         | `CIRCULAR_DEPENDENCY`  | Work item already depends on this milestone, so it cannot also contribute to it |
+
+---
+
+#### `DELETE /api/work-items/:workItemId/milestones/linked/:milestoneId`
+
+Unlinks the work item from the milestone.
+
+**Auth required**: Yes
+
+**Path parameters:** as for `POST .../milestones/required/:milestoneId`.
+
+**Response** (204 No Content): Empty body.
+
+**Error responses:**
+
+| HTTP Status | Error Code         | When                                                          |
+| ----------- | ------------------ | ------------------------------------------------------------- |
+| 400         | `VALIDATION_ERROR` | `milestoneId` is not an integer                               |
+| 401         | `UNAUTHORIZED`     | No valid session                                              |
+| 404         | `NOT_FOUND`        | Work item, milestone, or the link between them does not exist |
 
 ---
 
@@ -6315,7 +6568,7 @@ All error codes are defined as an `ErrorCode` string literal union type in `@cor
 | `VALIDATION_ERROR`                  | 400         | Request validation failed         | Request body, query params, or path params fail JSON schema validation; business logic validation fails; or an unmapped Fastify/plugin error with a status below 500                                                                                |
 | `UNAUTHORIZED`                      | 401         | Not authenticated                 | No valid session/token provided                                                                                                                                                                                                                     |
 | `FORBIDDEN`                         | 403         | Not authorized                    | Authenticated but insufficient permissions                                                                                                                                                                                                          |
-| `CONFLICT`                          | 409         | Resource conflict                 | Duplicate unique constraint, optimistic locking conflict; also the dependency-create endpoints, which carry the specific reason in `details.code` (see `CIRCULAR_DEPENDENCY`, `DUPLICATE_DEPENDENCY`)                                               |
+| `CONFLICT`                          | 409         | Resource conflict                 | Duplicate unique constraint, optimistic locking conflict, or another state conflict that has no more specific code                                                                                                                                  |
 | `INTERNAL_ERROR`                    | 500         | Internal server error             | Unhandled/unexpected server errors, and unmapped Fastify/plugin errors with a status of 500 or above                                                                                                                                                |
 | `SETUP_COMPLETE`                    | 403         | Setup already done                | `POST /api/auth/setup` called when users already exist                                                                                                                                                                                              |
 | `INVALID_CREDENTIALS`               | 401         | Authentication failed             | Wrong email/password on login or password change                                                                                                                                                                                                    |
@@ -6325,12 +6578,11 @@ All error codes are defined as an `ErrorCode` string literal union type in `@cor
 | `SELF_DEACTIVATION`                 | 409         | Cannot deactivate self            | Admin trying to deactivate their own account                                                                                                                                                                                                        |
 | `LAST_ADMIN`                        | 409         | Cannot remove last admin          | Attempting to demote or deactivate the only remaining admin                                                                                                                                                                                         |
 | `OIDC_NOT_CONFIGURED`               | 404         | OIDC not available                | OIDC env vars not set                                                                                                                                                                                                                               |
-| `OIDC_ERROR`                        | 502         | OIDC provider error               | Reserved: declared in the union but no server path currently emits it — OIDC provider failures surface as the callback redirect `oidc_error` instead                                                                                                |
 | `OIDC_MISSING_EMAIL`                | 403         | OIDC email claim missing          | OIDC callback: no account bound to the subject and the ID token has no email claim (surfaced as redirect `missing_email`)                                                                                                                           |
 | `OIDC_EMAIL_UNVERIFIED`             | 403         | OIDC email not verified           | OIDC callback: no account bound to the subject and the ID token's `email_verified` is not `true` (surfaced as redirect `oidc_email_unverified`)                                                                                                     |
 | `OIDC_NO_MATCHING_ACCOUNT`          | 403         | No account for OIDC identity      | OIDC callback: no subject or unambiguous email match, and JIT provisioning is off, the email is ambiguous, or setup has not run (redirect `oidc_no_matching_account`)                                                                               |
-| `CIRCULAR_DEPENDENCY`               | 409         | Circular dependency detected      | Top-level code only from the scheduling endpoint when the dependency graph contains a cycle. Work-item and household-item dependency creation return `CONFLICT` with `details.code: 'CIRCULAR_DEPENDENCY'`                                          |
-| `DUPLICATE_DEPENDENCY`              | 409         | Duplicate dependency              | Never a top-level code: dependency creation returns `CONFLICT` with `details.code: 'DUPLICATE_DEPENDENCY'` when the same predecessor/successor pair already exists                                                                                  |
+| `CIRCULAR_DEPENDENCY`               | 409         | Link would create a cycle         | Work-item and household-item dependency create, the milestone contribute/require link endpoints, and `POST /api/schedule`. `details.cycle` (work item IDs) on work-item dependency create and schedule                                              |
+| `DUPLICATE_DEPENDENCY`              | 409         | Link already exists               | Work-item and household-item dependency create (same predecessor/successor pair), and the four milestone link endpoints (same work item/milestone pair)                                                                                             |
 | `CATEGORY_IN_USE`                   | 409         | Budget category in use            | Budget category is referenced by work items or subsidy programs and cannot be deleted                                                                                                                                                               |
 | `VENDOR_IN_USE`                     | 409         | Vendor in use                     | Vendor has invoices or is referenced by budget lines and cannot be deleted                                                                                                                                                                          |
 | `BUDGET_SOURCE_IN_USE`              | 409         | Budget source in use              | Budget source is referenced by budget lines and cannot be deleted                                                                                                                                                                                   |
@@ -6347,7 +6599,6 @@ All error codes are defined as an `ErrorCode` string literal union type in `@cor
 | `PAPERLESS_UNREACHABLE`             | 502         | Paperless-ngx unreachable         | Network failure connecting to the Paperless-ngx instance                                                                                                                                                                                            |
 | `PAPERLESS_ERROR`                   | 502         | Paperless-ngx upstream error      | Paperless-ngx returned a non-success status                                                                                                                                                                                                         |
 | `DUPLICATE_DOCUMENT_LINK`           | 409         | Duplicate document link           | The document is already linked to the entity (on `convert-quotation`: on the `quotation`/`deposit` tier)                                                                                                                                            |
-| `MUTUALLY_EXCLUSIVE_BUDGET_LINK`    | 400         | Mutually exclusive budget link    | Reserved: declared in the union (and `AppError` subclass) but no server path currently throws it                                                                                                                                                    |
 | `ITEMIZED_SUM_EXCEEDS_INVOICE`      | 400         | Itemized sum exceeds invoice      | Sum of `invoice_budget_lines.itemized_amount` would exceed the invoice amount                                                                                                                                                                       |
 | `BUDGET_LINE_ALREADY_LINKED`        | 409         | Budget line linked elsewhere      | Linking a budget line to an invoice when it is already linked to a different invoice                                                                                                                                                                |
 | `BUDGET_LINE_ALREADY_ASSIGNED`      | 409         | Budget line already assigned      | Assigning an orphan budget line to a parent item when it already has one                                                                                                                                                                            |
@@ -6361,7 +6612,6 @@ All error codes are defined as an `ErrorCode` string literal union type in `@cor
 | `IMMUTABLE_ENTRY`                   | 403         | Diary entry is immutable          | Updating an automatic entry or a saved diary entry with signatures, mutating a photo (upload, update, delete, reorder, annotation save/clear) on a saved diary entry with signatures (drafts stay editable, #2124), or promoting an automatic entry |
 | `ALREADY_SAVED`                     | 400         | Diary entry already saved         | Promoting a diary entry whose status is already `saved`                                                                                                                                                                                             |
 | `PAYLOAD_TOO_LARGE`                 | 413         | Payload too large                 | Photo upload exceeds `PHOTO_MAX_FILE_SIZE_MB`, or Fastify body/multipart limits are exceeded                                                                                                                                                        |
-| `BACKUP_NOT_CONFIGURED`             | 503         | Backups not configured            | Reserved: unreachable under env-derived config because `BACKUP_DIR` defaults to `/backups`, so backups are always enabled (see [Backup & Restore Endpoints](#backup--restore-endpoints))                                                            |
 | `BACKUP_IN_PROGRESS`                | 409         | Backup/restore running            | Another backup or restore is already in progress                                                                                                                                                                                                    |
 | `BACKUP_NOT_FOUND`                  | 404         | Backup not found                  | The named backup archive does not exist in `BACKUP_DIR`                                                                                                                                                                                             |
 | `BACKUP_FAILED`                     | 500         | Backup failed                     | Creating the backup archive failed                                                                                                                                                                                                                  |
@@ -6370,6 +6620,10 @@ All error codes are defined as an `ErrorCode` string literal union type in `@cor
 | `LLM_UNREACHABLE`                   | 502         | LLM provider unreachable          | Network failure calling the LLM provider (`details` suppressed from the response)                                                                                                                                                                   |
 | `LLM_INVALID_RESPONSE`              | 502         | LLM invalid response              | LLM returned output that cannot be parsed/validated (`details` suppressed)                                                                                                                                                                          |
 | `LLM_UPSTREAM_ERROR`                | 502         | LLM upstream error                | LLM provider returned an error status (`details` suppressed)                                                                                                                                                                                        |
+
+**Clients translate by `code`, never by `message`.** `code` is the stable contract. `message` is untranslated English developer text for logs and API consumers, and the UI must not render it. The client maps `code` to copy through `translateApiError()` (`errors.json`), or through a page-specific `t()` key where a generic code (typically `CONFLICT`) has a page-specific meaning. In `client/src`, an ESLint `no-restricted-syntax` rule rejects reading `.error.message` from an API error body, including destructuring `message` from it (#2129). `ApiClientError#message` carries the same server text; the lint rule does not see it, so code review enforces that one.
+
+A specific reason is always the top-level `code`, never nested as `details.code`: the client cannot translate a reason it has to dig for. `details` carries data only (for example `cycle` or `invoiceIds`). The `ErrorCode` union is derived from the runtime tuple `ERROR_CODES` in `@cornerstone/shared`, and a client test fails when any member lacks an `errors.json` key in any locale. A code with no emitting path is deleted rather than kept as "Reserved".
 
 ### Validation Error Details
 
@@ -8011,12 +8265,13 @@ Creates a dependency between a household item and a work item or milestone.
 
 **Error responses:**
 
-| HTTP Status | Error Code         | When                                    |
-| ----------- | ------------------ | --------------------------------------- |
-| 400         | `VALIDATION_ERROR` | Missing or invalid fields               |
-| 401         | `UNAUTHORIZED`     | No valid session                        |
-| 404         | `NOT_FOUND`        | Household item or predecessor not found |
-| 409         | `CONFLICT`         | Dependency already exists               |
+| HTTP Status | Error Code             | When                                                                                         |
+| ----------- | ---------------------- | -------------------------------------------------------------------------------------------- |
+| 400         | `VALIDATION_ERROR`     | Missing or invalid fields                                                                    |
+| 401         | `UNAUTHORIZED`         | No valid session                                                                             |
+| 404         | `NOT_FOUND`            | Household item or predecessor not found                                                      |
+| 409         | `DUPLICATE_DEPENDENCY` | A dependency on this predecessor (same `predecessorType` and `predecessorId`) already exists |
+| 409         | `CIRCULAR_DEPENDENCY`  | Adding this dependency would create a cycle (no `details`)                                   |
 
 ---
 
@@ -10209,7 +10464,7 @@ Returns a vCard (.vcf) file containing all vendors as contacts.
 
 ## Backup & Restore Endpoints
 
-All backup endpoints require admin role. Backups are always enabled: `BACKUP_DIR` defaults to `/backups` (an empty value is treated as unset and also falls back to `/backups`), and `backupEnabled` is derived from that always-non-empty value. The route handlers still guard on `backupEnabled` and would return `503 BACKUP_NOT_CONFIGURED`, but no environment configuration can reach that branch — it is kept only as a defensive check. A `BACKUP_DIR` that equals or sits inside the app data directory is rejected at startup (config validation error), not at request time.
+All backup endpoints require admin role. Backups are always enabled: `BACKUP_DIR` defaults to `/backups` (an empty value is treated as unset and also falls back to `/backups`). There is no "not configured" state and no enablement guard, so no backup endpoint returns 503. A backup directory that cannot be created or written fails the backup itself with a 500 when it runs. A `BACKUP_DIR` that equals or sits inside the app data directory is rejected at startup (config validation error), not at request time.
 
 ### `POST /api/backups`
 
@@ -10462,3 +10717,4 @@ in place.
 | 2026-10-01 | Diary Metadata Validation (`signerName` row)                                                                                                                                                                                                                     | Correction to the same-day signature-validation entry: `signerName` was documented as capped at 200 characters after trimming; the enforced cap is 300, because vendor names may be 200 characters and the composed signer name is `vendor (signatory)`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           | Changed 200 to 300 with that rationale.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
 | 2026-10-01 | Diary Metadata Validation (request-body cap, `signedAt`, `signerName`); error tables of `POST /api/diary-entries`, `PATCH /api/diary-entries/:id`, `PATCH /api/diary-entries/:id/promote`                                                                        | PR #2152 round-2 architecture review (F4). The diary create/update/promote endpoints listed no 413 although Fastify's default 1 MiB `bodyLimit` applies and the error handler maps `FST_ERR_CTP_BODY_TOO_LARGE` to `413 PAYLOAD_TOO_LARGE`; the same PR tightened `signedAt` from "parseable date" to a strict ISO-8601 timestamp of at most 64 characters and started storing `signerName` trimmed.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               | Documented the 1 MiB body cap and 413 (row added to each of the three error tables on API-Contract), the strict `signedAt` format with `MAX_SIGNED_AT_LENGTH = 64`, and trimmed `signerName` storage. Source of truth: `shared/src/lib/diarySignatures.ts` (`SIGNED_AT_PATTERN`, `MAX_SIGNED_AT_LENGTH`), `validateMetadata` in `server/src/services/diaryService.ts`, `server/src/plugins/errorHandler.ts`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
 | 2026-10-01 | Diary Metadata Validation (`signedAt` row)                                                                                                                                                                                                                       | PR #2152 round-3 architecture review (finding 1). Correction to the same-day F4 entry: `signedAt` was documented as capped at 64 characters (`MAX_SIGNED_AT_LENGTH`) and required to parse as a date. The implementation now validates the timestamp fields themselves; the length constant and the `Date.parse` check are gone (the anchored pattern bounds the length).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          | Rewrote the row to the implemented rule: `YYYY-MM-DDTHH:mm[:ss[.fff]](Z\|±HH:MM)`, an existing calendar day (leap years honoured), hour 00–23, minute/second 00–59, offset at most ±23:59. Source of truth: `shared/src/lib/diarySignatures.ts`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
+| 2026-10-01 | Error Codes (table + note); dependency POSTs (work item, household item); Milestone-Work Item Link Endpoints; new Milestone Dependent and Work Item Milestone Endpoints; Milestone Response Shapes; Backup & Restore intro                                       | Issues #2131, #2132, #2129. (a) Dependency-create services threw `CONFLICT` with the reason in `details.code`, though work-item dependency create already promised top-level `CIRCULAR_DEPENDENCY`/`DUPLICATE_DEPENDENCY`; the central table had been edited to describe the bug. The milestone link services threw plain `CONFLICT` for both "already linked" and a cycle, so the UI said "already linked" for a cycle. (b) `OIDC_ERROR`, `MUTUALLY_EXCLUSIVE_BUDGET_LINK` and `BACKUP_NOT_CONFIGURED` had no emitting path and were kept as Reserved. (c) Nothing said clients must not render `message`. (d) Found while routing: `POST`/`DELETE /api/milestones/:id/dependents/:workItemId`, `GET /api/milestones/:id/dependent-household-items` and the five `/api/work-items/:workItemId/milestones` endpoints were never documented, and `MilestoneDetail` omitted `dependentWorkItems`; work-item `dependent-household-items` documented an `isLate` it never returns.                                                     | Code changed to match the contract; status stays 409. `DuplicateDependencyError`/`CircularDependencyError` now give top-level codes from both dependency-create endpoints, the four milestone link endpoints (D2) and schedule; work-item dependency `details` is `{ cycle }` only. The three dead codes are deleted from `ErrorCode`, `AppError.ts` and the table, and `backupEnabled` with its guards is gone, so the backup intro states there is no 503. A note under the Error Codes table makes translate-by-`code` the rule, names the ESLint guard and its `ApiClientError#message` blind spot, bans `details.code` as a reason carrier, and records the `ERROR_CODES` lockstep test. The eight endpoints and `WorkItemDependentSummary` are documented from `routes/milestones.ts`, `routes/workItemMilestones.ts` and the services; that `isLate` is removed. Supersedes the Reserved markings and "left to a follow-up" note of the 2026-09-30 #2110 row and the defensive-guard wording of the 2026-09-30 #2023 row. Mirrored in an ADR-009 amendment and on the Architecture page.                                                                                                                                                                                                                              |
