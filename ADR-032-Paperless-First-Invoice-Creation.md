@@ -37,7 +37,7 @@ Add **two new stateless endpoints** plus **one Paperless proxy endpoint**, and r
 - Server fetches the document OCR text (existing `paperlessService.getDocument`), runs the LLM provider (existing `getProvider`), maps category names to IDs (existing `mapCategoryNameToId`), and computes the due-date fallback (existing `computeDueDateFallback`) — identical to the existing dry-run path.
 - **Vendor matching**: the server loads all app vendors as `{ id, name }`, injects the list into the LLM prompt, and instructs the LLM to return `chosenVendorName` (a verbatim copy of one provided name, or `null`). The server resolves `chosenVendorName` back to a vendor `id` by **exact case-insensitive name match** against the provided list. If the LLM returns `null` or a name that does not exactly match a provided vendor, `suggestedVendorId` is `null` (AC22). Matching is performed server-side against the canonical list — the LLM never invents an id. _Amendment (#2148):_ the LLM additionally returns the raw issuer name as printed (`vendorName`), independent of the list; the preview surfaces it as `extractedVendorName` so the review screen can prefill inline vendor creation when no app vendor matches. It is never resolved to an id, so this decision is unchanged.
 - No `warnings` array (there is no invoice total to compare against yet). The review UI computes the extracted-line total locally.
-- Response: `{ lines, suggestedVendorId, extractedInvoiceNumber?, extractedInvoiceDate?, extractedDueDate?, extractedNotes? }`.
+- Response: `{ lines, suggestedVendorId, extractedInvoiceNumber?, extractedInvoiceDate?, extractedDueDate?, extractedNotes?, extractedVendorName? }`.
 
 ### 2. Atomic create-on-confirm — `POST /api/invoices/auto-itemize/commit`
 
