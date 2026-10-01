@@ -967,7 +967,7 @@ Scroll-driven batch-loading footer: sentinel, loading indicator, inline error, e
 - On mobile (`max-width: 767px`) the button is full width with `min-height: 44px`.
 - When the list ends, the button unmounts and focus is handed to the end-of-list row (`tabIndex={-1}`, `:focus-visible` uses `--shadow-focus`; plain `:focus` shows no ring).
 
-**Accessibility**: loading, error, and end-of-list changes must be reachable by assistive tech via the component's status/alert semantics; the focus target on list end prevents focus loss to `<body>`.
+**Accessibility**: loading, error, and end-of-list changes must be reachable by assistive tech via the component's status/alert semantics; the focus target on list end prevents focus loss to `<body>`. Pages that must announce while the footer is unmounted (e.g. a 0-entry initial load, or an all-filtered end-of-list) use the `useInfiniteScrollAnnouncements` hook (`client/src/hooks/`) to drive their own `role="status"` region (which already implies `aria-live="polite"`; do not add both) rather than a slot on the footer.
 
 ---
 
