@@ -88,19 +88,18 @@ All three containers share a Docker network created by testcontainers. Playwrigh
 
 ### 2. Playwright Project Configuration (Multi-Viewport)
 
-Every E2E test runs against all configured viewport projects. Playwright's `projects` array defines the following targets:
+Playwright's `projects` array in `e2e/playwright.config.ts` defines one setup project and three viewport projects:
 
-| Project Name     | Width | Height | Source                                                                          |
-| ---------------- | ----- | ------ | ------------------------------------------------------------------------------- |
-| `desktop-lg`     | 1920  | 1080   | Custom viewport                                                                 |
-| `desktop-md`     | 1440  | 900    | Custom viewport                                                                 |
-| `tablet`         | 768   | 1024   | Playwright `devices['iPad (gen 7)']` descriptor (includes touch and user agent) |
-| `mobile-iphone`  | 375   | 812    | Playwright `devices['iPhone 13']` descriptor (includes touch and user agent)    |
-| `mobile-android` | 390   | 844    | Playwright `devices['Pixel 5']` descriptor (includes touch and user agent)      |
+| Project Name | Runs                       | Viewport                          | Engine   | Source                                                                                         |
+| ------------ | -------------------------- | --------------------------------- | -------- | ---------------------------------------------------------------------------------------------- |
+| `auth-setup` | `auth.setup.ts` only       | n/a                               | Chromium | Logs in once and writes `test-results/.auth/admin.json`; the three projects below depend on it |
+| `desktop`    | every test                 | 1920 x 1080 (explicit override)   | Chromium | `devices['Desktop Chrome']` with `viewport` overridden                                         |
+| `tablet`     | `@responsive`-tagged tests | `devices['iPad (gen 7)']` default | WebKit   | Device descriptor (touch, mobile user agent)                                                   |
+| `mobile`     | `@responsive`-tagged tests | `devices['iPhone 13']` default    | WebKit   | Device descriptor (touch, mobile user agent)                                                   |
 
-Device descriptors provide realistic touch event emulation and user agent strings. Desktop projects use only viewport dimensions (no touch emulation).
+Only the desktop project runs the whole suite. The tablet and mobile projects filter with `grep: /@responsive/`, so a test is exercised on all three viewports only when its title carries the `@responsive` tag. All three viewport projects reuse the admin `storageState` written by `auth-setup`. The tablet and mobile projects get doubled test, expect and action timeouts (see Decision 5) because WebKit is slower than Chromium.
 
-**Browser selection**: Chromium only for the default E2E suite. Cross-browser testing (Firefox, WebKit) can be added as a separate CI job if browser-specific bugs emerge, but is not required by the project's requirements (which specify "Modern browsers — Chrome, Firefox, Safari, Edge" as a compatibility target, not a testing mandate).
+**Browser selection**: Chromium for desktop, WebKit (through the iPad and iPhone device descriptors) for tablet and mobile. Firefox is not tested; it can be added as a separate project if browser-specific bugs emerge, but is not required by the project's requirements (which specify "Modern browsers — Chrome, Firefox, Safari, Edge" as a compatibility target, not a testing mandate).
 
 ### 3. Test File Organization
 
@@ -195,7 +194,7 @@ e2e:
       run: npm ci
 
     - name: Install Playwright browsers
-      run: npx playwright install --with-deps chromium
+      run: npx playwright install --with-deps chromium webkit # webkit for tablet/mobile
       working-directory: e2e
 
     - name: Build Docker image for E2E
@@ -216,6 +215,8 @@ e2e:
         retention-days: 14
 ```
 
+The block above is the original single-job sketch. The live `.github/workflows/ci.yml` on `beta` differs in shape, not in intent: an `e2e-warmup` job caches browsers (Chromium and WebKit) and the image, `e2e-smoke` runs the smoke subset and feeds the `Quality Gates` check, and the full suite runs as `e2e` across 16 shards (`SHARD_INDEX`/`SHARD_TOTAL`, blob reports merged by `e2e-merge-reports`) feeding the separate `E2E Gates` check. Neither E2E job depends on `quality-gates`; they need `detect-changes`, `docker` and `e2e-warmup`. Treat `ci.yml` as authoritative for job wiring.
+
 **Artifact collection:**
 
 | Artifact             | Purpose                                                      |
@@ -223,15 +224,18 @@ e2e:
 | `test-results/`      | Screenshots on failure, traces for debugging                 |
 | `playwright-report/` | HTML report with test results, timeline, and failure details |
 
-**Parallel execution**: Playwright's built-in `fullyParallel: true` setting runs test files across multiple workers. The number of workers defaults to half the available CPU cores. Since each viewport project multiplies the test count by 5, parallelism is important for keeping CI times reasonable.
+**Parallel execution**: Playwright's built-in `fullyParallel: true` setting runs test files across multiple workers. Locally the number of workers defaults to half the available CPU cores; on CI it is fixed at 2 per shard (`workers: process.env.CI ? 2 : undefined`). Every test runs once on desktop, and each `@responsive`-tagged test runs twice more (tablet and mobile), so parallelism and sharding are important for keeping CI times reasonable.
 
 **Timeout configuration:**
 
-| Setting               | Value       | Rationale                                                             |
-| --------------------- | ----------- | --------------------------------------------------------------------- |
-| `timeout` (per test)  | 30 seconds  | Generous but bounded; prevents hung tests from blocking CI            |
-| `expect.timeout`      | 5 seconds   | Default assertion timeout for web-first assertions                    |
-| `globalSetup timeout` | 120 seconds | Container startup + health check wait can take time, especially on CI |
+| Setting                        | Desktop              | Tablet / Mobile | Rationale                                                               |
+| ------------------------------ | -------------------- | --------------- | ----------------------------------------------------------------------- |
+| `timeout` (per test)           | 15 seconds (global)  | 30 seconds      | Most passing tests finish in 2-5s; WebKit projects get 2x               |
+| `expect.timeout`               | 7 seconds            | 10 seconds      | React SPA transitions need more than the 5s default                     |
+| `use.actionTimeout`            | 5 seconds (global)   | 10 seconds      | Fail `click()`/`fill()` fast instead of falling through to test timeout |
+| `use.navigationTimeout`        | 10 seconds           | 10 seconds      | Fail `page.goto()` before the test timeout                              |
+| `auth-setup` project `timeout` | 120 seconds          | n/a             | Login setup on a cold container can take time, especially on CI         |
+| `globalTimeout`                | 30 minutes (CI only) | same            | Caps a stuck run                                                        |
 
 ### 6. Playwright Configuration Summary
 
@@ -244,18 +248,23 @@ Key settings for `playwright.config.ts`:
   forbidOnly: !!process.env.CI,          // Fail if .only() is left in CI
   retries: process.env.CI ? 1 : 0,       // 1 retry in CI for flake resilience, 0 locally
   workers: process.env.CI ? 2 : undefined,// Limit CI workers; auto-detect locally
-  reporter: [
-    ['html', { open: 'never' }],          // Always generate HTML report
-    ['list'],                              // Console output
-  ],
+  reporter: process.env.SHARD_INDEX      // Sharded CI: blob reports merged across shards
+    ? [['blob', { outputDir: 'blob-report' }], ['list']]
+    : [['html', { outputFolder: 'playwright-report' }], ['dot']],
   use: {
-    baseURL: '<from global setup state>',
+    baseURL: process.env.APP_BASE_URL || 'http://localhost:3000',
     trace: 'retain-on-failure',           // Capture trace only on failures
     screenshot: 'only-on-failure',        // Capture screenshot only on failures
+    video: 'retain-on-failure',
+    actionTimeout: 5000,
+    navigationTimeout: 10000,
   },
   globalSetup: './containers/setup.ts',
   globalTeardown: './containers/teardown.ts',
-  projects: [ /* 5 viewport projects as defined above */ ],
+  projects: [ /* auth-setup + desktop, tablet, mobile as defined in Decision 2 */ ],
+  timeout: 15_000,
+  maxFailures: process.env.E2E_FAIL_FAST ? 1 : undefined, // fail-fast on main-targeted PRs
+  globalTimeout: process.env.CI ? 30 * 60 * 1000 : undefined,
 }
 ```
 
@@ -277,7 +286,7 @@ The `e2e-test-engineer` consults this ADR for structural decisions and escalates
 
 - **Realistic testing**: Tests run against the actual production Docker image, catching issues that in-process testing would miss (static asset serving, migration runner, container configuration, healthcheck).
 - **OIDC coverage**: A real mock OIDC provider exercises the full authorization code flow — discovery, redirect, token exchange, cookie setting — without mocking internals.
-- **Responsive confidence**: Running every test against 5 viewports catches layout regressions across form factors without manual testing.
+- **Responsive confidence**: Running every test on desktop and every `@responsive`-tagged test on tablet and mobile catches layout regressions across form factors, and on two browser engines (Chromium and WebKit), without manual testing.
 - **Deterministic environments**: Testcontainers ensures a clean environment per suite run. No "works on my machine" issues from stale containers or port conflicts.
 - **CI artifact debugging**: Traces and screenshots on failure provide actionable debugging information without needing to reproduce locally.
 
@@ -285,12 +294,13 @@ The `e2e-test-engineer` consults this ADR for structural decisions and escalates
 
 - **Slower CI**: E2E tests with container startup add 2-5 minutes to the pipeline. The separate job avoids blocking fast feedback from unit tests.
 - **Docker dependency**: Running E2E tests locally requires Docker. This is already a project prerequisite for builds.
-- **5x test multiplication**: Five viewport projects means each new test case runs 5 times. Test execution time scales linearly. This is mitigated by Playwright's parallel execution.
+- **3x multiplication for responsive tests**: A test tagged `@responsive` runs three times (desktop, tablet, mobile); an untagged test runs once, on desktop only. Execution time scales with the number of tagged tests, so the tag is reserved for tests whose behaviour depends on layout. This is mitigated by Playwright's parallel execution and CI sharding. The flip side is that an untagged test gives no tablet/mobile or WebKit coverage.
 - **Container build time**: The E2E job must build the Docker image before running tests. On CI, Docker layer caching reduces rebuild time for incremental changes.
 - **Test data coupling**: API-based seeding depends on the API contract. Changes to the API may require updating seed functions. This is intentional — seed functions serve as additional validation of the API's correctness.
 
 ## Deviation Log
 
-| Date       | Section                                 | Deviation                                                                                                                                                                                                                                                                                                                                                                                                                  | Resolution                                                                                                                                                                                                                                                                                                                                                                                                                            |
-| ---------- | --------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 2026-10-01 | Decision 4 (Test Data Seeding Strategy) | Issue #2116 / PR #2139. Step 3 said a test that modifies shared state only has to restore it, and specs mutating singletons relied on `serial` mode as their concurrency guard. Neither prevents a race: restore is not atomic with respect to another test's snapshot, and `serial` orders tests within one project only, so the three viewport projects raced on `/api/settings` and on the shared admin's display name. | ADR was incomplete; the PR is correct. Added the lock rule after the test-data lifecycle, with the isolation-first preference, the per-shard scope, and the lock-name registry. Source of truth: Playwright 1.63 `TestDetails.lock` (the dispatcher skips a job whose locks another worker holds) and the specs listed in the registry. This Deviation Log table did not previously exist on this page and was created by this entry. |
+| Date       | Section                                                                                                                                     | Deviation                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    | Resolution                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
+| ---------- | ------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 2026-10-01 | Decision 4 (Test Data Seeding Strategy)                                                                                                     | Issue #2116 / PR #2139. Step 3 said a test that modifies shared state only has to restore it, and specs mutating singletons relied on `serial` mode as their concurrency guard. Neither prevents a race: restore is not atomic with respect to another test's snapshot, and `serial` orders tests within one project only, so the three viewport projects raced on `/api/settings` and on the shared admin's display name.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   | ADR was incomplete; the PR is correct. Added the lock rule after the test-data lifecycle, with the isolation-first preference, the per-shard scope, and the lock-name registry. Source of truth: Playwright 1.63 `TestDetails.lock` (the dispatcher skips a job whose locks another worker holds) and the specs listed in the registry. This Deviation Log table did not previously exist on this page and was created by this entry.                                                                                                                                                  |
+| 2026-10-01 | Decision 2 (projects table, browser selection), Decision 5 (parallel execution, timeouts), Decision 6 (configuration summary), Consequences | Issue #2140. The ADR described five viewport projects (`desktop-lg` 1920x1080, `desktop-md` 1440x900, `tablet` 768x1024, `mobile-iphone`, `mobile-android` on `devices['Pixel 5']`), said every test runs against all of them and on Chromium only, and derived "5x test multiplication" from that. `e2e/playwright.config.ts` defines `auth-setup` plus three viewport projects: `desktop` (Desktop Chrome, 1920x1080, every test), `tablet` (`devices['iPad (gen 7)']`, WebKit) and `mobile` (`devices['iPhone 13']`, WebKit), the latter two filtered to `@responsive`-tagged tests. Adjacent drift in the same sections: the timeout table (30s test / 5s expect) no longer matched the config (15s desktop and 30s tablet/mobile; 7s/10s expect; per-project action timeouts), and the configuration summary showed an `html` + `list` reporter where the config uses `blob` under sharding and `html` + `dot` otherwise, and omitted `video`, `actionTimeout`, `navigationTimeout`, `maxFailures` and `globalTimeout`. | ADR was stale; the config is the source of truth (it matches CLAUDE.md's "desktop, tablet, and mobile" viewports). Projects table rebuilt from the config with a "Runs" column for the `@responsive` filter, browser selection corrected to Chromium + WebKit, parallel-execution and Consequences text restated as 1x for untagged and 3x for tagged tests, timeout table and summary block re-derived from `e2e/playwright.config.ts` on `beta`. In Decision 5 the sample job installed Chromium only (now Chromium + WebKit) and a note now records that the live `ci.yml` runs E2E as warmup + smoke + 16 shards gated by `Quality Gates` / `E2E Gates`, not as one job after `quality-gates`. The original decision (testcontainers + Playwright projects for multi-viewport coverage) is unchanged; only its parameters drifted. |
