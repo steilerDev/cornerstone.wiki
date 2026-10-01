@@ -65,7 +65,8 @@ When a diary entry is deleted, the diary service must also delete associated pho
 ### 6. Entry Immutability Rules
 
 - **Manual entries**: Fully editable (title, body, metadata, entry_date). The `entry_type` and `is_automatic` flag cannot be changed after creation.
-- **Automatic entries**: Completely immutable. Cannot be updated or deleted. They serve as an audit trail.
+- **Automatic entries**: Cannot be updated or promoted. They **can** be deleted (story #808 superseded the original "cannot be deleted" rule).
+- **Signed entries**: Locked only once saved (#2124) — see ADR-022 and the Schema page's diary immutability rules.
 
 ### 7. PDF Export
 
@@ -90,3 +91,9 @@ The diary export endpoint (`GET /api/diary-entries/export`) generates a PDF docu
 - **Metadata validation**: No database-level enforcement of metadata structure. Must be thorough in the application layer. Type-specific validation logic lives in one place (diary service) but could become complex as entry types grow.
 - **Source entity orphaning**: If a work item is deleted, its diary entries remain with a dangling `source_entity_id`. The UI must handle "source entity not found" gracefully. This is intentional — diary entries are historical records.
 - **Signature size**: Base64 encoding adds ~33% overhead to binary data. A 50 KB PNG signature becomes ~67 KB in the JSON. Acceptable at this scale but would not be appropriate for a high-volume system.
+
+## Deviation Log
+
+| Date       | Section                     | Deviation                                                                                                                                                                                    | Resolution                                                                                                                                                                                         |
+| ---------- | --------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 2026-10-01 | 6. Entry Immutability Rules | Said automatic entries cannot be deleted. Story #808 deliberately allows it (`server/src/routes/diary.ts`, asserted by `diary.test.ts`), and the section did not mention the signature lock. | Rule amended in place: automatic entries can be deleted; signed entries lock only once saved (#2124, see ADR-022). This table did not previously exist on this page and was created by this entry. |
