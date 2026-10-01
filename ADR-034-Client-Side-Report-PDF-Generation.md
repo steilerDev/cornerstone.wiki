@@ -66,12 +66,17 @@ No server-side PDF dependency is added, and no new API endpoint is introduced �
 | `loader.ts`         | Lazy `import()` of both packages, promise-cached; owns vfs/font wiring                                                                                                                                                                                                        |
 | `pageGeometry.ts`   | **Sole owner of the pt coordinate system**: `PAGE_WIDTH/HEIGHT`, `PAGE_MARGIN_*`, `CELL_PADDING_X`, `V_LINE_WIDTH`, font sizes, `PDF_STYLES`, `printableWidth/Height()`, `tableOffsetsTotal(cols)`, `usableColumnWidth(cols)`, `headerFootprint()`, derived `PAGE_TOP_MARGIN` |
 | `shared.ts`         | Page header/footer builders, `TABLE_LAYOUT` callbacks (which read their numbers from `pageGeometry.ts`), PDF-local colours/sizes for cell annotations                                                                                                                         |
-| `coverLetterPdf.ts` | Pure function: `ReportContent` -> cover-letter `Content[]`                                                                                                                                                                                                                    |
+| `coverLetterPdf.ts` | Pure function: `ReportContent` (+ optional `{ partsNotice }`, #2161) -> cover-letter `Content[]`                                                                                                                                                                                                                    |
 | `overviewPdf.ts`    | Pure function: `ReportContent` (+ `hiddenColumns`) -> overview-table `Content[]`; owns the per-subset column **geometry** (`computeColumnWidths`, the pinned width constants, the Usage word-break/chunk budgets), cell packing, and the `*N` skip notes                      |
-| `merge.ts`          | Orchestration: fetch documents, build, pdfmake render, pdf-lib merge                                                                                                                                                                                                          |
+| `merge.ts`          | Single-PDF orchestration: fetch documents, build, pdfmake render, pdf-lib merge                                                                                                                                                                                                          |
 | `sinks.ts`          | Output: browser download / preview blob URL / upload to Paperless                                                                                                                                                                                                             |
-| `types.ts`          | `ReportPdfOptions`, `GeneratedReport`, `SkippedDocument`                                                                                                                                                                                                                      |
-| `index.ts`          | Barrel: the public surface of the pipeline (also re-exports `ReportContent` from `../reportContent/`)                                                                                                                                                                         |
+| `types.ts`          | `ReportPdfOptions`, `GeneratedReport`, `SkippedDocument`; since #2161 also the multi-PDF types (`ReportAttachment`, `AttachmentCache`, `AcquireResult`, `FailedFetch`, `GeneratedReportPart(s)`, `ReportPartWarning`)                                                                                                                                                                                                                      |
+| `index.ts`          | Barrel: the public surface of the **single-PDF** pipeline (also re-exports `ReportContent` from `../reportContent/`). Deliberately does **not** re-export anything from the multi-PDF modules below (#2161)
+| `partPlan.ts`       | Multi-PDF (#2161). **Pure, zero imports**: `BYTES_PER_MB`, `parseMaxFileSizeInput`, the ordered greedy planner `planReportParts`, and `shiftLastItem` (the verification pass's re-plan input). Safe to import statically
+| `partNaming.ts`     | Multi-PDF (#2161). **Pure, zero imports**: `reportBaseName`, `padPartNumber`, `partFileName`. Safe to import statically
+| `attachments.ts`    | Multi-PDF (#2161). Fetches each linked invoice PDF once through the existing preview proxy, validates it with pdf-lib, and records it in the caller-owned `AttachmentCache`; `countUncachedDocuments`
+| `continuationLetterPdf.ts` | Multi-PDF (#2161). Pure function: `ReportContent` + pre-resolved `ContinuationLetterText` -> the one-page attachment letter that opens every part after the first
+| `parts.ts`          | Multi-PDF (#2161). Orchestration: overhead estimation, planning, per-part render + merge, the bounded verification pass, warnings. **Loaded only via dynamic `import()`** (see the multi-PDF addendum)                                                                                                                                                                         |
 
 One module outside this directory is load-bearing for the table and belongs in the same picture:
 
@@ -87,7 +92,7 @@ It lives in `reportContent/`, not `reportPdf/`, deliberately: the rule it encode
 
 The content builders are **pure functions**. They therefore cannot call React hooks, which has a direct consequence: anything locale- or configuration-dependent must be **threaded in as a parameter**, not read from a module default. Reaching for the bare `formatCurrency`/`formatDate` module exports inside a builder silently falls back to `en-US` + `EUR`, ignoring both the user's locale and the `CURRENCY` env config — see finding B3 in the Lessons section.
 
-Since #1900 the builders take **`(reportContent: ReportContent, …)`** and no formatters at all: every formatted string is pre-derived into `ReportContent` by `buildReportContent`, which is the single place `reportFormatters` is applied (see the content-layers addendum). Since #2001 they take **no `TFunction` either**: the last three generation-time strings (`overviewPdf`'s `*N` skip-note reasons, `coverLetterPdf`'s `Reference:` / `Subject:` prefixes) moved onto `ReportContentLabels`. `buildReportContent` is now the only module in the whole pipeline that accepts a `TFunction`, which turns invariant 1 below from a caller convention into a compile-time property of `reportPdf/*` — there is no longer a channel through which the wrong `t` could be passed. **The fix for a new generation-time string is a new `ReportContentLabels` field, never a new parameter.**
+Since #1900 the builders take **`(reportContent: ReportContent, …)`** and no formatters at all: every formatted string is pre-derived into `ReportContent` by `buildReportContent`, which is the single place `reportFormatters` is applied (see the content-layers addendum). Since #2001 they take **no `TFunction` either**: the last three generation-time strings (`overviewPdf`'s `*N` skip-note reasons, `coverLetterPdf`'s `Reference:` / `Subject:` prefixes) moved onto `ReportContentLabels`. `buildReportContent` is now the only module in the whole pipeline that accepts a `TFunction`, which turns invariant 1 below from a caller convention into a compile-time property of `reportPdf/*` — there is no longer a channel through which the wrong `t` could be passed. **The fix for a new generation-time string is a new `ReportContentLabels` field, never a new parameter.** A string whose interpolation values are only known after `ReportContent` is built (a part number, a part count) is the one exception, and it is still not a parameter: it is a closure on `ReportContent.partTexts`, built by `buildReportContent` over `reportT` (#2161, see the multi-PDF addendum).
 
 ### Lazy-loading contract (load-bearing, verify on every change)
 
@@ -96,10 +101,10 @@ The ~2MB cost (dominated by the base64 Roboto virtual file system) stays out of 
 **One plain `import { X } from 'pdfmake/...'` anywhere in the client graph silently pulls all ~2MB into the initial bundle.** The guard is:
 
 ```bash
-grep -rn "from 'pdfmake\|from 'pdf-lib" client/src --include=*.ts --include=*.tsx | grep -v "import type"
+grep -rn "from 'pdfmake\|from 'pdf-lib" client/src --include=*.ts --include=*.tsx | grep -v "import type" | grep -v '\.test\.'
 ```
 
-This must return nothing. Any future consumer of these libraries must go through `loader.ts`.
+This must return nothing. (The `.test.` exclusion is required: `realRender.test.ts` and `parts.realRender.test.ts` import `PDFDocument` from `pdf-lib` directly to inspect rendered output, and test files never enter the client bundle.) Any future consumer of these libraries must go through `loader.ts`.
 
 ### pdfmake 0.3.x constraints (empirically verified; pinned by `loader.test.ts`)
 
@@ -217,8 +222,10 @@ Grep guard for invariant 1:
 ```bash
 grep -rnE "useTranslation|/i18n/|Intl\.|toLocale" \
   client/src/lib/reportPdf client/src/lib/reportContent \
-  --include='*.ts' | grep -v '\.test\.'
+  --include='*.ts' | grep -v '\.test\.' | grep -v "i18n/unionKeys.js"
 ```
+
+The `unionKeys.js` exclusion is exact, not a loophole: `I18N_UNION_KEYS` (#2029) is a pure key-set module whose only import is `@cornerstone/shared`; `buildReportContent` uses it to build _keys_ that it then passes to `reportT`, so no i18n instance or ambient locale is reached. Any other `/i18n/` hit is a violation.
 
 Grep guard for invariant 5:
 
@@ -290,6 +297,121 @@ So `content.footnotes.length` is bounded by the number of flag types (currently 
 - **A flag type is added in exactly one place.** New annotation ⇒ a new `Set` + a new `size > 0` push in `buildReportContent.ts`, a new boolean on `ReportContentRow`, and a new inline label in `overviewPdf.ts`. Emitting one legend entry per flagged row instead is the regression to guard against; assert `footnotes.length` (not `>= 1`) on a fixture where several rows share a flag.
 - **Legend text is report-language** and comes from `reportT` in `buildReportContent`, like every other string in `ReportContent` — it prints in the exported PDF, so the export test in the report-language addendum applies.
 
+## Addendum: splitting a report into multiple PDFs by a maximum file size (story #2161)
+
+Banks and subsidy portals cap upload size, so the wizard's Settings step takes an optional **maximum file size**. When attachments are on **and** the limit parses as valid (`partsMode = attachDocuments && limitParse.status === 'valid'` in `ReportWizardPage.tsx`), the report is generated as one or more **parts**. Otherwise the single-PDF path (`generateReportPdf` in `merge.ts`) runs exactly as before; it is not modified by this story.
+
+- **Part 1** = cover letter (with a multi-part notice when there is more than one part) + overview table + as many attachments as fit.
+- **Parts 2..N** = a one-page **continuation letter** + attachments only. The report pages are never repeated.
+- Attachments keep report order (invoice order, then document order within an invoice) across all parts.
+
+### Modules and their responsibilities
+
+The five new modules are listed in the module table above. Their dependency shape is deliberate:
+
+| Module | Imports | Why it is shaped this way |
+| --- | --- | --- |
+| `partPlan.ts` | nothing | Input parsing and planning are pure arithmetic over `{ key, size }[]`, unit-testable without a render, and safe for the page to import statically (`parseMaxFileSizeInput`). |
+| `partNaming.ts` | nothing | File names are needed by the page before and after generation; pure and statically importable. |
+| `attachments.ts` | `loader.ts`, `paperlessApi.ts`, types | The only module that fetches. Fills a **caller-owned** cache, so the cache's lifetime is the page's decision, not the library's. |
+| `continuationLetterPdf.ts` | `pdfmake` types, `ReportContent` type | Pure builder like `coverLetterPdf.ts`; receives every string pre-resolved (`ContinuationLetterText`). |
+| `parts.ts` | `loader`, `shared`, the three builders, `pageGeometry`, `partPlan`, types | Orchestration only. Imports **no value from `merge.ts`**: the multi-PDF path is a second orchestrator beside the single-PDF one, not a wrapper around it. Re-exports `attachments.ts`. |
+
+`coverLetterPdf.ts` gained one optional parameter, `{ partsNotice?: string }`, printed as the last body paragraph. It is pre-resolved text, so it is not a locale channel.
+
+**Rule: one document definition, two orchestrators.** `merge.ts` and `parts.ts` both render text pages with `pdfMake.createPdf`. The page size, margins, header/footer callbacks and default style must come from one shared definition in `pageGeometry.ts` / `shared.ts`. Neither orchestrator may hold its own copy. A copy drifts silently: a part-1 PDF that differs typographically from the single-PDF report is a valid PDF and fails no assertion.
+
+### Lazy-load contract: `parts.js` is reached only through `import()`
+
+- **`reportPdf/index.ts` is unchanged.** It re-exports nothing from the multi-PDF modules.
+- **`parts.js` is reached only through dynamic `import('../../lib/reportPdf/parts.js')`**, at exactly two sites in `pages/ReportWizardPage/useReportParts.ts` (`startSizing` and `ensureParts`). `useReportParts.ts` has no other static imports beyond React and types.
+- **`partPlan.ts` and `partNaming.ts` are the only multi-PDF modules the page imports statically.** Both have zero imports, so this is safe.
+
+This contract does **not** protect the ~2MB pdfmake/pdf-lib cost; `loader.ts` already does that (see the lazy-loading contract above), and `parts.ts`, like `merge.ts`, reaches both libraries only through `loadPdfLibs()`. The contract does three narrower things:
+
+1. It keeps the multi-PDF orchestration code in an async chunk that is fetched only when a user actually sets a limit.
+2. It gives the page a type-only static dependency on the whole multi-PDF pipeline.
+3. It gives tests a single module seam (`jest.unstable_mockModule('…/reportPdf/parts.js', …)`).
+
+It is _not_ about keeping `paperlessApi` out of the wizard's static graph, which some code comments suggest: the wizard already reaches `paperlessApi` statically via `index.ts` → `merge.ts` and `sinks.ts`.
+
+Guard (must return nothing; type-only imports and tests are allowed):
+
+```bash
+grep -rnE "from '[^']*/parts\.js'" client/src --include=*.ts --include=*.tsx \
+  | grep -v "import type" | grep -v '\.test\.'
+```
+
+### `ReportContent.partTexts`: the channel for parameterised report-language strings
+
+Continuation-letter text, the multi-part notice and Paperless part titles are report-language artifact content (the export test applies). Their interpolation values (part number, part count) are only known **after** planning, and planning happens long after `buildReportContent` has run. A plain string field cannot hold them. A `TFunction` parameter on `reportPdf/*` is the channel invariant 5 closed.
+
+The resolution is **closures**. `ReportContentPartTexts` (`reportContent/types.ts`) holds pre-resolved strings plus `(part, total) => string`-shaped functions. `buildReportContent` builds them over `reportT` when called with `includePartTexts: true`, and attaches them as the optional `ReportContent.partTexts`. Downstream code sees `(n: number) => string`, never a `TFunction`.
+
+- **Invariant 5 still holds.** No module under `reportPdf/` accepts, imports or references a `TFunction`. The invariant-5 grep guard returns nothing on #2161.
+- **Invariants 1–4 hold for the same reason the labels do.** The closures are built in exactly one place (`buildReportContent`), over the one `reportT` the page boundary chose.
+- **The type does not distinguish a closure over `reportT` from one over the interface `t`.** As with `ReportContentLabels`, the protection is that `buildReportContent` is the only producer.
+- **Never build a `partTexts` closure anywhere else.**
+- **Opt-in and checked.** The wizard always passes `includePartTexts: true`. `generateReportParts` throws if `partTexts` is absent instead of falling back to a hardcoded string. The single-PDF path ignores the field.
+- **Consumers:** `parts.ts` (continuation letter, multi-part notice in part 1 or as a standalone line when there is no cover letter) and `ReportWizardPage.tsx` (`paperlessTitle` for each uploaded part). The Paperless title is artifact metadata, so it follows the report language, not the UI.
+- **Closures survive the content layers by reference.** `applyAiContent` / `applyOverrides` shallow-spread `ReportContent`, so `partTexts` passes through untouched. Consequently a `ReportContent` built with `includePartTexts` is **not JSON-serialisable or `structuredClone`-able**. Never round-trip it through either; a clone silently drops the functions, and the result is a thrown error at generation time.
+- **`identifier` is captured at build time** from `tableTitle`, `sourceInfo.sourceName` and `generatedAtText`. That is sound only because none of the three is an override key or an AI-content field. If one ever becomes editable, `identifier` must be derived from the post-override content instead, or the continuation letters will name the report differently from part 1.
+
+**General rule (extends the "new `ReportContentLabels` field, never a new parameter" rule in the Decision section):** a generation-time string with fixed text is a `ReportContentLabels` field. A generation-time string whose interpolation values are only known after content is built is a closure on a `reportT`-built field of `ReportContent`. Neither is ever a parameter.
+
+### Sizing: client-side measurement, cached per session, no new endpoint
+
+- **What is measured.** Each part's size is computed from the **actual bytes that will be merged**. `attachments.ts` fetches each linked document through the pre-existing `GET /api/paperless/documents/:id/preview` proxy, the same URL `merge.ts` uses, and takes `ArrayBuffer.byteLength`.
+- **Why not a size endpoint or Paperless metadata.** Paperless's size metadata describes the original/archive files, which need not be the bytes the preview proxy serves. The bytes are needed anyway to merge. So a size endpoint would add API surface to produce a number that is less accurate than one the client gets for free. **No endpoint is added**, and the ADR's "no new API endpoint" statement stands.
+- **Validation at sizing time.** Every fetched document is parsed once with `PDFDocument.load`. Invalid documents become `footnoteInvalidPdf` skip notes before planning, so the planner never budgets for a document that will not be merged.
+- **The cache.** `AttachmentCache` is a `Map<documentId, { status: 'ok', bytes } | { status: 'invalid' }>`. It is owned by `useReportParts` in a ref for the lifetime of the mounted wizard. It is **scoped** by `cacheScope = ${useCase}:${sourceId}`: a scope change discards it wholesale. It is keyed by `documentId`, not by `(invoiceId, documentId)`, so a document linked to two invoices is fetched once.
+- **What the cache does not hold.** Fetch failures are **not** cached; a new sizing round retries them. The user can "continue without" failed documents (`acceptedFailures`, passed as `skipFetch`), which turns them into `footnoteFetchFailed` skip notes for the current scope.
+- **When sizing runs.** Sizing runs on the Settings → Actions transition, with cancellable progress throttled to 500 ms. Generation then reuses the cached bytes, so each document crosses the wire once per wizard session regardless of how many times the user regenerates.
+
+### The planner: ordered greedy, then a bounded verification pass
+
+**Estimate.** Two overheads are measured by real renders, as conservative upper bounds:
+
+- **Part 1:** the part-1 text pages rendered with a worst-case part count of 99.
+- **Continuation:** a continuation letter rendered as part 99 of 99, listing **every** attachment's invoice.
+
+**Plan** (`planReportParts`). An **ordered greedy** pass over the attachments in report order:
+
+- An item joins the open part if `estimate + size <= limit`; otherwise the part closes.
+- An item that does not fit even into an empty continuation part becomes an **oversized singleton**: its own part, with `oversizedItemKey` set.
+- If part 1's overhead alone exceeds the limit, part 1 is closed with no attachments and `reportExceedsLimit` is set.
+
+Order is never traded for packing density. A reader follows the overview table into the attachments, and reordering to save a part would break that correspondence.
+
+**Verify.** A merged part's size is not the sum of its inputs (pdf-lib re-serialises, xref and object overhead vary). So every planned part is rendered and measured, and then:
+
+1. Find the first part that is over the limit **and** has a movable item (part 1 with at least one attachment, or a continuation part with at least two).
+2. Freeze every part before it.
+3. Remove that part's last item (`shiftLastItem` → `fixedPartCounts`), then greedily re-plan the remainder.
+
+The loop is **bounded** at the initial part count + 1 passes. Renders are memoised by `(index, total, keys)` within one generation. Whatever is still over the limit after the bound is reported, never looped on and never an error.
+
+**Warnings.** `ReportPartWarning` has three mutually exclusive kinds per part:
+
+- `oversizedAttachment`: one document is larger than the limit on its own.
+- `reportExceedsLimit`: the report pages alone exceed it.
+- `partOverLimit`: the verification bound was hit.
+
+Generation always yields at least one part.
+
+### Units: 1 MB = 1,000,000 B
+
+- **Input.** The limit is entered in MB, accepts `.` or `,` as the decimal separator, allows at most one decimal place, and must be at least 1. Empty means "no split". `parseMaxFileSizeInput` converts with `BYTES_PER_MB = 1_000_000` (`partPlan.ts`). The user's reference point is a portal or mail limit, and those are stated in decimal megabytes.
+- **Display.** The limit and **every size shown next to it** (part sizes, oversized-attachment sizes, warnings) render through the new **`formatFileSizeDecimal`** (`client/src/lib/formatters.ts`): SI units (`B`, `kB`, `MB`), one decimal place, with the unit chosen _after_ rounding so 999,999 B reads "1.0 MB", not "1,000.0 kB".
+- **`formatFileSize` is unchanged.** It stays binary (1024, `KB`) for every other file-size surface in the app. Never mix the two on one surface: a 10 MB limit displayed beside a binary-formatted 9.8 MB (decimal) part would read as "9.3 MB" and look wrong.
+- **Locale.** Sizes are UI text, not artifact content (none prints in the PDF). The wizard therefore calls `formatFileSizeDecimal` with the **UI** locale (`toBcp47Locale(resolvedLocale)`), not the report locale.
+
+### Naming, upload and the preview-equals-export invariant
+
+- **File names** are language-neutral and come from `partNaming.ts`. A single part is `${useCase}-${slug}-${isoDate}.pdf`, unchanged from before. Multiple parts are `…-part-${k}-of-${N}.pdf`, with `k` zero-padded to the width of `N` once `N >= 10`.
+- **Paperless upload** is one `POST /api/paperless/documents` per part, sequential, with per-part status, and a retry that re-sends only the failed parts. Each part is titled with `partTexts.paperlessTitle`.
+- **Preview-equals-export holds per part.** One `GeneratedReportParts` result feeds the per-part preview, every download and every upload. `useReportParts` keys it by a `GenerationKey` holding the identity of every input. `ensureParts` returns the stored result when the key matches, joins an in-flight generation for the same key, and publishes state only for the still-current key (epoch guard). Changing any input marks the result `stale` rather than exporting it, and a failed regeneration reports `error` over a stale result. This is the B5 rule applied to parts.
+
 ## Consequences
 
 **Easier:**
@@ -304,7 +426,7 @@ So `content.footnotes.length` is bounded by the number of flag types (currently 
 **More difficult:**
 
 - **~2MB of lazily-loaded JavaScript**, dominated by the base64 Roboto vfs. It is kept out of the initial bundle by a **fragile, easily-broken invariant** (`import type` only outside `loader.ts`) that must be re-verified with the grep guard on every change. A single careless static import regresses initial load for every page in the app.
-- **Merge memory is client-side and unbounded by design.** Every appendix document is fetched fully into memory and parsed by pdf-lib. The practical ceiling is the browser tab, with the server's 50MB multipart cap (`server/src/app.ts`) bounding only the _upload_ of the finished report — a merged report larger than that cannot be pushed back into Paperless even though it generated fine. Large-claim reports (dozens of multi-megabyte invoices) are the risk case; document fetching is currently serial, which is slow but keeps peak memory lower than a parallel fetch would.
+- **Merge memory is client-side and unbounded by design.** Every appendix document is fetched fully into memory and parsed by pdf-lib. The practical ceiling is the browser tab, with the server's 50MB multipart cap (`server/src/app.ts`) bounding only the _upload_ of the finished report — a merged report larger than that cannot be pushed back into Paperless even though it generated fine. Large-claim reports (dozens of multi-megabyte invoices) are the risk case; document fetching is currently serial, which is slow but keeps peak memory lower than a parallel fetch would. Since #2161 a user-set maximum file size splits the report into parts that are uploaded one by one, so a limit at or below the server cap makes every part uploadable except an `oversizedAttachment` or `reportExceedsLimit` part. The flip side is that in parts mode the attachment cache keeps every fetched document's bytes for the whole wizard session, not just for one generation: peak memory is still bounded by the tab, but it is held longer.
 - **Typography is Roboto-only.** Any other family requires shipping and registering additional font files, adding further weight to the async chunk. Font choice is therefore effectively frozen for generated documents, independent of the app's on-screen type (Style Guide, ux-designer's domain).
 - **Generation quality depends on the client.** Old or memory-constrained browsers, and mobile tabs in particular, may struggle with a large merge. There is no server-side fallback path.
 - **Two libraries to keep current** rather than one, and their combined 27-package subtree must be re-verified as pure-JS on every upgrade (Dependabot handles the bumps).
@@ -334,3 +456,6 @@ So `content.footnotes.length` is bounded by the number of flag types (currently 
 | 2026-08-05 | **The locale-decoupling contract was documented at its pre-#2001 strength in five places**, all falsified by PR #2007 (issue #2001) removing the `TFunction` parameter from `reportPdf/*`. Line 82 quoted the builder signature as `(reportContent, …, t: TFunction)` and described a "residual `t`" that "is always `reportT`" — instructing a future contributor to add one back. The "why this is a contract" paragraph ended "nothing in the type system distinguishes `reportT` from the interface `t` … so the only defences are this contract, review, and per-locale real-render tests", which had become false for `reportPdf/*`. The invariant list stopped at 4 and its single grep guard (`useTranslation\|/i18n/\|Intl.\|toLocale`) structurally **cannot** match a `t: TFunction` parameter — which is why this leak shape survived three fix rounds. The content-model addendum still listed `overviewPdf.ts`'s `*N` skip reasons and `coverLetterPdf.ts` lines 46/54 as "still re-translated independently", a now-empty list. The export-test worked case said `Reference:`/`Subject:` print "from separate `sourceReports.coverLetter.*` keys" without noting they had moved onto `ReportContentLabels`. | Wiki was outdated; code is correct. Rewrote line 82 to state that `buildReportContent` is the pipeline's only `TFunction` entry point and that a new generation-time string means a new `ReportContentLabels` field, never a new parameter. Added **invariant 5** (no module under `reportPdf/` accepts, imports, or references a `TFunction`) with its own grep guard, plus an explicit note that the invariant-1 guard cannot see an invariant-5 violation and both must be run. Re-scoped the "nothing in the type system distinguishes" sentence to "wherever a `TFunction` is in scope at all", naming `buildReportContent` as that single remaining surface. Generalised the #1993 footer paragraph into "the class is closed (#1938, #1993, #2001)" with the process lesson: when a hazard is convention-enforced, remove the channel, not the individual call. Replaced the "still re-translated independently" bullet with the closed-class statement, and added a **value-keyed label set** rule recording the `Record<ReportSkipReason, string>` design and the widen-then-`as`-narrow anti-pattern caught in the PR #2007 review. Corrected the export-test worked case to name `coverLetterReferenceLabel` / `coverLetterSubjectLabel` and to record that their coexistence with the UI-language `sourceReports.editable.*` labels is the discriminator working as intended, not a duplicate.                                                                                                                                                                             |
 | 2026-08-05 | **Minimum-bar rule #1 was wrong a second time — its replacement test is vacuous (3rd correction, PR #2008).** The 2026-08-04 row above swapped the banned `_minWidth` form for `max(node.positions[].horizontalRatio) <= 1` and called it "the only assertion that actually proves nothing ran off the page". Issue #2003 implemented that guidance, and mutation testing in the PR #2008 review proved the production-content assertion **cannot fail**: `horizontalRatio` is recorded at the **left edge** of each text line and **before** the line is placed (`ElementWriter.js:32`), so it is a cell-origin bound, not a content-extent check. In the production overview table — all-fixed widths summing exactly to `printableWidth()` — every line starts inside the margins regardless of token length, so removing `wordBreak: 'break-all'` from a cell with a wide token left the assertion green. The same row also banned `_minWidth` outright citing `wordBreak: 'break-all'` false-positives; that rationale conflated the **table-level** sum with the **per-cell** measurement and is empirically false for the latter.                                                                                   | Wiki was wrong; code is correct. Rule #1's content-extent check is now per-cell **`_minWidth <= widths[i]._calcWidth`** after a real render. `_minWidth` is computed after `TextBreaker` applies the cell's `wordBreak`, so it is falsifiable and discriminating: on the 69.28pt Usage column a wide compound token yields 33.54pt **with** `break-all` (passes) vs 266.16pt **without** it (fails), and plain prose yields 33.54pt (passes). `maxHorizontalRatio` was **not** deleted — it was re-scoped and relabelled as the narrower table-box **positioning** check (does any element's origin land past the right margin), which it does perform correctly; the existing `widths: [600, 50]` revert-test validating it is legitimate for that purpose and stays. Added an explicit vacuity warning against asserting it on production content. Split the `_minWidth` ban into table-level (still banned, with the `starMaxMin` reason) vs per-cell (the correct check), corrected finding B2's cross-reference to say its quoted `_minWidth` figures are table-level sums, and updated the implementing-test pointer to describe both assertions. **Process lesson: a revert-test proves the helper can fire on _some_ input, not that it can fire on the input the rule is about — the negative control must mutate the production code path the rule governs.**                                                                                                                                                                                                                |
 | 2026-08-05 | **A documented constraint became a false prohibition (#1973, PR #2010).** The "Geometry constraint that blocks a feature" section stated that the PDF's column count is **fixed at 6 or 7** and that making the wizard's column-visibility toggles affect the PDF "would widen the Usage column and invalidate the measured ceiling — that is a re-measurement story, not a UI change", closing with "the toggles introduced in #1959 are deliberately preview-only local state". PR #2010 falsified every clause: `overviewPdf.ts` now renders any of 96 legal column subsets. Two adjacent statements were stale in the same section: the bound's call site was quoted as `packUsageCellRows(segments, MAX_SAFE_USAGE_CHUNK_CHARS)` (now the per-subset `usageChunkChars`), and the "Related sharp edge" paragraph claimed `packUsageCellRows` **hangs** on `maxChars <= 0` when a prior fix had already made it throw. Found in the product-architect review of PR #2010, which touched no wiki file.                                                                                                                                                                                                                   | Wiki was wrong; code is correct. Replaced the section with **"Column geometry is a computed engine, not two pinned shapes"**, recording (a) the single-absorber algorithm (`usage` -> else `vendor` -> else none) and why `'*'` and proportional slack-sharing were both rejected, (b) the load-bearing fact that had existed only in a function doc comment — `USAGE_WIDTH_7COL` (138.28pt) is provably the **narrowest** Usage width across all 96 subsets, because hiding a column both shrinks `fixedSum` and grows `usableColumnWidth(n)`, so the measured 650-character ceiling is a **floor** and hiding columns only ever makes it more conservative — which is why no re-measurement was needed, (c) the one-sided `usageChunkCharsForWidth` clamp and the future-added-column hazard it guards, (d) the residual constraint that **adding** a column is still a re-measurement story, and (e) which links force a new `ReportColumnKey` at compile time and which fail soft. Corrected the call-site quote and rewrote the sharp-edge paragraph to record that its own prediction ("it matters the moment it becomes computed") went live and that both functions now throw. Added `reportContent/columns.ts` to the module structure as the sole derivation of which columns exist, with the reason it lives outside `reportPdf/`. **Process lesson: when a PR removes a limitation, grep the wiki for the limitation's own statement — constraint prose lives in ADR Consequences and "sharp edge" sections that no schema or API-contract diff would ever point you at.** |
+| 2026-10-01 | **Module table and builder-signature rule pre-dated the multi-PDF split (#2161).** `types.ts` was listed as holding only `ReportPdfOptions` / `GeneratedReport` / `SkippedDocument`; `index.ts` was described as "the public surface of the pipeline" although the multi-PDF modules are deliberately kept out of it; `merge.ts` was described as "the" orchestrator; `coverLetterPdf.ts` did not mention its new `partsNotice` option; the five new modules were missing. The rule "a new generation-time string is a new `ReportContentLabels` field" had no answer for strings whose interpolation values (part number/count) only exist after planning. | Wiki was outdated; code is correct. Added the five modules to the module table, re-scoped `merge.ts` / `index.ts` to the single-PDF path, extended `types.ts` and `coverLetterPdf.ts`, and extended the builder-signature rule with the `ReportContent.partTexts` closure exception. Added the multi-PDF addendum. |
+| 2026-10-01 | **Two grep guards documented as "must return nothing" did not.** The lazy-loading guard matched `realRender.test.ts` (and, since #2161, `parts.realRender.test.ts`), which import `PDFDocument` from `pdf-lib` by value to inspect rendered output. The invariant-1 guard has matched `buildReportContent.ts`'s `import { I18N_UNION_KEYS } from '../../i18n/unionKeys.js'` since #2029, because `/i18n/` is a path substring. Neither hit is a violation, but a guard that is always non-empty trains readers to ignore its output, which is how a real hit gets missed. Found while verifying #2161. | Wiki was outdated; code is correct. Added `\| grep -v '\.test\.'` to the lazy-loading guard and `\| grep -v "i18n/unionKeys.js"` to the invariant-1 guard, each with the reason the exclusion is exact. Both guards (and the invariant-5 guard) re-run against the #2161 branch and return nothing. |
+| 2026-10-01 | **The merge-memory consequence did not account for parts mode (#2161).** It said a merged report larger than the server's 50MB multipart cap cannot be uploaded, which is still true of the single-PDF path, but parts mode now uploads per part and holds every fetched document for the whole wizard session. | Extended the bullet: parts mode makes every part uploadable when the limit is at or below the cap (except an `oversizedAttachment` / `reportExceedsLimit` part), at the cost of session-long retention of attachment bytes. |
