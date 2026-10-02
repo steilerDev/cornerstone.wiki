@@ -4,8 +4,8 @@
 
 Accepted. The OIDC account model (automatic provisioning on first login) is **superseded by
 [ADR-035](ADR-035-OIDC-Account-Linking)**: OIDC never self-registers and links existing accounts by
-verified email instead. Password hashing (§3) is **amended**: the implementation uses Node's built-in
-`crypto.scrypt`, not `argon2` (see [Amendments](#amendments)). All other decisions on this page stand.
+verified email instead. Password hashing (§3) is **amended twice**: the implementation uses Node's
+built-in `crypto.scrypt`, not `argon2`, and since #2122 at N = 2^17 (see [Amendments](#amendments)). All other decisions on this page stand.
 
 ## Context
 
@@ -185,7 +185,8 @@ interface AuthContextValue {
 **Change.** §3 chose the `argon2` package (argon2id). PR #72 replaced it with Node's built-in
 `crypto.scrypt` (`hashPassword`/`verifyPassword` in `server/src/services/userService.ts`):
 N = 16384, r = 8, p = 1, a 16-byte random salt and a 64-byte key, stored as a PHC-style
-`$scrypt$n=…,r=…,p=…$<salt>$<hash>` string and compared with `timingSafeEqual`.
+`$scrypt$n=…,r=…,p=…$<salt>$<hash>` string and compared with `timingSafeEqual`. (These were the
+parameters until #2122; the next amendment raises N. Hashes made with them are now the "legacy" set.)
 
 **Why.** The prebuilt `argon2` musl binary crashed (SIGSEGV, exit 139) inside the production image
 during E2E container tests. scrypt is in Node core, so there is no native addon to build, ship or keep
@@ -193,6 +194,47 @@ ABI-compatible. It was the alternative this ADR already listed, and it is memory
 one the ADR named: parameters are hand-tuned rather than library defaults.
 
 **Consequences.** The `argon2` native-dependency bullet under Consequences no longer applies.
-`GET /api/health/ready` performs a hash round-trip, so a broken hashing setup fails readiness. The
+`GET /api/health/ready` performs a hash round-trip, so a broken hashing setup fails readiness (since
+#2122 only until the first success per process; see the next amendment). The
 change was made without updating this page; the Schema page carried "Argon2id" until 2026-10-02 (see
 its Deviation Log).
+
+### 2026-10-02 (#2122): scrypt cost raised to the OWASP minimum, with rehash on login
+
+**Change.** New hashes use **N = 131072 (2^17), r = 8, p = 1**, the OWASP minimum for scrypt. One
+hash needs about 128 MiB (128 · N · r bytes). `maxmem` is set to that requirement plus 128 MiB of
+headroom, about 256 MiB. Salt (16 bytes), key length (64 bytes), the PHC-style string format and the
+`timingSafeEqual` comparison are unchanged.
+
+- **Accepted parameter sets.** `verifyPassword` reads N, r and p from the stored string but accepts
+  only the current set (131072, 8, 1) and the legacy set (16384, 8, 1). Any other set, or a malformed
+  string, verifies as `false` without running scrypt, so a tampered row cannot make the server spend
+  arbitrary memory or CPU.
+- **Rehash on login.** After a successful local login (and after the failed-attempt counter is reset),
+  a hash that is not on the current set is rehashed with the current parameters and stored. This is
+  best-effort: a failure is logged at `warn` and the login still succeeds. The rehash does not change
+  `updated_at`. Legacy hashes therefore disappear as users sign in; there is no bulk migration, and an
+  account that never signs in keeps its legacy hash.
+- **Dummy hash.** Logins for an unknown email, or for an account without a password, verify against a
+  dummy hash so they take as long as a real check. The dummy is generated once per process with the
+  current parameters (lazily, on first use), so it cannot drift from them.
+- **Readiness.** `GET /api/health/ready` runs its hash round-trip once and caches only a success. A
+  failure clears the cache, so the next probe retries. The `SELECT 1` database check still runs on
+  every call. Without the cache the 30-second Docker `HEALTHCHECK` would allocate about 128 MiB twice
+  per probe.
+- **Tests.** `setPasswordHashParamsForTesting` (throws unless `NODE_ENV=test`) lets the suites hash at
+  N = 16384 for speed. The override set is added to the accepted sets while it is active.
+
+**Why.** N = 16384 is an eighth of the OWASP minimum. The deployment (fewer than 5 users, one
+container) can afford about 128 MiB per login, and the login rate limit bounds how many run.
+
+**Consequences.**
+
+- Each local login, password change, setup and admin-created local account costs about 128 MiB of
+  transient memory and noticeably more CPU than before. Concurrent logins add up; the container needs
+  that headroom.
+- The first login for an unknown email in a process pays for generating the dummy hash as well as
+  verifying it. After that, the timing is level.
+- Raising the parameters again means: add the new set as current, keep the previous set accepted as
+  legacy, and let rehash-on-login migrate rows. Dropping a set from the accepted list locks out every
+  account still on it.

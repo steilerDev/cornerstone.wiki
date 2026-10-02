@@ -21,6 +21,41 @@ GET /api/health
 }
 ```
 
+`GET /api/health` is a liveness check only: it touches neither the database nor password hashing.
+
+### Readiness Check
+
+```
+GET /api/health/ready
+```
+
+**Auth required**: No
+
+**Response** (200 OK):
+
+```json
+{
+  "status": "ready",
+  "timestamp": "2026-02-07T12:00:00.000Z"
+}
+```
+
+**Error responses:**
+
+| HTTP Status | Error Code       | When                                                        |
+| ----------- | ---------------- | ----------------------------------------------------------- |
+| 500         | `INTERNAL_ERROR` | The database query or the password-hashing self-check fails |
+
+**Behavior:**
+
+- Every call runs `SELECT 1` against the database.
+- The password-hashing self-check (hash a fixed string with the current scrypt parameters, then verify
+  it) runs **once per process**, on the first call, and only a success is cached. A failure clears the
+  cache, so the next call retries it. Concurrent first calls share one self-check. One hash costs about
+  128 MiB (ADR-010, Amendments), which is why it is not repeated on every probe.
+- The Docker image's `HEALTHCHECK` calls this endpoint every 30 seconds (`Dockerfile`). The sample
+  `docker-compose.yml` healthcheck calls `GET /api/health` instead.
+
 ---
 
 ### Application Configuration
@@ -360,6 +395,8 @@ The response also sets the `cornerstone_session` cookie.
 - The `INVALID_CREDENTIALS` error uses a generic message ("Invalid email or password") that does not reveal whether the email exists or the password was wrong.
 - Deactivated accounts **that have a password** receive `ACCOUNT_DEACTIVATED` to distinguish from invalid credentials (the user should contact an admin).
 - Accounts without a `password_hash` (`authProvider: "oidc"`: OIDC just-in-time provisioned, or admin-created SSO-only via `POST /api/users`) attempting local login receive `INVALID_CREDENTIALS`, **including when they are deactivated**. The no-password branch runs a dummy scrypt verify and returns before the deactivated and lockout checks, so the response (status, code, message and timing) is the same as for an unknown email and does not reveal that the address has an account.
+- Unknown emails and accounts without a password are checked against a dummy scrypt hash made once per process with the current parameters, so their timing matches a real verification after the first such request.
+- After a successful login, a password hash stored with the legacy scrypt parameters is rehashed with the current ones and saved (best-effort: a failure is logged and the login still succeeds). The response is unaffected. See ADR-010, Amendments.
 - Local accounts that have been **linked** to OIDC (`oidcLinked: true`) keep their password and can still sign in here. Linking never changes an account's `id`, `role`, `authProvider`, or `password_hash`.
 
 ---
@@ -11052,3 +11089,4 @@ in place.
 | 2026-10-02 | `POST /api/backups` (Backup process); `POST /api/backups/:filename/restore` (Restore process)                                                                                                                                                                                                                                                                                            | PR #2168 review, Issue 3 (refs #2132). Backup process said the archive is the entire app data directory, which included the live database and its `-wal`/`-shm` copied non-atomically, so restore used a possibly torn copy instead of the consistent snapshot. Restore process said the archive is extracted to a temp directory and the data directory contents are replaced; the temp directory was outside the data volume (`EACCES`/`EXDEV`) and the data directory, a mount point, was renamed (`EBUSY`), so restore failed in the shipped container. The paragraph also said nothing about exit codes or rollback.                                                                                                                                                                                                                                                                                                                                                                                                          | Code fixed, decision recorded in ADR-037 (new). Backup process now describes the v2 archive (snapshot as the only database, manifest, exclusions). Restore process now states in-volume staging and validation with the database still open, that a rejection is logged as `RESTORE_FAILED` while the server keeps serving and the lock is released, that a swap failure is rolled back and exits `1`, that success exits `0` with no undo copy, startup crash recovery, and the restart-policy requirement. No table, shape, status or error-code changes. Mirrored on the Architecture page's Deviation Log.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
 | 2026-10-02 | `POST /api/backups/:filename/restore` (Restore process) | PR #2169 review round 1 (security S1). The paragraph described asynchronous extraction and validation with no bound on what the archive could expand to. | Code fixed: a `tar.list` pre-pass now rejects archives with more than 1,000,000 entries or whose header-declared size, plus margins, exceeds the free space on the data volume, before anything is written. Both failures are logged as `RESTORE_FAILED` after the `202`, like every other asynchronous failure. Sentence added; see ADR-037 §4. |
 | 2026-10-02 | `POST /api/users`, `POST /api/auth/login` (error table, security notes), `POST /api/users/me/password` (Notes), `GET /api/users` (error table), `DELETE /api/users/:id` (Notes), Authentication Environment Variables, Error Codes (`ACCOUNT_DEACTIVATED`, `OIDC_NOT_CONFIGURED`), User Response Shape | Issue #2122. Not drift: a contract change. `POST /api/users` created only `local` accounts with a password, and documented `displayName` 1-255 and an 8-character password minimum against the 100 and 12 used by every other user endpoint (the open questions in the 2026-10-01 #2120 row). The login section said every deactivated account gets `ACCOUNT_DEACTIVATED`; that was already untrue for passwordless `oidc` accounts (the no-password branch returns first) and becomes the normal case for admin-created SSO-only accounts. The same pass found that unknown body properties and query parameters are stripped, not rejected (correction appended to the #2120 row). | Contract changed deliberately (ADR-035 Amendment #2122, maintainer decisions D1-D3 on #2122). `POST /api/users` gains optional `authProvider` (`"local"` or `"oidc"`, default `"local"`): `"oidc"` creates an SSO-only account (`password_hash` and `oidc_subject` NULL, `oidcLinked: false` until the first verified-email OIDC sign-in), forbids `password` and needs OIDC enabled (`400 OIDC_NOT_CONFIGURED`); `"local"` requires `password`. Both password failures are `400 VALIDATION_ERROR` with `details.field: "password"`. Handler order pinned: password rule, OIDC check, `409`. Limits aligned to `displayName` 1-100 and password 12-255. Login, deactivation and Error Codes text narrowed: `ACCOUNT_DEACTIVATED` only for accounts with a password. `OIDC_NOT_CONFIGURED` is listed as 404 / 400. User Response Shape defines `oidc` as JIT-provisioned or admin-created SSO-only. `me/password` notes that SSO-only is permanent (no endpoint sets a password). Source of truth: `server/src/routes/users.ts`, `server/src/routes/auth.ts`, `server/src/services/userService.ts` (`createSsoOnlyUser`, `findOrLinkOidcUser`). |
+| 2026-10-02 | Health Check, Readiness Check (new), `POST /api/auth/login` (Security notes) | #2122 password-hashing hardening. `GET /api/health/ready` was listed only in the Route Protection table, with no response shape or behaviour, although the Docker `HEALTHCHECK` depends on it. It now runs its expensive hash self-check once per process. The login section said nothing about the dummy hash or the new rehash-on-login side effect. | Partly drift (the readiness endpoint was never documented), partly a deliberate change (ADR-010 Amendment #2122: scrypt N=2^17, legacy N=2^14 still verifies, rehash on login, once-per-process dummy hash and self-check cache). Readiness Check section added with response, `500 INTERNAL_ERROR`, the success-only cache and the per-call `SELECT 1`; the Health Check notes it is liveness only. Two login security notes added. No status, code or response-shape change for login. Source of truth: `server/src/app.ts`, `server/src/routes/auth.ts`, `server/src/services/userService.ts`, `Dockerfile`. Mirrored on the Architecture page's Deviation Log. |
