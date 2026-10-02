@@ -48,6 +48,20 @@ v2 archives share a root. `archiveStem` is the archive filename without `.tar.gz
 4. One `finally` deletes the snapshot and the manifest from `dataDir`. A failed tar also deletes the
    partial archive.
 
+**File modes.** The process's umask can narrow these modes but never widen them.
+
+- **0600:** the archive (`tar.create`'s `mode` option sets only the output file's mode, not the modes
+  of the entries), the snapshot (`chmod` right after `backup()`), the manifest, the `BACKUP_DIR`
+  write-probe file, and the restore marker's temp file. A leftover temp file from a crash is deleted
+  before it is reopened, so it cannot keep an older mode.
+- **0700:** a `BACKUP_DIR` that the backup creates, `.restore-staging-<ts>/` and `.pre-restore-<ts>/`.
+  An existing, operator-provided `BACKUP_DIR` keeps its mode, and so do archives written before this
+  change.
+
+The archive holds the whole database, including password hashes and sessions, so no other local user
+may read it. Off-host sync tools must run as the container's UID or as root; the backup guide explains
+this.
+
 A v2 archive therefore contains exactly one database, a consistent `backup()` copy with no WAL
 dependency. Its WAL-mode header is harmless: opening it without a `-wal` file is valid.
 
@@ -86,15 +100,28 @@ Runs asynchronously after the `202`, under the operation lock. **Any failure lea
 untouched**: staging is removed, the error is logged as `RESTORE_FAILED`, the lock is released and the
 server keeps serving the old data.
 
-1. `mkdir dataDir/.restore-staging-<ts>` (not recursive).
-2. `tar.extract({ cwd: staging, strip: 1, filter })`. The filter records the first segment of the first
+1. `mkdir dataDir/.restore-staging-<ts>` (not recursive, mode 0700).
+2. **Pre-pass (`preflightArchive`).** `tar.list` reads the archive's headers without writing anything.
+   Each entry header declares its size, and extraction cannot write more than that, so the sum of the
+   declared sizes is the exact extracted size. A gzip bomb is therefore caught before a byte lands on
+   disk. The restore fails:
+   - with "Backup archive could not be extracted" if the archive is unreadable or has more than
+     `RESTORE_MAX_ENTRIES` (1,000,000) entries;
+   - with "Not enough free disk space to restore this backup" if
+     `sum(declared sizes) + entries × 4 KiB + 64 MiB` is greater than `statfs(dataDir).bavail × bsize`.
+     The 4 KiB is one filesystem block per file or directory. The 64 MiB margin covers the marker writes
+     and the live database's growth while Phase A runs.
+
+   There is no fixed byte cap. A cap would reject legitimate large instances, and choosing its value is
+   a product decision; the free-space check is the limit that actually matters.
+3. `tar.extract({ cwd: staging, strip: 1, filter })`. The filter records the first segment of the first
    entry as the root and rejects any entry with a different root, any entry with no second segment, and
    any `SymbolicLink` or `Link` entry. A rejected entry fails the restore after extraction. node-tar
    already blocks `..` and absolute paths; the filter is defence in depth.
-3. Delete any reserved name that came out of the archive (prevents a `lost+found` or marker collision).
-4. Resolve the database by the precedence in §7, rename it to `staging/<dbName>`, and delete every other
+4. Delete any reserved name that came out of the archive (prevents a `lost+found` or marker collision).
+5. Resolve the database by the precedence in §7, rename it to `staging/<dbName>`, and delete every other
    snapshot and the manifest.
-5. Validate the staged database (§6).
+6. Validate the staged database (§6).
 
 ### 5. Phase B: the swap, its marker and its exit codes
 
@@ -138,17 +165,24 @@ restart reopens the original data.
 
 **Rollback** (`rollbackSwap`):
 
-0. **Make the marker on disk agree with the in-memory phase before any destructive step.** If the disk is
-   one flip ahead, rewrite the marker to the in-memory phase. Otherwise, write nothing: in particular,
-   startup recovery reads its state from the disk, so the two already agree. Without this step, a
-   rollback from `moving-in` whose disk marker already says `swapped` would delete the restored entries
-   in step 1. If it then died, the next start would see `swapped`, finalize, and delete the originals in
-   `.pre-restore-*`. Both copies would be lost. If this step's own write fails, nothing has been
-   touched, and the marker the disk keeps still describes the directory: `swapped` means every staged
-   entry was moved in, so recovery finalizes and keeps the restored data. Skipping the write when the
-   phases already agree matters under `ENOSPC`. A restore that just filled the volume with staging must
-   still be able to roll back (step 1 frees space before the next marker write), and must still be able
-   to boot.
+0. **Free space, then make the marker on disk agree with the in-memory phase, before anything
+   destructive.**
+   - **0a.** Delete staging. Staging is never the only copy of anything. In `moving-aside` nothing has
+     moved in yet, and the archive is still in `BACKUP_DIR`. In `moving-in`, what remains in staging is
+     copies of restored data, and the originals are in `.pre-restore-*`. If the disk is ahead at
+     `swapped`, staging is already empty. Deleting it first gives back the space that most likely caused
+     an `ENOSPC`, before any marker write.
+   - **0b.** Rewrite the marker to the in-memory phase **only if the phase on disk differs**, meaning a
+     flip's rename landed but its directory `fsync` threw. Otherwise write nothing. In particular,
+     startup recovery reads its state from the disk, so it writes nothing here. A redundant write on a
+     full volume would turn every startup recovery into `ENOSPC` and crash-loop the container under
+     `restart: unless-stopped`.
+
+   Without 0b, a rollback from `moving-in` whose disk marker already says `swapped` would delete the
+   restored entries in step 1. If it then died, the next start would see `swapped`, finalize, and delete
+   the originals in `.pre-restore-*`, so both copies would be lost. If 0b's own write fails, only
+   staging has been touched, and the marker on disk still describes the directory: `swapped` means
+   every staged entry was moved in, so recovery finalizes and keeps the restored data.
 1. Phase `moving-in` only: delete every non-reserved entry of `dataDir` (all of them are restored
    entries). Restored entries are deleted rather than moved back into staging: staging is deleted next
    anyway, the archive still exists, and deletion cannot hit a name collision. **Then flip the marker to
@@ -189,7 +223,7 @@ back to the live copy in a v1 archive would reinstate defect (c) invisibly.
 
 A v1 archive (created before this ADR) holds `data/<dbName>` (live, possibly torn), possibly its
 `-wal`/`-shm`, and `data/<archiveStem>.db` (the consistent snapshot, named after the archive). Phase A
-step 4 picks the database in this order:
+step 5 picks the database in this order:
 
 1. **Manifest present (v2):** use `manifest.database`. Unparseable JSON, a non-number `formatVersion`,
    a `database` that is not a bare `cornerstone-backup-*.db` name, or a missing file → "Backup manifest
@@ -239,13 +273,26 @@ All recovery actions are idempotent, so a crash during recovery is recovered by 
 - **Full replacement.** Anything in `dataDir` that is absent from the archive (including photos added
   since the backup) is removed.
 - **Disk space.** A restore temporarily needs free space on the data volume of about the extracted
-  archive size. The current data is moved, not copied. `ENOSPC` during extraction fails in Phase A and
-  changes nothing, so there is no pre-check. Renames need no free space, but every marker write needs a
-  block. On a volume that staging has just filled:
+  archive size. The current data is moved, not copied. The Phase A pre-pass (§4 step 2) refuses a
+  restore that would not fit, before anything is extracted. Renames need no free space, but every
+  marker write needs a block. If the volume still fills up during Phase B (for example from other
+  writers):
   - an `ENOSPC` on the first marker write fails as "Restore could not be started";
-  - an `ENOSPC` on a later flip rolls back. A rollback from `moving-aside` writes no marker. A rollback
-    from `moving-in` writes its next marker only after deleting the restored entries, which frees the
-    space.
+  - an `ENOSPC` on a later flip rolls back. The rollback deletes staging before any marker write
+    (§5 step 0a). A rollback from `moving-aside` writes no marker. A rollback from `moving-in` writes
+    its next marker only after deleting the restored entries.
+- **Synchronous validation is accepted.** `PRAGMA quick_check` on the staged database (§6) runs on the
+  event loop and blocks request handling for its duration, which grows with database size. This is
+  accepted rather than moved to a worker thread.
+  - On success, it runs after the `202` and right before a planned `process.exit(0)`. The service is
+    already restarting, so blocking costs nothing extra.
+  - Only an archive rejected in Phase A gives the blocked time back to a running server. That is a
+    rare, admin-only action.
+  - A worker would need a separate build path, because ts-jest's ESM setup cannot load a `.ts` worker.
+  - A size cap on the staged database would reject legitimate large databases, and that would be a
+    product decision.
+
+  Revisit this if restores of multi-GB databases become routine.
 
 **Decision A (recorded default; the user may revisit): Phase A rejections stay log-only.** The client
 shows "Server is restarting" after the `202`. If the archive is corrupt, from a newer version or has no
@@ -304,3 +351,4 @@ before restoring.
 | Date       | Section                       | Deviation                                                                                                                                                                                                                                                                                                                                                       | Resolution                                                                                                                                                                                                                                                                       |
 | ---------- | ----------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | 2026-10-02 | §5 marker writes and rollback | PR #2169 hardened the swap after this ADR was written: every flip persists to disk before memory is updated, and `rollbackSwap` first makes the disk marker agree with the in-memory phase. That closes a data-loss path when a flip's rename lands but the directory `fsync` throws. The ADR described neither, and it said the rollback keeps "its current phase". | Added "Disk first, memory second", rollback step 0 and its failure semantics, the reworded "rollback itself throws" paragraph, and the `ENOSPC` note in §9. Step 0 is specified as a write only when the disk is ahead, the form the PR #2169 review requires (finding D1). |
+| 2026-10-02 | §1 file modes, §4 pre-pass, §5 rollback step 0, §9 | PR #2169 review round 1 (architect D1, security S1/S2). Step 0 always rewrote the marker, which is redundant at startup, and on a volume that staging had just filled it turned every startup recovery into `ENOSPC`. Archives and the restore working directories were created with the default (umask-derived) modes. Phase A extracted the archive without bounding the entry count or the extracted size, and validation runs synchronously. | Step 0 now deletes staging first and rewrites the marker only when the disk phase differs (0a/0b). Added the pre-pass (1,000,000-entry cap, free-space check on header-declared sizes, new message "Not enough free disk space to restore this backup"), the file modes (0600 files, 0700 directories), and the recorded acceptance of the synchronous `quick_check`. |
