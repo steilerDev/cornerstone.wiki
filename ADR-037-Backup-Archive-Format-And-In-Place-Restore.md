@@ -126,12 +126,29 @@ marker, `fsync` the directory. It stores **basenames** only, and the reader reje
 write and the rename leaves the previous phase in place, which is still a correct description of the
 directory because the flip comes after the loop.
 
+**Disk first, memory second.** Every flip writes the marker and only then updates the in-memory
+`state.phase`, so memory is never ahead of the disk. The reverse can happen. If the rename lands and the
+directory `fsync` then throws, the marker on disk already holds the new phase while memory still holds
+the old one, and the exception propagates into the rollback. This "disk ahead" case is why the rollback
+starts with step 0 below.
+
 **Swap failure (an exception in steps 3 to 5):** roll back, log at `error` with both directory names,
 flush and `process.exit(1)`. The connection is already closed, so the process cannot keep serving; the
 restart reopens the original data.
 
 **Rollback** (`rollbackSwap`):
 
+0. **Make the marker on disk agree with the in-memory phase before any destructive step.** If the disk is
+   one flip ahead, rewrite the marker to the in-memory phase. Otherwise, write nothing: in particular,
+   startup recovery reads its state from the disk, so the two already agree. Without this step, a
+   rollback from `moving-in` whose disk marker already says `swapped` would delete the restored entries
+   in step 1. If it then died, the next start would see `swapped`, finalize, and delete the originals in
+   `.pre-restore-*`. Both copies would be lost. If this step's own write fails, nothing has been
+   touched, and the marker the disk keeps still describes the directory: `swapped` means every staged
+   entry was moved in, so recovery finalizes and keeps the restored data. Skipping the write when the
+   phases already agree matters under `ENOSPC`. A restore that just filled the volume with staging must
+   still be able to roll back (step 1 frees space before the next marker write), and must still be able
+   to boot.
 1. Phase `moving-in` only: delete every non-reserved entry of `dataDir` (all of them are restored
    entries). Restored entries are deleted rather than moved back into staging: staging is deleted next
    anyway, the archive still exists, and deletion cannot hit a name collision. **Then flip the marker to
@@ -145,8 +162,10 @@ restart reopens the original data.
 3. Delete staging; `rmdir` `.pre-restore-*` (non-recursive, so a non-empty one throws and the marker is
    kept); delete the marker **last**.
 
-If the rollback itself throws, the marker is kept with its current phase, both errors are logged at
-`error`, and the process exits 1. Startup recovery finishes the rollback.
+If the rollback itself throws, the marker is kept with whatever phase is on disk at that moment, both
+errors are logged at `error`, and the process exits 1. Because of step 0 and the step-1 flip, that phase
+always matches the directory. Startup recovery then finishes the rollback, or, in the single case where
+step 0's own write failed with the disk at `swapped`, finalizes the restore and keeps the restored data.
 
 A `swapped` marker is never rolled back; that is a caller error.
 
@@ -221,7 +240,12 @@ All recovery actions are idempotent, so a crash during recovery is recovered by 
   since the backup) is removed.
 - **Disk space.** A restore temporarily needs free space on the data volume of about the extracted
   archive size. The current data is moved, not copied. `ENOSPC` during extraction fails in Phase A and
-  changes nothing, so there is no pre-check.
+  changes nothing, so there is no pre-check. Renames need no free space, but every marker write needs a
+  block. On a volume that staging has just filled:
+  - an `ENOSPC` on the first marker write fails as "Restore could not be started";
+  - an `ENOSPC` on a later flip rolls back. A rollback from `moving-aside` writes no marker. A rollback
+    from `moving-in` writes its next marker only after deleting the restored entries, which frees the
+    space.
 
 **Decision A (recorded default; the user may revisit): Phase A rejections stay log-only.** The client
 shows "Server is restarting" after the `202`. If the archive is corrupt, from a newer version or has no
@@ -274,3 +298,9 @@ before restoring.
 - [Architecture › Backup & Restore](Architecture#backup--restore)
 - API Contract: `POST /api/backups`, `POST /api/backups/:filename/restore`
 - ADR-003 (SQLite and better-sqlite3)
+
+## Deviation Log
+
+| Date       | Section                       | Deviation                                                                                                                                                                                                                                                                                                                                                       | Resolution                                                                                                                                                                                                                                                                       |
+| ---------- | ----------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 2026-10-02 | §5 marker writes and rollback | PR #2169 hardened the swap after this ADR was written: every flip persists to disk before memory is updated, and `rollbackSwap` first makes the disk marker agree with the in-memory phase. That closes a data-loss path when a flip's rename lands but the directory `fsync` throws. The ADR described neither, and it said the rollback keeps "its current phase". | Added "Disk first, memory second", rollback step 0 and its failure semantics, the reworded "rollback itself throws" paragraph, and the `ENOSPC` note in §9. Step 0 is specified as a write only when the disk is ahead, the form the PR #2169 review requires (finding D1). |
