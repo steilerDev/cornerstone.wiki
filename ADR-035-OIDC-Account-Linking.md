@@ -5,7 +5,8 @@
 Accepted (2026-09-30). Amends [ADR-010](ADR-010-Authentication-Architecture): supersedes its
 "automatic user provisioning on first OIDC login" requirement. Amended 2026-10-01 (#2142): opt-in
 just-in-time provisioning behind `OIDC_JIT_PROVISIONING` (default `false`). See
-[Amendment (#2142)](#amendment-2142-2026-10-01-opt-in-jit-provisioning).
+[Amendment (#2142)](#amendment-2142-2026-10-01-opt-in-jit-provisioning). Amended 2026-10-02 (#2122):
+admins can create SSO-only accounts without a password. See [Amendments](#amendments).
 
 ## Context
 
@@ -31,7 +32,8 @@ not allow a password-confirmation or manual linking step.
 ### 1. OIDC never creates accounts (by default)
 
 Accounts are created only by initial setup (`POST /api/auth/setup`) or by an admin (`POST /api/users`,
-which creates a `local` account with a password). An OIDC
+which creates a `local` account with a password or, since #2122, an SSO-only `oidc` account without
+one). An OIDC
 identity that resolves to no account is rejected with `OIDC_NO_MATCHING_ACCOUNT` (403), surfaced as the
 redirect `/login?error=oidc_no_matching_account`.
 
@@ -65,8 +67,9 @@ redirect `/login?error=oidc_no_matching_account`.
 
 ### 3. `auth_provider` and `oidcLinked` are separate facts
 
-- `auth_provider` records **how the account was created** (`local` means setup, with a password; `oidc`
-  means legacy auto-provisioned rows without a password). Linking never changes it. Existing gates keep
+- `auth_provider` records **how the account was created** (`local` means setup or admin-created, with a
+  password; `oidc` means created without a password: legacy auto-provisioned rows, JIT-provisioned
+  accounts (#2142) and admin-created SSO-only accounts (#2122)). Linking never changes it. Existing gates keep
   their meaning: the password-change endpoint still refuses `auth_provider = 'oidc'`.
 - `oidc_subject IS NOT NULL` records **whether the account can sign in through OIDC**. The API exposes
   it as the derived `oidcLinked: boolean` on every user response. The subject value is never exposed.
@@ -121,6 +124,9 @@ proxy without `TRUST_PROXY`.
 - Adding a household member now requires an admin to create the account first (`POST /api/users`).
   That endpoint always creates a `local` account with a password, so a member who only ever uses SSO
   still gets a password they never use. A passwordless admin-created account is a separate story.
+
+  > **Amended by #2122.** That story shipped: the admin can create an SSO-only account with no
+  > password, and it cannot be given one later. See [Amendments](#amendments).
 - Providers that do not emit `email_verified: true` (some Azure AD / Entra configurations) cannot
   **link** an account. Accounts they have already linked keep working through the subject path. The
   operator has to fix the provider's claim mapping. Cornerstone offers no bypass on purpose.
@@ -191,6 +197,51 @@ account. An allow-list can be added later as a separate variable without changin
 
 - Household members can be onboarded by signing in once, without an admin creating their account.
 - The "More Difficult" note that admin-created accounts get an unused password does not apply to
-  provisioned accounts. They are `oidc` accounts with no password.
+  provisioned accounts. They are `oidc` accounts with no password. (Since #2122 it no longer applies to
+  admin-created accounts either, when the admin chooses SSO-only.)
 - An operator who enables the flag with an open provider re-opens self-registration. The code cannot
   detect that configuration error.
+
+## Amendments
+
+### #2122 (2026-10-02): admin-created SSO-only accounts
+
+**Decision.** `POST /api/users` accepts an optional `authProvider: "local" | "oidc"` (default
+`"local"`). With `"oidc"` the admin creates an **SSO-only** account:
+
+- Stored as `auth_provider = 'oidc'`, `password_hash = NULL`, `oidc_subject = NULL`. This is the
+  JIT-provisioned shape (#2142) without the subject, so there is no schema change or migration.
+- `password` must be absent (`400 VALIDATION_ERROR`, `details.field: "password"`), and OIDC must be
+  enabled (`400 OIDC_NOT_CONFIGURED`). A local account still requires a password, so omitting one by
+  mistake never yields an SSO-only account.
+- Any role, including `admin`. Unlike JIT provisioning, a person chose the role.
+
+The account is bound by the **existing** §2 link step: the first OIDC sign-in with a verified email
+that matches it sets `oidc_subject`, and `auth_provider`, `password_hash` and `role` stay as they are.
+No resolution step changes. Before that sign-in, the account cannot sign in at all. Local login takes
+the no-password branch (`INVALID_CREDENTIALS`, the same response as an unknown email, also when the
+account is deactivated), and the password-change endpoint refuses `oidc` accounts (`403`), as §3
+already provided.
+
+**SSO-only is permanent (maintainer decision D2).** No endpoint sets a password for an account that
+has none, and `authProvider` is never changed, by linking (§3) or by `PATCH /api/users/:id`. Emails
+are never released, because deactivation is a soft delete and the create-time conflict check includes
+deactivated accounts. To move a person to a local account, the admin changes the SSO-only account's
+email to a placeholder, deactivates it, and creates a new local account with the real email. History
+stays with the old account.
+
+**Unchanged.** The create-time email check stays exact and case-sensitive, so case variants can
+still coexist (§2, Alternatives). An SSO-only account whose email differs from another account only by
+case is subject to the §2 ambiguity rule like any other.
+
+**Consequences.**
+
+- Easier: a household member who only uses SSO gets an account with no unused password, and an admin
+  can pre-create an `admin` SSO-only account, which JIT provisioning never does.
+- Harder: an SSO-only account depends entirely on the provider. If OIDC is disabled later, if the
+  provider stops sending `email_verified: true` before the first sign-in, or if the email at the
+  provider differs from the one the admin typed, the account cannot sign in, and the only fix is the
+  recreate workaround above.
+- The §2 trust model applies before the first sign-in too: whoever controls a verified mailbox at the
+  provider for that email takes the account, including its role. This is the same exposure a `local`
+  account has to the link step, but an `admin` SSO-only account makes it an admin-level binding.

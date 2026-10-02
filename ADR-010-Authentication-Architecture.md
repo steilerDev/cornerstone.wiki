@@ -4,7 +4,8 @@
 
 Accepted. The OIDC account model (automatic provisioning on first login) is **superseded by
 [ADR-035](ADR-035-OIDC-Account-Linking)**: OIDC never self-registers and links existing accounts by
-verified email instead. All other decisions on this page stand.
+verified email instead. Password hashing (§3) is **amended**: the implementation uses Node's built-in
+`crypto.scrypt`, not `argon2` (see [Amendments](#amendments)). All other decisions on this page stand.
 
 ## Context
 
@@ -50,6 +51,10 @@ This ADR documents the key architectural decisions for the auth system.
 **Rationale**: 256 bits of cryptographic randomness provides a security margin far beyond what is needed. Hex encoding is universally safe in all contexts (URLs, cookies, headers, logs) without escaping.
 
 ### 3. Password Hashing: argon2 (argon2id variant)
+
+> **Amended (2026-02-16, PR #72; recorded 2026-10-02).** The implementation replaced `argon2` with
+> Node's built-in `crypto.scrypt`. See [Amendments](#amendments). The text below is the original
+> decision.
 
 **Chosen**: The `argon2` npm package using the argon2id variant with OWASP-recommended parameters.
 
@@ -170,5 +175,24 @@ interface AuthContextValue {
 ### More Difficult
 
 - **Horizontal scaling**: Server-side sessions are stored in SQLite, which does not support multi-node deployments. This is acceptable for <5 users on a single container, but would need redesign if the deployment model changed (noted for future reference, not a current concern).
-- **Native dependency (argon2)**: The `argon2` package requires a C compiler during `npm install`. This is already handled by the Docker builder stage (`apk add build-base python3`) and is consistent with the `better-sqlite3` precedent.
+- **Native dependency (argon2)**: The `argon2` package requires a C compiler during `npm install`. This is already handled by the Docker builder stage (`apk add build-base python3`) and is consistent with the `better-sqlite3` precedent. _No longer applies: `argon2` was removed (see Amendments)._
 - **OIDC testing**: Testing OIDC flows requires either a real OIDC provider or mocking the `openid-client` library. This adds complexity to integration tests.
+
+## Amendments
+
+### 2026-02-16 (PR #72, recorded 2026-10-02): scrypt instead of argon2
+
+**Change.** §3 chose the `argon2` package (argon2id). PR #72 replaced it with Node's built-in
+`crypto.scrypt` (`hashPassword`/`verifyPassword` in `server/src/services/userService.ts`):
+N = 16384, r = 8, p = 1, a 16-byte random salt and a 64-byte key, stored as a PHC-style
+`$scrypt$n=…,r=…,p=…$<salt>$<hash>` string and compared with `timingSafeEqual`.
+
+**Why.** The prebuilt `argon2` musl binary crashed (SIGSEGV, exit 139) inside the production image
+during E2E container tests. scrypt is in Node core, so there is no native addon to build, ship or keep
+ABI-compatible. It was the alternative this ADR already listed, and it is memory-hard. The cost is the
+one the ADR named: parameters are hand-tuned rather than library defaults.
+
+**Consequences.** The `argon2` native-dependency bullet under Consequences no longer applies.
+`GET /api/health/ready` performs a hash round-trip, so a broken hashing setup fails readiness. The
+change was made without updating this page; the Schema page carried "Argon2id" until 2026-10-02 (see
+its Deviation Log).
