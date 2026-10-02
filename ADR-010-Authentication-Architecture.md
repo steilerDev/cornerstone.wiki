@@ -226,7 +226,12 @@ headroom, about 256 MiB. Salt (16 bytes), key length (64 bytes), the PHC-style s
   in-process FIFO semaphore that allows `MAX_CONCURRENT_SCRYPT = 2` derivations at a time. Peak scrypt
   memory is therefore about 2 × 128 MiB, however many logins arrive at once. Extra requests queue
   instead of exhausting memory or the libuv threadpool. A release hands its slot directly to the next
-  waiter, and a failed derivation still releases its slot.
+  waiter, and a failed derivation still releases its slot. **The wait queue is bounded at
+  `MAX_SCRYPT_QUEUE_LENGTH = 50`.** A caller arriving at a full queue is rejected at once with
+  `PasswordHashingBusyError` (`429 RATE_LIMIT_EXCEEDED`, the same body for every account). An
+  unbounded backlog would make every queued login wait behind a flood, so real users would time out
+  anyway. Login records a wrong password before the legacy dummy verification, so a full queue cannot
+  skip the lockout counter.
 - **Readiness.** `GET /api/health/ready` runs its hash round-trip once and caches only a success. A
   failure clears the cache, so the next probe retries. The `SELECT 1` database check still runs on
   every call. Without the cache the 30-second Docker `HEALTHCHECK` would allocate about 128 MiB twice
@@ -242,7 +247,8 @@ container) can afford about 128 MiB per login, and the login rate limit bounds h
 - Each local login, password change, setup and admin-created local account costs about 128 MiB of
   transient memory and noticeably more CPU than before. Concurrent derivations are capped at two, so
   peak scrypt memory stays near 256 MiB. Beyond that, extra logins wait in the queue (added latency)
-  instead of adding memory.
+  instead of adding memory. Past 50 waiters, requests fail fast with 429 (API Contract, Password-Hashing
+  Queue).
 - The first login for an unknown email in a process pays for generating the dummy hash as well as
   verifying it. After that, the timing is level.
 - Raising the parameters again means: add the new set as current, keep the previous set accepted as
@@ -254,3 +260,4 @@ container) can afford about 128 MiB per login, and the login rate limit bounds h
 | Date       | Section                      | Deviation                                                                                                                                                                                                                                                                                            | Resolution                                                                                                                                                   |
 | ---------- | ---------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | 2026-10-02 | Amendment 2026-10-02 (#2122) | PR #2170 review. The amendment said concurrent logins add up and the container needs that headroom. The code caps scrypt derivations at two with a FIFO semaphore. The amendment also did not mention the extra dummy verification on a failed legacy-hash login, or the compare-and-swap on rehash. | Added the "Concurrency cap" bullet, the legacy-failure dummy verification, and the compare-and-swap. The memory consequence is corrected to the capped peak. |
+| 2026-10-02 | Amendment 2026-10-02 (#2122) | PR #2170 round 2 added a bound of 50 on the scrypt wait queue, with fail-fast `PasswordHashingBusyError` (429 `RATE_LIMIT_EXCEEDED`), and moved `recordFailedLogin` ahead of the legacy dummy verification. The amendment described the queue as unbounded.                                          | Added the queue bound, the 429, the reasoning and the lockout ordering to the Concurrency cap bullet and to Consequences.                                    |
