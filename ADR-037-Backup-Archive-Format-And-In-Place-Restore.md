@@ -1,0 +1,276 @@
+# ADR-037: Backup Archive Format and In-Place Restore
+
+## Status
+
+Accepted (2026-10-02). Fix for review finding Issue 3 on PR #2168 (refs #2132). Applies to
+`server/src/services/backupService.ts` (`createBackup`, `executeRestore`),
+`server/src/services/restoreSwap.ts` (the synchronous swap, its marker and startup recovery) and the
+one recovery call in `server/src/plugins/db.ts`. The HTTP API is unchanged: no path, shape, status
+code or `ErrorCode` changes.
+
+EPIC-19 shipped backup and restore without an ADR. This is the first one for the feature.
+
+Two product trade-offs are recorded as decisions in §9 with the architect's defaults. The user may
+revisit either one; neither choice is load-bearing for the rest of this design.
+
+## Context
+
+At `beta` 39c19241 the shipped restore could not work in the shipped container, and the shipped backup
+produced torn archives:
+
+| #   | Defect                                                                                                                                                                                                                                                                                                                                                                    |
+| --- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| a   | `executeRestore` ran `fs.rename(dataDir, dataDir + '.backup-<ts>')`. `/app/data` is a Dockerfile `VOLUME` mount point, so renaming it fails with `EBUSY`. Even where it succeeds, the sibling `/app/data.backup-*` lands on the container layer.                                                                                                                           |
+| b   | The extraction temp dir was `join(dirname(BACKUP_DIR), '.restore-<ts>')`. With the default `/backups` that is `/.restore-<ts>`: `/` is root-owned, so the non-root user gets `EACCES`. Were it writable, the later rename into the data volume would cross devices (`EXDEV`).                                                                                              |
+| c   | `createBackup` wrote a consistent snapshot via `db.backup()` and then tarred the **whole** data directory, so the archive also held the live `cornerstone.db`, `-wal` and `-shm`, copied non-atomically. Restore used the live (possibly torn) copy, because the db plugin opens `basename(DATABASE_URL)`; the consistent snapshot rode along as an unused extra file. |
+| d   | After `getClient(db).close()`, any failure left the process running with a closed connection and no rollback.                                                                                                                                                                                                                                                           |
+
+Unit tests passed throughout, because they ran against temp directories that are neither mount points
+nor on separate devices, as a user that can write anywhere it needs.
+
+## Decision
+
+### 1. Archive format v2: the snapshot is the only database
+
+The archive keeps its single top-level directory, `<basename(dataDir)>/` (normally `data/`), so v1 and
+v2 archives share a root. `archiveStem` is the archive filename without `.tar.gz`.
+
+1. Take the snapshot with `db.backup(dataDir/<archiveStem>.db)`, under the operation lock, on the data
+   volume.
+2. Write the manifest `dataDir/cornerstone-backup-manifest.json`:
+   `{ "formatVersion": 2, "database": "<archiveStem>.db", "createdAt": "<iso>" }`. Its presence is what
+   marks an archive as v2.
+3. `tar.create({ gzip: true, cwd: dirname(dataDir) }, [basename(dataDir)])` with a filter that drops,
+   **at the top level of `dataDir` only** (excluding a directory excludes its subtree):
+   - the live database `<dbName>` and its sidecars `<dbName>-wal`, `<dbName>-shm`, `<dbName>-journal`;
+   - every `cornerstone-backup-*.db` other than this backup's snapshot (strays from a crashed backup);
+   - every restore-reserved name (§3): `.restore-*`, `.pre-restore-*` and `lost+found`.
+4. One `finally` deletes the snapshot and the manifest from `dataDir`. A failed tar also deletes the
+   partial archive.
+
+A v2 archive therefore contains exactly one database, a consistent `backup()` copy with no WAL
+dependency. Its WAL-mode header is harmless: opening it without a `-wal` file is valid.
+
+**Single source of truth for names.** `restoreSwap.ts` exports the reserved-name predicate
+(`isRestoreReservedEntry`), the archive-exclusion predicate built on it (`isExcludedFromArchive`), and
+the name constants. The archive filter, the swap and the startup sweep all use them, so the three lists
+cannot drift. `restoreSwap.ts` imports nothing from `backupService.ts`, because the db plugin imports it.
+
+### 2. Restore never renames the data directory; it swaps its contents
+
+Every directory the restore creates is a direct child of `dataDir`, so it is on the same filesystem as
+the data, every move is a same-device `rename`, and nothing outside `dataDir` (other than reading the
+archive from `BACKUP_DIR`) is ever written. `dataDir` itself is never renamed, so it does not matter
+whether it is a mount point. Config already rejects a `BACKUP_DIR` inside `dataDir`, so the swap never
+touches the backup directory.
+
+This removes defects (a) and (b) together: no `EBUSY` (the mount point stays put), no `EACCES` (no
+write outside the volume the process owns) and no `EXDEV` (no cross-device rename).
+
+### 3. Reserved names
+
+| Name in `dataDir`                       | Purpose                                                                    |
+| --------------------------------------- | -------------------------------------------------------------------------- |
+| `.restore-staging-<ts>/`                | Extraction target                                                          |
+| `.pre-restore-<ts>/`                    | Current contents, moved aside during the swap                              |
+| `.restore-state.json`                   | Crash-recovery marker `{ phase, staging, preRestore }`                     |
+| `.restore-state.json.tmp`               | Atomic-rewrite temp file for the marker                                    |
+| `lost+found`                            | Present when the volume is a raw filesystem root; root-owned, never moved |
+
+`isRestoreReservedEntry(name)` is `startsWith('.restore-') || startsWith('.pre-restore-') || name === 'lost+found'`.
+Reserved entries are never archived and never moved by the swap.
+
+### 4. Phase A: stage and validate (the database stays open)
+
+Runs asynchronously after the `202`, under the operation lock. **Any failure leaves the live system
+untouched**: staging is removed, the error is logged as `RESTORE_FAILED`, the lock is released and the
+server keeps serving the old data.
+
+1. `mkdir dataDir/.restore-staging-<ts>` (not recursive).
+2. `tar.extract({ cwd: staging, strip: 1, filter })`. The filter records the first segment of the first
+   entry as the root and rejects any entry with a different root, any entry with no second segment, and
+   any `SymbolicLink` or `Link` entry. A rejected entry fails the restore after extraction. node-tar
+   already blocks `..` and absolute paths; the filter is defence in depth.
+3. Delete any reserved name that came out of the archive (prevents a `lost+found` or marker collision).
+4. Resolve the database by the precedence in §7, rename it to `staging/<dbName>`, and delete every other
+   snapshot and the manifest.
+5. Validate the staged database (§6).
+
+### 5. Phase B: the swap, its marker and its exit codes
+
+Phase B is synchronous, so no request handler interleaves with it.
+
+1. Write the marker with phase `moving-aside`. If that write fails, Phase B has not started: remove the
+   marker, its temp file and staging, and fail as in Phase A (`'Restore could not be started'`). The
+   database is still open and the server keeps serving.
+2. `stopScheduler()`, **only after the marker write succeeded**. Stopping it earlier and then failing
+   step 1 would leave a server that keeps serving with automatic backups silently off until the next
+   restart. A scheduled backup that fires before this point fails harmlessly on the held operation lock.
+3. `getClient(db).close()`. A clean close checkpoints and removes `-wal`/`-shm`.
+4. `mkdir .pre-restore-<ts>`, then rename every non-reserved entry of `dataDir` into it. Flip the marker
+   to `moving-in`.
+5. Rename every entry of staging into `dataDir`. Flip the marker to `swapped`.
+6. Finalize: delete staging, delete `.pre-restore-<ts>`, delete the marker **last**. A failure here is
+   logged at `warn` and left to startup recovery.
+7. Flush the logger and `process.exit(0)`.
+
+**Each marker flip happens only after its loop completes.** That gives the invariant startup recovery
+depends on: while the marker reads `moving-aside`, every non-reserved entry of `dataDir` is an original;
+while it reads `moving-in`, every non-reserved entry of `dataDir` is a restored one, and every original
+is in `.pre-restore-*`. A single "swapping" phase (the first draft of this design) could not tell the two
+apart after a SIGKILL.
+
+**The marker is written atomically**: write `.restore-state.json.tmp`, `fsync` it, rename it over the
+marker, `fsync` the directory. It stores **basenames** only, and the reader rejects any `staging` or
+`preRestore` value that lacks its reserved prefix or contains a path separator. A crash between the temp
+write and the rename leaves the previous phase in place, which is still a correct description of the
+directory because the flip comes after the loop.
+
+**Swap failure (an exception in steps 3 to 5):** roll back, log at `error` with both directory names,
+flush and `process.exit(1)`. The connection is already closed, so the process cannot keep serving; the
+restart reopens the original data.
+
+**Rollback** (`rollbackSwap`):
+
+1. Phase `moving-in` only: delete every non-reserved entry of `dataDir` (all of them are restored
+   entries). Restored entries are deleted rather than moved back into staging: staging is deleted next
+   anyway, the archive still exists, and deletion cannot hit a name collision. **Then flip the marker to
+   `moving-aside` before step 2.** After the deletion loop the directory satisfies the `moving-aside`
+   invariant (no restored entry remains), and the flip is what makes the rollback safe to re-run. Without
+   it, a rollback that dies part-way through step 2 (an exception, which keeps the marker and exits 1, or
+   a SIGKILL) leaves the marker at `moving-in` while some originals are already back in `dataDir`, and the
+   next startup's rollback would delete those originals in its step 1.
+2. Both phases: move every entry of `.pre-restore-*` back into `dataDir`. A `dataDir` entry with the same
+   name can only be a re-creation by a request that was in flight during the swap; delete it first.
+3. Delete staging; `rmdir` `.pre-restore-*` (non-recursive, so a non-empty one throws and the marker is
+   kept); delete the marker **last**.
+
+If the rollback itself throws, the marker is kept with its current phase, both errors are logged at
+`error`, and the process exits 1. Startup recovery finishes the rollback.
+
+A `swapped` marker is never rolled back; that is a caller error.
+
+### 6. Validation of the staged database
+
+- Open it **read-write** with `{ fileMustExist: true }`, not `readonly`. A readonly open of a WAL-header
+  file can leave `-wal`/`-shm` in staging, which the swap would then move into `dataDir`. A read-write
+  open plus a clean close also checkpoints a staged v1 `-wal` (precedence step 4) into the file. Mutating
+  the staging copy is harmless. Opening a non-SQLite file throws, which is mapped to the same failure.
+- `PRAGMA quick_check` must return `ok`.
+- The `_migrations` table must exist.
+- **Newer-version check:** the greatest applied migration name must not sort after the greatest bundled
+  migration file (`listMigrationFiles()` in `server/src/db/migrate.ts`, shared with `runMigrations`).
+  Otherwise the restore fails with "Backup is from a newer version of Cornerstone". An older level is
+  fine, because startup runs the pending migrations.
+
+There is **no fallback**. If the chosen database fails validation, the restore fails. Silently falling
+back to the live copy in a v1 archive would reinstate defect (c) invisibly.
+
+### 7. Database precedence and v1 compatibility
+
+A v1 archive (created before this ADR) holds `data/<dbName>` (live, possibly torn), possibly its
+`-wal`/`-shm`, and `data/<archiveStem>.db` (the consistent snapshot, named after the archive). Phase A
+step 4 picks the database in this order:
+
+1. **Manifest present (v2):** use `manifest.database`. Unparseable JSON, a non-number `formatVersion`,
+   a `database` that is not a bare `cornerstone-backup-*.db` name, or a missing file → "Backup manifest
+   is invalid". `formatVersion > 2` → "Backup is from a newer version of Cornerstone".
+2. **`<archiveStem>.db` present:** the archive's own v1 snapshot. It is the consistent copy; the live
+   file was copied after it and may be torn. (`archiveStem` already begins with `cornerstone-backup-`, so
+   the file is `<archiveStem>.db`, exactly the name `createBackup` has always used,
+   `filename.replace('.tar.gz', '.db')`.)
+3. **Exactly one `cornerstone-backup-*.db` present:** use it (the archive was renamed by hand).
+4. **`<dbName>` present:** best effort for hand-made archives. Its `-wal` stays and is checkpointed by
+   the read-write validation open.
+5. Otherwise → "Backup archive contains no database".
+
+Whenever the chosen file is not `<dbName>`, the staged `<dbName>` and its sidecars are deleted before
+the rename, so a v1 archive's live `-wal` can never be replayed onto the snapshot.
+
+### 8. Startup recovery
+
+`recoverInterruptedRestore(dataDir, dbName, logger)` runs in the db plugin after `mkdirSync(dataDir)` and
+before `new Database(dbPath)`, on every start. It is synchronous and costs one `readdir`. It is skipped
+for `:memory:` (`dirname(':memory:')` is the cwd). It covers what no in-process `catch` can: a SIGKILL,
+OOM kill or power loss in the middle of the swap.
+
+| Marker                            | State of `dataDir`                                                    | Action                                                                                                                                                                                                                                                                                                                         |
+| --------------------------------- | --------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| none                              | Normal, possibly with leftovers from a crashed backup or Phase A      | Sweep the top level: delete `.restore-staging-*`, `.restore-state.json.tmp`, the manifest, and every `cornerstone-backup-*.db` except `<dbName>`. A `.pre-restore-*` is `rmdir`'d if empty; a **non-empty** one is left in place with a `warn`, because every path deletes the marker last, so one cannot legitimately exist, and if it does it may be the only copy of the user's data. |
+| `moving-aside`                    | Non-reserved entries are all originals; the rest are in `.pre-restore-*` | `rollbackSwap` (§5), then `warn` "Interrupted restore was rolled back; original data reinstated".                                                                                                                                                                                                                              |
+| `moving-in`                       | Non-reserved entries are all restored; all originals are in `.pre-restore-*` | `rollbackSwap` (§5, including the flip to `moving-aside` after deleting the restored entries), then the same `warn`.                                                                                                                                                                                                      |
+| `swapped`                         | Restored data in place                                                | `finalizeSwap`, then `info` "Completed cleanup of a finished restore".                                                                                                                                                                                                                                                         |
+| unparseable, unknown phase, or a name failing validation | Unknown                                           | **Throw; startup fails** with a message naming the marker. Guessing which side to delete risks data loss, so a human inspects it.                                                                                                                                                                                              |
+
+All recovery actions are idempotent, so a crash during recovery is recovered by the next start.
+
+### 9. Operational requirements, limitations and recorded decisions
+
+- **Restart policy.** Restore ends with `process.exit(0)`, and a rolled-back swap with `exit(1)`. The
+  container must run with `restart: unless-stopped` (as `docker-compose.yml` ships) or `always`.
+  `on-failure` does not restart after exit 0, and a bare `docker run` without `--restart` stays stopped
+  until started by hand. Testcontainers has no restart policy, so the container-level E2E round trip
+  restarts the container itself and asserts `State.ExitCode === 0` first.
+- **Requests during the swap** may fail with 500 between `close()` and exit. Accepted for under 5 users;
+  there is no maintenance mode.
+- **Photos.** The swap moves every non-reserved top-level entry, so the default
+  `PHOTO_STORAGE_PATH` (`{DB_DIR}/photos`) is restored together with the database, one rename per
+  directory rather than a copy. A `PHOTO_STORAGE_PATH` **outside** `dataDir` is neither backed up nor
+  restored. That is unchanged by this ADR and now documented as a limitation.
+- **Full replacement.** Anything in `dataDir` that is absent from the archive (including photos added
+  since the backup) is removed.
+- **Disk space.** A restore temporarily needs free space on the data volume of about the extracted
+  archive size. The current data is moved, not copied. `ENOSPC` during extraction fails in Phase A and
+  changes nothing, so there is no pre-check.
+
+**Decision A (recorded default; the user may revisit): Phase A rejections stay log-only.** The client
+shows "Server is restarting" after the `202`. If the archive is corrupt, from a newer version or has no
+database, the server logs `RESTORE_FAILED`, releases the lock and keeps serving the old data, and the
+admin sees no signal beyond the server not restarting. The alternative, extracting and validating before
+replying, puts a large-archive extraction under the HTTP request timeout and needs a client change. This
+behaviour is unchanged from before this ADR.
+
+**Decision B (recorded default; the user may revisit): no undo copy is kept.** On success,
+`.pre-restore-*` is deleted immediately. The previous documentation promised a `data.backup-<ts>` copy
+"until the next restart"; that promise was never kept (defect a) and is removed. Keeping the copy would
+double disk use on photo-heavy instances. The documentation tells users to take a fresh manual backup
+before restoring.
+
+## Alternatives Considered
+
+| Alternative                                                   | Why rejected                                                                                                                                                                                       |
+| ------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Keep renaming `dataDir`, document "do not mount a volume"     | The shipped Dockerfile declares `VOLUME ["/app/data"]`, so every real deployment has a mount point. Asking users not to persist their data is not an option.                                     |
+| Stage under `BACKUP_DIR` or `/tmp`                            | Cross-device rename into the data volume (`EXDEV`) would force a copy, which is not atomic per entry and doubles the time and space for photos.                                                  |
+| Copy files into place instead of renaming                     | Not atomic; a crash mid-copy leaves a mixed directory that no marker phase can describe.                                                                                                          |
+| One `swapping` marker phase                                   | After a SIGKILL, recovery cannot tell restored entries from originals in `dataDir` (§5).                                                                                                          |
+| Restore from the live database in v1 archives                 | Reinstates the torn-copy defect (c).                                                                                                                                                              |
+| Validate before replying (synchronous restore up to the swap) | See Decision A.                                                                                                                                                                                   |
+| Keep `.pre-restore-*` as an undo copy                         | See Decision B.                                                                                                                                                                                   |
+| Treat an invalid marker as "no marker" and sweep              | The sweep could delete the only surviving copy of the data. Failing startup loudly is the safer default for a state that should never occur.                                                     |
+
+## Consequences
+
+### Easier
+
+- Restore works in the shipped container: non-root user, `/app/data` as a volume mount point and
+  `/backups` on another device. The container-level E2E round trip
+  (`e2e/tests/admin/backup-restore-roundtrip.spec.ts`) is the regression test for exactly that setup.
+- Every archive written from now on restores a consistent database.
+- A crash at any point in the swap is recovered on the next start without manual work.
+- Old (v1) archives still restore, preferring their consistent snapshot.
+
+### More Difficult
+
+- The restore machinery owns names in `dataDir`. Any future feature that writes top-level entries into
+  `dataDir` must avoid the reserved prefixes, and anything it writes there is archived and swapped.
+- An invalid marker blocks startup until someone inspects it. That is deliberate.
+- Startup now does a `readdir` of `dataDir` before opening the database. The cost is negligible.
+
+## References
+
+- PR #2168 review, Issue 3; issue #2132
+- `server/src/services/restoreSwap.ts`, `server/src/services/backupService.ts`, `server/src/plugins/db.ts`, `server/src/db/migrate.ts`
+- [Architecture › Backup & Restore](Architecture#backup--restore)
+- API Contract: `POST /api/backups`, `POST /api/backups/:filename/restore`
+- ADR-003 (SQLite and better-sqlite3)
