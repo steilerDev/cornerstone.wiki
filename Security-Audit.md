@@ -103,7 +103,7 @@ Apply with `{ config: { rateLimit: { max: 5, timeWindow: '1 minute' } } }` on lo
 > the root cause of CVE-2026-15144 (GHSA-grpc-p53c-r64v, CVSS 7.3). Always use `normalizeIP`.
 
 **Risk if Unaddressed**:
-Credential brute-force is technically possible, though mitigated by the scrypt cost factor (N=16384, r=8, p=1; see the Deviation Log) and the self-hosted, low-exposure deployment model.
+Credential brute-force is technically possible, though mitigated by scrypt (N=131072, r=8, p=1 since #2122; legacy N=16384 hashes are upgraded on next sign-in; see the Deviation Log) and the self-hosted, low-exposure deployment model.
 
 ---
 
@@ -162,7 +162,7 @@ No account lockout after repeated failed login attempts. Combined with the rate 
 Track failed login attempts in a server-side store (in-memory Map or DB table). After N failures (e.g., 10), require a cooldown period or admin unlock.
 
 **Risk if Unaddressed**:
-Brute-force remains theoretically possible. scrypt hashing (N=16384, r=8, p=1; see the Deviation Log) limits attack throughput.
+Brute-force remains theoretically possible. scrypt hashing (N=131072, r=8, p=1 since #2122; legacy N=16384 hashes are upgraded on next sign-in; see the Deviation Log) limits attack throughput.
 
 ---
 
