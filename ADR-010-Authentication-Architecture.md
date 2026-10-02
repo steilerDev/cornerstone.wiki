@@ -212,12 +212,21 @@ headroom, about 256 MiB. Salt (16 bytes), key length (64 bytes), the PHC-style s
   arbitrary memory or CPU.
 - **Rehash on login.** After a successful local login (and after the failed-attempt counter is reset),
   a hash that is not on the current set is rehashed with the current parameters and stored. This is
-  best-effort: a failure is logged at `warn` and the login still succeeds. The rehash does not change
-  `updated_at`. Legacy hashes therefore disappear as users sign in; there is no bulk migration, and an
+  best-effort: a failure is logged at `warn` and the login still succeeds. The write is a
+  compare-and-swap on the old hash (`WHERE id = ? AND password_hash = <old>`), so a password changed
+  concurrently is never overwritten. The rehash does not change `updated_at`. Legacy hashes therefore disappear as users sign in; there is no bulk migration, and an
   account that never signs in keeps its legacy hash.
 - **Dummy hash.** Logins for an unknown email, or for an account without a password, verify against a
   dummy hash so they take as long as a real check. The dummy is generated once per process with the
-  current parameters (lazily, on first use), so it cannot drift from them.
+  current parameters (lazily, on first use), so it cannot drift from them. A **failed** login against a
+  legacy-parameter hash also runs one dummy verification after the cheap legacy check. A wrong password
+  for a legacy account therefore costs at least as much as one for an unknown email, and the response
+  time does not reveal which accounts still hold a legacy hash.
+- **Concurrency cap.** Every scrypt derivation (hash, verify, dummy, readiness) goes through one
+  in-process FIFO semaphore that allows `MAX_CONCURRENT_SCRYPT = 2` derivations at a time. Peak scrypt
+  memory is therefore about 2 × 128 MiB, however many logins arrive at once. Extra requests queue
+  instead of exhausting memory or the libuv threadpool. A release hands its slot directly to the next
+  waiter, and a failed derivation still releases its slot.
 - **Readiness.** `GET /api/health/ready` runs its hash round-trip once and caches only a success. A
   failure clears the cache, so the next probe retries. The `SELECT 1` database check still runs on
   every call. Without the cache the 30-second Docker `HEALTHCHECK` would allocate about 128 MiB twice
@@ -231,10 +240,17 @@ container) can afford about 128 MiB per login, and the login rate limit bounds h
 **Consequences.**
 
 - Each local login, password change, setup and admin-created local account costs about 128 MiB of
-  transient memory and noticeably more CPU than before. Concurrent logins add up; the container needs
-  that headroom.
+  transient memory and noticeably more CPU than before. Concurrent derivations are capped at two, so
+  peak scrypt memory stays near 256 MiB. Beyond that, extra logins wait in the queue (added latency)
+  instead of adding memory.
 - The first login for an unknown email in a process pays for generating the dummy hash as well as
   verifying it. After that, the timing is level.
 - Raising the parameters again means: add the new set as current, keep the previous set accepted as
   legacy, and let rehash-on-login migrate rows. Dropping a set from the accepted list locks out every
   account still on it.
+
+## Deviation Log
+
+| Date       | Section                      | Deviation                                                                                                                                                                                                                                                                                            | Resolution                                                                                                                                                   |
+| ---------- | ---------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| 2026-10-02 | Amendment 2026-10-02 (#2122) | PR #2170 review. The amendment said concurrent logins add up and the container needs that headroom. The code caps scrypt derivations at two with a FIFO semaphore. The amendment also did not mention the extra dummy verification on a failed legacy-hash login, or the compare-and-swap on rehash. | Added the "Concurrency cap" bullet, the legacy-failure dummy verification, and the compare-and-swap. The memory consequence is corrected to the capped peak. |
