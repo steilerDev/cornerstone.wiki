@@ -103,7 +103,7 @@ Apply with `{ config: { rateLimit: { max: 5, timeWindow: '1 minute' } } }` on lo
 > the root cause of CVE-2026-15144 (GHSA-grpc-p53c-r64v, CVSS 7.3). Always use `normalizeIP`.
 
 **Risk if Unaddressed**:
-Credential brute-force is technically possible, though mitigated by bcrypt/Argon2 cost and the self-hosted, low-exposure deployment model.
+Credential brute-force is technically possible, though mitigated by the scrypt cost factor (N=16384, r=8, p=1; see the Deviation Log) and the self-hosted, low-exposure deployment model.
 
 ---
 
@@ -162,7 +162,7 @@ No account lockout after repeated failed login attempts. Combined with the rate 
 Track failed login attempts in a server-side store (in-memory Map or DB table). After N failures (e.g., 10), require a cooldown period or admin unlock.
 
 **Risk if Unaddressed**:
-Brute-force remains theoretically possible. Argon2id hashing significantly limits attack throughput.
+Brute-force remains theoretically possible. scrypt hashing (N=16384, r=8, p=1; see the Deviation Log) limits attack throughput.
 
 ---
 
@@ -1735,6 +1735,18 @@ An attacker with a single IPv6 /64 allocation (assigned to any ordinary resident
 ## Design Review Phase
 
 _No separate design-phase findings; security was reviewed inline with each implementation PR._
+
+---
+
+## Deviation Log
+
+### 2026-10-02: password hashing is scrypt, not Argon2id (corrected)
+
+- **Deviation**: this page named Argon2id (and a bcrypt/Argon2 cost) as the password-hashing mitigation. The code has used Node's built-in `crypto.scrypt` since PR #72 (2026-02-16); the `argon2` package was removed because its prebuilt musl binary crashed (SIGSEGV) in the production image. See ADR-010 Amendments.
+- **Source of truth**: `server/src/services/userService.ts`. Hashes are PHC-format `$scrypt$n=16384,r=8,p=1$<salt>$<hash>`, with N=16384 (`SCRYPT_N`), r=8, p=1, a 64-byte derived key, a 16-byte random salt, and `timingSafeEqual` verification.
+- **Fixed**: the two mentions in the brute-force findings (Risk if Unaddressed sections) now state scrypt with these parameters.
+- **Remediation note (Low, hardening, needs a decision)**: N=16384 (16 MiB) is below the current OWASP password storage cheat sheet minimum for scrypt (N=2^17 with r=8, p=1, or an equivalent memory/CPU trade-off such as N=2^16, r=8, p=2). Raising it needs a versioned hash scheme: the PHC string already carries n/r/p, so `verifyPassword` can verify old hashes and rehash on successful login with the new parameters; `MAX_MEM` must be raised with N. Not yet scheduled; raise it with the user for a decision.
+- Earlier baseline claims of "Argon2id (N=65536, t=3, p=4)" in agent notes were also wrong and have been corrected.
 
 ---
 
