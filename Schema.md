@@ -2335,8 +2335,7 @@ CREATE INDEX idx_invoice_deposits_budget_source_id
 **Invariants:**
 
 - `amount > 0` enforced at the database level (refunds stored as positive; negation is display-time)
-- `SUM(amount WHERE entry_type='deposit') − SUM(amount WHERE entry_type='refund') ≤ invoices.amount`, over all statuses (net of refunds, #2109). Enforced application-side on deposit-type create and amount increase, on an `invoices.amount` decrease, and on convert-quotation → `DEPOSITS_EXCEED_INVOICE_TOTAL`. Not re-checked when a refund is lowered or deleted (known residual gap #2127, see API Contract > Invoice Deposits).
-- `SUM(amount WHERE entry_type='refund') ≤ invoices.amount` (gross, all statuses; enforced application-side on refund-type create and amount increase) → `REFUND_EXCEEDS_INVOICE`
+- `SUM(amount WHERE entry_type='refund') ≤ MAX(invoices.amount, SUM(amount WHERE entry_type='deposit'))` (gross, all statuses; enforced application-side on refund-type create and amount increase only) → `REFUND_EXCEEDS_INVOICE`. Net deposits may exceed `invoices.amount` (#2188).
 - `SUM(invoice_budget_lines.itemized_amount) ≤ invoices.amount` is also re-checked when `invoices.amount` is lowered (#2108) → `ITEMIZED_SUM_EXCEEDS_INVOICE`
 - `paid_date` is set (non-null) when `status IN ('paid', 'claimed')`
 - `claimed_date` is set (non-null) only when `status = 'claimed'`
