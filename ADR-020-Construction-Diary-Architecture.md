@@ -2,7 +2,7 @@
 
 ## Status
 
-Accepted. §3 (automatic events) is **superseded in part** by [ADR-040](ADR-040-System-Events) (planned, EPIC-19 UX restructure): events stay fire-and-forget, but carry versioned parameters in `metadata`, are de-duplicated at write time, and move from the diary to History.
+Accepted. §3 (automatic events) is **superseded in part** by [ADR-040](ADR-040-System-Events) (planned, EPIC-21 UX restructure): events stay fire-and-forget, but carry versioned parameters in `metadata`, are de-duplicated at write time, and move from the diary to History.
 
 ## Context
 

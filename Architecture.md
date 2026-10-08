@@ -586,10 +586,10 @@ Changes to make:
 3. **Remove** `--workerIdleMemoryLimit=300MB` from all three scripts (or raise to `512MB` if jsdom memory leaks are still a concern)
 4. **Keep** `--experimental-vm-modules` -- this is required for ESM support and is unrelated to memory
 
-## UX Restructure (planned — EPIC-19)
+## UX Restructure (planned — EPIC-21)
 
 **Planned, not implemented.** The UX/IA restructure ("one home per thing", owner-validated 2026-10-07) is
-tracked as one epic, EPIC-19 (UX restructure), delivered in phases with a single `beta` → `main` promotion
+tracked as one epic, EPIC-21 (UX restructure, [#2190](https://github.com/steilerDev/cornerstone/issues/2190)), delivered in phases with a single `beta` → `main` promotion
 at the end. Its architecture:
 
 | Record | Decides |
@@ -598,7 +598,7 @@ at the end. Its architecture:
 | [ADR-039: One Money Service](ADR-039-One-Money-Service) | One server module computes every money figure; "Left to spend" with range and the **strict verdict** (Over budget whenever the figure is below zero, no "Tight"); grants as a capped percentage of explicitly listed items; a closed money-label registry |
 | [ADR-040: System Events](ADR-040-System-Events) | Events stay in `diary_entries` but carry versioned parameters in `metadata`, are de-duplicated at write time (incl. A→B→A inside the Undo window), render client-side in the UI language, leave the diary for History; a data-only backfill; exact repeats collapse on display; nothing is deleted |
 | [Route Map](Route-Map) | Every current URL and where it lands |
-| [API Contract › EPIC-19](API-Contract#epic-19-ux-restructure-planned-contracts) | The 18 planned contracts (plus 2a), each marked with its plan story and security-review need |
+| [API Contract › EPIC-21](API-Contract#epic-21-ux-restructure-planned-contracts) | The 18 planned contracts (plus 2a), each marked with its plan story and security-review need |
 
 Constraints that hold for the whole epic: **no schema change** (owner decision Q3; ADR-040 and contract
 18 add data-only migrations), **no real household data** in the repository, issues, PRs or this wiki

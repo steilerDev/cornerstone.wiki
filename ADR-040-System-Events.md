@@ -2,10 +2,10 @@
 
 ## Status
 
-Accepted (2026-10-08), **planned — EPIC-19 (UX restructure)**. Not implemented yet; plan stories 0.8
+Accepted (2026-10-08), **planned — EPIC-21 (UX restructure, [#2190](https://github.com/steilerDev/cornerstone/issues/2190))**. Not implemented yet; plan stories 0.8
 (part 1: no repeat milestone-delay events), 1.3 (A→B→A with Undo), 2.4 (this ADR's core) and 2.5 (the
 History page) implement it. Contract 17 of
-[API Contract › EPIC-19](API-Contract#epic-19-ux-restructure-planned-contracts) is its read API.
+[API Contract › EPIC-21](API-Contract#epic-21-ux-restructure-planned-contracts) is its read API.
 
 Owner decisions: Q6 (automatic events leave the diary for History), Q20 (backfill, collapse exact
 repeats when shown, **delete nothing**), Q3 (no schema change).

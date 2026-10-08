@@ -1,6 +1,6 @@
 # Route Map
 
-**Planned — EPIC-19 (UX restructure).** This page lists every URL the app serves today and where it
+**Planned — EPIC-21 (UX restructure, [#2190](https://github.com/steilerDev/cornerstone/issues/2190)).** This page lists every URL the app serves today and where it
 lands after the restructure. It implements the route policy of
 [ADR-038](ADR-038-Information-Architecture-v2) §3: **today's URLs are kept**, every old URL lands in
 **one hop**, and URLs written outside the app (vCards, calendar feeds) are **permanent**.

@@ -2,15 +2,15 @@
 
 ## Status
 
-Accepted (2026-10-08), **planned — EPIC-19 (UX restructure)**. Nothing in this ADR is implemented yet.
-It is the target the EPIC-19 stories build towards; each story that implements a part of it updates this
+Accepted (2026-10-08), **planned — EPIC-21 (UX restructure, [#2190](https://github.com/steilerDev/cornerstone/issues/2190))**. Nothing in this ADR is implemented yet.
+It is the target the EPIC-21 stories build towards; each story that implements a part of it updates this
 page's "Implementation status" table at the bottom in the same pull request.
 
 Owner decisions of 2026-10-07 are the source of truth (restructuring plan §2.0, rows 1–26). Where the
 plan's older sections differ, §2.0 wins, and so does this ADR.
 
 Related: [ADR-039](ADR-039-One-Money-Service) (money figures), [ADR-040](ADR-040-System-Events)
-(History), [Route Map](Route-Map) (every URL, old and new), [API Contract › EPIC-19](API-Contract#epic-19-ux-restructure-planned-contracts).
+(History), [Route Map](Route-Map) (every URL, old and new), [API Contract › EPIC-21](API-Contract#epic-21-ux-restructure-planned-contracts).
 
 ## Context
 
@@ -118,7 +118,7 @@ Two artefacts, strictly layered:
 4. **Permanent URLs.** URLs written outside the app are permanent: they are never removed, retargeted
    only within one hop, and exempt from any future normalisation.
 
-   | URL pattern                     | Written by                         | Status after EPIC-19                                  |
+   | URL pattern                     | Written by                         | Status after EPIC-21                                  |
    | ------------------------------- | ---------------------------------- | ----------------------------------------------------- |
    | `/project/work-items/:id`       | `calendarIcal.ts` (calendar feed)  | page, kept                                            |
    | `/project/milestones/:id`       | `calendarIcal.ts`                  | page, kept                                            |
@@ -139,13 +139,13 @@ Two artefacts, strictly layered:
 ### 4. Reachability rule (Q10)
 
 > A capability may be **moved, merged or tucked away, but never removed.** A demoted or zero-use
-> capability stays reachable in **at most 2 clicks from its object's page.** Every EPIC-19 story names
+> capability stays reachable in **at most 2 clicks from its object's page.** Every EPIC-21 story names
 > the capability ids it touches and updates the capability map (`plan/restructure/capmap.json`) and, if
 > a route changes, the route map, in the same pull request.
 
 The capability map moves into the repository (plan story 0.0) without notes that quote real data; a CI
 check runs its builder and fails when any `clicks` value exceeds 2 or a capability has no placement.
-The architecture reviewer checks the rule in every EPIC-19 PR review.
+The architecture reviewer checks the rule in every EPIC-21 PR review.
 
 ### 5. Click-counting rule
 

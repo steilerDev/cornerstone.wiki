@@ -2,8 +2,8 @@
 
 ## Status
 
-Accepted (2026-10-08), **planned — EPIC-19 (UX restructure)**. Not implemented yet; plan story 3.1
-implements it, contract 2 of [API Contract › EPIC-19](API-Contract#epic-19-ux-restructure-planned-contracts)
+Accepted (2026-10-08), **planned — EPIC-21 (UX restructure, [#2190](https://github.com/steilerDev/cornerstone/issues/2190))**. Not implemented yet; plan story 3.1
+implements it, contract 2 of [API Contract › EPIC-21](API-Contract#epic-21-ux-restructure-planned-contracts)
 is its HTTP surface.
 
 Owner decisions: Q4 with the **strict verdict** (§2.0 #23), grants as a percentage of explicitly
