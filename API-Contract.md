@@ -11038,6 +11038,649 @@ interface BackupSchedulerStatusResponse {
 
 ---
 
+## EPIC-19 (UX restructure): Planned contracts
+
+> **Status: Planned — EPIC-19 (UX restructure). None of these endpoints or fields exists yet.** Each entry
+> is replaced by its final, implemented specification in the story that ships it (and the "Planned" marker
+> removed). Story ids are the plan's ids (`plan/restructure`); the matching GitHub issue numbers are on
+> the EPIC-19 epic. Design records: [ADR-038](ADR-038-Information-Architecture-v2) (routes, navigation),
+> [ADR-039](ADR-039-One-Money-Service) (money figures), [ADR-040](ADR-040-System-Events) (History).
+>
+> **🔒 Security review** marks entries that read or write household data; the security-engineer reviews
+> the PR that implements them.
+>
+> All entries follow the [Conventions](#conventions): session auth (`401 UNAUTHORIZED` without a valid
+> session, omitted from the tables below), the standard error shape, offset pagination (ADR-012) where a
+> list is paginated, camelCase JSON, ISO dates (`YYYY-MM-DD`) and ISO timestamps. Money amounts are
+> numbers in the configured currency, gross, rounded to cents. No entry needs a schema change (Q3);
+> ADR-040 adds one **data-only** migration (contract 17).
+
+| #   | Contract                                                         | Kind              | Plan story        | 🔒  |
+| --- | ---------------------------------------------------------------- | ----------------- | ----------------- | --- |
+| 1   | `GET /api/attention`                                             | new endpoint      | 3.2               | yes |
+| 2   | Money-service fields on `GET /api/budget/overview` and `/breakdown` | additive fields | 3.1               | yes |
+| 2a  | `PUT /api/subsidy-programs/:id/items` (grant-side linking)       | new endpoint      | 4.10              | yes |
+| 3   | `POST /api/schedule` with `overrides`                            | additive request  | 5.3               | yes |
+| 4   | Timeline and work-item lists: `isLate`, planned vs projected dates | additive fields + engine semantics | 0.8 | yes |
+| 5   | Diary entry rules                                                | changed validation + new lookup | 2.1 | yes |
+| 6   | `GET /api/search`                                                | new endpoint      | 1.4               | yes |
+| 7   | `PATCH /api/photos/tags` (bulk area/orientation tags)            | new endpoint      | 2.7               | yes |
+| 8   | Companies list fields on `GET /api/vendors`                      | additive fields   | 1.7, 4.12         | yes |
+| 9   | `GET /api/integrations/status` (admin)                           | new endpoint      | 1.10              | yes |
+| 10  | Area counts and `GET /api/areas/:id/summary`                     | additive + new    | 1.11, 5.7         | yes |
+| 11  | Status Undo by snapshot (`undo` token, `POST /api/undo/:token`)  | additive + new    | 1.3               | yes |
+| 12  | `GET /api/diary-entries/related` (derived Site diary)            | new endpoint      | 4.12, 5.4, 5.5    | yes |
+| 13  | `GET /api/vendors/:id/relations`                                 | new endpoint      | 4.12              | yes |
+| 14  | `POST /api/source-reports/batches/:batchId/revert`               | new endpoint      | 4.11              | yes |
+| 15  | `GET /api/paperless/documents/:id/prefill`                       | new endpoint      | 4.9               | yes |
+| 16  | `expectedCost` on `GET /api/work-items`                          | additive field    | 5.1               | yes |
+| 17  | `GET /api/history` + event metadata + backfill migration         | new endpoint + data migration | 2.4, 2.5 | yes |
+| 18  | Preference keys: Home sections, "Not now", migrated column ids   | new keys + data migration | 3.3, 5.1 | yes |
+
+Contract 2a is not in the plan's list of 18; it is the API half of §2.0 #15 ("a grant lists its eligible
+tasks and purchases", linked from the grant page) and is added here so story 4.10 has a contract.
+
+---
+
+### 1. `GET /api/attention` — Planned (story 3.2) 🔒
+
+Computes the Home "Needs attention" and "Tidy up" rows, the This-week critical line and the attention
+count, in one place. Read-only; no schema change. Rows are **complete** (never sampled) and carry
+parameters, not sentences: the client renders the text in the UI language.
+
+**Auth:** member or admin. All rows are household-wide (every user sees the same rows); only "Not now"
+snoozes are per user.
+
+**Query:** `includeSnoozed` (boolean, default `false`) — also return snoozed rows, flagged.
+
+**Response 200:**
+
+```json
+{
+  "today": "2026-10-06",
+  "count": 7,
+  "rows": [
+    {
+      "key": "N1:work_item:wi-1",
+      "rule": "N1",
+      "tier": "late",
+      "severity": "red",
+      "subject": { "type": "work_item", "id": "wi-1", "label": "Task A", "areaPath": ["Building", "Ground floor"] },
+      "date": "2026-10-05",
+      "amount": null,
+      "holdsUp": { "count": 12, "startingWithin14Days": 3 },
+      "params": { "status": "in_progress", "daysLate": 1, "vendorName": "Company A" },
+      "actions": ["mark_done", "reschedule"],
+      "snoozedUntil": null
+    }
+  ],
+  "tidyUp": [
+    { "key": "H2:invoice:inv-9", "rule": "H2", "tier": "tidy", "severity": "none",
+      "subject": { "type": "invoice", "id": "inv-9", "label": "Company B · 0042", "areaPath": null },
+      "date": null, "amount": 120.5, "holdsUp": null, "params": { "kind": "quotation" },
+      "actions": ["split"], "snoozedUntil": null }
+  ],
+  "criticalLine": {
+    "workItemId": "wi-7", "label": "Task B", "areaPath": ["Building", "Ground floor"],
+    "mustEndBy": "2026-10-20", "daysLeft": 14, "criticalCount": 10
+  },
+  "catchUp": { "lateTaskCount": 4 }
+}
+```
+
+| Field | Notes |
+| --- | --- |
+| `key` | Stable row key `<rule>:<subjectType>:<subjectId>` (N8 rows: `N8:budget_source:<id>`). Used by "Not now". |
+| `rule` | `N1`–`N6`, `N8`–`N12` (Needs attention), `H1`, `H2`, `H4` (Tidy up). Rules as in the plan §4.7, with these owner corrections: **no `H3`** (photos without an area are normal, §2.0 #24); `N7` does not exist. |
+| `tier` | `late` · `overdue` · `due` · `ready` · `follow_up` · `tidy` — the text tier label; never colour alone. |
+| `severity` | `red` · `amber` · `none`. `count` = rows with `red` or `amber`, after snoozes. The badge, the Home heading and the browser title use this number. |
+| `holdsUp` | N1/N2 only: successors (including milestone gates) that cannot start until the subject finishes, and how many of them start within 14 days. Same number as the task page and the Reschedule preview. |
+| `params` | Rule-specific render parameters (stored status values, day counts, names). |
+| `actions` | Up to two inline actions from `mark_done` · `start` · `reschedule` · `change_target` · `open` · `mark_paid` · `prepare_bank_report` · `convert` · `mark_delivered` · `continue` · `discard` · `split`. Each maps to an existing write endpoint; "Not now" is always available and is not listed. |
+| `criticalLine` | The first critical-path item not yet done, with its latest finish; `null` when no schedule exists. |
+| `catchUp` | Present when 3 or more rows are late tasks (opens the catch-up dialog). |
+
+**Ordering:** `red` before `amber`; within a tier, larger `holdsUp.count` first, then by `date`, oldest
+first. Four or more N2 rows with the same date are returned grouped (`rule: "N2"`, `subject.type:
+"group"`, `params.items[]`).
+
+**Not now:** stored in the user's preference `attention.snoozed` (contract 18) as `{ "<key>":
+"YYYY-MM-DD" }` (snoozed until, today + 7 days). The service filters snoozed keys and ignores expired
+ones.
+
+**Not rows (by decision):** "over budget" (Home's Pulse carries it), a grant at its maximum, system
+events, and standing conditions — an over-allocated funding source (`S1`) is reported by the money
+service (contract 2, `sources[].overAllocated`) and shown on Money only.
+
+**Errors:** `500 INTERNAL_ERROR` only. Every figure comes from the money service (ADR-039) and the
+projected dates of contract 4, so Home equals the page it links to.
+
+---
+
+### 2. Money-service fields — Planned (story 3.1) 🔒
+
+`GET /api/budget/overview` gains an additive `money` object; existing `overview` fields stay (derived
+from the money service) until their last consumer moves. Definitions: ADR-039.
+
+```json
+{
+  "overview": { "...existing fields...": "unchanged" },
+  "money": {
+    "leftToSpend": { "expected": -1200, "best": 9000, "worst": -11000, "verdict": "over_budget" },
+    "fundingTotal": 500000,
+    "expectedCost": { "expected": 520000, "best": 508000, "worst": 532000 },
+    "expectedGrants": { "expected": 40000, "best": 39500, "worst": 40000 },
+    "possibleGrants": [{ "id": "sp-3", "name": "Grant C", "status": "applied", "expected": 5000 }],
+    "paid": 180000,
+    "stillToPay": 20000,
+    "notYetPaid": { "expected": 340000, "low": 328000, "high": 352000 },
+    "notYetSplit": { "amount": 900, "recordCount": 2 },
+    "readyToSubmit": { "count": 1, "amount": 12000 },
+    "sources": [
+      { "id": "bs-1", "name": "Loan A", "sourceType": "bank_loan", "status": "active", "amount": 200000,
+        "allocated": 250000, "unallocated": 0, "overAllocated": 50000,
+        "paid": 140000, "submitted": 130000, "readyToSubmit": { "count": 1, "amount": 12000 } }
+    ],
+    "grants": [
+      { "id": "sp-1", "name": "Grant A", "status": "approved", "rate": 20, "eligibleCostCap": 60000,
+        "eligibleCost": 70000, "expected": { "expected": 12000, "best": 12000, "worst": 12000 },
+        "counted": true, "eligibleItemCount": 4, "reductionType": "percentage" }
+    ],
+    "byType": {
+      "work_items": { "expectedCost": 470000, "expectedGrants": 38000, "afterGrants": 432000 },
+      "household_items": { "expectedCost": 50000, "expectedGrants": 2000, "afterGrants": 48000 }
+    },
+    "byArea": [
+      { "areaId": "ar-1", "expectedCost": 120000, "expectedGrants": 13000, "afterGrants": 107000, "paid": 29000 }
+    ]
+  }
+}
+```
+
+(The amounts are synthetic and illustrate shape only; they are not internally consistent.)
+
+| Field | Rule |
+| --- | --- |
+| `leftToSpend.verdict` | **Strict (§2.0 #23):** `over_budget` when `expected < 0`; `on_budget` otherwise; `null` when there is no active funding source or the expected cost is 0. **No `tight` value exists.** Never contradicts the sign of `expected`. |
+| `best` / `worst` | Unlinked lines at the low / high end of their basis margin (own ±20%, professional ±10%, offer ±5%, invoice 0%); linked lines at face value; grants recomputed per scenario. |
+| `expectedGrants` | `approved` and `received` grants only, percentage of the expected cost of their **linked** items (category filter optional), capped at `eligibleCostCap × rate`. `possibleGrants` lists `eligible` / `applied` grants, never added. |
+| `grants[].eligibleCostCap` | `subsidy_programs.maximum_amount` (the eligible-cost cap). `reductionType` is returned so the UI can show legacy `fixed` grants read-only; the UI never offers `fixed`. |
+| `sources[]` | Per-source figures keep the Rail A / Rail B aggregation and ADR-036 scoping. `overAllocated > 0` is the standing condition S1. |
+| `byArea` | Every area that has cost in its subtree; roll-up rule: an area counts its own items and all descendants'. Grants pro rata over eligible lines. |
+| `readyToSubmit` | Items `pending` or `paid`, not `claimed`, funded by `bank_loan` / `credit_line`: the same set the bank report's draw-down step lists (one shared predicate). |
+
+`GET /api/budget/breakdown` gains, per item row, `expectedCost`, `expectedGrant` (pro rata) and
+`afterGrants`, computed by the same service, so the rows sum to `money.expectedCost` and
+`money.expectedGrants`.
+
+**Errors:** `500 INTERNAL_ERROR`. **Security:** read-only aggregate of all money data; same audience as
+today's overview (member or admin).
+
+---
+
+### 2a. `PUT /api/subsidy-programs/:id/items` — Planned (story 4.10) 🔒
+
+Sets the eligible items of a grant from the grant page (replaces the full set; idempotent).
+
+**Request:**
+
+```json
+{ "workItemIds": ["wi-1", "wi-2"], "householdItemIds": ["hi-4"] }
+```
+
+Both arrays required (may be empty), unique ids, at most 500 each.
+
+**Response 200:** `{ "workItemIds": [...], "householdItemIds": [...], "expected": { "expected": 0, "best": 0, "worst": 0 } }`
+
+**Errors:** `400 VALIDATION_ERROR` (shape, duplicates, an id that does not exist — `details.missingWorkItemIds`,
+`details.missingHouseholdItemIds`); `404 NOT_FOUND` (grant). Runs in one transaction over
+`work_item_subsidies` / `household_item_subsidies`; the existing per-item endpoints
+(`/api/work-items/:id/subsidies`, `/api/household-items/:id/subsidies`) stay.
+
+---
+
+### 3. `POST /api/schedule` with `overrides` — Planned (story 5.3) 🔒
+
+The endpoint stays **read-only** (ADR-014). A new optional field previews not-yet-saved changes:
+
+```json
+{
+  "mode": "cascade",
+  "anchorWorkItemId": "wi-1",
+  "overrides": [{ "workItemId": "wi-1", "endDate": "2026-10-30" }, { "workItemId": "wi-2", "durationDays": 5 }]
+}
+```
+
+| Field | Rule |
+| --- | --- |
+| `overrides` | Optional, 1–50 entries, unique `workItemId`. Each entry sets at least one of `startDate`, `endDate` (`YYYY-MM-DD`), `durationDays` (integer 0–3650). Applied in memory before the engine runs; nothing is persisted. |
+
+**Response:** unchanged `ScheduleResponse`, plus `impact`: `{ "movedItems": [{ "workItemId", "previousEndDate", "newEndDate", "deltaDays" }], "milestones": [{ "milestoneId", "previousProjectedDate", "newProjectedDate" }] }` — what the preview changes compared with the schedule without overrides (the ReschedulePanel's impact list).
+
+**Errors:** existing ones, plus `400 VALIDATION_ERROR` for an override that names an unknown work item
+(`details.workItemIds`) or sets `startDate` after `endDate`. A cycle introduced only by an override
+cannot occur (overrides change dates, not dependencies).
+
+---
+
+### 4. Late and planned dates; one date source — Planned (story 0.8) 🔒
+
+**Engine semantics (decision).** Today `autoReschedule` (`schedulingEngine.ts`, step 7) **persists** the
+CPM dates including the "today floor" (Rules 2/3), so a late task's stored `start_date` is overwritten with
+the day the reschedule ran and the planned date is lost; the list then shows stored dates while the
+timeline shows freshly scheduled ones (D-15, D-38). From story 0.8:
+
+1. `autoReschedule` persists dependency-driven dates **without** the today floor. Stored
+   `start_date` / `end_date` are the **planned** dates.
+2. The today floor becomes a **read-time projection** computed by one function, used by the timeline,
+   the work-item list and detail, Home (contract 1) and the calendar feed.
+3. Dates already floored before story 0.8 cannot be recovered (no history of them exists); they are
+   treated as planned dates from then on.
+
+**Additive fields** on `TimelineWorkItem` (`GET /api/timeline`), `WorkItemSummary` (`GET /api/work-items`)
+and `WorkItemDetail` (`GET /api/work-items/:id`):
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `startDate`, `endDate` | string \| null | **Planned** dates (stored, unclamped). Unchanged field names; meaning made explicit. |
+| `projectedStartDate`, `projectedEndDate` | string \| null | Dates after the today floor and its cascade; equal to the planned dates when nothing is late. |
+| `isLate` | boolean | The projection moved the item (not started with planned start < today, or in progress with planned end < today and no actual end). Same definition as the engine's `ScheduledItem.isLate`. |
+| `lateDays` | integer \| null | Days between planned and projected date for the late edge. |
+| `isHeldUp` | boolean | Not late itself, but its projection moved because an unfinished predecessor is late. |
+
+Milestones in `GET /api/timeline` gain `projectedDate`, `isLate`, `lateDays`, `isEarly`, `earlyDays`.
+
+**Errors:** none new. ADR-014 is amended when story 0.8 lands (see its Deviation Log).
+
+---
+
+### 5. Diary entry rules — Planned (story 2.1) 🔒
+
+Changes to `POST /api/diary-entries`, `PATCH /api/diary-entries/:id` and
+`PATCH /api/diary-entries/:id/promote` (ADR-020, ADR-022):
+
+| Rule | Contract change |
+| --- | --- |
+| **Type changeable until saved** | `PATCH /api/diary-entries/:id` accepts `entryType` (a manual type) while `status = 'draft'`. On a saved entry it returns `400 VALIDATION_ERROR` (`details.field = "entryType"`). Type-specific metadata keys that the new type does not know are dropped on change. |
+| **An entry saves with a title alone (§2.0 #21)** | A saved entry (create with `status: 'saved'`, or promote) needs **at least one of** a non-blank `title`, a non-blank `body`, or one photo. `body` may be omitted or empty (stored as `''`, the column is `NOT NULL`). Supersedes the plan's narrower "text optional with photos". Type-specific required metadata is unchanged. |
+| **Draft on first content** | Unchanged API (`status: 'draft'`); the capture screen creates the draft on the first photo or character (client rule). |
+| **Same-date-and-title lookup** | New `GET /api/diary-entries/lookup?entryDate=YYYY-MM-DD&title=<text>` → `200 { "matches": [{ "id", "entryType", "title", "status", "photoCount" }] }` (manual entries only, drafts included, title compared case- and umlaut-folded as in contract 6, max 5). Powers "Add to that entry instead". `400 VALIDATION_ERROR` for a missing/invalid parameter. |
+| **Editable entry date** | Unchanged: `entryDate` is accepted on update for manual entries, including saved ones that are not signature-locked. |
+| **Site visit Start and End (§2.0 #10)** | `site_visit` metadata accepts `workStart` / `workEnd` (`HH:MM`, as `daily_log` today); the duration is derived, never stored. |
+
+**Errors:** existing (`403 IMMUTABLE_ENTRY` for locked or automatic entries, `409 ALREADY_SAVED`), plus
+the `400` cases above.
+
+---
+
+### 6. `GET /api/search` — Planned (story 1.4) 🔒
+
+One aggregator for the command search.
+
+**Query:** `q` (required, 2–100 characters after trimming), `types` (optional, comma-separated subset of
+the group types below), `limit` (per group, default 5, max 20).
+
+**Matching:** case- and umlaut-folded substring match. A deterministic SQLite function `fold(text)` is
+registered on the better-sqlite3 connection (db plugin): lower-case, `ä→a`, `ö→o`, `ü→u`, `ß→ss`, and the
+digraphs `ae→a`, `oe→o`, `ue→u`, so "Müller", "Mueller" and "muller" fold alike and "fussboden" finds
+"Fußboden". The query is folded the same way; `LIKE` wildcards in it are escaped. Full scans are
+acceptable at this scale (no FTS index; revisit only if a search exceeds 200 ms on a realistic dataset).
+
+**Response 200:**
+
+```json
+{
+  "query": "muller",
+  "groups": [
+    { "type": "vendor", "total": 2, "status": "ok",
+      "items": [{ "id": "v-1", "label": "Company A", "sublabel": "Drywall", "matchedField": "name",
+                  "phone": "+49 000 000000", "areaPath": null, "parent": null }] },
+    { "type": "paperless_document", "total": 0, "status": "unavailable", "items": [] }
+  ]
+}
+```
+
+| Group `type` | Fields searched | Notes |
+| --- | --- | --- |
+| `work_item` | title, description | `areaPath` set |
+| `milestone` | title, description | |
+| `household_item` | name, description | `areaPath` set |
+| `invoice` | invoice number, notes, the company's name | offers included (`sublabel` names the kind) |
+| `vendor` | name, trade name, phone, email, contact persons' names, phones, emails | `phone` = company phone, else the first contact person's |
+| `diary_entry` | title, body (manual, saved entries only) | |
+| `area` | name, description | `areaPath` = ancestors |
+| `budget_line` | description | `parent` = the owning work item or household item |
+| `paperless_document` | Paperless full-text search (only when configured) | proxied; a failure or timeout (3 s) sets `status: "unavailable"`, never fails the request |
+
+- Items carry entity type and id only; the client builds URLs with the route map's `routeUrl()`
+  (ADR-038), never from strings in the response.
+- **Glossary aliases and destinations** ("Gantt" → Schedule, former names) are matched **client-side**
+  from NavConfig and the glossary; the server does not know UI labels.
+
+**Errors:** `400 VALIDATION_ERROR` (missing or too short/long `q`, unknown `types` value).
+**Security:** read-only across all entity types; parameterised queries only; the Paperless call reuses
+the existing proxy and never exposes the token.
+
+---
+
+### 7. `PATCH /api/photos/tags` (bulk tags) — Planned (story 2.7) 🔒
+
+**Decision: the bulk endpoint is still needed.** §2.0 #24 drops the "Unsorted" mode, the banner and the
+Tidy-up row, but keeps **in-place area tagging**: photos without an area show as a neutral "No area"
+group, and the user can multi-select photos there (or in any spot) and set an area or orientation in one
+step. One request is needed because (a) the signature lock (`403 IMMUTABLE_ENTRY` on photos of a saved,
+signed entry) must be checked for the whole selection **before** anything changes, so a selection is
+never left half-tagged, and (b) the action needs a single Undo, which restores each photo's previous
+tags — values that differ per photo, so the request takes per-photo values.
+
+**Request:**
+
+```json
+{ "items": [{ "photoId": "p-1", "areaId": "ar-2" }, { "photoId": "p-2", "areaId": "ar-2", "orientationId": null }] }
+```
+
+| Field | Rule |
+| --- | --- |
+| `items` | 1–200 entries, unique `photoId`. |
+| `areaId`, `orientationId` | Each optional; at least one present per item. `null` clears the tag; an absent key leaves it unchanged. |
+
+**Response 200:** `{ "updated": 2, "previous": [{ "photoId": "p-1", "areaId": null, "orientationId": "or-1" }, ...] }` — `previous` is what the client sends back for Undo.
+
+**Errors (all-or-nothing, one transaction):** `400 VALIDATION_ERROR` (shape; unknown `areaId` /
+`orientationId` → `details.unknownAreaIds`, `details.unknownOrientationIds`); `404 NOT_FOUND`
+(`details.missingPhotoIds`); `403 IMMUTABLE_ENTRY` (`details.lockedPhotoIds`). The single-photo
+`PATCH /api/photos/:id` stays for the viewer's "Edit tags".
+
+---
+
+### 8. Companies list fields — Planned (stories 1.7, 4.12) 🔒
+
+`GET /api/vendors` list items gain (additive; existing query parameters unchanged):
+
+| Field | Story | Meaning |
+| --- | --- | --- |
+| `phoneDisplay` | 1.7 | `{ "value": string, "source": "company" \| "contact", "contactName": string \| null }` or `null` — the company's phone, else the first contact person's |
+| `contactCount` | 1.7 | number of contact persons |
+| `lastOnSite` | 1.7 | date of the latest saved manual diary entry that names the company (`metadata.vendorId`), or `null` |
+| `stillToPay` | 4.12 | ADR-039 "Still to pay" for the company's offers and invoices (`claimed` never counts — fixes D-06) |
+| `offers` | 4.12 | `{ "count": number, "amount": number, "remaining": number }` (Remaining on offer) |
+| `paid` | 4.12 | ADR-039 "Paid" for the company |
+
+`sortBy` gains `still_to_pay` and `last_on_site`. `GET /api/vendors/:id` (`VendorDetail`) gains the same
+fields; its `outstandingBalance` stays, derived, until the client stops reading it.
+**Errors:** unchanged.
+
+---
+
+### 9. `GET /api/integrations/status` — Planned (story 1.10) 🔒
+
+Read-only status for Settings › Integrations — **the only screen that shows environment-variable names**.
+
+**Auth:** **admin only** — `403 FORBIDDEN` for members.
+
+**Query:** `probe` (boolean, default `false`) — also test reachability of Paperless-ngx (and the LLM
+provider) with a 3 s timeout each.
+
+**Response 200:**
+
+```json
+{
+  "paperless": { "configured": true, "reachable": true, "baseUrlHost": "paperless.example.local", "externalUrlSet": true, "filterTag": "house", "env": ["PAPERLESS_URL", "PAPERLESS_API_TOKEN", "PAPERLESS_EXTERNAL_URL", "PAPERLESS_FILTER_TAG"] },
+  "llm": { "configured": true, "reachable": null, "provider": "openai", "model": "model-x", "env": ["LLM_BASE_URL", "LLM_API_KEY", "LLM_MODEL", "LLM_PROVIDER", "LLM_REQUEST_TIMEOUT_MS", "LLM_MAX_TOKENS"] },
+  "oidc": { "configured": false, "jitProvisioning": false, "env": ["OIDC_ISSUER", "OIDC_CLIENT_ID", "OIDC_CLIENT_SECRET", "OIDC_JIT_PROVISIONING"] },
+  "dav": { "externalUrlSet": true, "env": ["EXTERNAL_URL"] },
+  "backups": { "dir": "/backups", "cadence": "0 2 * * *", "retention": 10, "lastBackupAt": "2026-10-05T02:00:03Z", "env": ["BACKUP_DIR", "BACKUP_CADENCE", "BACKUP_RETENTION"] },
+  "money": { "currency": "EUR", "vatRate": 0.19, "env": ["CURRENCY", "VAT_RATE"] },
+  "diary": { "autoEvents": true, "draftRetentionDays": 30, "env": ["DIARY_AUTO_EVENTS", "DIARY_DRAFT_RETENTION_DAYS"] },
+  "photos": { "storagePath": "/app/data/photos", "maxFileSizeMb": 20, "env": ["PHOTO_STORAGE_PATH", "PHOTO_MAX_FILE_SIZE_MB"] },
+  "proxy": { "trustProxy": "false", "secureCookies": true, "externalUrl": "https://house.example.com", "env": ["TRUST_PROXY", "SECURE_COOKIES", "EXTERNAL_URL"] }
+}
+```
+
+**Never returned:** secrets (`PAPERLESS_API_TOKEN`, `LLM_API_KEY`, `OIDC_CLIENT_SECRET`), full upstream
+URLs with credentials, or tokens of any kind. `reachable` is `null` unless `probe=true`.
+**Errors:** `403 FORBIDDEN`; `500 INTERNAL_ERROR`. A failing probe is reported as `reachable: false`,
+never as an error.
+
+---
+
+### 10. Area counts and area summary — Planned (stories 1.11, 5.7) 🔒
+
+**`GET /api/areas?include=counts`** (story 1.11): each area gains
+
+```json
+{ "counts": { "workItems": 3, "householdItems": 1, "photos": 40,
+              "subtree": { "workItems": 19, "householdItems": 6, "photos": 410 } } }
+```
+
+`subtree` counts the area and all its descendants (roll-up rule 1). Without `include=counts` the response
+is unchanged. The delete dialog uses the existing `409 AREA_IN_USE` details for the blocking lists.
+
+**`GET /api/areas/:id/summary`** (story 5.7):
+
+```json
+{
+  "area": { "id": "ar-2", "name": "Ground floor", "ancestors": [{ "id": "ar-1", "name": "Building" }] },
+  "counts": { "workItems": { "total": 19, "open": 11, "late": 4 }, "photos": { "total": 410, "latestDate": "2026-09-29" }, "vendors": 5 },
+  "nowAndNext": [{ "type": "work_item", "id": "wi-1", "label": "Task A", "status": "in_progress", "isLate": true, "isHeldUp": false, "holdsUpCount": 12 }],
+  "latestFromSite": [{ "diaryEntryId": "de-1", "entryDate": "2026-09-29", "title": "Drywall", "photoCountHere": 6 }],
+  "vendorsHere": [{ "id": "v-1", "name": "Company A", "phoneDisplay": { "value": "+49 000 000000", "source": "company", "contactName": null }, "workItemCount": 4 }],
+  "children": [{ "id": "ar-5", "name": "Kitchen", "photoCount": 60 }],
+  "ancestorContext": { "workItems": 0, "householdItems": 0 },
+  "cost": { "expectedCost": 120000, "paid": 29000, "expectedGrants": 13000 }
+}
+```
+
+Roll-up rules (stated once, used everywhere): (1) an area counts its own items and all descendants';
+(2) items booked on an **ancestor** are returned as `ancestorContext` and never added; (3) diary entries
+and photos attach to areas through photo tags, so an entry can appear on several areas. `cost` comes
+from the money service (ADR-039). Lists are capped (`nowAndNext` 10, `latestFromSite` 3, `vendorsHere` 10);
+each links to its filtered home list.
+**Errors:** `404 NOT_FOUND`.
+
+---
+
+### 11. Status Undo by snapshot — Planned (story 1.3) 🔒
+
+Undo restores the **previous values**, not a reverse transition, because a status change can fill actual
+dates, trigger `autoReschedule` and write events.
+
+**Producing a token.** These existing write endpoints add an `undo` object to their 200 response when the
+request changed a status (or an actual date, via a date chip):
+`PATCH /api/work-items/:id`, `PATCH /api/household-items/:id`, `PATCH /api/milestones/:id`,
+`PATCH /api/vendors/:vendorId/invoices/:invoiceId`, `PATCH /api/invoices/:invoiceId/deposits/:id`
+(and its vendor-scoped twin),
+`PATCH /api/subsidy-programs/:id`, and the diary defect status (`metadata.resolutionStatus`).
+
+```json
+{ "workItem": { "...": "..." }, "undo": { "token": "u_6f1c…", "expiresAt": "2026-10-06T09:00:30Z" } }
+```
+
+**`POST /api/undo/:token`** → `200 { "restored": [{ "type": "work_item", "id": "wi-1" }], "retractedEventIds": ["de-77"] }`
+
+- The snapshot holds the before-values of every row the operation changed (the subject, rescheduled work
+  items, household-item delivery dates) and the ids of the system events it wrote. Restoring writes the
+  before-values in one transaction and retracts those events (ADR-040 W4) — so A→B→A leaves no events.
+- Snapshots live **in server memory** (single container, ADR-003), keyed by token, bound to the user,
+  single use, discarded after `UNDO_WINDOW_MS` (shared constant, initially 30 s) or on restart. No schema.
+
+**Errors:** `404 NOT_FOUND` (unknown, expired, used, or another user's token); `409 CONFLICT` when a
+row in the snapshot changed after the operation (`details.changed: [{ type, id }]`) — nothing is restored.
+
+---
+
+### 12. `GET /api/diary-entries/related` — Planned (stories 4.12, 5.4, 5.5) 🔒
+
+The "Site diary" tab of a task, purchase or company: **derived** from data that exists (O2 stays out, so
+there are no explicit links).
+
+**Query:** `entityType` (`work_item` · `household_item` · `vendor`, required), `entityId` (required),
+`page`, `pageSize` (ADR-012).
+
+**Response 200:** paginated `{ items: [{ ...DiaryEntrySummary, "reasons": ["vendor", "area_and_date"] }], pagination }`,
+manual **saved** entries only, newest first.
+
+| Subject | An entry is related when |
+| --- | --- |
+| `vendor` | `metadata.vendorId` (daily log) names the company, or a delivery's free-text `metadata.vendor` equals the company name after folding (contract 6) |
+| `work_item` | its company is the task's assigned company and the entry date lies in the task's actual-or-planned window; **or** one of its photos is tagged with the task's area (or a descendant) within that window |
+| `household_item` | a delivery entry naming its company (as above) within its delivery window; or a photo tagged with its area within that window |
+
+`reasons` lets the UI label the tab "from company, photo tags and dates". **Errors:** `400
+VALIDATION_ERROR`; `404 NOT_FOUND` (subject).
+
+---
+
+### 13. `GET /api/vendors/:id/relations` — Planned (story 4.12) 🔒
+
+Everything that names a company, for the company page's Work, Payments and Site diary tabs.
+
+**Query:** `sections` (optional, comma-separated, default all), `limit` per section (default 50, max 200).
+
+```json
+{
+  "workItems": { "total": 4, "items": [{ "id": "wi-1", "title": "Task A", "status": "in_progress", "areaPath": ["Building"] }] },
+  "householdItems": { "total": 1, "items": [{ "id": "hi-1", "name": "Purchase A", "status": "planned" }] },
+  "invoices": { "total": 6, "items": [{ "id": "inv-1", "kind": "quotation", "number": "0042", "amount": 3000, "status": "quotation", "paid": 1000, "stillToPay": 0, "remainingOnOffer": 2000 }] },
+  "budgetLines": { "total": 3, "items": [{ "id": "bl-1", "description": "Line A", "parent": { "type": "work_item", "id": "wi-2", "label": "Task B" }, "expectedCost": 800 }] },
+  "diary": { "total": 9, "latestDate": "2026-09-29" },
+  "totals": { "paid": 5000, "stillToPay": 1200 }
+}
+```
+
+Sources: `work_items.assigned_vendor_id`, `household_items.vendor_id`, `invoices.vendor_id`,
+`work_item_budgets.vendor_id`, `household_item_budgets.vendor_id`, and contract 12 for the diary count.
+Money figures from the money service. **Errors:** `400 VALIDATION_ERROR`; `404 NOT_FOUND`.
+
+---
+
+### 14. `POST /api/source-reports/batches/:batchId/revert` — Planned (story 4.11) 🔒
+
+Reverts a bank-report submission: every invoice and deposit that `POST /api/source-reports/mark-claimed`
+moved to `claimed` returns to the status it had before.
+
+- `POST /api/source-reports/mark-claimed` gains `batchId` (UUID) in its response; every system event of
+  that call carries `metadata.batchId` and `metadata.from` (ADR-040 W5).
+- The revert reads the batch's events to know each item's previous status (`pending` or `paid`). No schema.
+
+**Response 200:** `{ "batchId": "…", "restoredInvoiceIds": [...], "restoredDepositIds": [...] }`. The revert
+writes its own events (`claimed → pending|paid`, `metadata.revertOf = batchId`).
+
+**Errors (all-or-nothing):** `404 NOT_FOUND` — no events carry this `batchId` (unknown batch, or it was
+submitted while `DIARY_AUTO_EVENTS=false`); `409 CONFLICT` — an item is no longer `claimed`, or the batch
+was already reverted (`details.items: [{ type, id, status }]`).
+
+---
+
+### 15. `GET /api/paperless/documents/:id/prefill` — Planned (story 4.9) 🔒
+
+Document-first invoice creation **without AI**: pre-fills the New invoice / New offer dialog from
+Paperless metadata.
+
+**Response 200:**
+
+```json
+{
+  "documentId": 42,
+  "title": "Invoice 0042",
+  "invoiceDate": "2026-01-15",
+  "correspondent": "Company A",
+  "suggestedVendor": { "id": "v-1", "name": "Company A", "match": "exact_folded" },
+  "vendorCandidates": []
+}
+```
+
+`invoiceDate` = the document's `created` date. Vendor matching uses the `fold()` function of contract 6:
+an exact folded name match wins (`match: "exact_folded"`); otherwise a single folded substring match
+(`"contains"`); several candidates → `suggestedVendor: null` and up to 5 `vendorCandidates`.
+**Errors:** as `GET /api/paperless/documents/:id` (`404 NOT_FOUND`, `503 PAPERLESS_NOT_CONFIGURED`,
+`502 PAPERLESS_UNREACHABLE`, `502 PAPERLESS_ERROR`). The document content is not returned.
+
+---
+
+### 16. `expectedCost` on `GET /api/work-items` — Planned (story 5.1) 🔒
+
+`WorkItemSummary` gains `expectedCost: number | null` — ADR-039 "Expected cost" of the task's lines
+(linked lines at face value, unlinked at planned gross), `null` when the task has no lines — and
+`sortBy` gains `expected_cost` (nulls last). Computed for the whole page in one query through the money
+service (no N+1). Contract 4's date fields are added to the same summary.
+
+---
+
+### 17. `GET /api/history` + event metadata — Planned (stories 2.4, 2.5) 🔒
+
+**Query:**
+
+| Parameter | Meaning |
+| --- | --- |
+| `page`, `pageSize` | ADR-012 |
+| `type` | comma-separated automatic entry types (`work_item_status`, `invoice_status`, `subsidy_status`, `milestone_delay`, `invoice_created`) |
+| `entityType`, `entityId` | one object's history (the History tab); `entityType` from `DIARY_SOURCE_ENTITY_TYPES` |
+| `batchId` | one bank-report batch |
+| `dateFrom`, `dateTo` | entry-date range |
+| `q` | folded search over subject labels |
+| `includeDiary` | `true` also returns people's saved diary entries as `kind: "diary"` rows (the old "All" mode) |
+| `includeHidden` | admin only: disable display rules R1/R2 (diagnostics) |
+
+**Response 200:** paginated, newest first:
+
+```json
+{
+  "items": [
+    {
+      "kind": "event",
+      "id": "de-77",
+      "entryType": "invoice_status",
+      "date": "2026-09-30",
+      "createdAt": "2026-09-30T10:02:11Z",
+      "actor": { "id": "u-1", "displayName": "User A" },
+      "subject": { "type": "invoice", "id": "inv-1", "label": "Company A · 0042", "exists": true },
+      "params": { "v": 1, "event": "status_changed", "from": "paid", "to": "claimed", "batchId": "b-1" },
+      "legacyText": null,
+      "repeat": null,
+      "revertible": true
+    }
+  ],
+  "pagination": { "page": 1, "pageSize": 25, "totalItems": 1, "totalPages": 1 }
+}
+```
+
+- `params` is the stored `metadata` (ADR-040 §2); the client renders the sentence from it in the UI
+  language. `legacyText` (`{ title, body }`) is set only for `event: "legacy"` rows.
+- `subject.label` is the live name when the subject exists, else the snapshot.
+- `repeat` = `{ count, firstAt, lastAt }` when exact repeats were collapsed (R2); R1 hides delay events
+  after a milestone was reached. Counts in `pagination` are after R1/R2.
+- `revertible` = true on the newest row of a bank-report batch that contract 14 can revert.
+
+**Data-only migration (story 2.4):** backfills `metadata` for legacy automatic rows and re-links deposit
+events (ADR-040 §5). No schema change. The diary list (`GET /api/diary-entries`) is unchanged; the site
+diary passes `automatic=false`, and its `?filterMode` URLs are mapped to `/history` (Route Map).
+
+**Errors:** `400 VALIDATION_ERROR`; `403 FORBIDDEN` (`includeHidden` by a member).
+
+---
+
+### 18. Preference keys — Planned (stories 3.3, 5.1) 🔒
+
+`/api/users/me/preferences` (unchanged endpoints) gains well-known keys, validated server-side (known
+keys only; other keys keep today's free-form behaviour):
+
+| Key | Value (JSON string) | Story |
+| --- | --- | --- |
+| `home.hiddenSections` | array of `needs-attention` · `tidy-up` · `this-week` · `pulse` · `latest-from-site` | 3.3 |
+| `attention.snoozed` | object `{ "<row key>": "YYYY-MM-DD" }`, at most 500 keys; expired keys pruned on write | 3.2, 3.3 |
+| `table.<pageKey>.columns` | unchanged key; column ids renamed where columns are renamed | 5.1 |
+
+Validation: value must parse as the documented shape and stay under 16 KB, else `400 VALIDATION_ERROR`.
+
+**Migration (data-only, no schema change):** a SQL migration maps `dashboard.hiddenCards` (old card ids)
+to `home.hiddenSections` (the card → section map is fixed in story 3.3), and a later one renames column ids
+inside `table.*.columns` values (the old → new id map is fixed in story 5.1). Old keys are left in place
+(nothing is deleted) and are no longer read. `theme` and `locale` are unchanged; with no `locale`
+preference the client follows the browser language (§2.0 #16).
+
+---
+
 ## Deviation Log
 
 This log records where the page drifted from the implementation and how the drift was resolved. It
@@ -11103,3 +11746,4 @@ in place.
 | 2026-10-02 | Password-Hashing Queue (new); error tables of `GET /api/health/ready`, `POST /api/auth/setup`, `POST /api/auth/login`, `POST /api/users/me/password`, `POST /api/users`; Error Codes (`RATE_LIMIT_EXCEEDED`)                                                                                                                                                                             | PR #2170 round 2. The scrypt queue is now capped at 50 waiters, and `PasswordHashingBusyError` returns `429 RATE_LIMIT_EXCEEDED` from every endpoint that hashes or verifies a password. No error table listed that 429. The login table also lacked the existing `423 ACCOUNT_LOCKED` and rate-limit `429` rows.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  | Added the Password-Hashing Queue subsection, a 429 row on each affected table, the missing login 423 and 429 rows, and the widened Error Codes description.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
 | 2026-10-01 | User Response Shape                                                                                                                                                                                                                                                                                                                                                                      | Issue #2123. The note under the shape said `shared/src/types/user.ts` types `oidcLinked` as optional (`oidcLinked?: boolean`) for fixture compatibility, that clients treat an absent value as `false`, and that #2123 tracked making it required.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 | Code changed, note rewritten. `oidcLinked: boolean` is now required in the shared type and every fixture supplies it; the note now says so. The response shape itself is unchanged (the server always emitted the field). Source of truth: `shared/src/types/user.ts`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
 | 2026-10-02 | Diary entry response shape (`sourceEntityType`); `GET /api/auth/oidc/callback` (error responses)                                                                                                                                                                                                                                                                                         | PR #2171 review. The diary shape typed `sourceEntityType` as `string \| null`, but the shared `DiaryEntrySummary` types it `DiarySourceEntityType \| null`, and PR #2171 removed the client's raw-value fallback for unknown types on the strength of that union. The OIDC redirect table listed the codes, but nothing said the set is a shared, compile-time contract.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           | Shape now reads `DiarySourceEntityType \| null` with its members. The OIDC section names `OIDC_LOGIN_ERROR_CODES` as the code set and says unknown codes render no banner. Source of truth: `shared/src/types/diary.ts`, `shared/src/types/user.ts`, `server/src/routes/oidc.ts` (`loginErrorPath`).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
+| 2026-10-08 | Diary entry response shape (`sourceEntityType`) | EPIC-19 planning (ADR-040). The shape types `sourceEntityType` as `DiarySourceEntityType \| null` (`work_item`, `invoice`, `milestone`, `budget_source`, `subsidy_program`), but `onDepositStatusChanged` in `server/src/services/diaryAutoEventService.ts` writes deposit status events with `source_entity_type = 'invoice_deposit'` and the deposit id, so `GET /api/diary-entries` can return a value outside the documented union (defect D-16). | Code is wrong; the union is right. Not fixed by this wiki pass: planned story 2.4 (ADR-040 §3) writes deposit events as `invoice` + `metadata.depositId`, and its data-only migration re-links the legacy `invoice_deposit` rows. Until then, clients must tolerate the extra value. Source of truth: `shared/src/types/diary.ts` (`DIARY_SOURCE_ENTITY_TYPES`). |

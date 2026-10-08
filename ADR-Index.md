@@ -36,3 +36,6 @@ Architectural Decision Records for the Cornerstone project. Each ADR documents a
 | [ADR-035](ADR-035-OIDC-Account-Linking)                     | OIDC Account Linking by Verified Email, No Self-Registration               | Accepted |
 | [ADR-036](ADR-036-Scoped-Projections-And-Predicate-Scope)   | Scoped Projections and Predicate Scope: Ship Wider-Scope Predicates        | Accepted |
 | [ADR-037](ADR-037-Backup-Archive-Format-And-In-Place-Restore) | Backup Archive Format v2 and In-Place Restore with Crash Recovery          | Accepted |
+| [ADR-038](ADR-038-Information-Architecture-v2)              | Information Architecture v2: Sidebar Navigation, Shared Route Map, Kept URLs | Accepted (planned — EPIC-19 UX restructure) |
+| [ADR-039](ADR-039-One-Money-Service)                        | One Money Service: Single "Left to Spend" with Strict Verdict              | Accepted (planned — EPIC-19 UX restructure) |
+| [ADR-040](ADR-040-System-Events)                            | System Events: Metadata Parameters, Write-Time De-duplication, Backfill    | Accepted (planned — EPIC-19 UX restructure) |

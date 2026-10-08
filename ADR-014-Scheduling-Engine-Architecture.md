@@ -2,7 +2,7 @@
 
 ## Status
 
-Accepted
+Accepted. See the Deviation Log: server-side `autoReschedule` persists dates, which this ADR does not describe.
 
 ## Context
 
@@ -160,3 +160,9 @@ The service reads all work items and dependencies from the database, runs the al
 - **Calendar integration**: The scheduling engine could later account for non-working days (weekends, holidays) by adjusting duration calculations. This is not needed for the initial implementation.
 - **Resource leveling**: If resource constraints are added in the future, the engine interface can be extended without changing the API contract.
 - **What-if analysis**: The read-only nature of the scheduling response naturally supports scenario planning (run scheduling with different parameters without committing changes).
+
+## Deviation Log
+
+| Date       | Section | Deviation | Resolution |
+| ---------- | ------- | --------- | ---------- |
+| 2026-10-08 | Decision (read-only endpoint) | The ADR describes scheduling only as the read-only `POST /api/schedule`. The code also has `autoReschedule` (`server/src/services/schedulingEngine.ts`), called from the dependency, work-item and household-item services after writes, which **persists** the CPM dates — including the Rule 2/3 "today floor" — into `work_items.start_date` / `end_date`, and calls `onMilestoneDelayed` on every run while a milestone's projected end exceeds its target. Consequences: a late task's planned date is overwritten (D-15), lists and the timeline can show different dates (D-38), and delay events repeat (ADR-040). | ADR was incomplete; the behaviour is intended to change. Planned — EPIC-19 (UX restructure) story 0.8, contract 4 in [API Contract › EPIC-19](API-Contract#epic-19-ux-restructure-planned-contracts): `autoReschedule` persists dates without the today floor, and the floor becomes a read-time projection (`projectedStartDate`, `projectedEndDate`, `isLate`). This ADR gets its amendment section when story 0.8 lands. |
