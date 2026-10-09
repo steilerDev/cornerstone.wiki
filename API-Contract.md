@@ -3269,7 +3269,7 @@ interface VendorDetailResponse extends VendorResponse {
 **Notes on computed fields:**
 
 - `invoiceCount` is the total number of invoices for this vendor (all statuses).
-- `outstandingBalance` is the sum of `amount` for all invoices with status `pending` or `claimed`. Returns `0` if no outstanding invoices exist.
+- `outstandingBalance` is ADR-039 "Still to pay": pending invoices minus their non-refund progress payments, plus pending progress payments (also on offers). Paid and claimed (submitted) invoices never count. Uses the same helper as the Invoices page open-payable figure. Returns `0` if nothing is left to pay. (changed in #2194, D-06; previously summed `pending` + `claimed` invoice amounts)
 
 ---
 
