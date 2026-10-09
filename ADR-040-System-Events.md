@@ -83,14 +83,17 @@ applies, in order:
 | W4   | Undo by snapshot (contract 11): the snapshot lists the event ids its operation wrote                                                                                                              | restoring the snapshot retracts exactly those rows                     |
 | W5   | bank-report submission (`POST /api/source-reports/mark-claimed`)                                                                                                                                  | every event of the call carries the same `batchId` (UUID), used by the revert (contract 14) |
 
-- `UNDO_WINDOW_MS` is one constant in `shared/` (initially 30 000 ms); the client's Undo toast must close
+- `UNDO_WINDOW_MS` is one constant in `shared/` (30 000 ms, owner decision); the client's Undo toast must close
   before it.
 - **W3/W4 are the only deletions** of event rows, and they can only reach a row younger than the Undo
   window that the same user's undone action created. Legacy rows are never deleted (Q20).
 - Fire-and-forget stays (ADR-020 §3): the de-dup reads, the retraction and the insert run inside the
   writer's own `try`; a failure is logged and never fails the primary write.
-- `DIARY_AUTO_EVENTS=false` keeps its meaning: nothing is written (and so a bank-report batch written
-  while it was off cannot be reverted through History).
+- **System events are always written** (owner decision, EPIC-21 approval). The `DIARY_AUTO_EVENTS`
+  environment variable is removed in #2223 (story 2.4); after that, a stale value left in a deployment
+  has no effect. Every bank-report batch therefore carries events and can be reverted through History.
+  A batch submitted before #2223 while the variable was `false` has no events and stays unrevertable
+  (`404` on contract 14).
 
 ### 5. Backfill of legacy rows (data-only migration)
 
@@ -159,3 +162,4 @@ No migration changes the schema. [Schema › `diary_entries`](Schema#diary_entri
 
 | Date | Section | Deviation | Resolution |
 | ---- | ------- | --------- | ---------- |
+| 2026-10-09 | §4 Write rules | The ADR kept `DIARY_AUTO_EVENTS=false` meaning "nothing is written" and called the Undo window "initially" 30 s. | Owner decisions at EPIC-21 approval: system events are always written and the variable is removed in #2223 (a stale value has no effect); the Undo window is 30 s. Code still reads the variable until #2223 lands. |
