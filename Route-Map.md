@@ -6,9 +6,12 @@ lands after the restructure. It implements the route policy of
 **one hop**, and URLs written outside the app (vCards, calendar feeds) are **permanent**.
 
 Source: the restructuring plan's `routemap.json` (verified against `client/src/App.tsx` on
-2026-10-08), with the owner decisions of 2026-10-07 applied (see the Deviation Log). When plan story
-0.10 lands, the route map in `shared/src/routes/` is the source of truth and this page is regenerated
-from it; until then this page is the target.
+2026-10-08), with the owner decisions of 2026-10-07 applied (see the Deviation Log). The committed seed
+is `plan/restructure/routemap.json` (one entry per row below), checked by `npm run plan:check` on every
+pull request: every route `client/src/App.tsx` serves needs an entry, and every entry other than `new`,
+`repair`, `query-map` and `conditional` must be served today. A route change updates that file and this
+page in the same pull request. When plan story 0.10 lands, the route map in `shared/src/routes/` is the
+source of truth and this page is regenerated from it; until then this page is the target.
 
 ## How to read the tables
 
@@ -86,7 +89,7 @@ Redirects are client-side, use `replace`, carry the query string, and never chai
 | `/settings/manage` | `/settings/manage` | kept | Settings | member | none | — | `tab` | Settings › Project setup (one page with sections, opens on House). `?tab=` values are mapped below. |
 | `/settings/users` | `/settings/users` | kept | Settings | admin | none | — | — | Settings › Users (admin; the route itself is role-guarded, D-23). |
 | `/settings/backups` | `/settings/backups` | kept | Settings | admin | none | — | — | Settings › Backups (admin, role-guarded). |
-| `*` | `*` | kept | System | public | none | — | — | 404 'Page not found' with 'Go to Home'; no sidebar item highlighted. |
+| `*` | `*` | kept | System | member | none | — | — | 404 'Page not found' with 'Go to Home'; no sidebar item highlighted. |
 | `/` | `/` | redirect-becomes-page | Home | member | none | — | — | Was an index redirect to /project -> /project/overview; now renders Home directly (no hop). |
 
 ### New pages
@@ -183,3 +186,4 @@ Redirects are client-side, use `replace`, carry the query string, and never chai
 | 2026-10-08 | Pages kept, Path redirects | `routemap.json` predates §2.0 #24 and listed the repair `/photos/spot/none/none` → `/photos?view=unsorted` and a `?view=unsorted` state of `/photos` (the Unsorted mode). | Applied §2.0 #24: no Unsorted mode. `/photos/spot/none/none` stays a page (it is matched by the spot-viewer route) and `view` is no longer carried by `/photos`. |
 | 2026-10-08 | New pages | `routemap.json` marked `/companies/:id` as not permanent, although plan story 0.10 switches `vendorVcard.ts` to route helpers, after which every vCard carries `/companies/:id`. | Marked permanent (ADR-038 §3.4). `/budget/vendors/:id` stays permanent for vCards written before the switch. |
 | 2026-10-08 | Several notes | Notes in `routemap.json` describe tab rows on Tasks, Money and Settings, superseded by §2.0 #1, #2 and #14 (the sidebar is the navigation, views show under their section). | Notes of the affected rows rewritten to the views model. |
+| 2026-10-09 | Pages kept or moved | The `*` (404) row listed guard `public`, but in `client/src/App.tsx` the catch-all route sits inside the `AuthGuard` layout route: a signed-out visitor to an unknown URL is sent to `/login` first and sees the 404 only after signing in. | Guard corrected to `member` here and in `plan/restructure/routemap.json` (#2191). |

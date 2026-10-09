@@ -199,7 +199,7 @@ Used by the capability map, the reachability rule and the journey targets of the
 | h1, browser title, breadcrumb, back link, history hygiene | 0.11a–c | Planned |
 | Sidebar and views from NavConfig, tab arrays removed | 0.12 | Planned |
 | Phone/tablet shell, title menu                | 1.2a       | Planned |
-| Capability map + CI builder                   | 0.0        | Planned |
+| Capability map + CI builder                   | 0.0        | Done (#2191) |
 
 ## Deviation Log
 
