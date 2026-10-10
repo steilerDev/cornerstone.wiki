@@ -227,7 +227,37 @@ Use `--color-bg-page` for the canvas and `--color-bg-primary` for cards. Never u
 | `--color-nav-active-bg`      | `#2563eb` (blue-600) | same       | Active nav item background (defined once in `:root`, no dark override) |
 | `--color-nav-active-text`    | `#ffffff`            | same       | Active nav item text, weight 600 (5.17:1 on the active background) |
 
-`--color-sidebar-active` was removed in #2200. The Settings button in the sidebar uses the same active tokens and sets `aria-current="page"` on `/settings/*`.
+`--color-sidebar-active` was removed in #2200.
+
+#### Sidebar structure and states (#2205)
+
+The sidebar is rendered only from NavConfig (`navSections(ctx)`); no entry, label or path is written in the component. No new token and no new shared component.
+
+**Structure.** Logo (opens Home, `aria-label` "Go to Home") · `<nav aria-label="Main navigation">` with the primary group (Home, Tasks, Purchases, Site diary, Photos, Money, Companies), a `.navSeparator`, then the quiet group (Areas, History, Documents; each only when served, Documents only with Paperless) · pinned footer with a second `<nav aria-label="Settings">` holding the Settings entry (opens Project setup), then theme toggle, Log out and version, which stay outside both navs. Each group is a `<ul>`; a section with views nests a `<ul>` inside its `<li>`. Entries that are not served or not allowed for the role are not rendered (removed, never disabled).
+
+**Nested views.** They render only while the current route belongs to the section. No chevron, no toggle, no collapsed-but-focusable rows: the section entry is a plain link to its main view ("Tasks" always opens the list; Schedule is a view under Tasks, not an entry of its own). The main view is the section entry itself and is not repeated as a nested row.
+
+| Element | Recipe |
+| --- | --- |
+| Top-level link (`.navLink`) | padding `var(--spacing-3) var(--spacing-6)`, `--font-size-base` |
+| Quiet link (`.navLinkQuiet`) | same padding, `--font-size-sm`, no `opacity` (it would cut contrast); the quiet look comes from the separator and the smaller size |
+| Nested link (`.navLinkNested`) | padding `var(--spacing-2) var(--spacing-6) var(--spacing-2) var(--spacing-12)`, `--font-size-sm` |
+| Hover | `--color-sidebar-hover`, `transition: background-color var(--transition-medium)` |
+| Focus-visible | `2px solid var(--color-sidebar-focus-ring)`, `outline-offset: -2px` (not `--shadow-focus`, which clips on edge-to-edge dark rows) |
+| Active (`.active`) | `--color-nav-active-bg` / `--color-nav-active-text`, `--font-weight-semibold`, plus `box-shadow: inset 3px 0 0 var(--color-sidebar-focus-ring)` as a second cue (the fill alone is about 2.7:1 against the light sidebar); `aria-current="page"` |
+| In-section parent (`.sectionCurrent`) | `--font-weight-semibold` only: no fill, no `aria-current` |
+
+**Single highlighted entry.** Exactly one element carries `.active` and `aria-current="page"` on every page. The entry is resolved from the route map (the matched route and its `parent` chain, then the section that owns the route), never from `NavLink` prefix matching, which double-highlights. A detail page highlights its list view (a task highlights Tasks; a milestone highlights Milestones; an invoice highlights Invoices). Legacy and interim aliases resolve to their section (`/project/overview` highlights Home, `/settings/vendors` highlights Companies).
+
+**404, No access and unknown routes.** Nothing is highlighted: no `.active`, no `.sectionCurrent`, no `aria-current`, and no nested group is open.
+
+**No in-page tab rows.** Tasks, Money and Settings pages render no tab row. The ten copied tab arrays and `ScheduleSubNav` are gone, `PageLayout` has no `subNav` slot, and no empty row is reserved: pages start with their header, at the same top spacing as every other page. Views are reached from the sidebar (and, on phones and tablets, from the same nesting in the drawer until the phone shell ships). `SubNav` remains as a component only for the future object-tab pattern; it has no consumers.
+
+**Interim Money views.** Until Financing is served, Money lists Invoices, Funding sources, Grants and Bank report, so no capability loses its navigation entry when the tab row is removed. These three carry `interimUntil: 'financing'` in NavConfig; when Financing is served they disappear and Financing appears, with no code change. They look like every other nested row: no "temporary" badge, no different weight, no different indent. They are not page-identity views: their pages keep the Money breadcrumb and fixed headings, while the sidebar highlights the interim view. Document any further interim entry the same way.
+
+**Responsive.** Desktop: static 240px panel, the nav region scrolls, footer pinned; at viewport heights up to 640px the whole panel scrolls so an open Settings group never hides the primary list. Tablet and phone (until the phone shell): the existing off-canvas drawer with the same content and nesting; links, including nested and quiet ones, keep `min-height: 44px`. The drawer has no focus management yet (known gap, replaced by the phone shell). Reduced motion: drawer slide and hover transitions are off; state is never conveyed by motion.
+
+**Accessibility.** Tab order is DOM order (logo, main links with nested links right after their parent, quiet group, Settings, theme toggle, Log out); links activate with Enter; no roving tabindex. The active state is never colour alone (weight, inset bar, `aria-current`). Labels are the glossary's plain words ("Schedule", never "Gantt").
 
 ### Focus Rings (Color values)
 
@@ -982,7 +1012,7 @@ import { EmptyState } from '../components/EmptyState/index.js';
 
 #### Pattern: "No access" page (role guard)
 
-A signed-in member who opens an admin-only URL (`/settings/users`, `/settings/backups`) sees the **No access** page in place: URL kept, no redirect, sidebar and Settings tabs stay. Built from `EmptyState` (no new component): the message is the page's real `<h1>` via the `messageAs="h1"` prop (default `'p'`, so existing consumers are unchanged), styled by `.messageHeading` (`--font-size-base`, `--font-weight-semibold`, `--color-text-primary`), with a "Back to Home" in-app link as the action. The guard (`RoleGuard`, a pathless layout route) renders nothing while auth loads, so the admin page never flashes. Admin-only Settings tabs (User Management, Backups) are not rendered for members (removed, not disabled).
+A signed-in member who opens an admin-only URL (`/settings/users`, `/settings/backups`) sees the **No access** page in place: URL kept, no redirect, sidebar stays, with nothing highlighted. Built from `EmptyState` (no new component): the message is the page's real `<h1>` via the `messageAs="h1"` prop (default `'p'`, so existing consumers are unchanged), styled by `.messageHeading` (`--font-size-base`, `--font-weight-semibold`, `--color-text-primary`), with a "Back to Home" in-app link as the action. The guard (`RoleGuard`, a pathless layout route) renders nothing while auth loads, so the admin page never flashes. Admin-only Settings views (Users, Backups) are not rendered in the sidebar for members (removed, not disabled).
 
 ---
 
