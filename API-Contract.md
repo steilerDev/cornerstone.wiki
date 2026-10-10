@@ -6532,6 +6532,7 @@ When `milestoneId` is provided, only work items linked to that milestone are ret
       "earliestDeliveryDate": "2026-03-16",
       "latestDeliveryDate": "2026-04-01",
       "actualDeliveryDate": null,
+      "area": { "id": "area-kitchen", "name": "Kitchen", "color": "#F59E0B", "ancestors": [] },
       "dependencyIds": [
         { "predecessorType": "work_item", "predecessorId": "a1b2c3d4-e5f6-7890-abcd-ef1234567890" }
       ]
@@ -6606,6 +6607,7 @@ interface TimelineHouseholdItem {
   earliestDeliveryDate: string | null; // User-editable constraint (minimum acceptable date)
   latestDeliveryDate: string | null; // User-editable constraint (hard deadline)
   actualDeliveryDate: string | null; // Actual delivery date (set when item arrives)
+  area: AreaSummary | null; // The purchase's area (#2198)
   dependencyIds: HouseholdItemDepRef[]; // References to work item/milestone predecessors
 }
 
