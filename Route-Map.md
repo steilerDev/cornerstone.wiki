@@ -212,6 +212,13 @@ Every other incoming pair and the hash are still carried, and target-defined key
 §3.3). A query map takes precedence over the path redirect of the same path; a request whose query
 does not match falls through to that path redirect (`/schedule?view=gantt` → `/schedule/gantt?view=gantt`).
 
+**A live query map must sit on a live redirect route.** Query maps apply only through `RouteRedirect`
+(`client/src/navigation/`), which serves the routes in `LIVE_REDIRECT_ROUTES`; a page route never reads
+them. `build-routes` rule 4 (`npm run plan:check`) therefore rejects a `done` query map whose base path is
+served as a page. `liveQueryMaps()` (`shared/src/routes/redirects.ts`) is the only definition of a live
+query map, used by both the router and `resolveLocation`. The planned `/diary?filterMode=…` maps need
+`/diary` to become a redirect, or the router to apply query maps on pages, before they go live.
+
 | Current URL | After | Change | Section | Guard | Gate | Permanent | Query carried | Note |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | `/schedule?view=calendar` | `/schedule/calendar` | query-map | Tasks | member | none | — | all other query parameters | Live (#2202, D-11): the old Calendar view link lands on the Calendar view; `view` is consumed. |
