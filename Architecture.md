@@ -449,8 +449,8 @@ One route source for client, server and E2E (#2201). Details and the staged roll
 #### Page identity (EPIC-21, ADR-038 §1)
 
 Every page states where the user is: an h1, the browser tab title, a breadcrumb of its parents and a Back
-link to where the user came from (#2202 for Tasks, Purchases and Milestones; the other sections follow in
-0.11b/c and reuse the same pieces). Everything is derived from the route map and NavConfig; no page
+link to where the user came from (#2202 for Tasks, Purchases and Milestones, #2203 for Money; the other
+sections follow in 0.11c and reuse the same pieces). Everything is derived from the route map and NavConfig; no page
 hard-codes a parent, a section name or a path.
 
 - **h1**: the page or object name. Object pages use the object's title (fallback "Untitled ‹type›"); the
@@ -469,17 +469,27 @@ hard-codes a parent, a section name or a path.
   has **no cleanup** (a passive cleanup would run after the fallback and overwrite it) and depends on the
   pathname, so two objects with the same name still re-assert the title.
 - **Breadcrumb = parents only**, built by `breadcrumbChain()` from the route map's `parent` links (root
-  first, unserved ancestors skipped). Labels come from NavConfig (`common:navigation.*`); an object
+  first, unserved ancestors skipped). Labels come from NavConfig (`common:navigation.*`), else from
+  `PAGE_LABEL_KEYS` (see below); an object
   parent without a NavConfig label uses the name the page passes in `objectNames` (keyed by route id) and
   is omitted until it has loaded. The current page is never an item (the h1 says it). **Views** (a
   NavConfig section main route or a `views[]` route, incl. the interim aliases `dashboard` → Home and
   `vendors` → Companies) show neither a trail nor Back. Non-view pages render
   `<PageBreadcrumbs objectNames={…}>` (`client/src/navigation/`) first, in **every** state (loading,
   error, not-found), since the parents do not depend on the object.
+- **Placement**: pages built on `PageLayout` pass `breadcrumbs={<PageBreadcrumbs />}`; the slot renders
+  directly above the header row with no wrapper (`Breadcrumbs` renders nothing when empty, so no space is
+  reserved). Pages without `PageLayout` render `<PageBreadcrumbs>` themselves, above their header row.
+- **Page-label registry**: a non-view page with a fixed h1 that can be an origin (e.g. Bank report,
+  Funding sources, Grants) registers its `common:navigation.*` key in `PAGE_LABEL_KEYS` (route id → key,
+  `client/src/navigation/pageIdentity.ts`), and its h1 uses the same key so the two cannot drift. The
+  registry names the page as a Back origin (`originLabelKeyForPath`) and as a chain label when it is a
+  parent (`pageLabelKeyForRoute`). It does **not** make the page a view: `isNavView` stays NavConfig-only,
+  so registered pages keep their trail. The registry holds keys only, never a `to`.
 - **Back to origin** travels in router location state, `{ origin: { to, name? } }`: `to` is the full
   origin URL (pathname + search + hash); `name` is set only when the origin is an object page and is its
   display title. Labels are never stored translated: at render time the label is `name`, else the
-  NavConfig label of the route `to` matches, else no Back link. Back is suppressed when the origin
+  NavConfig label of the route `to` matches, else its `PAGE_LABEL_KEYS` label, else no Back link. Back is suppressed when the origin
   pathname equals the current pathname or the nearest breadcrumb parent. Back is a normal push to `to`,
   never `history.back()` (scroll/zoom restore is story 5.3).
 - **Origin validation**: `readOrigin(state)` (`client/src/navigation/origin.ts`) is the **only** reader
@@ -494,8 +504,13 @@ hard-codes a parent, a section name or a path.
   - create success: `navigate(detail, { replace: true, state: forwardOriginState(location.state) })`, so
     Back never returns to an empty form and the original origin survives;
   - create Cancel: `navigate(originHrefOr(location.state, list), { replace: true })`;
-  - edit Save/Cancel: `navigate(-1)` when the edit page was opened from that object, else
-    `navigate(object, { replace: true })`; delete success: `navigate(list, { replace: true })`;
+  - edit Save/Cancel, and every edit-like flow that returns to its target (e.g. Split with AI returning to
+    the invoice): `navigate(-1)` when the page was opened from that target (the origin pathname equals the
+    target's `routeUrl`), else `navigate(target, { replace: true })`, so history keeps no duplicate entry;
+  - document-start flows (a page whose mount starts work, e.g. the Paperless review that runs an AI
+    extraction): success replaces the page with the created object (`replace: true`, origin forwarded),
+    and Cancel replaces it with `originHrefOr(…)`, so browser Back never re-enters the flow;
+  - delete success: `navigate(list, { replace: true })`;
   - filters, paging and sort: `setSearchParams(…, { replace: true })` (`useTableState` does this for every
     list); tab rows: `NavLink replace` (`SubNav`). Nothing pushes an entry on mount.
 - **Baseline**: `Breadcrumbs` renders anchors through `useHref` + `useLinkClickHandler` and **never a
@@ -696,8 +711,8 @@ Changes to make:
 ## UX Restructure (in progress — EPIC-21)
 
 **In progress.** The route map, `routeUrl()`, generated redirects and NavConfig data are implemented
-(#2201; see Frontend Conventions › Route map), and page identity is live for Tasks, Purchases and
-Milestones (#2202; see Frontend Conventions › Page identity); the rest is planned. The UX/IA restructure ("one home per thing", owner-validated 2026-10-07) is
+(#2201; see Frontend Conventions › Route map), and page identity is live for Tasks, Purchases,
+Milestones (#2202) and Money (#2203; see Frontend Conventions › Page identity); the rest is planned. The UX/IA restructure ("one home per thing", owner-validated 2026-10-07) is
 tracked as one epic, EPIC-21 (UX restructure, [#2190](https://github.com/steilerDev/cornerstone/issues/2190)), delivered in phases with a single `beta` → `main` promotion
 at the end. Its architecture:
 
