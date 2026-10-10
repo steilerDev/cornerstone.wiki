@@ -535,13 +535,17 @@ hard-codes a parent, a section name or a path.
 - **Placement**: pages built on `PageLayout` pass `breadcrumbs={<PageBreadcrumbs />}`; the slot renders
   directly above the header row with no wrapper (`Breadcrumbs` renders nothing when empty, so no space is
   reserved). Pages without `PageLayout` render `<PageBreadcrumbs>` themselves, above their header row.
-  Where the row appears depends on the viewport (#2206). At ≥ 1024 px (`TOP_BAR_MEDIA_QUERY`), when the
-  top bar's slot exists (`BreadcrumbSlotContext`), `PageBreadcrumbs` portals the row into the bar
-  (`Breadcrumbs layout="bar"`: one line, no wrapping, the object crumb shrinks first). Below 1024 px, or
-  outside `AppShell`, it renders inline as described above. `PageBreadcrumbs` renders exactly one
-  `Breadcrumbs`, so there is never a second "You are here" landmark. Pages keep passing
-  `<PageBreadcrumbs>` as before and do not know where it renders. In jsdom `matchMedia` returns false,
-  so page unit tests see the inline row.
+  Inside `AppShell` the row is **always portaled** into the top bar's slot (`BreadcrumbSlotContext`), at
+  every width (#2206, #2207). From 1024 px (`TOP_BAR_MEDIA_QUERY`) it renders `Breadcrumbs layout="bar"`
+  (one line, no wrapping, the object crumb shrinks first). Below 1024 px it renders
+  `Breadcrumbs layout="compact"`: a single "‹ ‹target›" link, where the target is the Back origin, else
+  the nearest parent; nothing renders when there is neither (a view), and the compact top bar then shows
+  the house name in its place. The compact link's test id is `breadcrumbs-back` for the origin and
+  `breadcrumbs-parent` for a parent, so E2E's Back locator is valid at every width. The inline row
+  (`layout="page"`, above the page's header row) renders **only outside `AppShell`** (no slot: sign-in,
+  setup, unit tests). `PageBreadcrumbs` renders exactly one `Breadcrumbs`, so there is never a second
+  "You are here" landmark. Pages keep passing `<PageBreadcrumbs>` as before and do not know where it
+  renders.
 - **Page-label registry**: a non-view page with a fixed h1 that can be an origin (e.g. Bank report,
   Funding sources, Grants) registers its `common:navigation.*` key in `PAGE_LABEL_KEYS` (route id → key,
   `client/src/navigation/pageIdentity.ts`), and its h1 uses the same key so the two cannot drift. The
@@ -553,7 +557,16 @@ hard-codes a parent, a section name or a path.
   display title. Labels are never stored translated: at render time the label is `name`, else the
   NavConfig label of the route `to` matches, else its `PAGE_LABEL_KEYS` label, else no Back link. Back is suppressed when the origin
   pathname equals the current pathname or the nearest breadcrumb parent. Back is a normal push to `to`,
-  never `history.back()` (scroll/zoom restore is story 5.3).
+  never `history.back()` (scroll/zoom restore is story 5.3), with one exception: the **compact Back
+  rule** (#2207). The compact top-bar link calls `navigate(-1)` on a plain left click only when React
+  Router's `history.state.idx > 0` **and** the previous in-app pathname equals the pathname of the
+  link's target. Otherwise it follows its href like any link (push). Plan §4.6 says "history.back()
+  when the previous entry is in-app"; taken literally, "‹ Tasks" could return to the Schedule, so the
+  label must name the page Back leads to. `AppShell` tracks the previous pathname
+  (`useTrackPreviousPath`, `PreviousPathContext` in `client/src/navigation/previousPath.ts`), read
+  lazily at click time and never during render; `PageBreadcrumbs` passes the check to `Breadcrumbs` as
+  `shouldGoBack(href)`. Modified clicks (new tab, middle click) always follow the href
+  (`isPlainLeftClick`, `client/src/lib/plainClick.ts`).
 - **Origin validation**: `readOrigin(state)` (`client/src/navigation/origin.ts`) is the **only** reader
   of `origin`. It accepts `to` only when `safeAppPath` accepts it (see **In-app path rule** below) and
   drops a `name` that is empty or longer than 200 characters after trimming, so history state written by
@@ -605,55 +618,149 @@ hard-codes a parent, a section name or a path.
   react-router `Link`**, and its data uses `href`, never `to`, so importing it adds no destinations to the
   click-count baseline (`plan/restructure/scripts/build-baseline.mjs`).
 
-#### App shell and top bar (#2206)
+#### App shell and top bar (#2206, #2207)
 
-From 1024 px the shell has a top bar: the breadcrumb row on the left; Search, New and the attention
-bell (inert `aria-disabled` placeholders until stories 1.5, 1.6 and the attention story); and the user
-menu (avatar) on the right.
+The shell has two layouts, switched at 1024 px. **From 1024 px**: the sidebar and the desktop top bar
+(breadcrumb row on the left; Search, New and the attention bell, inert `aria-disabled` placeholders
+until stories 1.5, 1.6 and the attention story; the user menu on the right). **Below 1024 px** (phones
+and tablets alike, no separate rail): the compact top bar, the bottom bar and the More sheet. There is
+no drawer, no floating menu button and no overlay.
 
-- **Structure**: `AppShell` renders `Sidebar` · overlay · menu FAB · `div.shellColumn` ›
-  (`TopBar`, `div.mainContent` › `main`). The providers `ShortcutRegistryProvider` and
-  `BreadcrumbSlotContext` wrap the whole shell.
-- **Why the bar sits outside `.mainContent`**: `.mainContent` has `overflow-y: auto`, but it never
-  scrolls. The document scrolls, because `.appShell` sets `min-height`, not `height`. A
-  `position: sticky` bar inside `.mainContent` would stick to a box that never scrolls, so it would
-  scroll away with the page. The bar is the first child of the non-scrolling `.shellColumn`, so it sticks
-  to the viewport. `.mainContent` keeps `overflow-y: auto` because it contains horizontal overflow of wide
-  pages. Never move the bar into `.mainContent`.
-- **Shell breakpoint 1023/1024**: the shell (`AppShell.module.css`, `Sidebar.module.css`,
-  `TopBar.module.css`, `ThemeToggle.module.css`) switches at `max-width: 1023px` / `min-width: 1024px`,
-  so exactly one mode applies at 1024 px. Below 1024 px the bar is `display: none` and the sidebar is a
-  drawer. The `1024px` media queries of page content (DataTable, budget pages and others) are content
-  layout and are not part of this rule. E2E `AppShellPage.needsDrawer()` uses `< 1024`.
-- **`--topbar-height`** is declared on `.appShell` (`calc(var(--spacing-12) + var(--spacing-2))`) and is
-  the bar's `min-height`. A page sized to the viewport (`100vh`/`100dvh`) subtracts it **only at
-  ≥ 1024 px**. Below 1024 px there is no bar to subtract. Today these pages do this: Timeline,
-  Auto-itemize, Paperless invoice review, `SpotViewer` and the photo-spot viewer page. A new
-  viewport-sized page must do the same.
-- **Bar stacking**: `z-index: calc(var(--z-dropdown) + 1)`. Page elements at `--z-dropdown` (for example
-  the Auto-itemize page header) come later in the DOM and would otherwise paint over the open user menu.
-  Portaled page menus (`--z-overlay`) and modals (`--z-modal`) stay above the bar. Do not raise the bar
-  to `--z-overlay`.
+- **Structure**: `AppShell` reads `useMediaQuery(TOP_BAR_MEDIA_QUERY)` and **mounts** one layout; the
+  other is not in the DOM (never CSS `display: none`). So there is exactly one "Main navigation"
+  landmark, one banner and one Log out at any width.
+  - ≥ 1024 px: `Sidebar` · `div.shellColumn` › (`TopBar variant="desktop"`, `div.mainContent` › `main`).
+  - < 1024 px (`.appShell.compact`): `div.shellColumn` › (`TopBar variant="compact"`, `BottomBar`,
+    `div.mainContent` › `main`) · `MoreSheet` (a sibling of the column, so it can mark the column
+    `inert` while open). `Sidebar` is not mounted.
+
+  `AppShell` owns the navigation model for both layouts: `navSections(useNavContext())` and one
+  `resolveNavActive(pathname, sections)` result, passed to `Sidebar`, `BottomBar` and `MoreSheet`. So
+  one rule decides the highlight at every width (ADR-038 §1 rule 3). The providers
+  `ShortcutRegistryProvider`, `BreadcrumbSlotContext`, `PreviousPathContext` and `ViewMenuContext`
+  wrap the whole shell.
+- **Why the top bar sits outside `.mainContent`**: `.mainContent` has `overflow-y: auto`, but it never
+  scrolls. The document scrolls, because `.appShell` sets `min-height` (`100vh`, then `100dvh`), not
+  `height`. A `position: sticky` bar inside `.mainContent` would stick to a box that never scrolls, so
+  it would scroll away with the page. The bar is the first child of the non-scrolling `.shellColumn`,
+  so it sticks to the viewport. `.mainContent` keeps `overflow-y: auto` because it contains horizontal
+  overflow of wide pages. Never move the bar into `.mainContent`.
+- **Shell breakpoint 1023/1024**: the switch is the single JS media query `TOP_BAR_MEDIA_QUERY`
+  (`client/src/navigation/breadcrumbSlot.ts`). The shell CSS (`AppShell`, `Sidebar`, `TopBar`,
+  `BottomBar`, `Sheet`, `MoreSheet`) has no width breakpoint of its own; `Sheet` only centres its panel
+  from 768 px. The `1024px` media queries of page content (DataTable, budget pages and others) are
+  content layout and are not part of this rule. E2E `AppShellPage.isCompact()` uses `< 1024`.
+- **Compact top bar** (`TopBar variant="compact"`): the breadcrumb slot (holding the compact Back link,
+  see Page identity › Placement), the house name (`HouseNameProvider`, else the product name), shown
+  only while the slot is empty (`.slotCompact:has(> *) + .houseName`), the page title, and a search icon
+  (inert until story 1.5). The title is the page's h1 text once that h1 has scrolled up under the bar
+  (`useScrolledPastHeading`, `client/src/hooks/`: an `IntersectionObserver` on the `main` h1, re-attached
+  by a `MutationObserver` when the h1 changes, reset per `location.key`); it is `aria-hidden` because the
+  h1 already names the page. There is no avatar, New or bell below 1024 px: the More sheet holds the user
+  block.
+- **Bottom bar** (`client/src/components/BottomBar/`): a `<nav>` "Main navigation", `position: fixed` to
+  the bottom, with the safe-area insets as padding. Its slots come from NavConfig's id tuple `PHONE_BAR`
+  (`home`, `diary`, `capture`, `photos`, `more`), never from an array of link objects (the baseline
+  counts `to` objects, and `noTabRows` flags label+href arrays). Home, Site diary and Photos take the
+  section's label and `navHref(section.route)`; the ＋ slot links to `navHref(PHONE_CAPTURE_ROUTE)`
+  (`diaryEntryNew`, `/diary/new`, until Capture lands in P2.3) with the label `topBar.new`; More is a
+  `button` (`aria-haspopup="dialog"`, `aria-expanded`, `aria-controls` the sheet). Section slots
+  replace exactly like the sidebar (`replace = isCurrent && active.exact`). **More is highlighted**
+  (`aria-current="true"`) when the active section is not one of `PHONE_BAR_SECTIONS`, i.e. it lives in
+  the sheet; a member on an admin URL (No access) therefore highlights More, as the sidebar highlights
+  Settings. 404 and unknown routes highlight nothing. The Home slot takes an optional needs-attention
+  count (`homeBadge`, story 3.4).
+- **More sheet** (`client/src/components/MoreSheet/`): `Sheet` content. A `<nav>` "More" lists the
+  remaining sections in NavConfig's `MORE_SHEET` groups (Tasks · Purchases · Money · Companies; Areas ·
+  History · Documents [Paperless only]; Settings), filtered by `navSections`, each a `NavAnchor` that
+  closes the sheet before it navigates. The **user block** comes last: name and role, Account, Theme and
+  Language (radio groups that toggle in place and keep the sheet open), Help, About (the version),
+  GitHub, Keyboard shortcuts and Log out, which is always the last row. The user block and the desktop
+  user menu read one model, `useUserMenuModel` (`client/src/hooks/`), so they cannot drift. **Keyboard
+  shortcuts** shows only with a hardware keyboard (`useHardwareKeyboard`: `(any-pointer: fine)`, or a
+  `keydown` this session whose target is not an editable field, since on-screen keyboards only type
+  into fields). Activating it takes the shortcut snapshot, **closes the sheet, then opens**
+  `KeyboardShortcutsHelp`: the sheet and the dialog both listen to `Escape` on `document`, so they must
+  never be stacked. Closing the dialog returns focus to the More button. The sheet is open only while
+  its open key equals `location.key`, so **any navigation closes it** (derived state, not an effect);
+  it also closes, and never reopens, when the viewport grows to 1024 px.
+- **`Sheet`** (`client/src/components/Modal/Sheet.tsx`, exported from `components/Modal/index.ts`): the
+  bottom-sheet dialog. It lives in `components/Modal/`, the dialog family's home, because the pattern
+  baseline counts every intrinsic `role="dialog"`/`aria-modal` outside `components/Modal/` as a
+  hand-rolled dialog (`handRolledDialogs`). The panel **stays mounted** and is `inert` while closed. It
+  carries `role="dialog"`, `aria-modal` and `aria-labelledby` (its h2 title) **only while open**, so a
+  closed sheet is invisible to assistive technology and to E2E locators such as `[role="dialog"]`.
+  While open: focus moves to the first focusable control of the body (else Close); Close, the backdrop
+  and `Escape` dismiss it and return focus to `returnFocusRef`; `html[data-scroll-locked="true"]` locks
+  page scroll; and `AppShell` sets `inert` on `.shellColumn`, so the bars and the page cannot be
+  reached. Stacking: backdrop `--z-overlay`, panel `--z-overlay` + 1, above both bars. The panel's
+  `max-height` leaves the top bar visible (`100dvh - var(--topbar-height)`).
+- **`useFocusTrap`** (`client/src/components/Modal/useFocusTrap.ts`, with `getFocusableElements`): the
+  one focus-trap implementation, shared by `Modal` and `Sheet`. While `active`, `Escape` calls the
+  latest `onEscape` and `Tab`/`Shift+Tab` wrap inside the container; disabled controls are skipped. A
+  new dialog-like surface uses it instead of its own keydown loop.
+- **`NavAnchor`** (`client/src/navigation/NavAnchor.tsx`): a real `<a>` (middle click and copy link
+  work) built with `useHref` + `useLinkClickHandler`, with optional `replace` and an `onNavigate`
+  callback that runs before the in-app navigation. Bar and sheet links use it. It is **not** a
+  react-router `Link`, so the shell adds no destinations to the click-count baseline
+  (`shell.destinations` stays 2). `to` is always a `navHref()`/`routeUrl()` result, never a string
+  literal.
+- **Title menu (PLT-004, below 1024 px)**: on a section's main view or one of its views, the page h1
+  is the view menu's trigger ("Tasks ▾"). `AppShell` computes the model with
+  `viewMenuFor(active, sections)` (`client/src/navigation/viewMenu.ts`: main view first, then the
+  visible views; `null` when the page is not exactly such a view or the section has fewer than two) and
+  provides it through `ViewMenuContext` only in the compact layout. `PageTitle`
+  (`client/src/components/PageLayout/PageTitle.tsx`, used by `PageLayout` and `TimelinePage`) renders a
+  plain `h1` without a model, else an `OverflowMenu` whose `renderTrigger` puts the trigger `button`
+  **inside** the `h1`, so the page keeps exactly one h1. Entries are `link` items with `current` on the
+  current view; a plain click calls `navigate(href, { replace: true })`, since a view change replaces
+  the history entry (ADR-038 §1 rule 8). The menu closes on navigation (`closeSignal={location.key}`).
+- **`--topbar-height`** is declared on `.appShell` (`calc(var(--spacing-12) + var(--spacing-2))`, 56 px)
+  and is the bar's exact `height`. The compact layout adds `env(safe-area-inset-top)`.
+  **`--shell-bottom-height`** (`client/src/styles/index.css`) is the space the bottom bar takes:
+  `0rem` by default and `calc(var(--spacing-16) + env(safe-area-inset-bottom))` while
+  `html[data-shell-bar="shown"]`, which `BottomBar` sets while it is mounted and visible. `.mainContent`
+  pads its bottom by it, and toasts sit above it. A page sized to the viewport subtracts **both** at
+  every width: `calc(100dvh - var(--topbar-height) - var(--shell-bottom-height))`. On desktop the second
+  term is 0. Today these pages do this: Timeline, Auto-itemize, Paperless invoice review, `SpotViewer`
+  and the photo-spot viewer page. A new viewport-sized page must do the same.
+- **The on-screen keyboard hides the bar**: `useOnScreenKeyboard` (`client/src/hooks/`) reports a
+  keyboard while `visualViewport.height × scale` is below 75 % of `window.innerHeight` (so pinch-zoom
+  does not count). The bar then gets `data-keyboard-open="true"` (slides out, `visibility: hidden`) and
+  `html[data-shell-bar]` becomes `hidden`, so `--shell-bottom-height` drops to 0 and no field is covered.
+  Playwright cannot raise an on-screen keyboard, so this is covered by unit tests only.
+- **`--touch-target-min`** (`tokens.css`, 2.75 rem = 44 px) is the minimum size of the shell's small tap
+  targets: sheet rows and Close, the compact Back link, the search icon, the title-menu trigger and the
+  `OverflowMenu` trigger. Bar slots are taller (64 px). New touch controls use the token, never a
+  literal size.
+- **Bar stacking**: both bars use `z-index: calc(var(--z-dropdown) + 1)`. Page elements at
+  `--z-dropdown` (for example the Auto-itemize page header) come later in the DOM and would otherwise
+  paint over the open user menu. Portaled page menus and the sheet (`--z-overlay`) and modals
+  (`--z-modal`) stay above the bars. Do not raise the bars to `--z-overlay`.
 - **Breadcrumb hosting**: `AppShell` keeps the bar's slot element in state and provides it through
-  `BreadcrumbSlotContext` (`client/src/navigation/breadcrumbSlot.ts`, with `TOP_BAR_MEDIA_QUERY`). See
-  Page identity › Placement.
+  `BreadcrumbSlotContext` (`client/src/navigation/breadcrumbSlot.ts`, with `TOP_BAR_MEDIA_QUERY`). Both
+  top-bar variants render the slot. See Page identity › Placement.
 - **`OverflowMenu` entry contract** (`client/src/components/OverflowMenu/`). `items` is a list of
   `OverflowMenuEntry`. Each kind maps to one role:
 
   | Kind | Renders | Activation |
   | --- | --- | --- |
   | action (`kind` omitted or `'action'`) | `button role="menuitem"`; `ariaDisabled` gives `aria-disabled="true"` (still focusable) | Closes, then calls `onClick`. With `keepOpen`, calls `onClick` and stays open. An `ariaDisabled` item does nothing |
-  | `link` | `a role="menuitem" href` (never a `to` property: the baseline counts `to` objects as destinations). `newTab` adds `target="_blank" rel="noopener noreferrer"`, an `aria-hidden` ↗ and an `srOnly` `srSuffix` | Calls `onClick?.(e)`, then closes |
+  | `link` | `a role="menuitem" href` (never a `to` property: the baseline counts `to` objects as destinations). `newTab` adds `target="_blank" rel="noopener noreferrer"`, an `aria-hidden` ↗ and an `srOnly` `srSuffix`. `current` adds `aria-current="page"`, the highlight and a leading ✓ | Calls `onClick?.(e)`, then closes |
   | `separator` | `div role="separator"` | — |
   | `choice` | `div role="group"` labelled by its label; options are `button role="menuitemradio" aria-checked` (optional `lang`) | Calls `onChange(value)`; the menu stays open and keeps focus |
   | `group` | `div role="group"` with a label line (`label` plus right-aligned `meta`), then its action and link items | Per item |
 
   Other props: `header` (non-item content above the list, linked with `aria-describedby`),
-  `triggerClassName` and `triggerIcon` (custom trigger look; `OverflowMenu` always owns the trigger's
-  ref, ids, ARIA and keys, so there is no render-prop trigger), `menuClassName`, `menuTestId`,
-  `triggerRef` (a caller-owned ref, used to return focus after a dialog that the menu opened), and
-  `closeSignal`. The menu is open only while `closeSignal` equals its value at the moment the menu
-  opened. This is derived state, not an effect. Pass `location.key` to close the menu on navigation.
+  `triggerClassName` and `triggerIcon` (custom look for the built-in trigger), `renderTrigger` (#2207:
+  replaces the built-in trigger; it receives `OverflowMenuTriggerProps` (ref, ids, ARIA, test id and
+  handlers) and must spread them onto its own `<button>`, so `OverflowMenu` still owns the trigger's
+  behaviour), `wrapperClassName`, `placement` (`'bottom-end'` by default, `'top-end'`, and
+  `'bottom-start'`: a non-portal, left-aligned panel below the trigger, used by the title menu; with
+  `usePortal` it falls back to `'bottom-end'`), `menuClassName`, `menuTestId`, `triggerRef` (a
+  caller-owned ref, used to return focus after a dialog that the menu opened), and `closeSignal`. The
+  menu is open only while `closeSignal` equals its value at the moment the menu opened. This is derived
+  state, not an effect. Pass `location.key` to close the menu on navigation.
 
   Keyboard follows the WAI-ARIA menu-button pattern. The trigger has `aria-haspopup="menu"`,
   `aria-expanded`, and `aria-controls` while open. `ArrowDown`, `Enter` or `Space` opens the menu on the
@@ -667,23 +774,22 @@ menu (avatar) on the right.
   `AppShell`) holds a ref-backed `Map`. Its registry object is memoised once, so registering never
   re-renders. `useKeyboardShortcuts` registers its list under a `useId()` owner, and does nothing
   without a provider. `snapshot()` returns the lists in registration order, de-duplicated by key (the
-  last one wins). The user menu's Keyboard shortcuts entry takes a snapshot when it opens the help
-  dialog (`KeyboardShortcutsHelp`, with `EmptyState` when the page has none) and returns focus to the
-  avatar when the dialog closes.
-- **User menu** (`client/src/components/UserMenu/`): a header (name and role), then Account (an anchor
-  to `routeUrl('settingsProfile')` built with `useHref` + `useLinkClickHandler`, never a react-router
-  `Link`), Theme and Language (choices that toggle in place), Keyboard shortcuts, Help (`HELP_URL`),
-  About (the version and the GitHub link `GITHUB_URL`; both URLs live in
+  last one wins). The Keyboard shortcuts entries of the user menu and the More sheet take a snapshot
+  when they open the help dialog (`KeyboardShortcutsHelp`, with `EmptyState` when the page has none);
+  closing it returns focus to the avatar or the More button.
+- **User menu** (`client/src/components/UserMenu/`, ≥ 1024 px): a header (name and role), then Account
+  (an anchor to `routeUrl('settingsProfile')` built with `useHref` + `useLinkClickHandler`, never a
+  react-router `Link`), Theme and Language (choices that toggle in place), Keyboard shortcuts, Help
+  (`HELP_URL`), About (the version and the GitHub link `GITHUB_URL`; both URLs live in
   `client/src/lib/externalLinks.ts`), and Log out last. `AuthContext.logout()` never rejects, so Log
   out has a pending state and no failure state.
-- **Interim sidebar footer (removed by #2207)**: below 1024 px there is no bar, so the sidebar footer
-  keeps the theme toggle, Log out, the version and the GitHub link inside `div.footerLegacy`. That
-  wrapper is `display: none` from 1024 px, which also removes it from the accessibility tree. **Exactly
-  one Log out per viewport**: the user-menu row at ≥ 1024 px, the sidebar button below. Both use the
-  label `common:userMenu.logOut` ("Log out"); the key `button.logout` is gone. The E2E helper
-  `AppShellPage.logout()` picks the control by viewport.
-- **No primary button in the shell** (pattern baseline `screens.shell.primaryButtons` is 0): the bar's
-  buttons are secondary or icon buttons, and the menu FAB uses the neutral secondary look.
+- **Exactly one Log out per viewport**: the user-menu row from 1024 px, the More sheet's last row below.
+  Both use the label `common:userMenu.logOut` ("Log out"). The sidebar footer (`.footerLegacy`), the
+  `ThemeToggle` component and the drawer's `aria.openMenu`/`aria.closeMenu` labels were removed in
+  #2207. The E2E helper `AppShellPage.logout()` picks the control by viewport.
+- **No primary button in the shell** (pattern baseline `screens.shell.primaryButtons` is 0): the bars'
+  buttons are secondary or icon buttons, the ＋ slot is a bar slot whose icon sits on a neutral circle,
+  and no shell rule sets a background to `--color-primary`.
 
 ### Areas & Trades (Structured Dimensions)
 
@@ -942,3 +1048,4 @@ in place.
 | 2026-10-10 | Frontend Conventions › Route map/NavConfig, Sidebar from NavConfig, Page identity (history rules) | #2205 (story 0.12). The page described NavConfig as data only and named `SubNav` (`NavLink replace`) as the tab-row history rule; the sidebar still used `NavLink` prefix matching and ten copied tab arrays plus `ScheduleSubNav` rendered tab rows. Deleting `BUDGET_TABS` alone would have left Funding sources, Grants and the Bank report without a navigation entry until Financing exists. | Added **Sidebar from NavConfig** (rendering, `navHref`, the single-active-entry rule `resolveNavActive`, the no-tab-rows guard) and **interim views** (`interimUntil`) to the NavConfig bullet; the tab-row history rule is gone. Source of truth: `client/src/navigation/{navConfig,navActive,useNavContext}.ts`, `client/src/components/Sidebar/Sidebar.tsx`. |
 | 2026-10-10 | Frontend Conventions › Sidebar from NavConfig (History), Page identity (history rules) | #2205 architect review. The history-rules bullet said a sidebar link replaces only when its target equals the current location (React Router `Link` default), and the Sidebar section had no history rule; the code replaces on every switch within the current section from its entry or a view (`replace = isCurrent && active.exact`, ADR-038 §1 rule 8). | Added the History bullet to Sidebar from NavConfig and rewrote the history-rules bullet: replace within the current section from its entry or a view, push from a detail page or into another section. Source of truth: `client/src/components/Sidebar/Sidebar.tsx`, `client/src/navigation/navActive.ts`. |
 | 2026-10-10 | Frontend Conventions › Page identity (Placement), App shell and top bar | #2206 (story 1.1). Placement said the breadcrumb row always renders above the page's header row. From #2206 the desktop shell (≥ 1024 px) hosts the row in the top bar's slot. The page also had no section on the shell structure, the bar's sticky position, `--topbar-height`, the shell breakpoint, the `OverflowMenu` entry contract or the shortcut registry. | Design change: Placement now says that `PageBreadcrumbs` portals the row into the bar at ≥ 1024 px when the slot exists and renders it inline otherwise (one instance at any time). Added **App shell and top bar (#2206)**. Source of truth: `client/src/navigation/PageBreadcrumbs.tsx`, `client/src/components/AppShell/AppShell.tsx`. |
+| 2026-10-10 | Frontend Conventions › App shell and top bar, Page identity (Placement, Back to origin) | #2207 (story 1.2a). The shell section described the interim phone layout: a drawer sidebar opened by a floating menu button, an overlay, a `display: none` top bar below 1024 px, a CSS breakpoint shared by four stylesheets (one of them `ThemeToggle.module.css`), `div.footerLegacy` with the theme toggle and Log out, and `AppShellPage.needsDrawer()`. Placement said the breadcrumb row renders inline below 1024 px, Back said it is never `history.back()`, and the `OverflowMenu` contract said there is no render-prop trigger. All of that changed with the phone and tablet shell: a mounted (JS) layout switch, compact top bar, bottom bar, More sheet (`Sheet` in `components/Modal/`, role only while open), `NavAnchor`, the compact Back link with its history rule, the title menu (`renderTrigger`, `current`, `bottom-start`), `--shell-bottom-height` and `--touch-target-min`. The section was rewritten in the same PR as the code; the drawer, FAB, overlay, `.footerLegacy` and `ThemeToggle` are gone. |
