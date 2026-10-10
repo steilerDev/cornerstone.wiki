@@ -4,8 +4,8 @@
 
 Accepted (2026-10-08), **in progress — EPIC-21 (UX restructure, [#2190](https://github.com/steilerDev/cornerstone/issues/2190))**. Partly implemented: the
 shared route map, `routeUrl()`, generated redirects and NavConfig data (§2, §3) landed with story 0.10
-(#2201); page identity for Tasks, Purchases and Milestones (h1, browser title, breadcrumb, Back to
-origin, history hygiene; story 0.11a, #2202) follows the rules in
+(#2201); page identity (h1, browser title, breadcrumb, Back to origin, history hygiene) for Tasks,
+Purchases and Milestones (story 0.11a, #2202) and for Money (story 0.11b, #2203) follows the rules in
 [Architecture › Page identity](Architecture#page-identity-epic-21-adr-038-1); the navigation model (§1)
 is still the target. **Query maps are live from #2202**: the first one, `/schedule?view=calendar` →
 `/schedule/calendar` (D-11), consumes the key it matches ([Route Map › Query maps](Route-Map#query-maps)). Each story that implements a part of this ADR
@@ -215,7 +215,7 @@ Used by the capability map, the reachability rule and the journey targets of the
 | Part                                         | Plan story | Status  |
 | -------------------------------------------- | ---------- | ------- |
 | Route map in `shared/`, `routeUrl()`, redirects, walk test, server route helpers | 0.10 | Done (#2201) — targets roll out per story (Route Map › Rollout stage) |
-| h1, browser title, breadcrumb, back link, history hygiene | 0.11a–c | 0.11a done (#2202: Tasks, Purchases, Milestones, the shared `Breadcrumbs`/`useDocumentTitle`/origin helpers, `replace` in `SubNav`/`useTableState`); 0.11b/c planned |
+| h1, browser title, breadcrumb, back link, history hygiene | 0.11a–c | 0.11a done (#2202: Tasks, Purchases, Milestones, the shared `Breadcrumbs`/`useDocumentTitle`/origin helpers, `replace` in `SubNav`/`useTableState`); 0.11b done (#2203: Money pages, the page-label registry `PAGE_LABEL_KEYS`, the `PageLayout` breadcrumbs slot, the edit-like and document-start history rules, the DataTable row-click guard); 0.11c planned |
 | Query maps (§3.3)                             | per story  | First live map in #2202 (`/schedule?view=calendar`); 10 planned |
 | Sidebar and views from NavConfig, tab arrays removed | 0.12 | Planned |
 | Phone/tablet shell, title menu                | 1.2a       | Planned |
