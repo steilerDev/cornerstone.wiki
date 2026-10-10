@@ -449,8 +449,8 @@ One route source for client, server and E2E (#2201). Details and the staged roll
 #### Page identity (EPIC-21, ADR-038 §1)
 
 Every page states where the user is: an h1, the browser tab title, a breadcrumb of its parents and a Back
-link to where the user came from (#2202 for Tasks, Purchases and Milestones, #2203 for Money; the other
-sections follow in 0.11c and reuse the same pieces). Everything is derived from the route map and NavConfig; no page
+link to where the user came from (#2202 for Tasks, Purchases and Milestones, #2203 for Money, #2204 for Site diary, Photos,
+Settings, sign-in and the not-found and no-access pages). Everything is derived from the route map and NavConfig; no page
 hard-codes a parent, a section name or a path.
 
 - **h1**: the page or object name. Object pages use the object's title (fallback "Untitled ‹type›"); the
@@ -468,11 +468,21 @@ hard-codes a parent, a section name or a path.
   not adopted the hook never keeps the previous page's title, and an adopting page always wins. The hook
   has **no cleanup** (a passive cleanup would run after the fallback and overwrite it) and depends on the
   pathname, so two objects with the same name still re-assert the title.
+- **Title options**: `useDocumentTitle(pageTitle, { section?, house? })`, both default `true`.
+  `section: false` drops the section segment (No access renders at an admin route, but its title is
+  "No access · ‹house›"). `house: false` uses the product name `Cornerstone` instead of the house name
+  (sign-in and setup always say "· Cornerstone", even in the instant before a signed-in user is
+  redirected away). The effect depends on the two booleans (`options?.section !== false`,
+  `options?.house !== false`), never on the options object, so an inline object literal does not re-run it.
 - **Breadcrumb = parents only**, built by `breadcrumbChain()` from the route map's `parent` links (root
   first, unserved ancestors skipped). Labels come from NavConfig (`common:navigation.*`), else from
   `PAGE_LABEL_KEYS` (see below); an object
   parent without a NavConfig label uses the name the page passes in `objectNames` (keyed by route id) and
-  is omitted until it has loaded. The current page is never an item (the h1 says it). **Views** (a
+  is omitted until it has loaded. A value of `null` in `objectNames` means **"this ancestor does not
+  apply"**: the row is skipped entirely, it is not pending, and it is not the nearest parent for Back
+  suppression. `undefined` (or an absent key) keeps meaning "still loading". Only the draft diary edit
+  page uses `null`: a draft continues the create flow and has no entry page yet, so its trail is "Site
+  diary" and its h1 is "New diary entry". The current page is never an item (the h1 says it). **Views** (a
   NavConfig section main route or a `views[]` route, incl. the interim aliases `dashboard` → Home and
   `vendors` → Companies) show neither a trail nor Back. Non-view pages render
   `<PageBreadcrumbs objectNames={…}>` (`client/src/navigation/`) first, in **every** state (loading,
@@ -493,9 +503,31 @@ hard-codes a parent, a section name or a path.
   pathname equals the current pathname or the nearest breadcrumb parent. Back is a normal push to `to`,
   never `history.back()` (scroll/zoom restore is story 5.3).
 - **Origin validation**: `readOrigin(state)` (`client/src/navigation/origin.ts`) is the **only** reader
-  of `origin`. It accepts `to` only as an in-app path (starts with `/`, not `//`, no `\`) and drops a
-  `name` that is empty or longer than 200 characters after trimming, so history state written by other
-  code (or a crafted `history.replaceState`) can never become a `javascript:` or cross-origin `href`.
+  of `origin`. It accepts `to` only when `safeAppPath` accepts it (see **In-app path rule** below) and
+  drops a `name` that is empty or longer than 200 characters after trimming, so history state written by
+  other code (or a crafted `history.replaceState`) can never become a `javascript:` or cross-origin `href`.
+- **In-app path rule (`safeAppPath`)**: `safeAppPath(value)` (`shared/src/routes/safePath.ts`, exported
+  from `@cornerstone/shared`) is the **single** rule for every URL taken from a query parameter, history
+  state or a request: the server's OIDC `redirect` (`isSafeRedirect`), the sign-in page's `next`
+  (`readNextParam`) and the origin's `to` (`readOrigin`). It returns the value unchanged or `null`; it
+  never decodes or rewrites. Accepted: a string of 1 to `MAX_APP_PATH_LENGTH` (2048) characters that
+  starts with `/`, does not start with `//`, and contains no `\`, no `://` and no ASCII control character
+  (U+0000 to U+001F, U+007F). Browsers read `\` as `/` and strip tab and newline inside URLs, so
+  `/\x` and `/<tab>/x` both become `//x`. Such a value reaches `navigate`, an `href` or a `Location`
+  header only through this rule; a second hand-written check is a defect.
+- **Deep links through sign-in** (fixes D-13): `AuthGuard` sends a signed-out user to
+  `routeUrl('login', undefined, { next })`, where `next` is the full requested URL (pathname, search and
+  hash). It is omitted when the URL is exactly `/`, so the plain sign-in URL stays `/login`.
+  `LoginPage` reads `next` with `readNextParam`, which applies `safeAppPath` and also ignores a `next`
+  whose pathname is the sign-in or setup page (no loops).
+  - **Local sign-in**: after `login()` succeeds, `await refreshAuth()` and only then
+    `navigate(next ?? routeUrl('home'), { replace: true })`. Without the refresh, `AuthContext.user` stays
+    `null` until a reload, so `RoleGuard` shows "No access" to an admin and `HouseNameProvider` never
+    loads the house name. The "already signed in" check on `/login` navigates the same way.
+  - **SSO**: the button calls `/api/auth/oidc/login?redirect=<encoded next>`. The server stores the value
+    with the OIDC state and redirects there after the callback (a full page load, so no refresh is
+    needed). Callback error redirects carry `&next=` when the state is known (API Contract ›
+    `GET /api/auth/oidc/callback`), so a retry still lands on the deep link.
 - **Senders**: every in-app link or `navigate()` that opens an object page passes
   `state={useOriginState(name?)}`, except the object's own list page (Back would be suppressed anyway).
   Openers on pages without a NavConfig label still pass origin; Back simply does not render there until
@@ -770,3 +802,4 @@ in place.
 | 2026-10-02 | Backup & Restore                                                     | PR #2168 review, Issue 3 (refs #2132). The paragraph said backups are `.tar.gz` archives of the entire app data directory and that restore replaces the app data directory. Both were true of the code and both were the defect: the archive also held the live `cornerstone.db`, `-wal` and `-shm`, copied non-atomically, and restore used that copy rather than the consistent snapshot; restore renamed `/app/data` (a `VOLUME` mount point, `EBUSY`) and staged under `dirname(BACKUP_DIR)` (`/` for the default, `EACCES` and `EXDEV`). Restore could not succeed in the shipped container.                            | Code fixed and decision recorded in ADR-037 (new). The paragraph now describes archive format v2 (snapshot-only plus manifest, v1 still restorable), in-volume staging with validation while the database stays open, the content swap with its three-phase crash-recovery marker and startup recovery, exit codes 0 and 1, full replacement with no undo copy, the `unless-stopped`/`always` restart-policy requirement, and the outside-`dataDir` `PHOTO_STORAGE_PATH` limitation. Source of truth: `server/src/services/restoreSwap.ts`, `server/src/services/backupService.ts`, `server/src/plugins/db.ts`. Mirrored on the API Contract page's Deviation Log.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
 | 2026-10-02 | Authentication (local flow), Deployment (health check) | The local-authentication line said passwords are hashed with argon2id; the server has used `crypto.scrypt` since PR #72 (2026-02-16). The Deployment list named only `GET /api/health`, but the Docker `HEALTHCHECK` probes `GET /api/health/ready`. Found in the #2122 hashing-hardening pass. | Drift, now corrected, plus the #2122 hardening (ADR-010 Amendments: scrypt N = 2^17, legacy N = 2^14 accepted and rehashed on login, readiness self-check cached on success). Both lines rewritten. Mirrored on the API Contract page's Deviation Log. Source of truth: `server/src/services/userService.ts`, `server/src/app.ts`, `Dockerfile`. |
 | 2026-10-09 | Diary Drafts (environment variables) | `DIARY_AUTO_EVENTS` is read by the server (`false` suppresses all automatic diary entries) but was never listed on this page. | Drift noted; owner decision at EPIC-21 approval removes the variable in #2223 (system events always written, a stale value has no effect). A Planned-removal note was added under the Diary Drafts table instead of a table row. See ADR-040 §4. |
+| 2026-10-10 | Frontend Conventions › Page identity (origin validation, in-app path rule, deep links, title options, `objectNames`) | #2204 (story 0.11c). `readOrigin` had its own path check (starts with `/`, not `//`, no `\`), and the server's `isSafeRedirect` had a different, weaker one that accepted `/\evil.example` (an off-site redirect once a browser reads `\` as `/`). Two rules for the same question had already drifted. Signed-out deep links lost their target (D-13), and local sign-in navigated before `AuthContext` knew the user. | Design change: one shared rule, `safeAppPath`, adds the control-character, `://` and length checks and is now the only check for redirect, `next` and origin paths. Added the deep-link flow (`?next=`, refresh before navigating, SSO `?redirect=`), the `useDocumentTitle` options and the `objectNames` `null` = skip meaning. The rule is also in `.claude/checklists/implementation-checklist.md` › EPIC-21. Mirrored on the API Contract's Deviation Log for the OIDC endpoints. |

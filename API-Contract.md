@@ -447,9 +447,18 @@ Initiates the OIDC Authorization Code flow by redirecting the user to the OIDC p
 
 **Query parameters:**
 
-| Parameter  | Type   | Description                                                             |
-| ---------- | ------ | ----------------------------------------------------------------------- |
-| `redirect` | string | Optional. URL path to redirect to after successful login (default: `/`) |
+| Parameter  | Type   | Description                                                                                                            |
+| ---------- | ------ | ---------------------------------------------------------------------------------------------------------------------- |
+| `redirect` | string | Optional. In-app URL (pathname, search and hash) to land on after a successful sign-in. Default: `/` (the Home path) |
+
+`redirect` is accepted only when `safeAppPath` (`@cornerstone/shared`, `shared/src/routes/safePath.ts`)
+returns it unchanged. The value must be a string of 1 to 2048 characters (`MAX_APP_PATH_LENGTH`) that
+starts with `/`, does not start with `//`, and contains no `\`, no `://` and no ASCII control
+character (U+0000 to U+001F, U+007F). Browsers read `\` as `/` and strip tab and newline inside URLs,
+so `/\evil.example` or `/<tab>/evil.example` would otherwise become the off-site `//evil.example`. The
+rule validates and never rewrites: there is no decoding or normalization. An absent or rejected value
+falls back to the Home path, `/`. The client's sign-in page (`/login?next=`) sends its `next` value
+here, so the SSO sign-in lands on the deep link that the signed-out user asked for.
 
 **Response** (302 Found): Redirects to the OIDC provider's authorization endpoint with:
 
@@ -482,7 +491,7 @@ Handles the OIDC provider's redirect after the user authenticates.
 | `error`             | string | Error code from the provider (if auth failed)        |
 | `error_description` | string | Error description from the provider (if auth failed) |
 
-**Response** (302 Found): On success, redirects to the app (the path from the original `redirect` parameter, or `/`). The `cornerstone_session` cookie is set.
+**Response** (302 Found): On success, redirects to the app (the `redirect` value validated by `GET /api/auth/oidc/login` and stored with the state, or `/`). The `cornerstone_session` cookie is set.
 
 **Behavior:**
 
@@ -530,7 +539,17 @@ Handles the OIDC provider's redirect after the user authenticates.
 11. Creates a session and sets the cookie
 12. Redirects to the app
 
-**Error responses** (all via redirect to `/login?error=<code>`):
+**Error responses** (all via redirect to `/login?error=<code>`, plus `&next=<path>` when the sign-in state is known):
+
+`next` is the app redirect stored with the state, URL-encoded. It is appended only after a valid
+`state` was consumed (`account_deactivated`, `missing_email`, `oidc_email_unverified`,
+`oidc_no_matching_account`, and `oidc_error` from the token exchange), or on the provider-error branch
+when the provider's redirect carries a valid `state`. That branch now consumes the state, so the state
+can no longer be reused. `next` is never appended for `oidc_not_configured` or `invalid_state` (or a
+missing state), never when the stored value is the Home path `/`, and never when it fails `safeAppPath`.
+The key order is `error`, then `next`, so a redirect without `next` stays exactly
+`/login?error=<code>`. The login page keeps `next` for the next sign-in attempt; its error banner does
+not depend on it.
 
 | Redirect Error             | When                                                                                  |
 | -------------------------- | ------------------------------------------------------------------------------------- |
@@ -11860,3 +11879,4 @@ in place.
 | 2026-10-10 | `GET /api/work-items` (sorting, date filters) | #2199 first documented planned-date sorting; review of PR #2274 showed the list displays forecast dates, and the date filter params produced by the client were never accepted by the server (WRK-007). | Sort and filter follow the shown date; four filter params added. |
 | 2026-10-10 | EPIC-17 CalDAV/CardDAV | #2201 review. The section documented `GET /feeds/cal.ics` and `GET /feeds/contacts.vcf` (no auth, `If-None-Match`/`304`, `Cache-Control: private, max-age=3600`, 60 requests/minute, a vendor `TITLE` from the trade), but PR #936 replaced them with the Basic-auth CalDAV/CardDAV server under `/dav` (`server/src/app.ts`: "replaces legacy /feeds"). The page never caught up: the `/dav` routes, the DAV token endpoints under `/api/users/me/dav`, contact-person vCards and the `URL` links written into events and vCards were undocumented, and the caching, rate-limit and `TITLE` claims were false (no `304`, no `Cache-Control`, no rate limit on `/dav`, no trade in vCards). | Section rewritten from `server/src/routes/dav.ts`, `davTokens.ts`, `calendarIcal.ts` and `vendorVcard.ts`: discovery, calendar and address-book methods, Basic/DAV-token auth, ETags (including #2199's UTC-day term), no rate limit on `/dav`, token management, and the permanent app links (`/companies/:id` from #2201). |
 | 2026-10-10 | EPIC-17 CalDAV/CardDAV (Discovery, `OPTIONS`) | #2201 follow-up. `OPTIONS /dav/*` advertised `PUT`, `DELETE` and `POST` although no route handles them: on an `.ics`/`.vcf` path they returned a JSON `404`, and on a collection path the SPA fallback served `index.html`. | Code fixed (`server/src/routes/dav.ts`): `Allow` now lists only `OPTIONS, GET, HEAD, PROPFIND, PROPPATCH, REPORT`; a `/dav`-scoped not-found handler (after auth) returns `405` + `Allow` for other methods and JSON `404 ROUTE_NOT_FOUND` for implemented methods on unknown paths. No new error code (405 has an empty body). Discovery table and the paragraph below it updated. |
+| 2026-10-10 | `GET /api/auth/oidc/login` (`redirect`), `GET /api/auth/oidc/callback` (success redirect, error responses) | #2204 (story 0.11c). The `redirect` row said only "URL path" and named no validation rule. The server's `isSafeRedirect` accepted `/\evil.example`, which a browser follows as the off-site `//evil.example` once it is a `Location` header (also tab and newline variants). Error redirects always dropped the app redirect, so a failed SSO attempt lost the deep link. | Deliberate contract change (additive). `redirect` is validated by the shared `safeAppPath` rule (documented under the endpoint), which closes the backslash and control-character open redirect; an invalid or absent value still defaults to `/`. Callback error redirects append `&next=<path>` when the sign-in state is known, and the provider-error branch now consumes a present state. `oidc_not_configured` and `invalid_state` never carry `next`, and the codes are unchanged (`OIDC_LOGIN_ERROR_CODES`). Source of truth: `shared/src/routes/safePath.ts`, `server/src/routes/oidc.ts` (`isSafeRedirect`, `loginErrorPath`). |
