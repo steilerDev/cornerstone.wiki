@@ -125,6 +125,13 @@ See [ADR-010: Authentication Architecture](ADR-010-Authentication-Architecture) 
 - `AuthContext` React context with `useAuth()` hook
 - App initialization: calls `GET /api/auth/me` to determine state (setup required / login / authenticated)
 - Components use `useAuth()` for user info, login/logout/setup actions
+- **Role-gated routes** (`RoleGuard`, `client/src/components/AuthGuard/RoleGuard.tsx`, #2200): the UI half of
+  `requireRole`. A pathless layout route `<Route element={<RoleGuard allow={['admin']} fallback={<NoAccessPage />} />}>`
+  wraps the admin-only child routes (`/settings/users`, `/settings/backups`). It renders nothing while the
+  session loads, the child routes for an allowed role, and otherwise the fallback **in place** (no redirect,
+  URL kept, shell stays), so an admin page never mounts and never fires its API calls for a member. New
+  admin-only routes go inside this layout route; the server-side `requireRole` stays the authority, and the
+  admin-only Settings tabs are hidden (not disabled) for members. Visual pattern: Style Guide › "No access" page.
 
 #### Initial Setup Flow
 
