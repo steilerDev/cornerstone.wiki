@@ -463,8 +463,9 @@ The sidebar is the navigation (#2205); no page renders a tab row.
   A section entry always opens its main view. `useNavContext()` returns `{ role, paperlessConfigured }`
   and calls `GET /api/paperless/status` only when a served NavConfig route is Paperless-gated
   (`paperlessStatusNeeded()`); it fails closed.
-- **Hrefs**: `navHref(route)` (`client/src/navigation/navActive.ts`) = `routePattern(route)` of a served,
-  parameter-free route; it throws otherwise. Home is `navHref('home')` (`/`), never the legacy
+- **Hrefs**: `navHref(route)` (`client/src/navigation/navActive.ts`) builds the href with
+  `routeUrl(route)` (one narrow cast, as in `breadcrumbChain`), after asserting that the route is served
+  and parameter-free (its `routePattern` has no `:` and is not `*`); it throws otherwise. Home is `navHref('home')` (`/`), never the legacy
   `/project`. Interim section routes take their one-hop redirect.
 - **Exactly one active entry, from the route map**: `resolveNavActive(pathname, sections)` matches the
   pathname to its route-map entry and walks the entry and its `parent` chain; the first id that is a
