@@ -11277,20 +11277,38 @@ timeline shows freshly scheduled ones (D-15, D-38). From story 0.8:
 2. The today floor becomes a **read-time projection** computed by one function, used by the timeline,
    the work-item list and detail, Home (contract 1) and the calendar feed.
 3. Dates already floored before story 0.8 cannot be recovered (no history of them exists); they are
-   treated as planned dates from then on.
+   treated as planned dates from then on. No data migration guesses which of them were user-entered.
+   A homeowner clears a task's dates (`PATCH startDate: null`) to make it undated (point 4).
+4. **Undated tasks have no plan and are never Late** (architect decision, #2199). A task is *undated*
+   when it is not completed, has no predecessor in the scheduling graph (no work-item dependency and
+   no milestone dependency), and its stored `start_date` is `NULL`. `autoReschedule` **never writes**
+   `start_date` or `end_date` of an undated task, so they stay `NULL` (a user-entered `end_date`
+   stays as entered). Its forecast still starts today (engine root fallback) and is returned as
+   `projectedStartDate`/`projectedEndDate`; `isLate` and `isHeldUp` are always `false` and
+   `lateDays` is `null`. A task **with** a predecessor gets dependency-driven planned dates stored
+   as before. These are its plan even when they were computed from an undated predecessor, but they
+   follow that predecessor's daily forecast, so they never fall behind it. Result: Late requires a
+   plan, and a plan is a user-entered date or one derived from one. A task becomes dated when the
+   homeowner sets a start date or adds a predecessor. It becomes undated again only when its start
+   date is cleared while it has no predecessor.
 
 **Additive fields** on `TimelineWorkItem` (`GET /api/timeline`), `WorkItemSummary` (`GET /api/work-items`)
 and `WorkItemDetail` (`GET /api/work-items/:id`):
 
 | Field | Type | Meaning |
 | --- | --- | --- |
-| `startDate`, `endDate` | string \| null | **Planned** dates (stored, unclamped). Unchanged field names; meaning made explicit. |
-| `projectedStartDate`, `projectedEndDate` | string \| null | Dates after the today floor and its cascade; equal to the planned dates when nothing is late. |
-| `isLate` | boolean | The projection moved the item (not started with planned start < today, or in progress with planned end < today and no actual end). Same definition as the engine's `ScheduledItem.isLate`. |
+| `startDate`, `endDate` | string \| null | **Planned** dates (stored, unclamped). Unchanged field names; meaning made explicit. `null` for an undated task (point 4). |
+| `projectedStartDate`, `projectedEndDate` | string \| null | Dates after the today floor and its cascade; equal to the planned dates when nothing is late. For an undated task, the forecast-run dates (start = today). `null` only when the graph has a cycle and nothing is stored. |
+| `isLate` | boolean | The projection's today floor moved the item **itself**: engine Rule 2 (not started, its planned or dependency-driven start < today) or Rule 3 (in progress, planned end < today, no actual end). Same definition as the engine's `ScheduledItem.isLate`. Never true for a completed or undated task. A task pushed only by a late predecessor is Held up, not Late. |
 | `lateDays` | integer \| null | Days between planned and projected date for the late edge. |
 | `isHeldUp` | boolean | Not late itself, but its projection moved because an unfinished predecessor is late. |
 
 Milestones in `GET /api/timeline` gain `projectedDate`, `isLate`, `lateDays`, `isEarly`, `earlyDays`.
+
+**`GET /api/timeline` membership** is based on the projection: a work item is included when any of
+`startDate`, `endDate`, `projectedStartDate` or `projectedEndDate` is non-null. Undated tasks therefore
+stay on the Schedule and the calendar feed at their forecast, as they do before story 0.8. Before 0.8
+they were included through the today date that the reschedule stored.
 
 **Errors:** none new. ADR-014 is amended when story 0.8 lands (see its Deviation Log).
 
