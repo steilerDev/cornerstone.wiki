@@ -10810,14 +10810,16 @@ subscribe to the project schedule and the company contacts. It is registered und
 | Method             | Path                                          | Auth | Response |
 | ------------------ | --------------------------------------------- | ---- | -------- |
 | `GET`, `PROPFIND`  | `/.well-known/caldav`, `/.well-known/carddav` | No   | `301` → `/dav/` |
-| `OPTIONS`          | `/dav/*`                                      | No   | `200`, `DAV: 1, 2, 3, calendar-access, addressbook`, `Allow: OPTIONS, GET, HEAD, PROPFIND, REPORT, PROPPATCH, PUT, DELETE, POST` |
+| `OPTIONS`          | `/dav/*`                                      | No   | `200`, `DAV: 1, 2, 3, calendar-access, addressbook`, `Allow: OPTIONS, GET, HEAD, PROPFIND, PROPPATCH, REPORT` |
 | `PROPFIND`         | `/dav/`                                       | Yes  | `207`; root collection (`current-user-principal` = `/dav/principals/default/`); `Depth: 1` adds `/dav/principals/`, `/dav/calendars/`, `/dav/addressbooks/` |
 | `PROPFIND`         | `/dav/principals/default/`                    | Yes  | `207`; principal (display name = the user's e-mail), `calendar-home-set` `/dav/calendars/`, `addressbook-home-set` `/dav/addressbooks/` |
 | `PROPFIND`         | `/dav/calendars/`, `/dav/addressbooks/`       | Yes  | `207`; the home set; `Depth: 1` adds its single `default` collection |
 
-Both collections are read-only (`current-user-privilege-set` = `read`). `PUT`, `DELETE` and `POST` are
-advertised by `OPTIONS` but not routed: they fall to the app's not-found handler (a `.ics`/`.vcf` path
-answers `404` `NOT_FOUND`). Multistatus bodies are `application/xml; charset=utf-8`; `PROPFIND`, `REPORT`
+Both collections are read-only (`current-user-privilege-set` = `read`). Only the methods in `Allow`
+are implemented. Any other method on a `/dav/*` path (`PUT`, `DELETE`, `POST`, ...) answers `405 Method Not Allowed`
+with `Allow: OPTIONS, GET, HEAD, PROPFIND, PROPPATCH, REPORT` and an empty body (never the SPA fallback, never a
+JSON 404); authentication runs first, so an unauthenticated request is `401` before it is `405`. An implemented
+method on an unknown `/dav/*` path answers `404` `ROUTE_NOT_FOUND` (authenticated; `401` otherwise). Multistatus bodies are `application/xml; charset=utf-8`; `PROPFIND`, `REPORT`
 and `PROPPATCH` bodies are accepted as `application/xml` or `text/xml`.
 
 ### Calendar: `/dav/calendars/default/`
@@ -11857,3 +11859,4 @@ in place.
 | 2026-10-10 | `GET /api/invoices` (`q`) | Issue #2197 (D-21). `q` matched only the invoice number, so searching by company name found nothing. | `q` now also matches company (vendor) name and invoice description; LIKE escaping now also escapes `\`. Documented. |
 | 2026-10-10 | `GET /api/work-items` (sorting, date filters) | #2199 first documented planned-date sorting; review of PR #2274 showed the list displays forecast dates, and the date filter params produced by the client were never accepted by the server (WRK-007). | Sort and filter follow the shown date; four filter params added. |
 | 2026-10-10 | EPIC-17 CalDAV/CardDAV | #2201 review. The section documented `GET /feeds/cal.ics` and `GET /feeds/contacts.vcf` (no auth, `If-None-Match`/`304`, `Cache-Control: private, max-age=3600`, 60 requests/minute, a vendor `TITLE` from the trade), but PR #936 replaced them with the Basic-auth CalDAV/CardDAV server under `/dav` (`server/src/app.ts`: "replaces legacy /feeds"). The page never caught up: the `/dav` routes, the DAV token endpoints under `/api/users/me/dav`, contact-person vCards and the `URL` links written into events and vCards were undocumented, and the caching, rate-limit and `TITLE` claims were false (no `304`, no `Cache-Control`, no rate limit on `/dav`, no trade in vCards). | Section rewritten from `server/src/routes/dav.ts`, `davTokens.ts`, `calendarIcal.ts` and `vendorVcard.ts`: discovery, calendar and address-book methods, Basic/DAV-token auth, ETags (including #2199's UTC-day term), no rate limit on `/dav`, token management, and the permanent app links (`/companies/:id` from #2201). |
+| 2026-10-10 | EPIC-17 CalDAV/CardDAV (Discovery, `OPTIONS`) | #2201 follow-up. `OPTIONS /dav/*` advertised `PUT`, `DELETE` and `POST` although no route handles them: on an `.ics`/`.vcf` path they returned a JSON `404`, and on a collection path the SPA fallback served `index.html`. | Code fixed (`server/src/routes/dav.ts`): `Allow` now lists only `OPTIONS, GET, HEAD, PROPFIND, PROPPATCH, REPORT`; a `/dav`-scoped not-found handler (after auth) returns `405` + `Allow` for other methods and JSON `404 ROUTE_NOT_FOUND` for implemented methods on unknown paths. No new error code (405 has an empty body). Discovery table and the paragraph below it updated. |
