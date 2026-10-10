@@ -474,6 +474,13 @@ The sidebar is the navigation (#2205); no page renders a tab row.
   reached only by links. No match, the `System`/`Auth` sections or a section the user cannot see yield
   `null` (nothing highlighted, no views open). Links set `aria-current="page"` from this result;
   `NavLink` prefix matching is not used (it highlights two entries and cannot express "contains active").
+- **History (ADR-038 §1 rule 8)**: a sidebar link **replaces** the current history entry when the user
+  switches within the current section and the current page is that section's entry or one of its views:
+  `replace = isCurrent && active.exact`, where `isCurrent` means the link's section is the active section
+  and `NavActive.exact` means the matched page is itself the active entry (not a page below it). This
+  covers view to view (Schedule → Calendar) and view to section entry (Calendar → Tasks). A sidebar link
+  **pushes** from a detail page (a task → Schedule, since `exact` is false) and into another section.
+  Nested view links use the same `replace` value as their section.
 - **No tab rows**: the ten copied tab arrays, `pages/shared/budgetTabs.ts` and `ScheduleSubNav` are
   deleted and `PageLayout` has no `subNav` slot. `client/src/navigation/noTabRows.test.ts` (TypeScript AST over
   non-test `client/src`) fails on a tab array (an array literal of two or more objects that each have
@@ -581,8 +588,11 @@ hard-codes a parent, a section name or a path.
     and Cancel replaces it with `originHrefOr(…)`, so browser Back never re-enters the flow;
   - delete success: `navigate(list, { replace: true })`;
   - filters, paging and sort: `setSearchParams(…, { replace: true })` (`useTableState` does this for every
-    list); switching between a section's views is a sidebar link, and React Router's `Link` replaces
-    when the target equals the current location. Nothing pushes an entry on mount.
+    list);
+  - sidebar: switching between views of the current section replaces when the current page is that
+    section's entry or one of its views (`replace = isCurrent && active.exact`); a sidebar click from a
+    detail page or into another section pushes (see Sidebar from NavConfig › History);
+  - nothing pushes an entry on mount.
 - **Baseline**: `Breadcrumbs` renders anchors through `useHref` + `useLinkClickHandler` and **never a
   react-router `Link`**, and its data uses `href`, never `to`, so importing it adds no destinations to the
   click-count baseline (`plan/restructure/scripts/build-baseline.mjs`).
@@ -842,3 +852,4 @@ in place.
 | 2026-10-09 | Diary Drafts (environment variables) | `DIARY_AUTO_EVENTS` is read by the server (`false` suppresses all automatic diary entries) but was never listed on this page. | Drift noted; owner decision at EPIC-21 approval removes the variable in #2223 (system events always written, a stale value has no effect). A Planned-removal note was added under the Diary Drafts table instead of a table row. See ADR-040 §4. |
 | 2026-10-10 | Frontend Conventions › Page identity (origin validation, in-app path rule, deep links, title options, `objectNames`) | #2204 (story 0.11c). `readOrigin` had its own path check (starts with `/`, not `//`, no `\`), and the server's `isSafeRedirect` had a different, weaker one that accepted `/\evil.example` (an off-site redirect once a browser reads `\` as `/`). Two rules for the same question had already drifted. Signed-out deep links lost their target (D-13), and local sign-in navigated before `AuthContext` knew the user. | Design change: one shared rule, `safeAppPath`, adds the control-character, `://` and length checks and is now the only check for redirect, `next` and origin paths. Added the deep-link flow (`?next=`, refresh before navigating, SSO `?redirect=`), the `useDocumentTitle` options and the `objectNames` `null` = skip meaning. The rule is also in `.claude/checklists/implementation-checklist.md` › EPIC-21. Mirrored on the API Contract's Deviation Log for the OIDC endpoints. |
 | 2026-10-10 | Frontend Conventions › Route map/NavConfig, Sidebar from NavConfig, Page identity (history rules) | #2205 (story 0.12). The page described NavConfig as data only and named `SubNav` (`NavLink replace`) as the tab-row history rule; the sidebar still used `NavLink` prefix matching and ten copied tab arrays plus `ScheduleSubNav` rendered tab rows. Deleting `BUDGET_TABS` alone would have left Funding sources, Grants and the Bank report without a navigation entry until Financing exists. | Added **Sidebar from NavConfig** (rendering, `navHref`, the single-active-entry rule `resolveNavActive`, the no-tab-rows guard) and **interim views** (`interimUntil`) to the NavConfig bullet; the tab-row history rule is gone. Source of truth: `client/src/navigation/{navConfig,navActive,useNavContext}.ts`, `client/src/components/Sidebar/Sidebar.tsx`. |
+| 2026-10-10 | Frontend Conventions › Sidebar from NavConfig (History), Page identity (history rules) | #2205 architect review. The history-rules bullet said a sidebar link replaces only when its target equals the current location (React Router `Link` default), and the Sidebar section had no history rule; the code replaces on every switch within the current section from its entry or a view (`replace = isCurrent && active.exact`, ADR-038 §1 rule 8). | Added the History bullet to Sidebar from NavConfig and rewrote the history-rules bullet: replace within the current section from its entry or a view, push from a detail page or into another section. Source of truth: `client/src/components/Sidebar/Sidebar.tsx`, `client/src/navigation/navActive.ts`. |
