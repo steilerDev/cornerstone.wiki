@@ -5356,6 +5356,151 @@ The endpoint validates in this specific order:
 
 ---
 
+### Subsidy Program Response Shape
+
+A subsidy program (UI: "grant") as returned by every endpoint below (`SubsidyProgram`, `shared/src/types/subsidyProgram.ts`):
+
+```json
+{
+  "id": "sp-1",
+  "name": "Efficient heating grant",
+  "description": "Grant for replacing an old boiler",
+  "eligibility": "Owner-occupied homes",
+  "reductionType": "percentage",
+  "reductionValue": 20,
+  "applicationStatus": "applied",
+  "applicationDeadline": "2026-12-31",
+  "notes": null,
+  "maximumAmount": 5000,
+  "applicableCategories": [{ "id": "bc-1", "name": "Heating", "...": "Budget Category shape" }],
+  "includesNoCategoryItems": false,
+  "createdBy": { "id": "u-1", "displayName": "Example User", "email": "user@example.com" },
+  "createdAt": "2026-03-01T10:00:00.000Z",
+  "updatedAt": "2026-03-02T09:30:00.000Z"
+}
+```
+
+| Field | Type | Description |
+| --- | --- | --- |
+| `reductionType` | string | `percentage` or `fixed` |
+| `reductionValue` | number | > 0; at most 100 when `reductionType` is `percentage` |
+| `applicationStatus` | string | `eligible`, `applied`, `approved`, `received`, `rejected` |
+| `applicationDeadline` | string \| null | Stored as sent (not validated as a date) |
+| `maximumAmount` | number \| null | Cap on the grant amount, > 0, or null for no cap |
+| `applicableCategories` | `BudgetCategory[]` | The budget categories the grant applies to ([Budget Category Response Shape](#budget-category-response-shape)), ordered by category `sortOrder`, then name |
+| `includesNoCategoryItems` | boolean | Whether cost lines without a budget category also qualify |
+| `createdBy` | `UserSummary` \| null | null when the creating user was deleted |
+
+### Subsidy Program Endpoints
+
+All endpoints require a valid session (member or admin).
+
+#### `GET /api/subsidy-programs`
+
+Lists all subsidy programs, sorted by name ascending. Not paginated.
+
+**Response** (200 OK): `{ "subsidyPrograms": SubsidyProgram[] }`
+
+**Error responses:** `401 UNAUTHORIZED`.
+
+---
+
+#### `POST /api/subsidy-programs`
+
+Creates a subsidy program. Request fields are those of `PATCH` below; `name`, `reductionType` and `reductionValue` are required, `applicationStatus` defaults to `eligible`, `includesNoCategoryItems` to `false`, and the other fields to `null` / no categories. `createdBy` is the requesting user.
+
+**Response** (201 Created): `{ "subsidyProgram": SubsidyProgram }`
+
+**Error responses:** `400 VALIDATION_ERROR` (as for `PATCH`, plus a missing required field); `401 UNAUTHORIZED`.
+
+---
+
+#### `GET /api/subsidy-programs/:id`
+
+**Response** (200 OK): `{ "subsidyProgram": SubsidyProgram }`
+
+**Error responses:** `401 UNAUTHORIZED`; `404 NOT_FOUND` (no program with that id).
+
+---
+
+#### `PATCH /api/subsidy-programs/:id`
+
+Updates a subsidy program. All fields are optional; only provided fields change, and `updatedAt` is set on every successful call.
+
+**Path parameters:**
+
+| Parameter | Type   | Description          |
+| --------- | ------ | -------------------- |
+| `id`      | string | Subsidy program UUID |
+
+**Request body** (at least one field):
+
+```json
+{
+  "applicationStatus": "approved",
+  "maximumAmount": 4000,
+  "categoryIds": ["bc-1", "bc-2"]
+}
+```
+
+| Field | Type | Validation |
+| --- | --- | --- |
+| `name` | string | 1–200 characters after trimming; stored trimmed |
+| `reductionType` | string | `percentage` or `fixed` |
+| `reductionValue` | number | > 0. The percentage cap is checked on the effective pair: when the resulting `reductionType` (the request's, else the stored one) is `percentage`, the resulting `reductionValue` (the request's, else the stored one) must be at most 100. So a request that only switches `reductionType` to `percentage` is rejected while the stored value is over 100 |
+| `description` | string \| null | No length limit; null clears |
+| `eligibility` | string \| null | No length limit; null clears |
+| `applicationStatus` | string | `eligible`, `applied`, `approved`, `received`, `rejected`. Any status may follow any other (no transition rules) |
+| `applicationDeadline` | string \| null | Not validated as a date; null clears |
+| `notes` | string \| null | No length limit; null clears |
+| `maximumAmount` | number \| null | > 0, or null for no cap |
+| `categoryIds` | string[] | **Replaces** all applicable categories (`[]` removes them all). Every id must be an existing budget category |
+| `includesNoCategoryItems` | boolean | |
+
+Unknown fields are stripped by AJV (`removeAdditional`), not rejected; a body left empty after stripping returns `400 VALIDATION_ERROR`.
+
+**Side effects:**
+
+- When `applicationStatus` changes, a `subsidy_status` system event is written (ADR-020; de-duplicated per ADR-040 W1 and W3). Sending the current status again writes nothing.
+- When `applicationStatus` changes, the body carries an Undo token ([contract 11](#11-status-undo-by-snapshot--implemented-2209-story-13-)); Undo restores `applicationStatus` and `updatedAt` only.
+
+**Response** (200 OK): `{ "subsidyProgram": SubsidyProgram }`, plus a top-level `undo` sibling when a token was issued:
+
+```json
+{
+  "subsidyProgram": { "id": "sp-1", "applicationStatus": "approved", "...": "SubsidyProgram" },
+  "undo": { "token": "u_6f1c0d9e2a7b4c5d8e9f0a1b2c3d4e5f", "expiresAt": "2026-10-06T09:00:30.000Z" }
+}
+```
+
+`undo` is absent (never `null`) when `applicationStatus` did not change.
+
+**Error responses:**
+
+| HTTP Status | Error Code | When |
+| --- | --- | --- |
+| 400 | `VALIDATION_ERROR` | No fields; a field fails its rule above (bad enum, `reductionValue` ≤ 0 or a percentage over 100, `maximumAmount` ≤ 0, name blank or over 200 characters, unknown or duplicate `categoryIds`) |
+| 401 | `UNAUTHORIZED` | No valid session |
+| 404 | `NOT_FOUND` | No program with that id |
+
+---
+
+#### `DELETE /api/subsidy-programs/:id`
+
+Deletes a subsidy program, its category links, its purchase links (`household_item_subsidies`) and its document links. `GET /api/delete-impact/subsidy_program/:id` (contract 19) returns these counts in advance.
+
+**Response** (204 No Content): Empty body.
+
+**Error responses:**
+
+| HTTP Status | Error Code | When |
+| --- | --- | --- |
+| 401 | `UNAUTHORIZED` | No valid session |
+| 404 | `NOT_FOUND` | No program with that id |
+| 409 | `SUBSIDY_PROGRAM_IN_USE` | Tasks are linked to the program (`work_item_subsidies`); `details.workItemCount` |
+
+---
+
 ### Budget Overview Response Shape
 
 The budget overview provides aggregated project-level budget data for the dashboard. All fields are **computed** (not stored in the database).
@@ -11983,7 +12128,7 @@ Shared types (`shared/src/types/deleteImpact.ts`): `DELETE_IMPACT_ENTITY_TYPES`,
 | `budget_source` | `budget_sources.id` | `progressPaymentsUnassigned`: `invoice_deposits.budget_source_id` (set null); `documentLinks` (`entity_type = 'budget_source'`) | work-item and household-item cost lines; the discretionary source |
 | `milestone` | `milestones.id` | `tasksUnlinked`: `milestone_work_items` (cascade); `dependencies`: `work_item_milestone_deps`, tasks waiting on the milestone (cascade); `purchaseDependencies`: `household_item_deps` with `predecessor_type = 'milestone'` (deleted by the service) | none |
 | `work_item` | `work_items.id` | `costLines`: `work_item_budgets` (cascade); `invoiceLinks`: `invoice_budget_lines` on those cost lines (cascade); `subtasks`: `work_item_subtasks` (cascade); `notes`: `work_item_notes` (cascade); `taskDependencies`: `work_item_dependencies` where the task is predecessor **or** successor (cascade); `milestoneLinks`: `milestone_work_items` (cascade); `milestoneWaits`: `work_item_milestone_deps` (cascade); `purchaseDependencies`: `household_item_deps` with `predecessor_type = 'work_item'` (deleted by the service); `grantLinks`: `work_item_subsidies` (cascade); `documentLinks` (`entity_type = 'work_item'`) | none |
-| `household_item` | `household_items.id` | `costLines`: `household_item_budgets` (cascade); `invoiceLinks`: `invoice_budget_lines` on those cost lines (cascade); `notes`: `household_item_notes` (cascade); `taskDependencies`: `household_item_deps` of this purchase, on tasks or milestones (cascade); `grantLinks`: `household_item_subsidies` (cascade); `documentLinks` (`entity_type = 'household_item'`) | none |
+| `household_item` | `household_items.id` | `costLines`: `household_item_budgets` (cascade); `invoiceLinks`: `invoice_budget_lines` on those cost lines (cascade); `notes`: `household_item_notes` (cascade); `taskDependencies`: the purchase's own "waits for" rows in `household_item_deps` (`household_item_id` = this purchase; each predecessor is a task or a milestone; cascade). The kind name is shared with `work_item`, where it counts task-to-task dependencies; on a purchase it counts what the purchase waits for; `grantLinks`: `household_item_subsidies` (cascade); `documentLinks` (`entity_type = 'household_item'`) | none |
 | `diary_entry` | `diary_entries.id` | `photos`: photos with `entity_type = 'diary_entry'` (files and rows deleted by the service) | none |
 
 Not reported: rows that only belong to the record's own configuration and disappear with it
@@ -12079,3 +12224,4 @@ in place.
 | 2026-10-10 | `PATCH /api/work-items/:id` (actual dates auto-population) | #2209 (story 1.3). `not_started → completed` set a missing `actualStartDate` to today, so marking a task done with a past date stored a start after its end. | Code changed in #2209: the missing start defaults to the resolved actual end date. The section also now states that backward moves keep actual dates and that future actual dates are accepted (both unchanged behaviour). |
 | 2026-10-10 | `PATCH /api/invoices/:invoiceId/deposits/:depositId` (state machine) | #2209 review of the transition rules. The section said `pending → pending` "is disallowed and returns 400 `INVALID_DEPOSIT_STATUS_TRANSITION`"; `updateDeposit` validates only when the status changes, so re-sending the current status has always been accepted as a no-op. | Wiki corrected to the code (no behaviour change): the only rejected transition is `claimed → pending`; the same status is a no-op. The allowed targets now come from the shared `PROGRESS_PAYMENT_TRANSITIONS` map in the same order. |
 | 2026-10-10 | Planned contracts table; new contract 19 | #2209 (story 1.3) needed delete counts that match the server before the user confirms, which no endpoint provided. The table header also claimed none of the entries existed although contract 4 shipped in #2199. | Contract 19 `GET /api/delete-impact/:entityType/:id` added (10 entity types; effects mirror each DELETE's cascades and set-nulls; blockers excluded). The header now names the implemented entries (4, 11, 19). |
+| 2026-10-10 | Subsidy Program endpoints (new section) | #2209 review. `GET`/`POST`/`PATCH`/`DELETE /api/subsidy-programs[/:id]` had no section at all; the routes were only named in passing (budget overview table, planned contracts 2a and 11). Writing it up from `server/src/routes/subsidyPrograms.ts` and `subsidyProgramService.ts` found two code gaps: duplicate `categoryIds` reach the `subsidy_program_categories` composite primary key and fail with `500`, and a `PATCH` that changes only `reductionType` to `percentage` skips the ≤ 100 check on the stored `reductionValue`. | Section added (response shape and all five endpoints, including the `undo` sibling on `PATCH`). The contract states the intended rules: duplicate `categoryIds` are a `400 VALIDATION_ERROR`, and the percentage cap applies to the effective type and value. Both code gaps are fixed in #2209. |
