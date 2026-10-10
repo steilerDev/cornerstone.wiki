@@ -3298,7 +3298,7 @@ Returns a paginated, searchable list of vendors sorted by name ascending.
 
 ```json
 {
-  "items": [
+  "vendors": [
     {
       "id": "v1",
       "name": "ABC Plumbing",
@@ -3307,6 +3307,7 @@ Returns a paginated, searchable list of vendors sorted by name ascending.
       "email": "info@abcplumbing.com",
       "address": "123 Main St, Springfield",
       "notes": "Licensed and insured",
+      "firstContactPhone": null,
       "createdBy": {
         "id": "550e8400-e29b-41d4-a716-446655440000",
         "displayName": "Admin User",
@@ -3324,6 +3325,8 @@ Returns a paginated, searchable list of vendors sorted by name ascending.
   }
 }
 ```
+
+`firstContactPhone` (string | null): phone of the first contact person (by creation order) with a non-blank phone; `null` when none has one. List endpoint only. The UI shows it when the vendor has no phone of its own.
 
 **Error responses:**
 
@@ -4502,7 +4505,7 @@ All standalone invoice endpoints require authentication. Both admin and member r
 
 #### `GET /api/invoices`
 
-Returns a paginated list of all invoices across all vendors. Supports filtering by status, vendor, and text search on invoice number.
+Returns a paginated list of all invoices across all vendors. Supports filtering by status, vendor, and text search on invoice number, company name, or description.
 
 **Auth required**: Yes
 
@@ -4512,7 +4515,7 @@ Returns a paginated list of all invoices across all vendors. Supports filtering 
 | ------------- | ------------------------------------------------------------- | ------- | ----------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `page`        | integer                                                       | `1`     | >= 1        | Page number (1-indexed)                                                                                                                            |
 | `pageSize`    | integer                                                       | `25`    | 1-100       | Items per page                                                                                                                                     |
-| `q`           | string                                                        | --      | Max 200     | Search in invoice number (case-insensitive)                                                                                                        |
+| `q`           | string                                                        | --      | Max 200     | Search in invoice number, company (vendor) name, or description (case-insensitive)                                                                                                      |
 | `status`      | `pending` \| `paid` \| `claimed`                              | --      | --          | Filter by invoice status                                                                                                                           |
 | `vendorId`    | string                                                        | --      | --          | Filter by vendor UUID                                                                                                                              |
 | `amountMin`   | number                                                        | --      | --          | Filter: minimum invoice amount (inclusive)                                                                                                         |
@@ -4590,7 +4593,7 @@ Returns a paginated list of all invoices across all vendors. Supports filtering 
 - The `summary` field is always the **global** unfiltered summary across all invoices, regardless of the current filter or search parameters. This provides consistent dashboard-level totals. This also applies to `summary.openPayable` and `summary.refundsDue` (Story #2046) — they do not change when `openOnly` or any other filter is applied.
 - `summary.overdue` includes pending invoices with a `dueDate` before today (local time). This is a subset of `summary.pending` and helps highlight invoices requiring immediate attention.
 - Results are sorted by `date` descending by default (newest invoices first). **Exception**: when `openOnly=true` and `sortBy` is omitted, results are instead sorted **ascending by earliest open due date** — the minimum of the invoice's own `dueDate` (when the invoice is `pending`) and the `dueDate`s of its `pending` deposits. Invoices with no dated open item sort last. Passing an explicit `sortBy` overrides this and behaves as usual.
-- The `q` parameter searches invoice numbers using case-insensitive substring matching.
+- The `q` parameter matches the invoice number, the company (vendor) name, or the invoice description (notes) using case-insensitive substring matching; `%`, `_` and `\` match literally.
 - **Story #2046 — `openOnly`:** when `true`, only invoices that are themselves `pending` or that carry at least one `pending` deposit (either `entryType`) are returned. Pagination (`totalItems`/`totalPages`) counts invoices only — deposits never consume page capacity. On these responses only, each invoice's `deposits` array is populated (see the note on `deposits` above) and each invoice carries an additional `openAmount` field:
   - `openAmount` = `(status === 'pending' ? max(0, amount − Σ deposit-type entries of any status) : 0) + Σ (pending deposit-type entries)`. Pending refunds are excluded from `openAmount` — they are reported separately via `summary.refundsDue`.
   - `summary.openPayable` = `{ count, totalAmount }` over **all** invoices (not just the current page/filter): `totalAmount` is the sum of every invoice's `openAmount`, `count` is the number of invoices with `openAmount > 0`. This total is computed from the exact same per-invoice figures returned in `openAmount` — summing `invoices[].openAmount` across every page of an `openOnly=true` result set, **with no other filters applied**, reproduces `summary.openPayable.totalAmount` exactly. If `q`, `vendorId`, or a date/amount range filter narrows the visible invoices, the summed `openAmount` values are only a subset and will not equal the (always global/filter-independent) `summary.openPayable.totalAmount`.
@@ -11775,3 +11778,5 @@ in place.
 | 2026-10-09 | `POST /api/invoices/:invoiceId/convert-quotation` diary note; Automatic System Event Creation; planned config summary (contract `diary` block); planned contract 14 (batch revert); Undo snapshot TTL | Owner decision at EPIC-21 approval: `DIARY_AUTO_EVENTS` is removed and system events are always written; the Undo window is fixed at 30 s. The page described the variable as current behaviour and showed `autoEvents` in the planned config response. | Existing sections marked **Planned removal (#2223)**; code still reads the variable until #2223 lands. The planned `diary` config block drops `autoEvents` and the variable from `env`. Contract 14 `404` scoped to legacy batches. "initially 30 s" now "30 s". See ADR-040 §4. |
 | 2026-10-09 | Companies list fields — Planned (§8, `stillToPay`, `VendorDetail.outstandingBalance`) | PR #2269 review (#2194). The planned row said `stillToPay` (story 4.12) fixes D-06 and that `outstandingBalance` stays "derived". #2194 fixed D-06 by redefining `outstandingBalance` itself as ADR-039 "Still to pay" via `computeOpenAmounts`, so the planned table credited the fix to the wrong story and left two possible definitions open. | Planned row and the `VendorDetail` sentence now say `outstandingBalance` already is Still to pay and that `stillToPay` is the same figure from the same helper, kept as an alias until the client stops reading the old name. No current shape or status change. Source of truth: `server/src/services/vendorService.ts` (`getVendorStats`). |
 | 2026-10-10 | `POST /api/work-items`, `PATCH /api/work-items/:id` (400 `VALIDATION_ERROR`) | Issue #2196 (AC9). Both endpoints documented 400 `VALIDATION_ERROR` when both `assignedUserId` and `assignedVendorId` are set, but the service never checked; the DB triggers `trg_work_items_assignment_insert/update` aborted with a SQLite error and the API returned 500. | Code fixed: `assertSingleAssignee` in `server/src/services/workItemService.ts` throws `ValidationError` before the write (on PATCH it checks the effective pair, request merged over the stored row). PATCH 400 row clarified. No shape or status change vs. the documented contract. |
+| 2026-10-10 | `GET /api/vendors` (response example top-level key) | Issue #2197. The example showed `"items"`, but `listVendors` has always returned `"vendors"`. | Wiki corrected to `"vendors"`; `firstContactPhone` documented. No code change for the key. |
+| 2026-10-10 | `GET /api/invoices` (`q`) | Issue #2197 (D-21). `q` matched only the invoice number, so searching by company name found nothing. | `q` now also matches company (vendor) name and invoice description; LIKE escaping now also escapes `\`. Documented. |
