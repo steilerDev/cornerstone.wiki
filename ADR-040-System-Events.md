@@ -7,6 +7,10 @@ Accepted (2026-10-08), **planned — EPIC-21 (UX restructure, [#2190](https://gi
 History page) implement it. Contract 17 of
 [API Contract › EPIC-21](API-Contract#epic-21-ux-restructure-planned-contracts) is its read API.
 
+Story 0.8 part (W2 for milestone delays) implemented in #2199: completed and not-later milestones write
+nothing; the same projected date as the latest event writes nothing (read from the legacy body until #2223
+writes `metadata`).
+
 Owner decisions: Q6 (automatic events leave the diary for History), Q20 (backfill, collapse exact
 repeats when shown, **delete nothing**), Q3 (no schema change).
 

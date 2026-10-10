@@ -2,7 +2,7 @@
 
 ## Status
 
-Accepted. See the Deviation Log: server-side `autoReschedule` persists dates, which this ADR does not describe.
+Accepted. Amended 2026-10 (#2199): planned vs forecast dates.
 
 ## Context
 
@@ -161,8 +161,25 @@ The service reads all work items and dependencies from the database, runs the al
 - **Resource leveling**: If resource constraints are added in the future, the engine interface can be extended without changing the API contract.
 - **What-if analysis**: The read-only nature of the scheduling response naturally supports scenario planning (run scheduling with different parameters without committing changes).
 
+## Amendment (#2199): planned vs forecast dates
+
+1. **Planned = stored.** `autoReschedule` persists the CPM result **without** the today floor (Rules 2/3).
+   `work_items.start_date`/`end_date` are the planned dates. Roots keep their stored start. Undated tasks
+   (not completed, no predecessor, `start_date` NULL) are never written (contract 4 point 4).
+2. **One projection function.** `projectSchedule(graph, today)` (`schedulingEngine.ts`) runs the pure engine
+   twice on identical inputs, once with `applyTodayFloor: false` (planned) and once with `true` (forecast). Any
+   difference comes from the floor. The timeline, work-item list/detail, dependency and milestone summaries,
+   the calendar feed, milestone-delay events and household-item delivery dates all read it.
+3. **Flags.** `isLate`: the floor moved the item itself. `isHeldUp`: forecast differs from planned and the item
+   is not late itself (a task waiting on a late task is Held up, not Late). `lateDays` >= 1 only when late.
+   Undated tasks get forecast dates and no flags.
+4. **Milestones** get `projectedDate` (latest forecast end of contributors), `isLate`/`lateDays` and
+   `isEarly`/`earlyDays` from the same projection. Milestone-delay events come from it (ADR-040 W2).
+5. **Household items** keep persisted `target_delivery_date`/`is_late` with the floor, fed from the forecast run.
+
 ## Deviation Log
 
 | Date       | Section | Deviation | Resolution |
 | ---------- | ------- | --------- | ---------- |
 | 2026-10-08 | Decision (read-only endpoint) | The ADR describes scheduling only as the read-only `POST /api/schedule`. The code also has `autoReschedule` (`server/src/services/schedulingEngine.ts`), called from the dependency, work-item and household-item services after writes, which **persists** the CPM dates — including the Rule 2/3 "today floor" — into `work_items.start_date` / `end_date`, and calls `onMilestoneDelayed` on every run while a milestone's projected end exceeds its target. Consequences: a late task's planned date is overwritten (D-15), lists and the timeline can show different dates (D-38), and delay events repeat (ADR-040). | ADR was incomplete; the behaviour is intended to change. Planned — EPIC-21 (UX restructure) story 0.8, contract 4 in [API Contract › EPIC-21](API-Contract#epic-21-ux-restructure-planned-contracts): `autoReschedule` persists dates without the today floor, and the floor becomes a read-time projection (`projectedStartDate`, `projectedEndDate`, `isLate`). This ADR gets its amendment section when story 0.8 lands. |
+| 2026-10-10 | Decision (read-only endpoint); Amendment | Resolves the 2026-10-08 row. `autoReschedule` no longer persists the Rule 2/3 floor, the floor is a read-time projection (`projectSchedule`), and milestone-delay events are de-duplicated (ADR-040 W2). | Implemented in #2199; see the Amendment section above and contract 4 in the API Contract. |

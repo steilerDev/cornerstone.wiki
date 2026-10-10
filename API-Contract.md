@@ -998,8 +998,13 @@ interface WorkItemSummary {
   id: string;
   title: string;
   status: WorkItemStatus;
-  startDate: string | null;
-  endDate: string | null;
+  startDate: string | null; // PLANNED start (stored, never floored to today); null for an undated task
+  endDate: string | null; // PLANNED end
+  projectedStartDate: string | null; // Forecast start (after the today floor); equals startDate unless late/held up; start of the forecast for an undated task
+  projectedEndDate: string | null; // Forecast end; equals endDate unless late/held up
+  isLate: boolean; // The today floor moved this item itself (never for completed or undated)
+  lateDays: number | null; // >= 1 exactly when isLate
+  isHeldUp: boolean; // Not late itself, but moved by an unfinished late predecessor
   actualStartDate: string | null; // Actual start date (YYYY-MM-DD)
   actualEndDate: string | null; // Actual end date (YYYY-MM-DD)
   durationDays: number | null;
@@ -1019,8 +1024,13 @@ interface WorkItemDetail {
   title: string;
   description: string | null;
   status: WorkItemStatus;
-  startDate: string | null;
-  endDate: string | null;
+  startDate: string | null; // PLANNED start (stored, never floored to today); null for an undated task
+  endDate: string | null; // PLANNED end
+  projectedStartDate: string | null; // Forecast start (after the today floor); equals startDate unless late/held up; start of the forecast for an undated task
+  projectedEndDate: string | null; // Forecast end; equals endDate unless late/held up
+  isLate: boolean; // The today floor moved this item itself (never for completed or undated)
+  lateDays: number | null; // >= 1 exactly when isLate
+  isHeldUp: boolean; // Not late itself, but moved by an unfinished late predecessor
   actualStartDate: string | null; // Actual start date (YYYY-MM-DD)
   actualEndDate: string | null; // Actual end date (YYYY-MM-DD)
   durationDays: number | null;
@@ -1149,6 +1159,10 @@ interface TradeSummary {
 #### `GET /api/work-items`
 
 Returns a paginated, filterable, sortable list of work items.
+
+`startDate`/`endDate` are the **planned** dates. The forecast fields (`projectedStartDate`, `projectedEndDate`,
+`isLate`, `lateDays`, `isHeldUp`) come from the same read-time projection as `GET /api/timeline` (contract 4,
+#2199). Sorting by `startDate`/`endDate` is planned-date order.
 
 **Auth required**: Yes
 
@@ -6455,6 +6469,7 @@ interface ScheduleWarning {
 - Items with status `completed` are included in the schedule calculation (their dates are fixed), but a warning of type `already_completed` is generated if their dates would change.
 - The `criticalPath` array contains work item IDs in topological order (from project start to project end).
 - The `isLate` flag indicates that the scheduling engine clamped an item's dates to today because they fell in the past. Rule 2: a `not_started` item whose computed start is before today has its start floored to today. Rule 3: an `in_progress` item whose computed end is before today has its end floored to today. When actual dates are set (Rule 1), they take precedence and `isLate` is `false`.
+- `autoReschedule` (server-side, after writes) persists the result of the same engine **without** Rules 2/3; `isLate` here is the preview with the floor. The floor is a read-time projection on the timeline and work-item reads (contract 4, #2199).
 
 ---
 
@@ -6562,8 +6577,13 @@ interface TimelineWorkItem {
   id: string;
   title: string;
   status: WorkItemStatus;
-  startDate: string | null;
-  endDate: string | null;
+  startDate: string | null; // PLANNED start (stored); null for an undated task
+  endDate: string | null; // PLANNED end (stored)
+  projectedStartDate: string | null; // Forecast start (after the today floor); equals startDate unless late/held up; start of the forecast for an undated task
+  projectedEndDate: string | null; // Forecast end; equals endDate unless late/held up
+  isLate: boolean; // The today floor moved this item itself (never for completed or undated)
+  lateDays: number | null; // >= 1 exactly when isLate
+  isHeldUp: boolean; // Not late itself, but moved by an unfinished late predecessor
   actualStartDate: string | null; // Actual start date for delay tracking
   actualEndDate: string | null; // Actual end date for delay tracking
   durationDays: number | null;
@@ -6589,11 +6609,17 @@ interface TimelineMilestone {
   completedAt: string | null; // ISO 8601 timestamp when completed
   color: string | null;
   workItemIds: string[]; // IDs of linked work items
+  projectedDate: string | null; // Forecast: latest projectedEndDate among contributing work items; null when none
+  isLate: boolean; // Not completed and projectedDate > targetDate
+  lateDays: number | null; // projectedDate - targetDate in days when isLate, else null
+  isEarly: boolean; // Not completed and projectedDate < targetDate
+  earlyDays: number | null; // targetDate - projectedDate in days when isEarly, else null
+  isCritical: boolean; // On the (forecast) critical path
 }
 
 interface TimelineDateRange {
-  earliest: string; // ISO 8601 date — minimum start date across all work items
-  latest: string; // ISO 8601 date — maximum end date across all work items
+  earliest: string; // ISO 8601 date — minimum over planned and forecast start dates of all returned work items
+  latest: string; // ISO 8601 date — maximum over planned and forecast end dates of all returned work items
 }
 
 /** Household item entry — zero-duration CPM node scheduled via work item/milestone dependencies. */
@@ -6626,9 +6652,10 @@ interface HouseholdItemDepRef {
 
 **Notes:**
 
-- Without query parameters, the timeline endpoint returns ALL work items that have at least one date set (`startDate` or `endDate`), ALL dependencies, ALL milestones, and the current critical path.
+- Without query parameters, the timeline endpoint returns ALL work items that have a stored or forecast date (`startDate`, `endDate`, `projectedStartDate` or `projectedEndDate` non-null), ALL dependencies, ALL milestones, and the current critical path.
 - The critical path is always computed over the full dataset using the CPM algorithm (same as `POST /api/schedule` but read-only). For the small dataset sizes expected (<200 items), this is performant. Filtering parameters affect which items are returned but not the critical path calculation.
-- `dateRange` is computed from the returned work items. If no work items have dates set, `dateRange` is `null`.
+- `startDate`/`endDate` are the stored **planned** dates and are no longer replaced for not-started items (D-38). Forecast dates, `isLate`, `lateDays` and `isHeldUp` come from the one read-time projection (engine run without and with the today floor; contract 4, #2199). The critical path and milestone `projectedDate`/`isLate`/`isEarly` use the forecast run.
+- `dateRange` is computed from the returned work items over planned and forecast dates. If no work items have dates set, `dateRange` is `null`.
 - This endpoint does not include budget information -- it is purpose-built for the Gantt chart and calendar views. Use `GET /api/work-items/:id` for full work item details including budgets.
 - The `householdItems` array contains household items with their computed delivery dates (`earliestDeliveryDate`, `latestDeliveryDate`) and dependency references. Household items are zero-duration CPM nodes positioned on the timeline based on their predecessor work items and milestones. The `isLate` flag is true when the computed earliest delivery date is in the past and was floored to today by the scheduler.
 
@@ -10765,7 +10792,7 @@ Feed endpoints provide calendar and contact data in standard formats for externa
 
 Both feed endpoints support ETag-based conditional requests:
 
-- **ETag**: A SHA-256 hash (truncated to 16 hex chars) of the latest `updated_at` timestamp across the relevant tables
+- **ETag**: A SHA-256 hash (truncated to 16 hex chars) of the latest `updated_at` timestamp across the relevant tables plus today's UTC date (the forecast changes daily). Work-item event dates are `actual ?? projected` (#2199)
 - **If-None-Match**: Clients may send this header with a previously received ETag value. If the data has not changed, the server returns `304 Not Modified` with no body.
 - **Cache-Control**: `private, max-age=3600` — clients may cache for up to 1 hour
 
@@ -11270,7 +11297,7 @@ cannot occur (overrides change dates, not dependencies).
 
 ---
 
-### 4. Late and planned dates; one date source — Planned (story 0.8) 🔒
+### 4. Late and planned dates; one date source — Implemented (#2199) 🔒
 
 **Engine semantics (decision).** Today `autoReschedule` (`schedulingEngine.ts`, step 7) **persists** the
 CPM dates including the "today floor" (Rules 2/3), so a late task's stored `start_date` is overwritten with
@@ -11297,25 +11324,32 @@ timeline shows freshly scheduled ones (D-15, D-38). From story 0.8:
    homeowner sets a start date or adds a predecessor. It becomes undated again only when its start
    date is cleared while it has no predecessor.
 
-**Additive fields** on `TimelineWorkItem` (`GET /api/timeline`), `WorkItemSummary` (`GET /api/work-items`)
-and `WorkItemDetail` (`GET /api/work-items/:id`):
+**Fields.** `TimelineWorkItem` (`GET /api/timeline`), `WorkItemSummary` (`GET /api/work-items`, dependencies,
+milestone work items) and `WorkItemDetail` (`GET /api/work-items/:id`) carry `projectedStartDate`, `projectedEndDate`,
+`isLate`, `lateDays`, `isHeldUp` (see the interfaces under [Work Items](#work-items) and
+[Timeline Endpoints](#timeline-endpoints)). `TimelineMilestone` carries `projectedDate`, `isLate`, `lateDays`,
+`isEarly`, `earlyDays`. `startDate`/`endDate` are the **planned** dates.
 
-| Field | Type | Meaning |
-| --- | --- | --- |
-| `startDate`, `endDate` | string \| null | **Planned** dates (stored, unclamped). Unchanged field names; meaning made explicit. `null` for an undated task (point 4). |
-| `projectedStartDate`, `projectedEndDate` | string \| null | Dates after the today floor and its cascade; equal to the planned dates when nothing is late. For an undated task, the forecast-run dates (start = today). `null` only when the graph has a cycle and nothing is stored. |
-| `isLate` | boolean | The projection's today floor moved the item **itself**: engine Rule 2 (not started, its planned or dependency-driven start < today) or Rule 3 (in progress, planned end < today, no actual end). Same definition as the engine's `ScheduledItem.isLate`. Never true for a completed or undated task. A task pushed only by a late predecessor is Held up, not Late. |
-| `lateDays` | integer \| null | Days between planned and projected date for the late edge. |
-| `isHeldUp` | boolean | Not late itself, but its projection moved because an unfinished predecessor is late. |
+**Precise flag definitions** (same as the engine's `ScheduledItem.isLate`):
 
-Milestones in `GET /api/timeline` gain `projectedDate`, `isLate`, `lateDays`, `isEarly`, `earlyDays`.
+- `isLate`: the forecast run's floor moved the item **itself**: engine Rule 2 (not started) or Rule 3 (in
+  progress, no actual end). Never true for a completed or undated task.
+- `isHeldUp`: the forecast differs from the planned run, the item is not late itself and not completed. **Held up
+  is not Late**: a task waiting on a late task is Held up even if its own planned start has also passed.
+- `lateDays`: only when `isLate`. Not started: forecast start minus planned-run start. In progress: forecast end
+  minus planned-run end. Always >= 1, otherwise `null`.
+- `projectedStartDate`/`projectedEndDate`: the forecast-run dates when the item moved (late or held up) and for
+  an undated task; otherwise the stored dates (also for completed items and when the graph has a cycle).
+- Milestones: `projectedDate` is the latest `projectedEndDate` (falling back to the stored `endDate`) among
+  contributing work items, `null` when none. When not completed and `projectedDate` exists: `isLate` when later
+  than `targetDate`, `isEarly` when earlier (with day counts). Completed milestones: all flags false.
 
 **`GET /api/timeline` membership** is based on the projection: a work item is included when any of
 `startDate`, `endDate`, `projectedStartDate` or `projectedEndDate` is non-null. Undated tasks therefore
 stay on the Schedule and the calendar feed at their forecast, as they do before story 0.8. Before 0.8
 they were included through the today date that the reschedule stored.
 
-**Errors:** none new. ADR-014 is amended when story 0.8 lands (see its Deviation Log).
+**Errors:** none new. ADR-014 amended (#2199).
 
 ---
 
