@@ -10786,97 +10786,120 @@ Delete an orientation. Photos referencing it have their `orientation_id` set to 
 
 ---
 
-## EPIC-17: CalDAV/CardDAV Feed Endpoints
+## EPIC-17: CalDAV/CardDAV Server
 
-Feed endpoints provide calendar and contact data in standard formats for external calendar and address book applications. These endpoints are registered under the `/feeds` prefix (outside the `/api/` namespace) and require no authentication.
+A read-only CalDAV/CardDAV server lets calendar and address-book apps (iOS/macOS, Thunderbird, DAVx5)
+subscribe to the project schedule and the company contacts. It is registered under the **`/dav`** prefix
+(`server/src/routes/dav.ts`, outside `/api/`), and the DAV token is managed under `/api/users/me/dav`
+(`server/src/routes/davTokens.ts`). It replaced the unauthenticated `/feeds/cal.ics` and
+`/feeds/contacts.vcf` endpoints in PR #936 (see Security Audit); those paths no longer exist.
 
-**Important**: These endpoints are **not** under `/api/` — they are served directly at `/feeds/cal.ics` and `/feeds/contacts.vcf`.
+### Authentication
 
-> **Superseded paths (see Deviation Log, 2026-10-10):** the server no longer registers `/feeds/*`. The same
-> data is served by the CalDAV/CardDAV server under `/dav` (`server/src/routes/dav.ts`, HTTP Basic auth with
-> a DAV token): `/dav/calendars/default/:uid.ics` and `/dav/addressbooks/default/:uid.vcf` plus the PROPFIND
-> collections. The event and contact field mappings below still apply.
->
-> **Links back to the app (permanent, ADR-038 §3.4).** When `EXTERNAL_URL` is set, every calendar event
-> carries `URL: {EXTERNAL_URL}/project/work-items/:id`, `/project/milestones/:id` or
-> `/project/household-items/:id`, and every vendor and contact vCard carries a work `URL` of
-> `{EXTERNAL_URL}/companies/:id` (since #2201; vCards written earlier carry `/budget/vendors/:id`, which
-> stays valid forever and lands on the company in one hop). All are built with `routeUrl()` from the shared
-> route map and are never removed or retargeted beyond one hop.
+- Every `/dav/*` route except `OPTIONS` requires **HTTP Basic** auth: `Authorization: Basic base64(<username>:<token>)`.
+  The username is ignored (clients send the user's e-mail); the password is the user's **DAV token**, looked
+  up in `users.dav_token`. The session cookie is not used (`/dav/*` is outside the session-auth hook, which
+  guards `/api/*` only).
+- Any failure (no header, not `Basic`, no `:token` part, unknown token) is `401` with the standard error
+  shape (`UNAUTHORIZED`) and the header `WWW-Authenticate: Basic realm="Cornerstone DAV"` (required by iOS).
+- Every signed-in user can create their own token; DAV access is not role-restricted (members and admins
+  see the same read-only data).
 
-### Caching & Conditional Requests
+### Discovery
 
-Both feed endpoints support ETag-based conditional requests:
+| Method             | Path                                          | Auth | Response |
+| ------------------ | --------------------------------------------- | ---- | -------- |
+| `GET`, `PROPFIND`  | `/.well-known/caldav`, `/.well-known/carddav` | No   | `301` → `/dav/` |
+| `OPTIONS`          | `/dav/*`                                      | No   | `200`, `DAV: 1, 2, 3, calendar-access, addressbook`, `Allow: OPTIONS, GET, HEAD, PROPFIND, REPORT, PROPPATCH, PUT, DELETE, POST` |
+| `PROPFIND`         | `/dav/`                                       | Yes  | `207`; root collection (`current-user-principal` = `/dav/principals/default/`); `Depth: 1` adds `/dav/principals/`, `/dav/calendars/`, `/dav/addressbooks/` |
+| `PROPFIND`         | `/dav/principals/default/`                    | Yes  | `207`; principal (display name = the user's e-mail), `calendar-home-set` `/dav/calendars/`, `addressbook-home-set` `/dav/addressbooks/` |
+| `PROPFIND`         | `/dav/calendars/`, `/dav/addressbooks/`       | Yes  | `207`; the home set; `Depth: 1` adds its single `default` collection |
 
-- **ETag**: A SHA-256 hash (truncated to 16 hex chars) of the latest `updated_at` timestamp across the relevant tables plus today's UTC date (the forecast changes daily). Work-item event dates are `actual ?? projected` (#2199)
-- **If-None-Match**: Clients may send this header with a previously received ETag value. If the data has not changed, the server returns `304 Not Modified` with no body.
-- **Cache-Control**: `private, max-age=3600` — clients may cache for up to 1 hour
+Both collections are read-only (`current-user-privilege-set` = `read`). `PUT`, `DELETE` and `POST` are
+advertised by `OPTIONS` but not routed: they fall to the app's not-found handler (a `.ics`/`.vcf` path
+answers `404` `NOT_FOUND`). Multistatus bodies are `application/xml; charset=utf-8`; `PROPFIND`, `REPORT`
+and `PROPPATCH` bodies are accepted as `application/xml` or `text/xml`.
 
-### Rate Limiting
+### Calendar: `/dav/calendars/default/`
 
-Both endpoints are rate-limited to **60 requests per minute** per client.
+Display name "Cornerstone Project Calendar"; supported components `VEVENT`, `VTODO`; reports
+`calendar-multiget` and `calendar-query`.
 
----
+| Method      | Path                              | Response |
+| ----------- | --------------------------------- | -------- |
+| `PROPFIND`  | `/dav/calendars/default/`         | `207`; collection props (`getetag` and `CS:getctag` = the calendar ETag); `Depth: 1` lists one `<uid>.ics` per event with `getetag` and `displayname` |
+| `REPORT`    | `/dav/calendars/default/`         | `207`; `calendar-query` returns every event with `calendar-data`; `calendar-multiget` returns the requested hrefs (an unknown href gets a `404` propstat for `getetag`) |
+| `GET`       | `/dav/calendars/default/:uid.ics` | `200`, `text/calendar; charset=utf-8`, header `ETag`; a one-event iCalendar. `404` (`NOT_FOUND`) for an unknown or malformed uid |
+| `PROPPATCH` | `/dav/calendars/default/`         | `207`; every property the client tries to set is acknowledged `200` and ignored (iOS sets colour, name, alarms) |
 
-### `GET /feeds/cal.ics`
+Every calendar request first runs the daily auto-reschedule check (`ensureDailyReschedule`) and reads the
+timeline. Events have `uid` `wi-{id}`, `milestone-{id}` or `hi-{id}` (iCalendar `UID` `{uid}@cornerstone`),
+are all-day, and carry `DESCRIPTION` when the record has a description:
 
-Returns an iCalendar (.ics) file containing all work items, milestones, and household item deliveries as calendar events.
+| Entity         | Summary             | Dates | Listed when |
+| -------------- | ------------------- | ----- | ----------- |
+| Work item      | Work item title     | Shown dates: `actual ?? forecast` start and end (#2199, `shownWorkItemDates`) | both shown dates exist |
+| Milestone      | Milestone title     | `completedAt` date if set, else `targetDate` (single day) | `targetDate` or `completedAt` set |
+| Household item | `{name} (Delivery)` | `actualDeliveryDate` if set; else `earliestDeliveryDate`–`latestDeliveryDate`, each falling back to `targetDeliveryDate` | a delivery date exists |
 
-**Auth required**: No
+Calendar name "Cornerstone Project", `PRODID` `//Cornerstone//Project Calendar//EN`.
 
-**Content-Type**: `text/calendar; charset=utf-8`
+### Address book: `/dav/addressbooks/default/`
 
-**Response** (200 OK): An iCalendar document conforming to RFC 5545. Events are structured as follows:
+Display name "Cornerstone Contacts"; reports `addressbook-multiget` and `addressbook-query`.
 
-| Entity Type    | Event UID Pattern            | Summary Format      | Date Logic                                                                                                                                                                      | All-Day |
-| -------------- | ---------------------------- | ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------- |
-| Work Item      | `wi-{id}@cornerstone`        | Work item title     | Uses `actualStartDate`/`actualEndDate` if available, otherwise `startDate`/`endDate`. Skipped if no dates are set.                                                              | Yes     |
-| Milestone      | `milestone-{id}@cornerstone` | Milestone title     | Uses `completedAt` date if set, otherwise `targetDate`. Skipped if neither is set.                                                                                              | Yes     |
-| Household Item | `hi-{id}@cornerstone`        | `{name} (Delivery)` | Uses `actualDeliveryDate` if set. Otherwise uses `earliestDeliveryDate`–`latestDeliveryDate` range, falling back to `targetDeliveryDate`. Skipped if no delivery dates are set. | Yes     |
+| Method      | Path                                 | Response |
+| ----------- | ------------------------------------ | -------- |
+| `PROPFIND`  | `/dav/addressbooks/default/`         | `207`; collection props (`getetag`/`CS:getctag` = the address-book ETag); `Depth: 1` lists `vendor-{id}.vcf` per company and `contact-{id}.vcf` per contact person |
+| `REPORT`    | `/dav/addressbooks/default/`         | `207`; `addressbook-query` returns every vCard with `address-data`; `addressbook-multiget` returns the requested hrefs (unknown → `404` propstat) |
+| `GET`       | `/dav/addressbooks/default/:uid.vcf` | `200`, `text/vcard; charset=utf-8`, header `ETag`; `404` (`NOT_FOUND`) for an unknown uid, company or contact |
+| `PROPPATCH` | `/dav/addressbooks/default/`         | `207`; acknowledged and ignored, as for the calendar |
 
-**Calendar metadata**:
+vCard 3.0 fields:
 
-| Property | Value                                 |
-| -------- | ------------------------------------- |
-| Name     | `Cornerstone Project`                 |
-| PRODID   | `//Cornerstone//Project Calendar//EN` |
+| Source           | Company vCard (`vendor-{id}`)                        | Contact vCard (`contact-{id}`)                      |
+| ---------------- | ---------------------------------------------------- | --------------------------------------------------- |
+| Name             | `FN`/`N` and `ORG` = company name; `KIND:org`        | `FN`/`N` from last and first name; `ORG` = the company's name |
+| `email`, `phone` | `EMAIL;TYPE=work`, `TEL;TYPE=work` (omitted if null) | same                                                |
+| `address`        | `ADR;TYPE=work` (street)                             | —                                                   |
+| `role`           | —                                                    | `TITLE`                                             |
+| `notes`          | `NOTE`                                               | `NOTE`                                              |
+| Identity         | `UID:urn:uuid:vendor-{id}`, `REV` = `updated_at`     | `UID:urn:uuid:contact-{id}`, `REV` = `updated_at`   |
 
-**Side effect**: Triggers the daily auto-reschedule check (via `ensureDailyReschedule`) before generating the calendar.
+### Links back to the app (permanent, ADR-038 §3.4)
 
-**Error responses**:
+When `EXTERNAL_URL` is set, every event carries `URL` = `{EXTERNAL_URL}/project/work-items/:id`,
+`/project/milestones/:id` or `/project/household-items/:id`, and every company and contact vCard carries a
+work `URL` = `{EXTERNAL_URL}/companies/:id` (the contact's company). All are built with `routeUrl()` from
+the shared route map. vCards written before #2201 carry `/budget/vendors/:id`, which stays valid forever
+and lands on the company in one hop. None of these URLs is ever removed or retargeted beyond one hop.
 
-| Status | Condition                           |
-| ------ | ----------------------------------- |
-| 304    | `If-None-Match` header matches ETag |
-| 429    | Rate limit exceeded                 |
+### ETags and caching
 
----
+- **Calendar ETag**: SHA-256 of `MAX(updated_at)` over `work_items`, `milestones` and `household_items`
+  plus **today's UTC date**, first 16 hex chars. The date is part of the hash because forecast dates move
+  daily without a row changing (#2199). **Address-book ETag**: the same hash over `vendors` and
+  `vendor_contacts`, without the date.
+- Per-resource ETags are the type-prefixed collection ETag (`"wi-<etag>"`, `"vendor-<etag>"`, …),
+  identical in `PROPFIND`, `REPORT` and `GET`, so any change invalidates every resource of that
+  collection. `getctag` equals the collection ETag; clients poll it to detect changes.
+- The server does not evaluate `If-None-Match` (no `304`) and sets no `Cache-Control` on DAV responses.
 
-### `GET /feeds/contacts.vcf`
+### Rate limiting
 
-Returns a vCard (.vcf) file containing all vendors as contacts.
+`/dav/*` has no rate limit: the rate-limit plugin is opt-in per route (`global: false`) and no DAV route
+opts in. Token creation is limited (below).
 
-**Auth required**: No
+### DAV token management (`/api/users/me/dav`, session auth)
 
-**Content-Type**: `text/vcard; charset=utf-8`
+| Method   | Path                        | Response |
+| -------- | --------------------------- | -------- |
+| `GET`    | `/api/users/me/dav/token`   | `200` `{ "hasToken": boolean, "createdAt"?: string }` |
+| `POST`   | `/api/users/me/dav/token`   | `200` `{ "token": string }` (64 hex chars); creates or replaces the token, so the old one stops working. Rate limit **10 per hour** (`429 RATE_LIMIT_EXCEEDED`) |
+| `DELETE` | `/api/users/me/dav/token`   | `204`; revokes the token |
+| `GET`    | `/api/users/me/dav/profile` | `200` `application/x-apple-aspen-config` with `Content-Disposition: attachment; filename="Cornerstone.mobileconfig"`: an Apple configuration profile with CalDAV and CardDAV accounts (host, port and TLS from `EXTERNAL_URL`, else from the request; principal `/dav/principals/default/`; the token as password). `404` (`NOT_FOUND`) when the user has no token |
 
-**Response** (200 OK): A concatenated vCard 3.0 document with one vCard per vendor. Fields mapped:
-
-| Vendor Field | vCard Property | Notes                                             |
-| ------------ | -------------- | ------------------------------------------------- |
-| `name`       | `FN` / `N`     | Full name                                         |
-| `email`      | `EMAIL`        | Omitted if null                                   |
-| `phone`      | `TEL;WORK`     | Work phone number; omitted if null                |
-| `address`    | `ADR`          | Street address; omitted if null                   |
-| trade name   | `TITLE`        | Trade name (via vendor.trade_id); omitted if null |
-| `notes`      | `NOTE`         | Free-text notes; omitted if null                  |
-
-**Error responses**:
-
-| Status | Condition                           |
-| ------ | ----------------------------------- |
-| 304    | `If-None-Match` header matches ETag |
-| 429    | Rate limit exceeded                 |
+All four return `401` without a session.
 
 ---
 
@@ -11833,4 +11856,4 @@ in place.
 | 2026-10-10 | `GET /api/vendors` (response example top-level key) | Issue #2197. The example showed `"items"`, but `listVendors` has always returned `"vendors"`. | Wiki corrected to `"vendors"`; `firstContactPhone` documented. No code change for the key. |
 | 2026-10-10 | `GET /api/invoices` (`q`) | Issue #2197 (D-21). `q` matched only the invoice number, so searching by company name found nothing. | `q` now also matches company (vendor) name and invoice description; LIKE escaping now also escapes `\`. Documented. |
 | 2026-10-10 | `GET /api/work-items` (sorting, date filters) | #2199 first documented planned-date sorting; review of PR #2274 showed the list displays forecast dates, and the date filter params produced by the client were never accepted by the server (WRK-007). | Sort and filter follow the shown date; four filter params added. |
-| 2026-10-10 | EPIC-17 CalDAV/CardDAV feeds | #2201 review. The section documents `GET /feeds/cal.ics` and `GET /feeds/contacts.vcf`, but `server/src/app.ts` registers the DAV server under `/dav` instead ("replaces legacy /feeds"); the `URL` property written into events and vCards was not documented at all. | Superseded-paths note added with the `/dav` paths, and the permanent app links documented (vCards switch from `/budget/vendors/:id` to `/companies/:id` in #2201). A full rewrite of the DAV section (PROPFIND/REPORT, token auth) is still owed to this page. |
+| 2026-10-10 | EPIC-17 CalDAV/CardDAV | #2201 review. The section documented `GET /feeds/cal.ics` and `GET /feeds/contacts.vcf` (no auth, `If-None-Match`/`304`, `Cache-Control: private, max-age=3600`, 60 requests/minute, a vendor `TITLE` from the trade), but PR #936 replaced them with the Basic-auth CalDAV/CardDAV server under `/dav` (`server/src/app.ts`: "replaces legacy /feeds"). The page never caught up: the `/dav` routes, the DAV token endpoints under `/api/users/me/dav`, contact-person vCards and the `URL` links written into events and vCards were undocumented, and the caching, rate-limit and `TITLE` claims were false (no `304`, no `Cache-Control`, no rate limit on `/dav`, no trade in vCards). | Section rewritten from `server/src/routes/dav.ts`, `davTokens.ts`, `calendarIcal.ts` and `vendorVcard.ts`: discovery, calendar and address-book methods, Basic/DAV-token auth, ETags (including #2199's UTC-day term), no rate limit on `/dav`, token management, and the permanent app links (`/companies/:id` from #2201). |
