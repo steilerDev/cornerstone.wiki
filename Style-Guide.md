@@ -233,7 +233,7 @@ Use `--color-bg-page` for the canvas and `--color-bg-primary` for cards. Never u
 
 The sidebar is rendered only from NavConfig (`navSections(ctx)`); no entry, label or path is written in the component. No new token and no new shared component.
 
-**Structure.** Logo (opens Home, `aria-label` "Go to Home") · `<nav aria-label="Main navigation">` with the primary group (Home, Tasks, Purchases, Site diary, Photos, Money, Companies), a `.navSeparator`, then the quiet group (Areas, History, Documents; each only when served, Documents only with Paperless) · pinned footer with a second `<nav aria-label="Settings">` holding the Settings entry (opens Project setup), then theme toggle, Log out and version, which stay outside both navs. Each group is a `<ul>`; a section with views nests a `<ul>` inside its `<li>`. Entries that are not served or not allowed for the role are not rendered (removed, never disabled).
+**Structure.** Logo (opens Home, `aria-label` "Go to Home") · `<nav aria-label="Main navigation">` with the primary group (Home, Tasks, Purchases, Site diary, Photos, Money, Companies), a `.navSeparator`, then the quiet group (Areas, History, Documents; each only when served, Documents only with Paperless) · pinned footer with a second `<nav aria-label="Settings">` holding the Settings entry (opens Project setup), and nothing else (#2206 moved theme, Log out, version and the GitHub link to the user menu). Each group is a `<ul>`; a section with views nests a `<ul>` inside its `<li>`. Entries that are not served or not allowed for the role are not rendered (removed, never disabled).
 
 **Nested views.** They render only while the current route belongs to the section. No chevron, no toggle, no collapsed-but-focusable rows: the section entry is a plain link to its main view ("Tasks" always opens the list; Schedule is a view under Tasks, not an entry of its own). The main view is the section entry itself and is not repeated as a nested row.
 
@@ -257,7 +257,7 @@ The sidebar is rendered only from NavConfig (`navSections(ctx)`); no entry, labe
 
 **Responsive.** Desktop: static 240px panel, the nav region scrolls, footer pinned; at viewport heights up to 640px the whole panel scrolls so an open Settings group never hides the primary list. Tablet and phone (until the phone shell): the existing off-canvas drawer with the same content and nesting; links, including nested and quiet ones, keep `min-height: 44px`. The drawer has no focus management yet (known gap, replaced by the phone shell). Reduced motion: drawer slide and hover transitions are off; state is never conveyed by motion.
 
-**Accessibility.** Tab order is DOM order (logo, main links with nested links right after their parent, quiet group, Settings, theme toggle, Log out); links activate with Enter; no roving tabindex. The active state is never colour alone (weight, inset bar, `aria-current`). Labels are the glossary's plain words ("Schedule", never "Gantt").
+**Accessibility.** Tab order is DOM order (logo, main links with nested links right after their parent, quiet group, Settings); links activate with Enter; no roving tabindex. The active state is never colour alone (weight, inset bar, `aria-current`). Labels are the glossary's plain words ("Schedule", never "Gantt").
 
 ### Focus Rings (Color values)
 
@@ -1138,13 +1138,38 @@ List of generated files, each with its own action (e.g. the split-report parts i
 | >= 1024px | Same; pointer target at least 24px. |
 | Print | Row hidden. |
 
-The shell top bar takes over the "‹ Parent" job below 1024px in stories 1.1/1.2a (this row is hidden there; the hook stays). `tokens.css` has no breakpoint tokens; media queries use literal px as in `PageLayout.module.css`.
+From 1024px the shell top bar (#2206) hosts this row and the page does not render it, so only one `You are here` landmark exists; below 1024px the in-page row stays until the phone and tablet shell (#2207). `tokens.css` has no breakpoint tokens; media queries use literal px as in `PageLayout.module.css`.
 
 **Dark mode**: semantic Layer-2 tokens only, no override block. `--color-text-muted` on `--color-bg-page` is 5.52:1 light / 7.18:1 dark; secondary 9.86 / 12.39 (all at least 4.5:1). Links are distinguished by position, separators and underline on hover/focus, so colour is never the only signal.
 
 **Accessibility**: one breadcrumb `<nav>` per page, label differs from sidebar and `AreaBreadcrumb`; no `aria-current` (current page is not in the trail); tab order Back, trail left to right, content; no focus moved on arrival; only a colour transition, so `prefers-reduced-motion` sets `transition: none`. Opening an object, a crumb and Back are pushes; tab, view and filter changes use `replace`; no page navigates on mount.
 
 **Not reused**: `AreaBreadcrumb` is a non-interactive content path (`direction: rtl` truncation), only its `›` and muted type recipe are repeated.
+
+### Top bar and user menu (#2206)
+
+**Files**: `components/TopBar/` (new), `OverflowMenu` (extended: `renderTrigger`, header, separator, link, choice-group rows, `aria-haspopup="menu"`, stronger item focus), `Breadcrumbs` (`layout="bar"`), `.btnIcon` in `shared.module.css`. Desktop only (min-width 1024px); phone and tablet shell is #2207. Full per-element spec: comment on issue #2206.
+
+**Structure.** `<header>` (the only banner) sits in `AppShell` between the sidebar and `<main>`, sticky, `--topbar-height` = `calc(var(--spacing-12) + var(--spacing-2))` (56px), `--color-bg-primary`, `border-bottom: 1px solid var(--color-border)`, `padding-inline: var(--spacing-8)`, `z-index: var(--z-dropdown)`. Left slot (`flex: 1 1 0; min-width: 0`) hosts Back and the breadcrumb trail (`Breadcrumbs layout="bar"`: no wrap, no bottom margin); an empty slot renders nothing. Right group: Search, New, bell, avatar (`gap: var(--spacing-2)`), pushed right with `margin-inline-start: auto`.
+
+| Element | Recipe |
+|---|---|
+| Search, New | `.btnSecondary` (neutral on purpose: the shell contributes no primary-styled button), `min-height: var(--spacing-10)`; Search carries an `aria-hidden` kbd hint (`⌘K` on Apple platforms, `Ctrl K` elsewhere) |
+| Bell | `.btnIcon`: 40px square, `--color-text-secondary`, hover `--color-bg-tertiary`; accessible name "Needs attention" |
+| Avatar | 40px `--radius-full`, `--color-primary-bg` fill, `--color-primary-badge-text` initials (`--font-size-sm`, semibold), `1px solid var(--color-border-strong)`; hover `--color-primary-bg-hover` + `--color-primary` border; open holds the hover look |
+| Focus | every control: `box-shadow: var(--shadow-focus)` plus `border-color: var(--color-border-focus)` (the 30 % ring alone is below 3:1); menu rows: `inset 0 0 0 2px var(--color-border-focus)` |
+| Inert controls | while their stories are open (Search 1.5, New 1.6, bell 3.4): `aria-disabled="true"`, `opacity: 0.5`, `cursor: not-allowed`, still focusable, no handler |
+
+**Menu panel.** `--color-bg-primary`, `1px solid var(--color-border-strong)`, `--radius-md`, `--shadow-md`, `min-width` 272px, `max-height: calc(100dvh - var(--topbar-height) - var(--spacing-4))` scrolling. Rows follow the `OverflowMenu` `.item` recipe at `min-height: var(--spacing-10)`. Order: header (name, role; not a menu item, linked with `aria-describedby`) · Account · separator · Theme (Light/Dark/System) · Language (English/Deutsch) · separator · Keyboard shortcuts · Help · About (version, GitHub) · separator · Log out (default text colour, not danger).
+
+**Choice groups** (`role="group"` with `role="menuitemradio"` buttons, `aria-checked`) toggle in place and keep the menu open. Option: `min-height: var(--spacing-8)`, `1px solid var(--color-border-strong)`, hover `--color-bg-hover` + `--color-primary` border; selected: `--color-primary-bg`, `--color-primary-badge-text`, `--color-primary` border, semibold and a leading `✓` (`aria-hidden`), so selection is never colour alone. "English" and "Deutsch" are literal endonyms with `lang`. This is the second in-app "choose one of N" control after the `AutoItemizePage` radio group; it is deliberately a compact option row because the menu must stay short.
+
+**Keyboard** (menu button pattern): Enter/Space/ArrowDown on the avatar opens at the first row, ArrowUp at the last; ArrowDown/Up move across every row (each radio option is a stop) with wrap, Home/End jump; Escape closes and returns focus to the avatar; Tab closes, moves focus to the avatar and continues from there (no trap); outside press and route change close. Keyboard shortcuts opens `KeyboardShortcutsHelp`; on close focus returns to the avatar.
+
+**Dark mode**: Layer-2 tokens only, no override block. **Motion**: panel appears instantly; hover/focus transitions use `--transition-button*` and are off under `prefers-reduced-motion`. **Print**: bar hidden. **Pages that size themselves to the viewport** subtract the bar with `calc(100dvh - var(--topbar-height))` from 1024px.
+
+**Contrast** (light / dark): avatar and selected-option text 7.15 / 6.72, muted on panel 5.77 / 5.71, focus border on panel 5.17 / 5.75; all pairs belong in the #2200 contrast test.
+
 ---
 
 ---
@@ -1199,7 +1224,9 @@ function MyComponent() {
 </BrowserRouter>
 ```
 
-### ThemeToggle Component
+### ThemeToggle Component (retired in #2206)
+
+> The component, its sidebar footer slot and its CSS are deleted. Theme is now chosen in the user menu (see Top bar and user menu). The text below documents the cycle semantics `ThemeContext` still follows.
 
 **Location**: `client/src/components/ThemeToggle/ThemeToggle.tsx`
 
