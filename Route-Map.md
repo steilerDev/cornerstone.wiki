@@ -35,10 +35,10 @@ Redirects are client-side, use `replace`, carry the query string, and never chai
 
 | Measure                                  | Count |
 | ---------------------------------------- | ----- |
-| Entries                                  | 88    |
+| Entries                                  | 89    |
 | Pages after the change                   | 42 (31 kept or moved incl. `/` and `*`, 11 new) |
 | Path redirects                           | 31    |
-| Query maps                               | 10    |
+| Query maps                               | 11 (1 live, 10 planned) |
 | Conditional redirects                    | 5     |
 | Permanent URLs                           | 5 (`/project/work-items/:id`, `/project/household-items/:id`, `/project/milestones/:id`, `/budget/vendors/:id`, `/companies/:id`) |
 
@@ -50,7 +50,7 @@ deletes `interim` in the same pull request.
 
 | Stage     | Count | Meaning                                                                                                  |
 | --------- | ----- | -------------------------------------------------------------------------------------------------------- |
-| `done`    | 48    | Served exactly as the tables below say                                                                   |
+| `done`    | 49    | Served exactly as the tables below say                                                                   |
 | `interim` | 16    | Served today, not yet in final form: today's page still serves it, or a one-hop redirect to today's equivalent |
 | `planned` | 24    | Not served yet: 9 new pages, 2 repair redirects, 10 query maps, 3 conditional redirects                  |
 
@@ -179,7 +179,7 @@ conditional redirects stay planned (see ADR-038 Deviation Log).
 | `/project` | `/` | retargeted | Home | member | none | — | all query parameters | Retargeted: one hop to Home. |
 | `/budget` | `/budget/overview` | redirect | Money | member | none | — | all query parameters | Unchanged target (the Money overview). |
 | `/budget/categories` | `/settings/manage#cost-categories` | retargeted | Settings | member | none | — | all query parameters | Retargeted from ?tab=budget-categories to the section anchor. |
-| `/schedule` | `/schedule/gantt` | retargeted | Tasks | member | none | — | all query parameters | Query now preserved: /schedule?view=calendar -> /schedule/calendar (fixes D-11's dropped query). |
+| `/schedule` | `/schedule/gantt` | retargeted | Tasks | member | none | — | all query parameters | Query now preserved (#2201). `?view=calendar` is the query map to `/schedule/calendar` (see [Query maps](#query-maps), live from #2202, D-11); any other `view` value lands here with the query carried. |
 | `/settings` | `/settings/manage` | retargeted | Settings | member | none | — | all query parameters | Retargeted: the sidebar's Settings opens Project setup; Account is one click away under Settings and in the avatar menu. |
 | `/work-items` | `/project/work-items` | redirect | Tasks | member | none | — | all query parameters | Legacy; unchanged target. |
 | `/work-items/new` | `/project/work-items/new` | redirect | Tasks | member | none | — | all query parameters | Legacy; unchanged target. |
@@ -204,10 +204,17 @@ conditional redirects stay planned (see ADR-038 Deviation Log).
 
 ### Query maps
 
-10 entries.
+11 entries: 1 live (`done`, #2202), 10 planned.
+
+**Query maps consume the keys they match.** The matched pair is removed from the carried query: the
+target of `/schedule?view=calendar` is `/schedule/calendar`, not `/schedule/calendar?view=calendar`.
+Every other incoming pair and the hash are still carried, and target-defined keys still win (ADR-038
+§3.3). A query map takes precedence over the path redirect of the same path; a request whose query
+does not match falls through to that path redirect (`/schedule?view=gantt` → `/schedule/gantt?view=gantt`).
 
 | Current URL | After | Change | Section | Guard | Gate | Permanent | Query carried | Note |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| `/schedule?view=calendar` | `/schedule/calendar` | query-map | Tasks | member | none | — | all other query parameters | Live (#2202, D-11): the old Calendar view link lands on the Calendar view; `view` is consumed. |
 | `/diary?filterMode=automatic` | `/history` | query-map | History | member | none | — | `q`, `dateFrom`, `dateTo`, `types->type` | Query map: system events live on the History page; q, dateFrom, dateTo carried; types mapped to the History type filter. |
 | `/diary?filterMode=all` | `/history?include=diary` | query-map | History | member | none | — | `q`, `dateFrom`, `dateTo`, `types->type` | Query map: the old 'All' mode = History with diary entries included; same parameters carried. |
 | `/budget/invoices?openOnly=true` | `/budget/invoices?status=pending` | query-map | Money | member | none | — | all query parameters | Query map: the old open-items view = the To pay status (the default), which also lists offers with a progress payment to pay. |
@@ -242,3 +249,4 @@ conditional redirects stay planned (see ADR-038 Deviation Log).
 | 2026-10-08 | Several notes | Notes in `routemap.json` describe tab rows on Tasks, Money and Settings, superseded by §2.0 #1, #2 and #14 (the sidebar is the navigation, views show under their section). | Notes of the affected rows rewritten to the views model. |
 | 2026-10-09 | Pages kept or moved | The `*` (404) row listed guard `public`, but in `client/src/App.tsx` the catch-all route sits inside the `AuthGuard` layout route: a signed-out visitor to an unknown URL is sent to `/login` first and sees the 404 only after signing in. | Guard corrected to `member` here and in `plan/restructure/routemap.json` (#2191). |
 | 2026-10-10 | Header, Rollout stage | The page said the route map in `shared/src/routes/` would become the source of truth and this page would be regenerated from it, and listed only final targets. | #2201: `routeMap.ts` is the runtime source, `routemap.json` stays the curated notes record (`plan:check` enforces agreement), and this page is maintained from the notes. Added the Rollout stage section (16 interim entries with the story that removes each, the 4 newly served URLs). |
+| 2026-10-10 | Query maps, Summary, Rollout stage | #2201 left `/schedule?view=calendar` on the path redirect (`/schedule/gantt?view=calendar`, the Schedule view) and its note promised the Calendar mapping; no query map was live and the page did not say whether a map carries the key it matched. | #2202: added the first live query map `/schedule?view=calendar` → `/schedule/calendar` (`stage: done`), and the rule "query maps consume their matched keys". Counts updated (89 entries, 49 done, 11 query maps). |

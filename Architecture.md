@@ -428,6 +428,9 @@ One route source for client, server and E2E (#2201). Details and the staged roll
   every plain redirect from `LIVE_REDIRECT_ROUTES` through `RouteRedirect` (`client/src/navigation/`):
   `<Navigate replace>` to `resolveRedirect(target, params, search, hash)`, which carries the query string
   and the hash (target-defined query keys win). There are no hand-written `<Navigate>` redirect routes.
+  **Query maps** (`change: 'query-map'`, live from #2202) match a path plus query pair, take precedence
+  over that path's plain redirect and **consume the keys they match** (`/schedule?view=calendar` →
+  `/schedule/calendar`, not `…?view=calendar`); other pairs and the hash are carried.
 - **Conditional routes**: integration gates use the layout route `RouteGate rules={liveConditionalRules(id)}`
   (`client/src/navigation/RouteGate.tsx`); it reads `GET /api/paperless/status` / `GET /api/config`,
   renders nothing while loading, **fails open** on a fetch error and redirects in one hop when a rule's
@@ -442,6 +445,62 @@ One route source for client, server and E2E (#2201). Details and the staged roll
   [Route Map](Route-Map) page) in the same PR; `npm run plan:check` enforces agreement and that
   `App.tsx` serves every `done`/`interim` entry. A story that builds a target page flips its `stage` to
   `done` and deletes `interim`.
+
+#### Page identity (EPIC-21, ADR-038 §1)
+
+Every page states where the user is: an h1, the browser tab title, a breadcrumb of its parents and a Back
+link to where the user came from (#2202 for Tasks, Purchases and Milestones; the other sections follow in
+0.11b/c and reuse the same pieces). Everything is derived from the route map and NavConfig; no page
+hard-codes a parent, a section name or a path.
+
+- **h1**: the page or object name. Object pages use the object's title (fallback "Untitled ‹type›"); the
+  loading and error states use the type name and not-found uses "‹Type› not found". The h1 text is also
+  the page segment of the tab title.
+- **Tab title** `‹page or object› · ‹section› · ‹house name›` (separator U+00B7). Pages call
+  `useDocumentTitle(h1Text)` (`client/src/hooks/`). `composeDocumentTitle` (`client/src/navigation/pageIdentity.ts`)
+  trims each part, drops an empty page and a section equal to the page, and falls back to the product
+  name `Cornerstone` when no house name is set. The section label is the NavConfig section that owns the
+  route-map entry's `section`; the house name comes from `HouseNameProvider` (`client/src/contexts/`,
+  `GET /api/settings` once per signed-in user; Manage pushes a renamed house in without a reload).
+- **Title ordering**: `RouteTitleFallback` at the app root sets `‹section› · ‹house›` in a
+  **`useLayoutEffect`** keyed on the pathname; a page's `useDocumentTitle` sets the full title in a
+  passive **`useEffect`**, which runs after every layout effect of the same commit. So a page that has
+  not adopted the hook never keeps the previous page's title, and an adopting page always wins. The hook
+  has **no cleanup** (a passive cleanup would run after the fallback and overwrite it) and depends on the
+  pathname, so two objects with the same name still re-assert the title.
+- **Breadcrumb = parents only**, built by `breadcrumbChain()` from the route map's `parent` links (root
+  first, unserved ancestors skipped). Labels come from NavConfig (`common:navigation.*`); an object
+  parent without a NavConfig label uses the name the page passes in `objectNames` (keyed by route id) and
+  is omitted until it has loaded. The current page is never an item (the h1 says it). **Views** (a
+  NavConfig section main route or a `views[]` route, incl. the interim aliases `dashboard` → Home and
+  `vendors` → Companies) show neither a trail nor Back. Non-view pages render
+  `<PageBreadcrumbs objectNames={…}>` (`client/src/navigation/`) first, in **every** state (loading,
+  error, not-found), since the parents do not depend on the object.
+- **Back to origin** travels in router location state, `{ origin: { to, name? } }`: `to` is the full
+  origin URL (pathname + search + hash); `name` is set only when the origin is an object page and is its
+  display title. Labels are never stored translated: at render time the label is `name`, else the
+  NavConfig label of the route `to` matches, else no Back link. Back is suppressed when the origin
+  pathname equals the current pathname or the nearest breadcrumb parent. Back is a normal push to `to`,
+  never `history.back()` (scroll/zoom restore is story 5.3).
+- **Origin validation**: `readOrigin(state)` (`client/src/navigation/origin.ts`) is the **only** reader
+  of `origin`. It accepts `to` only as an in-app path (starts with `/`, not `//`, no `\`) and drops a
+  `name` that is empty or longer than 200 characters after trimming, so history state written by other
+  code (or a crafted `history.replaceState`) can never become a `javascript:` or cross-origin `href`.
+- **Senders**: every in-app link or `navigate()` that opens an object page passes
+  `state={useOriginState(name?)}`, except the object's own list page (Back would be suppressed anyway).
+  Openers on pages without a NavConfig label still pass origin; Back simply does not render there until
+  those pages get names.
+- **History rules** (plan §4.6):
+  - create success: `navigate(detail, { replace: true, state: forwardOriginState(location.state) })`, so
+    Back never returns to an empty form and the original origin survives;
+  - create Cancel: `navigate(originHrefOr(location.state, list), { replace: true })`;
+  - edit Save/Cancel: `navigate(-1)` when the edit page was opened from that object, else
+    `navigate(object, { replace: true })`; delete success: `navigate(list, { replace: true })`;
+  - filters, paging and sort: `setSearchParams(…, { replace: true })` (`useTableState` does this for every
+    list); tab rows: `NavLink replace` (`SubNav`). Nothing pushes an entry on mount.
+- **Baseline**: `Breadcrumbs` renders anchors through `useHref` + `useLinkClickHandler` and **never a
+  react-router `Link`**, and its data uses `href`, never `to`, so importing it adds no destinations to the
+  click-count baseline (`plan/restructure/scripts/build-baseline.mjs`).
 
 ### Areas & Trades (Structured Dimensions)
 
@@ -637,7 +696,8 @@ Changes to make:
 ## UX Restructure (in progress — EPIC-21)
 
 **In progress.** The route map, `routeUrl()`, generated redirects and NavConfig data are implemented
-(#2201; see Frontend Conventions › Route map); the rest is planned. The UX/IA restructure ("one home per thing", owner-validated 2026-10-07) is
+(#2201; see Frontend Conventions › Route map), and page identity is live for Tasks, Purchases and
+Milestones (#2202; see Frontend Conventions › Page identity); the rest is planned. The UX/IA restructure ("one home per thing", owner-validated 2026-10-07) is
 tracked as one epic, EPIC-21 (UX restructure, [#2190](https://github.com/steilerDev/cornerstone/issues/2190)), delivered in phases with a single `beta` → `main` promotion
 at the end. Its architecture:
 

@@ -4,7 +4,11 @@
 
 Accepted (2026-10-08), **in progress — EPIC-21 (UX restructure, [#2190](https://github.com/steilerDev/cornerstone/issues/2190))**. Partly implemented: the
 shared route map, `routeUrl()`, generated redirects and NavConfig data (§2, §3) landed with story 0.10
-(#2201); the navigation model (§1) is still the target. Each story that implements a part of this ADR
+(#2201); page identity for Tasks, Purchases and Milestones (h1, browser title, breadcrumb, Back to
+origin, history hygiene; story 0.11a, #2202) follows the rules in
+[Architecture › Page identity](Architecture#page-identity-epic-21-adr-038-1); the navigation model (§1)
+is still the target. **Query maps are live from #2202**: the first one, `/schedule?view=calendar` →
+`/schedule/calendar` (D-11), consumes the key it matches ([Route Map › Query maps](Route-Map#query-maps)). Each story that implements a part of this ADR
 updates the "Implementation status" table at the bottom in the same pull request.
 
 Owner decisions of 2026-10-07 are the source of truth (restructuring plan §2.0, rows 1–26). Where the
@@ -211,7 +215,8 @@ Used by the capability map, the reachability rule and the journey targets of the
 | Part                                         | Plan story | Status  |
 | -------------------------------------------- | ---------- | ------- |
 | Route map in `shared/`, `routeUrl()`, redirects, walk test, server route helpers | 0.10 | Done (#2201) — targets roll out per story (Route Map › Rollout stage) |
-| h1, browser title, breadcrumb, back link, history hygiene | 0.11a–c | Planned |
+| h1, browser title, breadcrumb, back link, history hygiene | 0.11a–c | 0.11a done (#2202: Tasks, Purchases, Milestones, the shared `Breadcrumbs`/`useDocumentTitle`/origin helpers, `replace` in `SubNav`/`useTableState`); 0.11b/c planned |
+| Query maps (§3.3)                             | per story  | First live map in #2202 (`/schedule?view=calendar`); 10 planned |
 | Sidebar and views from NavConfig, tab arrays removed | 0.12 | Planned |
 | Phone/tablet shell, title menu                | 1.2a       | Planned |
 | Capability map + CI builder                   | 0.0        | Done (#2191) |
@@ -224,3 +229,4 @@ Used by the capability map, the reachability rule and the journey targets of the
 | 2026-10-10 | §3.4 (permanent URLs) | `/companies/:id` was to become permanent "when the vCard writer switches to `routeUrl()`", which presumed a Companies page. Story 0.10 switches the writer before story 1.7 builds that page. | `/companies` and `/companies/:id` are served from #2201 as interim one-hop redirects to `/settings/vendors(/:id)`, so vCards carry the permanent `/companies/:id` now; `/budget/vendors/:id` keeps landing in one hop (on `/settings/vendors/:id` until 1.7). |
 | 2026-10-10 | §3.6 (conditional routes) | All five conditional redirects were expected with the route map. | Live from #2201: Paperless off on `/budget/invoices/new/paperless` (client `RouteGate`) and the member-on-admin-page guard (`RoleGuard`, #2200, checked against the map's `guard`). Planned: AI off on the same page (the prefilled dialog does not exist yet), auto-itemize with Paperless/AI off (taken by the story that rebuilds "Split with AI"; six E2E suites open that page without mocking Paperless status) and `/documents` (the page does not exist). |
 | 2026-10-10 | §2 (two artefacts) | The ADR said `routemap.json` becomes the seed and the Route Map page is regenerated from the code. | `routemap.json` stays the curated record (notes) and `routeMap.ts` the runtime source; `npm run plan:check` enforces agreement on every routing field. The Route Map page is maintained from the notes, not generated. |
+| 2026-10-10 | §3.3 (query maps) | §3.3 said redirects carry the query string with target-defined keys winning, but did not say what happens to the key a query map matched; carried as-is it would leave `?view=calendar` on `/schedule/calendar`. | #2202: query maps consume the keys they match; all other pairs and the hash are carried. Recorded on the Route Map page. |
