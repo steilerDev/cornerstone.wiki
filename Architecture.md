@@ -791,6 +791,52 @@ no drawer, no floating menu button and no overlay.
   buttons are secondary or icon buttons, the ＋ slot is a bar slot whose icon sits on a neutral circle,
   and no shell rule sets a background to `--color-primary`.
 
+#### Grammar foundations: status changes and confirmations (#2209, EPIC-21)
+
+One interaction grammar for every page (visual spec: Style Guide › Grammar foundations: StatusMenu,
+UndoToast, ConfirmDialog):
+
+- **Status changes use `StatusMenu` + `UndoToast`.** `StatusMenu` (`client/src/components/StatusMenu/`)
+  is the only status control. Its rows come from the per-vocabulary builders in `statusVocabularies.ts`,
+  which read the shared transition maps in `shared/src/lib/statusTransitions.ts` (`TASK_TRANSITIONS`,
+  `PURCHASE_TRANSITIONS`, `MILESTONE_TRANSITIONS`, `INVOICE_TRANSITIONS`, `PROGRESS_PAYMENT_TRANSITIONS`).
+  The server derives its deposit `ALLOWED_TRANSITIONS` from the same map, so client and server allow the
+  same moves. No page builds its own status `<select>`, checkbox or transition list. A status change goes
+  through `useUndoableStatusChange`, which PATCHes the record and shows the `undo` toast variant
+  (`useToast().showUndoToast`, `UNDO_TOAST_MS` = 6 s, below the server's `UNDO_WINDOW_MS` = 30 s). Undo
+  (the toast button or Ctrl/⌘ Z) posts only the token to `POST /api/undo/:token`.
+- **Destructive actions use `ConfirmDialog`** (`client/src/components/ConfirmDialog/`, built on `Modal`
+  with `role="alertdialog"`): every delete, remove, revoke, deactivate, restore and discard confirmation.
+  No `window.confirm`, no inline Confirm/Cancel swap, no hand-written overlay. Records that others
+  reference show counts from `GET /api/delete-impact/:entityType/:id` via `useDeleteImpact` (API contract
+  19); the rest show no list. A `409` from the DELETE hides the action (`blocked`); other errors leave it
+  enabled for a retry. The only exception is the bank-report wizard's confirmations, which story 4.11
+  moves to the dialog's planned `tone="primary"`.
+- **Dialog primitives live in `client/src/components/Modal/`** (`Modal`, `Sheet`, `AnchoredPanel`,
+  `scrollLock.ts`), so the pattern baseline's `handRolledDialogs` count only sees real hand-rolled dialogs.
+- **A→B→A leaves no History.** A manual reverse move inside the Undo window, or an Undo, removes the
+  forward move's system event instead of adding another (ADR-040 W1, W3, W4).
+
+### Undo snapshots and delete impact (#2209)
+
+- **Undo snapshots** (`server/src/services/undoService.ts`, API contract 11). The seven status PATCH routes
+  wrap their service call in `runUndoable`, which reads the tracked columns before and after the
+  synchronous call (on the work-item and purchase routes, every `work_items` and `household_items` row, to
+  catch `autoReschedule`), and collects the system events written or retracted during it. When a status
+  column of the subject changed, it stores the snapshot under a random `u_…` token and returns the token
+  in the response. The store is **in process memory** (single container, ADR-003): bound to the user,
+  single use (consumed by `200` and `409`), 30 s (`UNDO_WINDOW_MS`), at most 500 entries, cleared by a
+  restart. No table holds snapshots. Undo restores the tracked columns in one transaction, refuses with
+  `409` when any snapshot row changed since, writes no events and does not reschedule.
+- **Status event ledger** (`server/src/services/statusEventLedger.ts`). An in-process map of the status
+  events this process wrote, used by ADR-040 W3 because automatic rows carry no user or from/to until
+  story 2.4; it is also the event collector that `runUndoable` reads. A restart clears it, and the next
+  event is then written normally.
+- **Delete impact** (`server/src/services/deleteImpactService.ts`, API contract 19). Read-only counts that
+  mirror each DELETE's cascades and set-nulls, so the confirmation shows what the server will do. When a
+  DELETE changes its cascade behaviour, its delete-impact counts change in the same PR (the QA parity test
+  per type fails otherwise).
+
 ### Areas & Trades (Structured Dimensions)
 
 See [ADR-028: Areas & Trades](ADR-028-Areas-Trades-Structured-Dimensions) for detailed rationale.
@@ -986,7 +1032,7 @@ Changes to make:
 
 **In progress.** The route map, `routeUrl()`, generated redirects and NavConfig data are implemented
 (#2201; see Frontend Conventions › Route map), and page identity is live for Tasks, Purchases,
-Milestones (#2202) and Money (#2203; see Frontend Conventions › Page identity); the rest is planned. The UX/IA restructure ("one home per thing", owner-validated 2026-10-07) is
+Milestones (#2202) and Money (#2203; see Frontend Conventions › Page identity), and the grammar foundations (StatusMenu, UndoToast, ConfirmDialog, Undo snapshots, delete impact) are live (#2209; see Frontend Conventions › Grammar foundations); the rest is planned. The UX/IA restructure ("one home per thing", owner-validated 2026-10-07) is
 tracked as one epic, EPIC-21 (UX restructure, [#2190](https://github.com/steilerDev/cornerstone/issues/2190)), delivered in phases with a single `beta` → `main` promotion
 at the end. Its architecture:
 
@@ -996,7 +1042,7 @@ at the end. Its architecture:
 | [ADR-039: One Money Service](ADR-039-One-Money-Service) | One server module computes every money figure; "Left to spend" with range and the **strict verdict** (Over budget whenever the figure is below zero, no "Tight"); grants as a capped percentage of explicitly listed items; a closed money-label registry |
 | [ADR-040: System Events](ADR-040-System-Events) | Events stay in `diary_entries` but carry versioned parameters in `metadata`, are de-duplicated at write time (incl. A→B→A inside the Undo window), render client-side in the UI language, leave the diary for History; a data-only backfill; exact repeats collapse on display; nothing is deleted |
 | [Route Map](Route-Map) | Every current URL and where it lands |
-| [API Contract › EPIC-21](API-Contract#epic-21-ux-restructure-planned-contracts) | The 18 planned contracts (plus 2a), each marked with its plan story and security-review need |
+| [API Contract › EPIC-21](API-Contract#epic-21-ux-restructure-planned-contracts) | The plan's 18 contracts plus 2a and 19 (delete impact, added by #2209), each marked with its plan story and security-review need |
 
 Constraints that hold for the whole epic: **no schema change** (owner decision Q3; ADR-040 and contract
 18 add data-only migrations), **no real household data** in the repository, issues, PRs or this wiki
@@ -1049,3 +1095,4 @@ in place.
 | 2026-10-10 | Frontend Conventions › Sidebar from NavConfig (History), Page identity (history rules) | #2205 architect review. The history-rules bullet said a sidebar link replaces only when its target equals the current location (React Router `Link` default), and the Sidebar section had no history rule; the code replaces on every switch within the current section from its entry or a view (`replace = isCurrent && active.exact`, ADR-038 §1 rule 8). | Added the History bullet to Sidebar from NavConfig and rewrote the history-rules bullet: replace within the current section from its entry or a view, push from a detail page or into another section. Source of truth: `client/src/components/Sidebar/Sidebar.tsx`, `client/src/navigation/navActive.ts`. |
 | 2026-10-10 | Frontend Conventions › Page identity (Placement), App shell and top bar | #2206 (story 1.1). Placement said the breadcrumb row always renders above the page's header row. From #2206 the desktop shell (≥ 1024 px) hosts the row in the top bar's slot. The page also had no section on the shell structure, the bar's sticky position, `--topbar-height`, the shell breakpoint, the `OverflowMenu` entry contract or the shortcut registry. | Design change: Placement now says that `PageBreadcrumbs` portals the row into the bar at ≥ 1024 px when the slot exists and renders it inline otherwise (one instance at any time). Added **App shell and top bar (#2206)**. Source of truth: `client/src/navigation/PageBreadcrumbs.tsx`, `client/src/components/AppShell/AppShell.tsx`. |
 | 2026-10-10 | Frontend Conventions › App shell and top bar, Page identity (Placement, Back to origin) | #2207 (story 1.2a). The shell section described the interim phone layout: a drawer sidebar opened by a floating menu button, an overlay, a `display: none` top bar below 1024 px, a CSS breakpoint shared by four stylesheets (one of them `ThemeToggle.module.css`), `div.footerLegacy` with the theme toggle and Log out, and `AppShellPage.needsDrawer()`. Placement said the breadcrumb row renders inline below 1024 px, Back said it is never `history.back()`, and the `OverflowMenu` contract said there is no render-prop trigger. All of that changed with the phone and tablet shell: a mounted (JS) layout switch, compact top bar, bottom bar, More sheet (`Sheet` in `components/Modal/`, role only while open), `NavAnchor`, the compact Back link with its history rule, the title menu (`renderTrigger`, `current`, `bottom-start`), `--shell-bottom-height` and `--touch-target-min`. The section was rewritten in the same PR as the code; the drawer, FAB, overlay, `.footerLegacy` and `ThemeToggle` are gone. |
+| 2026-10-10 | UX Restructure (EPIC-21) table, Frontend Conventions › Grammar foundations, Undo snapshots and delete impact | #2209 (story 1.3). The EPIC-21 table said the API Contract holds "the 18 planned contracts (plus 2a)"; #2209 adds contract 19 (`GET /api/delete-impact/:entityType/:id`). The page had no rule for status controls or destructive confirmations, and no description of the in-memory Undo store. | Table row updated. New sections: the StatusMenu + UndoToast and ConfirmDialog rules, and the in-process Undo snapshot store, status event ledger and delete-impact service. ADR-040 W3 implementation deviation is logged on ADR-040. |

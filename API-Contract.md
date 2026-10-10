@@ -1502,12 +1502,13 @@ Updates a work item. All fields are optional; only provided fields are updated. 
 - **Actual dates auto-population:** When `status` changes, actual dates are auto-populated as follows:
   - `not_started` -> `in_progress`: sets `actualStartDate` to today (if not explicitly provided)
   - `in_progress` -> `completed`: sets `actualEndDate` to today (if not explicitly provided)
-  - `not_started` -> `completed`: sets both `actualStartDate` and `actualEndDate` to today (if not explicitly provided)
+  - `not_started` -> `completed`: sets `actualEndDate` to today (if not explicitly provided and not already set), and sets a missing `actualStartDate` to the **resolved actual end date**, the `actualEndDate` the work item has after the call (#2209; before, it was always today, which stored start > end for "Mark done" with a past date)
   - If `actualStartDate` or `actualEndDate` is explicitly included in the request body (even as `null`), the explicit value is used and auto-population is skipped for that field.
+  - Backward moves (`completed` -> `in_progress`, `in_progress` -> `not_started`) keep both actual dates. Actual dates later than today are accepted.
 
 **Response** (200 OK):
 
-Returns the updated `WorkItemDetail` object.
+Returns the updated `WorkItemDetail` object. When the call changed `status`, `actualStartDate` or `actualEndDate`, the body also carries a top-level `undo` token ([contract 11](#11-status-undo-by-snapshot--implemented-2209-story-13-)).
 
 **Error responses:**
 
@@ -3846,6 +3847,8 @@ Updates an invoice. All fields are optional; only provided fields are updated. T
 
 **Response** (200 OK):
 
+When the call changed `status`, the body also carries a top-level `undo` sibling of `invoice` ([contract 11](#11-status-undo-by-snapshot--implemented-2209-story-13-)).
+
 ```json
 {
   "invoice": {
@@ -4457,9 +4460,13 @@ Allowed transitions:
 - `paid → pending`: Clears both `paidDate` and `claimedDate`.
 - `claimed → paid`: Clears `claimedDate`, preserves `paidDate`.
 
-Any other transition (e.g., `pending → pending`) is disallowed and returns 400 `INVALID_DEPOSIT_STATUS_TRANSITION`.
+Any other transition (`claimed → pending`) is disallowed and returns 400 `INVALID_DEPOSIT_STATUS_TRANSITION`. Sending the current status again (e.g. `pending → pending`) is not a transition: it is accepted, changes no status or date, and writes no event. The allowed targets come from the shared `PROGRESS_PAYMENT_TRANSITIONS` map (`shared/src/lib/statusTransitions.ts`, #2209); the error's `details.allowedTargets` keeps the order `pending: [paid, claimed]`, `paid: [claimed, pending]`, `claimed: [paid]`.
+
+Dates later than today are accepted for `paidDate` and `claimedDate`.
 
 **Response** (200 OK):
+
+When the call changed `status`, `paidDate` or `claimedDate`, the body also carries a top-level `undo` sibling of `deposit` ([contract 11](#11-status-undo-by-snapshot--implemented-2209-story-13-)). The vendor-scoped twin behaves identically.
 
 ```json
 {
@@ -6017,7 +6024,7 @@ Updates a milestone. All fields are optional; only provided fields are updated. 
 
 **Response** (200 OK):
 
-Returns the updated `MilestoneDetail` object.
+Returns the updated `MilestoneDetail` object. When the call changed `isCompleted` or `completedAt`, the body also carries a top-level `undo` token ([contract 11](#11-status-undo-by-snapshot--implemented-2209-story-13-)). Setting `isCompleted` to `false` clears `completedAt`; a `completedAt` later than today is accepted.
 
 **Error responses:**
 
@@ -7885,6 +7892,8 @@ Updates an existing household item. All fields are optional; only provided field
 | `actualDeliveryDate`   | string \| null | No       | YYYY-MM-DD format. Auto-set to today when `status` changes to "arrived" if not already set. |
 
 **Response** (200 OK):
+
+When the call changed `status` or `actualDeliveryDate`, the body also carries a top-level `undo` sibling of `householdItem` ([contract 11](#11-status-undo-by-snapshot--implemented-2209-story-13-)). Backward status moves keep `actualDeliveryDate`; a date later than today is accepted.
 
 ```json
 {
@@ -10240,7 +10249,7 @@ Update a manual diary entry. Automatic entries cannot be updated. The `entryType
 | `body`      | string | No       | Free-text content                                    |
 | `metadata`  | object | No       | Type-specific structured fields (validated per type) |
 
-**Response** (200 OK): `DiaryEntryDetail`
+**Response** (200 OK): `DiaryEntryDetail`. When the call changed an issue entry's `metadata.resolutionStatus`, the body also carries a top-level `undo` token ([contract 11](#11-status-undo-by-snapshot--implemented-2209-story-13-)).
 
 **Error responses:**
 
@@ -11134,7 +11143,7 @@ interface BackupSchedulerStatusResponse {
 
 ## EPIC-21 (UX restructure): Planned contracts
 
-> **Status: Planned — EPIC-21 (UX restructure, [#2190](https://github.com/steilerDev/cornerstone/issues/2190)). None of these endpoints or fields exists yet.** Each entry
+> **Status: Planned — EPIC-21 (UX restructure, [#2190](https://github.com/steilerDev/cornerstone/issues/2190)). Only the entries marked "Implemented" (4, 11, 19) exist; the rest do not exist yet.** Each entry
 > is replaced by its final, implemented specification in the story that ships it (and the "Planned" marker
 > removed). Story ids are the plan's ids (`plan/restructure`); the matching GitHub issue numbers are on
 > the EPIC-21 epic. Design records: [ADR-038](ADR-038-Information-Architecture-v2) (routes, navigation),
@@ -11162,7 +11171,7 @@ interface BackupSchedulerStatusResponse {
 | 8   | Companies list fields on `GET /api/vendors`                      | additive fields   | 1.7, 4.12         | yes |
 | 9   | `GET /api/integrations/status` (admin)                           | new endpoint      | 1.10              | yes |
 | 10  | Area counts and `GET /api/areas/:id/summary`                     | additive + new    | 1.11, 5.7         | yes |
-| 11  | Status Undo by snapshot (`undo` token, `POST /api/undo/:token`)  | additive + new    | 1.3               | yes |
+| 11  | Status Undo by snapshot (`undo` token, `POST /api/undo/:token`) — implemented (#2209) | additive + new | 1.3 | yes |
 | 12  | `GET /api/diary-entries/related` (derived Site diary)            | new endpoint      | 4.12, 5.4, 5.5    | yes |
 | 13  | `GET /api/vendors/:id/relations`                                 | new endpoint      | 4.12              | yes |
 | 14  | `POST /api/source-reports/batches/:batchId/revert`               | new endpoint      | 4.11              | yes |
@@ -11170,9 +11179,12 @@ interface BackupSchedulerStatusResponse {
 | 16  | `expectedCost` on `GET /api/work-items`                          | additive field    | 5.1               | yes |
 | 17  | `GET /api/history` + event metadata + backfill migration         | new endpoint + data migration | 2.4, 2.5 | yes |
 | 18  | Preference keys: Home sections, "Not now", migrated column ids   | new keys + data migration | 3.3, 5.1 | yes |
+| 19  | `GET /api/delete-impact/:entityType/:id` (delete counts for ConfirmDialog) — implemented (#2209) | new endpoint | 1.3 | yes |
 
 Contract 2a is not in the plan's list of 18; it is the API half of §2.0 #15 ("a grant lists its eligible
 tasks and purchases", linked from the grant page) and is added here so story 4.10 has a contract.
+Contract 19 is not in the plan's list either; story 1.3 (#2209) added it because a DELETE response cannot
+inform a confirmation dialog before the user confirms, and the dialog's counts must match the server.
 
 ---
 
@@ -11603,32 +11615,151 @@ each links to its filtered home list.
 
 ---
 
-### 11. Status Undo by snapshot — Planned (story 1.3) 🔒
+### 11. Status Undo by snapshot — Implemented (#2209, story 1.3) 🔒
 
 Undo restores the **previous values**, not a reverse transition, because a status change can fill actual
-dates, trigger `autoReschedule` and write events.
+dates, trigger `autoReschedule` and write events. The client never sends values back: it posts the token
+only, and the server restores what it recorded.
 
-**Producing a token.** These existing write endpoints add an `undo` object to their 200 response when the
-request changed a status (or an actual date, via a date chip):
-`PATCH /api/work-items/:id`, `PATCH /api/household-items/:id`, `PATCH /api/milestones/:id`,
-`PATCH /api/vendors/:vendorId/invoices/:invoiceId`, `PATCH /api/invoices/:invoiceId/deposits/:id`
-(and its vendor-scoped twin),
-`PATCH /api/subsidy-programs/:id`, and the diary defect status (`metadata.resolutionStatus`).
+Shared types (`shared/src/types/undo.ts`, exported from `@cornerstone/shared`): `UNDO_WINDOW_MS`
+(`30_000`), `UNDO_SUBJECT_TYPES`, `UndoSubjectType`, `UndoToken`, `UndoRow`, `UndoResponse`, `WithUndo`.
+
+#### Producing a token
+
+Seven existing PATCH routes (the deposit route under both prefixes) add an **`undo`** field to the 200 body
+they already return. The field is **additive and top-level**: bare bodies gain an `undo` property next to
+the record's own fields, wrapped bodies gain an `undo` sibling of the wrapper key. Nothing else in the body
+changes. The field is **absent** (never `null`) when no token was issued.
+
+| Route | 200 body when a token is issued | Subject type | Status columns: a change to any of them issues a token | Snapshot covers rescheduled rows |
+| --- | --- | --- | --- | --- |
+| `PATCH /api/work-items/:id` | `WorkItemDetail` + `undo` (bare) | `work_item` | `status`, `actualStartDate`, `actualEndDate` | yes |
+| `PATCH /api/household-items/:id` | `{ "householdItem": …, "undo": … }` | `household_item` | `status`, `actualDeliveryDate` | yes |
+| `PATCH /api/milestones/:id` | `MilestoneDetail` + `undo` (bare) | `milestone` | `isCompleted`, `completedAt` | no |
+| `PATCH /api/vendors/:vendorId/invoices/:invoiceId` | `{ "invoice": …, "undo": … }` | `invoice` | `status` | no |
+| `PATCH /api/invoices/:invoiceId/deposits/:depositId` and `PATCH /api/vendors/:vendorId/invoices/:invoiceId/deposits/:depositId` | `{ "deposit": …, "undo": … }` | `invoice_deposit` | `status`, `paidDate`, `claimedDate` | no |
+| `PATCH /api/subsidy-programs/:id` | `{ "subsidyProgram": …, "undo": … }` | `subsidy_program` | `applicationStatus` | no |
+| `PATCH /api/diary-entries/:id` | `DiaryEntryDetail` + `undo` (bare) | `diary_entry` | `metadata.resolutionStatus` (issue entries) | no |
+
+A token is issued when the stored value of at least one status column of the subject differs after the
+call. A PATCH that only edits other fields, sends the current status again, or fails, returns no `undo`.
 
 ```json
-{ "workItem": { "...": "..." }, "undo": { "token": "u_6f1c…", "expiresAt": "2026-10-06T09:00:30Z" } }
+{
+  "id": "wi-1",
+  "title": "Screed ground floor",
+  "status": "completed",
+  "actualStartDate": "2026-08-03",
+  "actualEndDate": "2026-08-07",
+  "...": "the rest of WorkItemDetail, unchanged",
+  "undo": { "token": "u_6f1c0d9e2a7b4c5d8e9f0a1b2c3d4e5f", "expiresAt": "2026-10-06T09:00:30.000Z" }
+}
 ```
 
-**`POST /api/undo/:token`** → `200 { "restored": [{ "type": "work_item", "id": "wi-1" }], "retractedEventIds": ["de-77"] }`
+```json
+{ "householdItem": { "id": "hi-1", "status": "arrived", "...": "..." }, "undo": { "token": "u_…", "expiresAt": "…" } }
+```
 
-- The snapshot holds the before-values of every row the operation changed (the subject, rescheduled work
-  items, household-item delivery dates) and the ids of the system events it wrote. Restoring writes the
-  before-values in one transaction and retracts those events (ADR-040 W4) — so A→B→A leaves no events.
-- Snapshots live **in server memory** (single container, ADR-003), keyed by token, bound to the user,
-  single use, discarded after `UNDO_WINDOW_MS` (shared constant, 30 s) or on restart. No schema.
+`UndoToken`:
 
-**Errors:** `404 NOT_FOUND` (unknown, expired, used, or another user's token); `409 CONFLICT` when a
-row in the snapshot changed after the operation (`details.changed: [{ type, id }]`) — nothing is restored.
+| Field | Type | Description |
+| --- | --- | --- |
+| `token` | string | `u_` followed by 32 lowercase hex characters (128 random bits) |
+| `expiresAt` | string | ISO timestamp: issue time + `UNDO_WINDOW_MS` |
+
+#### What the snapshot holds
+
+The route runs the service call between two reads of the **tracked columns** (same request, synchronous,
+so no other write interleaves):
+
+| Subject type | Table | Tracked columns (restored by Undo) |
+| --- | --- | --- |
+| `work_item` | `work_items` | `status`, `start_date`, `end_date`, `actual_start_date`, `actual_end_date`, `updated_at` |
+| `household_item` | `household_items` | `status`, `actual_delivery_date`, `target_delivery_date`, `is_late`, `updated_at` |
+| `milestone` | `milestones` | `is_completed`, `completed_at`, `updated_at` |
+| `invoice` | `invoices` | `status`, `updated_at` |
+| `invoice_deposit` | `invoice_deposits` | `status`, `paid_date`, `claimed_date`, `updated_at` |
+| `subsidy_program` | `subsidy_programs` | `application_status`, `updated_at` |
+| `diary_entry` | `diary_entries` | `metadata`, `updated_at` |
+
+- **Rows.** The subject's tracked row, before and after. On the two rescheduling routes (work items,
+  household items) the snapshot also reads every `work_items` and every `household_items` row before and
+  after, and keeps only the rows whose tracked values changed: the effects of `autoReschedule`.
+- **Events.** The ids of every system event written during the call (status, milestone delay, invoice
+  created), and the full rows of any events that ADR-040 W3 retracted during the call.
+- **Only tracked columns are restored.** A PATCH that also edits other fields (a title, a note) keeps those
+  edits after Undo.
+- **Store.** In server memory (single container, ADR-003), keyed by token, bound to the user who made the
+  request, single use. Entries older than `UNDO_WINDOW_MS` are pruned on each write and never served. At
+  most **500** snapshots are held; when full, the oldest is dropped. A restart clears the store. No schema.
+
+#### `POST /api/undo/:token`
+
+Restores a snapshot. **Auth required**: yes (member or admin). No request body.
+
+| Parameter | Type | Validation |
+| --- | --- | --- |
+| `token` | string | must match `^u_[0-9a-f]{32}$`, else `400 VALIDATION_ERROR` |
+
+Processing:
+
+1. **Lookup.** The token is unknown, already used, expired (`now − issuedAt ≥ UNDO_WINDOW_MS`) or issued
+   to another user → `404 NOT_FOUND`. A token issued to another user is left in place. Otherwise the entry
+   is **removed from the store before anything else**, so the token is consumed by the `200` and by the
+   `409` alike, and a second call returns `404`.
+2. **Conflict check.** Every row in the snapshot is read again. If any row's current tracked values,
+   `updated_at` included, differ from its after-state, or the row no longer exists → `409 CONFLICT` with
+   `details.changed: [{ "type", "id" }]` listing those rows. Nothing is restored.
+3. **Restore, in one transaction.** Every row gets its before-values for the tracked columns, with
+   `updated_at` set to the time of the Undo. The system events written by the operation are deleted
+   (`id IN (…) AND is_automatic = 1`; ADR-040 W4). Events the operation retracted (W3) are re-inserted
+   unchanged.
+4. Undo **writes no events** and **does not run `autoReschedule`**: the restored before-values are the
+   prior, consistent schedule.
+
+**Response 200** (`UndoResponse`):
+
+```json
+{
+  "restored": [
+    { "type": "work_item", "id": "wi-1" },
+    { "type": "work_item", "id": "wi-4" },
+    { "type": "household_item", "id": "hi-2" }
+  ],
+  "retractedEventIds": ["de-77"]
+}
+```
+
+| Field | Type | Description |
+| --- | --- | --- |
+| `restored` | `UndoRow[]` | Every row of the snapshot (the subject and any rescheduled rows); order is not significant. `type` is an `UndoSubjectType`; a milestone `id` is its integer id as a string (`"12"`) |
+| `retractedEventIds` | string[] | Ids of the operation's system events that still existed and were deleted. Events already gone (for example deleted by hand) are not listed. Re-inserted W3 rows are not listed |
+
+**Error responses:**
+
+| HTTP Status | Error Code | When |
+| --- | --- | --- |
+| 400 | `VALIDATION_ERROR` | `token` does not match `^u_[0-9a-f]{32}$` |
+| 401 | `UNAUTHORIZED` | No valid session |
+| 404 | `NOT_FOUND` | Unknown, used, expired, or another user's token. Message: "Undo is no longer available" |
+| 409 | `CONFLICT` | A snapshot row changed (or was deleted) after the operation; `details.changed: [{ "type": "work_item", "id": "wi-4" }]`. The token is consumed and nothing is restored |
+
+#### Rules on the producing routes
+
+- **A→B→A writes no events** (ADR-040 W1, W3, W4): `from === to` writes nothing; a manual reverse move by
+  the same user inside the Undo window retracts the event of the forward move instead of writing a new one;
+  Undo retracts the events of the undone call.
+- **Future actual dates are accepted.** No route rejects an `actualStartDate`, `actualEndDate`,
+  `actualDeliveryDate`, `completedAt`, `paidDate` or `claimedDate` later than today; clients limit their
+  date pickers to today. Unchanged by #2209.
+- **Reverse moves.** Work items (`completed → in_progress`, `in_progress → not_started`) and household
+  items (any backward move) **keep** their actual dates. Milestones clear `completedAt` when
+  `isCompleted` becomes `false`. Deposits clear dates as documented under
+  [`PATCH …/deposits/:depositId`](#patch-apiinvoicesinvoiceiddepositsdepositid). Undo restores the
+  before-values in every case. Unchanged by #2209.
+- **Work items, `not_started → completed` (changed in #2209):** a missing `actualStartDate` defaults to the
+  resolved actual end date (the `actualEndDate` in the request, else the stored one, else today), no longer
+  always to today. See [`PATCH /api/work-items/:id`](#patch-apiwork-itemsid).
 
 ---
 
@@ -11805,6 +11936,70 @@ preference the client follows the browser language (§2.0 #16).
 
 ---
 
+### 19. `GET /api/delete-impact/:entityType/:id` — Implemented (#2209, story 1.3) 🔒
+
+A read-only dry run of a DELETE: it tells the confirmation dialog (ConfirmDialog, Style Guide › Grammar
+foundations) what else the delete would remove or detach, **before** the user confirms. Each count mirrors
+exactly what the matching DELETE does when it succeeds: its FK cascades and set-nulls, and the rows the
+delete service removes itself (polymorphic links). Anything that makes the DELETE fail with `409` (a
+reference that blocks it) is **not** an effect; the dialog learns about blockers from the DELETE's own
+`409`. Trades, cost categories and purchase categories have no entry: their DELETE returns `409` whenever
+anything references them, so a successful delete affects nothing else.
+
+Shared types (`shared/src/types/deleteImpact.ts`): `DELETE_IMPACT_ENTITY_TYPES`, `DeleteImpactEntityType`,
+`DELETE_IMPACT_KINDS`, `DeleteImpactKind`, `DeleteImpactEffect`, `DeleteImpactResponse`.
+
+**Auth required**: yes (member or admin).
+
+| Parameter | Type | Validation |
+| --- | --- | --- |
+| `entityType` | string | one of `area`, `orientation`, `vendor`, `invoice`, `subsidy_program`, `budget_source`, `milestone`, `work_item`, `household_item`, `diary_entry`; else `400 VALIDATION_ERROR` |
+| `id` | string | 1–64 characters. For `milestone` it is the integer id; a value that is not an integer → `404 NOT_FOUND` |
+
+**Response 200** (`DeleteImpactResponse`):
+
+```json
+{
+  "entityType": "area",
+  "id": "area-1",
+  "effects": [
+    { "kind": "childAreas", "count": 2 },
+    { "kind": "photosLoseArea", "count": 5 }
+  ]
+}
+```
+
+- `id` echoes the path value (a milestone id as a string).
+- Kinds with a zero count are **omitted**; `effects: []` means nothing else is affected.
+- Within a type, effects appear in the fixed order of the table below.
+
+| `entityType` | Exists check (else `404`) | Effects, in order (`kind`: what the DELETE does) | Blocks the DELETE (`409`), not an effect |
+| --- | --- | --- | --- |
+| `area` | `areas.id` | `childAreas`: descendant areas deleted with it (`parent_id` cascade); `photosLoseArea`: photos whose `area_id` is the area or a descendant (set null) | tasks or purchases in the area or a descendant |
+| `orientation` | `orientations.id` | `photosLoseOrientation`: photos with this `orientation_id` (set null) | none |
+| `vendor` | `vendors.id` | `contacts`: `vendor_contacts` (cascade); `tasksUnassigned`: `work_items.assigned_vendor_id` (set null); `purchasesUnassigned`: `household_items.vendor_id` (set null); `costLinesUnassigned`: `household_item_budgets.vendor_id` (set null) | invoices; `work_item_budgets` lines with this vendor |
+| `invoice` | `invoices.id` (any vendor) | `progressPayments`: `invoice_deposits` (cascade); `costLinesUnlinked`: `invoice_budget_lines` rows (cascade; the cost lines themselves stay); `documentLinks`: `document_links` with `entity_type = 'invoice'` (deleted by the service) | none |
+| `subsidy_program` | `subsidy_programs.id` | `purchasesUnlinked`: `household_item_subsidies` (cascade); `documentLinks` (`entity_type = 'subsidy_program'`) | `work_item_subsidies` links |
+| `budget_source` | `budget_sources.id` | `progressPaymentsUnassigned`: `invoice_deposits.budget_source_id` (set null); `documentLinks` (`entity_type = 'budget_source'`) | work-item and household-item cost lines; the discretionary source |
+| `milestone` | `milestones.id` | `tasksUnlinked`: `milestone_work_items` (cascade); `dependencies`: `work_item_milestone_deps`, tasks waiting on the milestone (cascade); `purchaseDependencies`: `household_item_deps` with `predecessor_type = 'milestone'` (deleted by the service) | none |
+| `work_item` | `work_items.id` | `costLines`: `work_item_budgets` (cascade); `invoiceLinks`: `invoice_budget_lines` on those cost lines (cascade); `subtasks`: `work_item_subtasks` (cascade); `notes`: `work_item_notes` (cascade); `taskDependencies`: `work_item_dependencies` where the task is predecessor **or** successor (cascade); `milestoneLinks`: `milestone_work_items` (cascade); `milestoneWaits`: `work_item_milestone_deps` (cascade); `purchaseDependencies`: `household_item_deps` with `predecessor_type = 'work_item'` (deleted by the service); `grantLinks`: `work_item_subsidies` (cascade); `documentLinks` (`entity_type = 'work_item'`) | none |
+| `household_item` | `household_items.id` | `costLines`: `household_item_budgets` (cascade); `invoiceLinks`: `invoice_budget_lines` on those cost lines (cascade); `notes`: `household_item_notes` (cascade); `taskDependencies`: `household_item_deps` of this purchase, on tasks or milestones (cascade); `grantLinks`: `household_item_subsidies` (cascade); `documentLinks` (`entity_type = 'household_item'`) | none |
+| `diary_entry` | `diary_entries.id` | `photos`: photos with `entity_type = 'diary_entry'` (files and rows deleted by the service) | none |
+
+Not reported: rows that only belong to the record's own configuration and disappear with it
+(`subsidy_program_categories`). A diary entry's effects are returned for automatic entries too, because
+their DELETE is allowed (#808).
+
+**Error responses:**
+
+| HTTP Status | Error Code | When |
+| --- | --- | --- |
+| 400 | `VALIDATION_ERROR` | `entityType` not in the list, or `id` empty or longer than 64 characters |
+| 401 | `UNAUTHORIZED` | No valid session |
+| 404 | `NOT_FOUND` | No record of that type with that id (for `milestone`, also a non-integer id) |
+
+---
+
 ## Deviation Log
 
 This log records where the page drifted from the implementation and how the drift was resolved. It
@@ -11880,3 +12075,7 @@ in place.
 | 2026-10-10 | EPIC-17 CalDAV/CardDAV | #2201 review. The section documented `GET /feeds/cal.ics` and `GET /feeds/contacts.vcf` (no auth, `If-None-Match`/`304`, `Cache-Control: private, max-age=3600`, 60 requests/minute, a vendor `TITLE` from the trade), but PR #936 replaced them with the Basic-auth CalDAV/CardDAV server under `/dav` (`server/src/app.ts`: "replaces legacy /feeds"). The page never caught up: the `/dav` routes, the DAV token endpoints under `/api/users/me/dav`, contact-person vCards and the `URL` links written into events and vCards were undocumented, and the caching, rate-limit and `TITLE` claims were false (no `304`, no `Cache-Control`, no rate limit on `/dav`, no trade in vCards). | Section rewritten from `server/src/routes/dav.ts`, `davTokens.ts`, `calendarIcal.ts` and `vendorVcard.ts`: discovery, calendar and address-book methods, Basic/DAV-token auth, ETags (including #2199's UTC-day term), no rate limit on `/dav`, token management, and the permanent app links (`/companies/:id` from #2201). |
 | 2026-10-10 | EPIC-17 CalDAV/CardDAV (Discovery, `OPTIONS`) | #2201 follow-up. `OPTIONS /dav/*` advertised `PUT`, `DELETE` and `POST` although no route handles them: on an `.ics`/`.vcf` path they returned a JSON `404`, and on a collection path the SPA fallback served `index.html`. | Code fixed (`server/src/routes/dav.ts`): `Allow` now lists only `OPTIONS, GET, HEAD, PROPFIND, PROPPATCH, REPORT`; a `/dav`-scoped not-found handler (after auth) returns `405` + `Allow` for other methods and JSON `404 ROUTE_NOT_FOUND` for implemented methods on unknown paths. No new error code (405 has an empty body). Discovery table and the paragraph below it updated. |
 | 2026-10-10 | `GET /api/auth/oidc/login` (`redirect`), `GET /api/auth/oidc/callback` (success redirect, error responses) | #2204 (story 0.11c). The `redirect` row said only "URL path" and named no validation rule. The server's `isSafeRedirect` accepted `/\evil.example`, which a browser follows as the off-site `//evil.example` once it is a `Location` header (also tab and newline variants). Error redirects always dropped the app redirect, so a failed SSO attempt lost the deep link. | Deliberate contract change (additive). `redirect` is validated by the shared `safeAppPath` rule (documented under the endpoint), which closes the backslash and control-character open redirect; an invalid or absent value still defaults to `/`. Callback error redirects append `&next=<path>` when the sign-in state is known, and the provider-error branch now consumes a present state. `oidc_not_configured` and `invalid_state` never carry `next`, and the codes are unchanged (`OIDC_LOGIN_ERROR_CODES`). Source of truth: `shared/src/routes/safePath.ts`, `server/src/routes/oidc.ts` (`isSafeRedirect`, `loginErrorPath`). |
+| 2026-10-10 | Planned contract 11 (Status Undo by snapshot) | #2209 (story 1.3). The planned example wrapped the work item as `{ "workItem": …, "undo": … }`, but `PATCH /api/work-items/:id` returns the bare `WorkItemDetail`; wrapping it would have broken every client of the route. The entry also left open which columns issue a token, what a snapshot holds, the token format, the store bound and whether a `409` consumes the token. | Contract 11 rewritten as implemented: `undo` is an additive top-level field on each route's existing body (bare for work item, milestone and diary entry; a sibling of `householdItem`, `invoice`, `deposit`, `subsidyProgram`), absent when no token is issued; per-route status columns; tracked columns per table; token `u_` + 32 hex; 500-entry in-memory store; single use, consumed by `200` and `409`; another user's token is a `404` and is not consumed. Pointers added to the seven PATCH sections. |
+| 2026-10-10 | `PATCH /api/work-items/:id` (actual dates auto-population) | #2209 (story 1.3). `not_started → completed` set a missing `actualStartDate` to today, so marking a task done with a past date stored a start after its end. | Code changed in #2209: the missing start defaults to the resolved actual end date. The section also now states that backward moves keep actual dates and that future actual dates are accepted (both unchanged behaviour). |
+| 2026-10-10 | `PATCH /api/invoices/:invoiceId/deposits/:depositId` (state machine) | #2209 review of the transition rules. The section said `pending → pending` "is disallowed and returns 400 `INVALID_DEPOSIT_STATUS_TRANSITION`"; `updateDeposit` validates only when the status changes, so re-sending the current status has always been accepted as a no-op. | Wiki corrected to the code (no behaviour change): the only rejected transition is `claimed → pending`; the same status is a no-op. The allowed targets now come from the shared `PROGRESS_PAYMENT_TRANSITIONS` map in the same order. |
+| 2026-10-10 | Planned contracts table; new contract 19 | #2209 (story 1.3) needed delete counts that match the server before the user confirms, which no endpoint provided. The table header also claimed none of the entries existed although contract 4 shipped in #2199. | Contract 19 `GET /api/delete-impact/:entityType/:id` added (10 entity types; effects mirror each DELETE's cascades and set-nulls; blockers excluded). The header now names the implemented entries (4, 11, 19). |
