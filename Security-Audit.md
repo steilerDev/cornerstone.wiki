@@ -1732,6 +1732,36 @@ An attacker with a single IPv6 /64 allocation (assigned to any ordinary resident
 
 ---
 
+### [LOW] OIDC Login `redirect` Validation Accepted Backslash and Control Characters (Open Redirect)
+
+**OWASP Category**: A01 — Broken Access Control (unvalidated redirect)
+**Severity**: Low
+**Status**: Resolved
+**Date Found**: 2026-10-10
+**Date Resolved**: 2026-10-10 (#2204, PR #2280)
+
+**Description**:
+`isSafeRedirect` in `server/src/routes/oidc.ts` only rejected a missing leading `/`, a leading `//` and `://`. Browsers read a backslash as `/` and strip tab and newline inside URLs, so `/\evil.example` and `/<TAB>/evil.example` passed the old check and resolve to `//evil.example`. The value is stored with the OIDC state and used as the post-login `Location`, so a crafted `/api/auth/oidc/login?redirect=` link could send a user off-site after a successful sign-in. It was reachable only through a link the victim had to open and then complete SSO from. A repeated `?redirect=` (array) was also typed as a string but never validated as one.
+
+**Affected Files**:
+
+- `server/src/routes/oidc.ts` — `isSafeRedirect`
+
+**Remediation (applied)**:
+`isSafeRedirect` delegates to the shared `safeAppPath` (`shared/src/routes/safePath.ts`): 1..2048 characters, a single leading `/`, no `\`, no `://`, no control characters (U+0000-U+001F, U+007F), and non-strings (arrays) rejected. The client uses the same function for `next` (`readNextParam`), AuthGuard `?next=` and router-state origins (`readOrigin`), so there is one in-app path rule.
+
+**Verification (PR #2280)**:
+
+- `loginErrorPath(code, next)` re-validates `next` with `safeAppPath`, and `routeUrl` URL-encodes it, so nothing is reflected raw. `next` is added only after the state is consumed (a valid state, or a provider error that carries a valid state). `oidc_not_configured` and `invalid_state` carry none.
+- Consuming state on the provider-error branch is safe: state is 256-bit and single-use, so an attacker cannot consume or fix another user's state, and a non-string `state` finds nothing in the store.
+- The client re-validates `next` and rejects `/login` and `/setup` targets (loop prevention). `LoginPage` navigates through the router, never `window.location`, for `next`.
+- Residual (informational): `safeAppPath` allows same-origin non-page paths such as `/api/...`; these are same-origin GETs, not an escape.
+
+**Risk if Unaddressed**:
+Phishing aid: a trusted-domain SSO link that lands the user on an attacker site after real authentication.
+
+---
+
 ## Design Review Phase
 
 _No separate design-phase findings; security was reviewed inline with each implementation PR._
@@ -1793,3 +1823,4 @@ _No separate design-phase findings; security was reviewed inline with each imple
 | 2026-06-15 | Story #1674 — Mobile photo upload / Orientations entity (PR #1676) — 2 informational findings (param minLength, Member write access)                                 | security-engineer |
 | 2026-08-04 | fix(security): IPv6 /64 rate-limit bypass CVE-2026-15144 (PR #1998) — High finding, resolved same day                                                                | security-engineer |
 | 2026-08-04 | fix(security): null-safe normalizeIP keyGenerator follow-up (PR #1999) — APPROVED; 1 low (null path untested), 1 informational (ipv6Subnet drift risk); stale L91 snippet corrected in this page | security-engineer |
+| 2026-10-10 | EPIC-21 Story #2204 — deep-link `next`, shared `safeAppPath`, OIDC error-redirect `next` (PR #2280) — APPROVED; backslash/control-char open redirect in `isSafeRedirect` fixed | security-engineer |
