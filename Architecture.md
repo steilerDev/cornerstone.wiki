@@ -404,6 +404,45 @@ the two surfaces produce different ids.
 - **E2E**: a page-wide `getByTestId(...)` resolves to the desktop id. On mobile viewports target the
   `-mobile-` id or scope the locator to the card.
 
+#### Route map, `routeUrl()` and NavConfig (EPIC-21, ADR-038 §2)
+
+One route source for client, server and E2E (#2201). Details and the staged rollout:
+[ADR-038](ADR-038-Information-Architecture-v2) §2–§3 and [Route Map](Route-Map).
+
+- **Module** `shared/src/routes/` (exported from `@cornerstone/shared`): `routeMap.ts` (`ROUTE_MAP`, pure
+  data, every entry with `id?`, `from`, `to`, `kind`, `change`, `section`, `guard`, `gate`, `permanent`,
+  `carries`, `stage`, `interim?`, `parent?`, `match?`), `routeUrl.ts` (`routeUrl`, `routePattern`,
+  `getRouteEntry`, `isRouteServed`; types `RouteId`, `ServedRouteId`, `RouteParams`), `redirects.ts`
+  (`LIVE_REDIRECT_ROUTES`, `resolveRedirect`, `effectiveTarget`, `liveConditionalRules`, `conditionHolds`),
+  `match.ts` (`resolveLocation`, `matchLocation`, `matchPattern`, `baseFrom`). The folder imports only its
+  own siblings and no Node/DOM APIs: E2E page objects and `npm run plan:check` load it **as source**
+  (`shared/src/routes/index.js`) without building `shared/`.
+- **App URLs only via `routeUrl(id, params?, query?)`**, in client and server code alike (the vCard and
+  iCal writers and the OIDC login redirects use it). It accepts served ids only (a planned id is a type
+  error), URI-encodes params (pass raw values, never pre-encoded ones) and builds the query with
+  `URLSearchParams`. Legacy URLs have no id, so they cannot be emitted. API paths (`/api/…`) are not app
+  URLs and stay literals in `lib/*Api.ts`. `client/src/navigation/routeSource.test.ts` fails on any
+  string-literal app path in `client/src`, the three server writers, `e2e/pages` and
+  `e2e/fixtures/testData.ts`.
+- **Router**: `client/src/App.tsx` declares every page `<Route path={routePattern('<id>')}>` and generates
+  every plain redirect from `LIVE_REDIRECT_ROUTES` through `RouteRedirect` (`client/src/navigation/`):
+  `<Navigate replace>` to `resolveRedirect(target, params, search, hash)`, which carries the query string
+  and the hash (target-defined query keys win). There are no hand-written `<Navigate>` redirect routes.
+- **Conditional routes**: integration gates use the layout route `RouteGate rules={liveConditionalRules(id)}`
+  (`client/src/navigation/RouteGate.tsx`); it reads `GET /api/paperless/status` / `GET /api/config`,
+  renders nothing while loading, **fails open** on a fetch error and redirects in one hop when a rule's
+  condition holds. Role guards stay with `RoleGuard` (see Authentication › Frontend auth); the map's
+  `guard: 'admin'` and the `RoleGuard`-wrapped routes must agree (`plan:check`).
+- **NavConfig** (`client/src/navigation/navConfig.ts`): sidebar sections in ADR-038 §1 order, views per
+  section, phone bar and More sheet, i18n label keys (`common:navigation.*`, glossary canon). It holds
+  **route ids, never paths**, under the property `route` (never `to`, which the pattern baseline counts as
+  a destination). `navSections(ctx)` drops unserved, admin-only (for members) and Paperless-gated
+  (when Paperless is off) entries from the map's `stage`, `guard` and `gate`; it never copies them.
+- **A route change** edits `shared/src/routes/routeMap.ts` and `plan/restructure/routemap.json` (plus the
+  [Route Map](Route-Map) page) in the same PR; `npm run plan:check` enforces agreement and that
+  `App.tsx` serves every `done`/`interim` entry. A story that builds a target page flips its `stage` to
+  `done` and deletes `interim`.
+
 ### Areas & Trades (Structured Dimensions)
 
 See [ADR-028: Areas & Trades](ADR-028-Areas-Trades-Structured-Dimensions) for detailed rationale.
@@ -595,9 +634,10 @@ Changes to make:
 3. **Remove** `--workerIdleMemoryLimit=300MB` from all three scripts (or raise to `512MB` if jsdom memory leaks are still a concern)
 4. **Keep** `--experimental-vm-modules` -- this is required for ESM support and is unrelated to memory
 
-## UX Restructure (planned — EPIC-21)
+## UX Restructure (in progress — EPIC-21)
 
-**Planned, not implemented.** The UX/IA restructure ("one home per thing", owner-validated 2026-10-07) is
+**In progress.** The route map, `routeUrl()`, generated redirects and NavConfig data are implemented
+(#2201; see Frontend Conventions › Route map); the rest is planned. The UX/IA restructure ("one home per thing", owner-validated 2026-10-07) is
 tracked as one epic, EPIC-21 (UX restructure, [#2190](https://github.com/steilerDev/cornerstone/issues/2190)), delivered in phases with a single `beta` → `main` promotion
 at the end. Its architecture:
 

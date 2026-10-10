@@ -1,17 +1,20 @@
 # Route Map
 
-**Planned — EPIC-21 (UX restructure, [#2190](https://github.com/steilerDev/cornerstone/issues/2190)).** This page lists every URL the app serves today and where it
-lands after the restructure. It implements the route policy of
+**EPIC-21 (UX restructure, [#2190](https://github.com/steilerDev/cornerstone/issues/2190)) — implemented in #2201; targets roll out per story.** This page lists every
+URL the app serves and where it lands after the restructure. It implements the route policy of
 [ADR-038](ADR-038-Information-Architecture-v2) §3: **today's URLs are kept**, every old URL lands in
 **one hop**, and URLs written outside the app (vCards, calendar feeds) are **permanent**.
 
-Source: the restructuring plan's `routemap.json` (verified against `client/src/App.tsx` on
-2026-10-08), with the owner decisions of 2026-10-07 applied (see the Deviation Log). The committed seed
-is `plan/restructure/routemap.json` (one entry per row below), checked by `npm run plan:check` on every
-pull request: every route `client/src/App.tsx` serves needs an entry, and every entry other than `new`,
-`repair`, `query-map` and `conditional` must be served today. A route change updates that file and this
-page in the same pull request. When plan story 0.10 lands, the route map in `shared/src/routes/` is the
-source of truth and this page is regenerated from it; until then this page is the target.
+Source: the runtime route map `shared/src/routes/routeMap.ts` (exported from `@cornerstone/shared`), which
+the client router, the generated redirects, the server's vCard/iCal/OIDC writers and the E2E page objects
+all use. The notes on this page come from the curated record `plan/restructure/routemap.json` (one entry
+per row below). `npm run plan:check` fails on every pull request when the two files disagree on any
+routing field, when `client/src/App.tsx` serves a route the map lacks, or when a `done`/`interim` entry is
+not served as the map says. A route change edits `routeMap.ts`, `routemap.json` and this page in the same
+pull request.
+
+The tables below show each entry's **final** target. What is served **today** is in
+[Rollout stage](#rollout-stage).
 
 ## How to read the tables
 
@@ -38,6 +41,57 @@ Redirects are client-side, use `replace`, carry the query string, and never chai
 | Query maps                               | 10    |
 | Conditional redirects                    | 5     |
 | Permanent URLs                           | 5 (`/project/work-items/:id`, `/project/household-items/:id`, `/project/milestones/:id`, `/budget/vendors/:id`, `/companies/:id`) |
+
+## Rollout stage
+
+Q13 keeps today's URLs, but most target pages do not exist yet, so every entry of the route map carries a
+`stage` next to its final target. The story that builds a target page flips the stage to `done` and
+deletes `interim` in the same pull request.
+
+| Stage     | Count | Meaning                                                                                                  |
+| --------- | ----- | -------------------------------------------------------------------------------------------------------- |
+| `done`    | 48    | Served exactly as the tables below say                                                                   |
+| `interim` | 16    | Served today, not yet in final form: today's page still serves it, or a one-hop redirect to today's equivalent |
+| `planned` | 24    | Not served yet: 9 new pages, 2 repair redirects, 10 query maps, 3 conditional redirects                  |
+
+Planned query maps keep rendering today's page with the query intact until their story lands. Code can
+link only to served route ids (`routeUrl()` rejects planned ones at compile time and run time).
+
+### Interim targets
+
+| Current URL | Final target | Served today | Removed by |
+| --- | --- | --- | --- |
+| `/` | Home page | redirect → `/project/overview` | P3.3 Home ([#2230](https://github.com/steilerDev/cornerstone/issues/2230)) |
+| `/project/overview` | redirect → `/` | page (today's dashboard) | P3.3 Home ([#2230](https://github.com/steilerDev/cornerstone/issues/2230)) |
+| `/project` | redirect → `/` | redirect → `/project/overview` | P3.3 Home ([#2230](https://github.com/steilerDev/cornerstone/issues/2230)) |
+| `/companies` | Companies page | redirect → `/settings/vendors` | P1.7 Companies ([#2213](https://github.com/steilerDev/cornerstone/issues/2213)) |
+| `/companies/:id` | Company page | redirect → `/settings/vendors/:id` | P1.7 Companies ([#2213](https://github.com/steilerDev/cornerstone/issues/2213)) |
+| `/settings/vendors` | redirect → `/companies` | page | P1.7 Companies ([#2213](https://github.com/steilerDev/cornerstone/issues/2213)) |
+| `/settings/vendors/:id` | redirect → `/companies/:id` | page | P1.7 Companies ([#2213](https://github.com/steilerDev/cornerstone/issues/2213)) |
+| `/budget/vendors` | redirect → `/companies` | redirect → `/settings/vendors` | P1.7 Companies ([#2213](https://github.com/steilerDev/cornerstone/issues/2213)) |
+| `/budget/vendors/:id` | redirect → `/companies/:id` | redirect → `/settings/vendors/:id` | P1.7 Companies ([#2213](https://github.com/steilerDev/cornerstone/issues/2213)) |
+| `/settings` | redirect → `/settings/manage` | redirect → `/settings/profile` | P0.12 Sidebar from NavConfig ([#2205](https://github.com/steilerDev/cornerstone/issues/2205)) |
+| `/budget/categories` | redirect → `/settings/manage#cost-categories` | redirect → `/settings/manage?tab=budget-categories` | P1.9 Project setup ([#2215](https://github.com/steilerDev/cornerstone/issues/2215)) |
+| `/tags` | redirect → `/areas` | redirect → `/settings/manage` | P1.11 Areas index ([#2218](https://github.com/steilerDev/cornerstone/issues/2218)) |
+| `/budget/sources` | redirect → `/budget/financing#sources` | page | P4.10 Financing ([#2242](https://github.com/steilerDev/cornerstone/issues/2242)) |
+| `/budget/subsidies` | redirect → `/budget/financing#grants` | page | P4.10 Financing ([#2242](https://github.com/steilerDev/cornerstone/issues/2242)) |
+| `/project/household-items/:id/edit` | redirect → `/project/household-items/:id?edit=overview` | page | P5.5 Purchase page ([#2249](https://github.com/steilerDev/cornerstone/issues/2249)) |
+| `/household-items/:id/edit` | redirect → `/project/household-items/:id?edit=overview` | redirect → `/project/household-items/:id/edit` | P5.5 Purchase page ([#2249](https://github.com/steilerDev/cornerstone/issues/2249)) |
+
+### Newly served in #2201
+
+| URL | Served as | Note |
+| --- | --- | --- |
+| `/companies` | interim redirect → `/settings/vendors` | Lets code and vCards use the final Companies URLs now |
+| `/companies/:id` | interim redirect → `/settings/vendors/:id` | Written into every vCard from #2201 (permanent) |
+| `/schedule/milestones` | redirect → `/project/milestones` | Repair (`done`) |
+| `/schedule/milestones/:id` | redirect → `/project/milestones/:id` | Repair (`done`): the URL Home milestone links emitted, a 404 before (D-01) |
+
+Also changed: `/` now lands on `/project/overview` in one hop (it took two: `/` → `/project` →
+`/project/overview`); redirects now carry the query string and the hash; and the Paperless-off
+conditional on `/budget/invoices/new/paperless` is live (client `RouteGate`). The member guard on
+`/settings/users` and `/settings/backups` (#2200) is checked against the map's `guard`. The other three
+conditional redirects stay planned (see ADR-038 Deviation Log).
 
 ## Section ownership of the existing prefixes
 
@@ -187,3 +241,4 @@ Redirects are client-side, use `replace`, carry the query string, and never chai
 | 2026-10-08 | New pages | `routemap.json` marked `/companies/:id` as not permanent, although plan story 0.10 switches `vendorVcard.ts` to route helpers, after which every vCard carries `/companies/:id`. | Marked permanent (ADR-038 §3.4). `/budget/vendors/:id` stays permanent for vCards written before the switch. |
 | 2026-10-08 | Several notes | Notes in `routemap.json` describe tab rows on Tasks, Money and Settings, superseded by §2.0 #1, #2 and #14 (the sidebar is the navigation, views show under their section). | Notes of the affected rows rewritten to the views model. |
 | 2026-10-09 | Pages kept or moved | The `*` (404) row listed guard `public`, but in `client/src/App.tsx` the catch-all route sits inside the `AuthGuard` layout route: a signed-out visitor to an unknown URL is sent to `/login` first and sees the 404 only after signing in. | Guard corrected to `member` here and in `plan/restructure/routemap.json` (#2191). |
+| 2026-10-10 | Header, Rollout stage | The page said the route map in `shared/src/routes/` would become the source of truth and this page would be regenerated from it, and listed only final targets. | #2201: `routeMap.ts` is the runtime source, `routemap.json` stays the curated notes record (`plan:check` enforces agreement), and this page is maintained from the notes. Added the Rollout stage section (16 interim entries with the story that removes each, the 4 newly served URLs). |

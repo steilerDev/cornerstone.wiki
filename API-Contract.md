@@ -10792,6 +10792,18 @@ Feed endpoints provide calendar and contact data in standard formats for externa
 
 **Important**: These endpoints are **not** under `/api/` — they are served directly at `/feeds/cal.ics` and `/feeds/contacts.vcf`.
 
+> **Superseded paths (see Deviation Log, 2026-10-10):** the server no longer registers `/feeds/*`. The same
+> data is served by the CalDAV/CardDAV server under `/dav` (`server/src/routes/dav.ts`, HTTP Basic auth with
+> a DAV token): `/dav/calendars/default/:uid.ics` and `/dav/addressbooks/default/:uid.vcf` plus the PROPFIND
+> collections. The event and contact field mappings below still apply.
+>
+> **Links back to the app (permanent, ADR-038 §3.4).** When `EXTERNAL_URL` is set, every calendar event
+> carries `URL: {EXTERNAL_URL}/project/work-items/:id`, `/project/milestones/:id` or
+> `/project/household-items/:id`, and every vendor and contact vCard carries a work `URL` of
+> `{EXTERNAL_URL}/companies/:id` (since #2201; vCards written earlier carry `/budget/vendors/:id`, which
+> stays valid forever and lands on the company in one hop). All are built with `routeUrl()` from the shared
+> route map and are never removed or retargeted beyond one hop.
+
 ### Caching & Conditional Requests
 
 Both feed endpoints support ETag-based conditional requests:
@@ -11821,3 +11833,4 @@ in place.
 | 2026-10-10 | `GET /api/vendors` (response example top-level key) | Issue #2197. The example showed `"items"`, but `listVendors` has always returned `"vendors"`. | Wiki corrected to `"vendors"`; `firstContactPhone` documented. No code change for the key. |
 | 2026-10-10 | `GET /api/invoices` (`q`) | Issue #2197 (D-21). `q` matched only the invoice number, so searching by company name found nothing. | `q` now also matches company (vendor) name and invoice description; LIKE escaping now also escapes `\`. Documented. |
 | 2026-10-10 | `GET /api/work-items` (sorting, date filters) | #2199 first documented planned-date sorting; review of PR #2274 showed the list displays forecast dates, and the date filter params produced by the client were never accepted by the server (WRK-007). | Sort and filter follow the shown date; four filter params added. |
+| 2026-10-10 | EPIC-17 CalDAV/CardDAV feeds | #2201 review. The section documents `GET /feeds/cal.ics` and `GET /feeds/contacts.vcf`, but `server/src/app.ts` registers the DAV server under `/dav` instead ("replaces legacy /feeds"); the `URL` property written into events and vCards was not documented at all. | Superseded-paths note added with the `/dav` paths, and the permanent app links documented (vCards switch from `/budget/vendors/:id` to `/companies/:id` in #2201). A full rewrite of the DAV section (PROPFIND/REPORT, token auth) is still owed to this page. |

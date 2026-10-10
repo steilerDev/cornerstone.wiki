@@ -2,9 +2,10 @@
 
 ## Status
 
-Accepted (2026-10-08), **planned — EPIC-21 (UX restructure, [#2190](https://github.com/steilerDev/cornerstone/issues/2190))**. Nothing in this ADR is implemented yet.
-It is the target the EPIC-21 stories build towards; each story that implements a part of it updates this
-page's "Implementation status" table at the bottom in the same pull request.
+Accepted (2026-10-08), **in progress — EPIC-21 (UX restructure, [#2190](https://github.com/steilerDev/cornerstone/issues/2190))**. Partly implemented: the
+shared route map, `routeUrl()`, generated redirects and NavConfig data (§2, §3) landed with story 0.10
+(#2201); the navigation model (§1) is still the target. Each story that implements a part of this ADR
+updates the "Implementation status" table at the bottom in the same pull request.
 
 Owner decisions of 2026-10-07 are the source of truth (restructuring plan §2.0, rows 1–26). Where the
 plan's older sections differ, §2.0 wins, and so does this ADR.
@@ -89,8 +90,8 @@ Two artefacts, strictly layered:
 
 | Artefact      | Lives in                              | Holds                                                                                                                       | Used by                                              |
 | ------------- | ------------------------------------- | --------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------- |
-| **Route map** | `shared/src/routes/` (new)            | route ids, path patterns, params, parent route (breadcrumb tree), owning section, guard (`public`/`member`/`admin`), gate (`paperless`, `paperless+ai`), `permanent` flag, redirect table (path, query and conditional), typed `routeUrl(id, params, query?)` helper | client router, redirects, titles, breadcrumbs, E2E page objects, **server** (vCard, iCal) |
-| **NavConfig** | `client/src/navigation/` (new)        | sidebar groups and order, views per section, phone bar slots, More sheet order, i18n label keys, icons, shortcuts           | sidebar, phone shell, title menu, command search's destinations |
+| **Route map** | `shared/src/routes/`                  | route ids, path patterns, params, parent route (breadcrumb tree), owning section, guard (`public`/`member`/`admin`), gate (`paperless`, `paperless+ai`), `permanent` flag, redirect table (path, query and conditional), typed `routeUrl(id, params, query?)` helper | client router, redirects, titles, breadcrumbs, E2E page objects, **server** (vCard, iCal) |
+| **NavConfig** | `client/src/navigation/navConfig.ts`  | sidebar groups and order, views per section, phone bar slots, More sheet order, i18n label keys, icons, shortcuts           | sidebar, phone shell, title menu, command search's destinations |
 
 - NavConfig references **route ids only**, never path strings. The route map knows nothing about labels or
   icons.
@@ -99,9 +100,21 @@ Two artefacts, strictly layered:
   literals in `vendorVcard.ts` / `calendarIcal.ts`). This removes the class of defect where a link emits a
   URL that no route serves (D-01, D-24).
 - The ten copied tab arrays and `ScheduleSubNav` are deleted, not wrapped.
-- E2E page objects import their URLs from the route map.
-- `routemap.json` from the plan becomes the seed of the route map; the [Route Map](Route-Map) wiki page
-  documents it and is regenerated from the code when routes change.
+- E2E page objects import their URLs from the route map (as source: `shared/src/routes/index.js`).
+- **Two files, one truth.** `shared/src/routes/routeMap.ts` is the runtime source (every entry plus `id`,
+  `stage`, `interim`, `parent`, `match`). `plan/restructure/routemap.json` stays the curated record that
+  carries the notes the [Route Map](Route-Map) wiki page is written from; it is not generated, and the notes
+  stay out of the client bundle. `npm run plan:check` fails when the two disagree on `from`, `to`, `kind`,
+  `change`, `section`, `guard`, `gate`, `permanent` or `carries`. A route change edits both in one PR.
+- **Staged rollout.** Each entry names its final target (`to`) and a `stage`: `done` (served as `to`/`kind`
+  say), `interim` (served today, not yet in final form: `interim: 'page'` = today's page still serves it,
+  any other value = a one-hop redirect to today's equivalent) or `planned` (not served; waits for its
+  story). The story that builds a target page flips the stage and deletes `interim`
+  ([Route Map › Rollout stage](Route-Map#rollout-stage)).
+- **Route ids are addressable paths only.** Pages, interim pages and the section roots (`/`, `/project`,
+  `/budget`, `/schedule`, `/settings`) have an id; legacy URLs (`/work-items…`, `/budget/vendors…`, …)
+  never do, so code cannot emit them (D-24 is a type error). `routeUrl()` accepts served ids only;
+  NavConfig may reference planned ids and drops them at run time.
 
 ### 3. Route policy (Q13: keep today's URLs)
 
@@ -112,9 +125,11 @@ Two artefacts, strictly layered:
    (companies under Settings). New pages get paths **inside the existing prefixes** (`/budget/financing`,
    `/budget/financing/sources/:id`), except the new top-level objects (`/companies`, `/areas`,
    `/history`, `/documents`).
-3. **Every old URL lands in one hop.** Redirects use `replace`, carry the query string (and map renamed
-   query values, see [Route Map › Query maps](Route-Map#query-maps)), and never chain. A walk test visits
-   every old path and its query variants (including `/login?next=` and `?error=`) and asserts a single hop.
+3. **Every old URL lands in one hop.** Redirects use `replace`, carry the query string and the hash
+   (target-defined query keys win), map renamed query values (see
+   [Route Map › Query maps](Route-Map#query-maps)), and never chain. A walk test
+   (`client/src/navigation/legacyUrlWalk.test.ts`) visits every old path and its query variants (including
+   `/login?next=` and `?error=`) and asserts a single hop.
 4. **Permanent URLs.** URLs written outside the app are permanent: they are never removed, retargeted
    only within one hop, and exempt from any future normalisation.
 
@@ -123,12 +138,12 @@ Two artefacts, strictly layered:
    | `/project/work-items/:id`       | `calendarIcal.ts` (calendar feed)  | page, kept                                            |
    | `/project/milestones/:id`       | `calendarIcal.ts`                  | page, kept                                            |
    | `/project/household-items/:id`  | `calendarIcal.ts`                  | page, kept                                            |
-   | `/budget/vendors/:id`           | `vendorVcard.ts` (CardDAV vCards)  | redirect → `/companies/:id`, kept forever             |
-   | `/companies/:id`                | `vendorVcard.ts` after story 0.10  | page; permanent from the day the server emits it      |
+   | `/budget/vendors/:id`           | `vendorVcard.ts` before #2201      | redirect → `/companies/:id`, kept forever             |
+   | `/companies/:id`                | `vendorVcard.ts` since #2201       | page (interim redirect until story 1.7); permanent    |
 
-   `/companies/:id` becomes permanent the moment the server's vCard writer switches to `routeUrl()`
-   (plan story 0.10). The plan's `routemap.json` did not mark it; the wiki route map does (see its
-   Deviation Log).
+   `/companies/:id` became permanent when the server's vCard and iCal writers switched to `routeUrl()`
+   (story 0.10, #2201). Until story 1.7 builds the Companies page it is served as an interim one-hop
+   redirect to `/settings/vendors/:id` (see the Deviation Log).
 5. **Redirects are client-side.** The server keeps serving `index.html` for every non-API path (SPA
    fallback, ADR-001/ADR-007); the client router performs the redirect. "Permanent" means "never removed
    from the route map", not HTTP 301.
@@ -195,7 +210,7 @@ Used by the capability map, the reachability rule and the journey targets of the
 
 | Part                                         | Plan story | Status  |
 | -------------------------------------------- | ---------- | ------- |
-| Route map in `shared/`, `routeUrl()`, redirects, walk test, server route helpers | 0.10 | Planned |
+| Route map in `shared/`, `routeUrl()`, redirects, walk test, server route helpers | 0.10 | Done (#2201) — targets roll out per story (Route Map › Rollout stage) |
 | h1, browser title, breadcrumb, back link, history hygiene | 0.11a–c | Planned |
 | Sidebar and views from NavConfig, tab arrays removed | 0.12 | Planned |
 | Phone/tablet shell, title menu                | 1.2a       | Planned |
@@ -205,3 +220,7 @@ Used by the capability map, the reachability rule and the journey targets of the
 
 | Date | Section | Deviation | Resolution |
 | ---- | ------- | --------- | ---------- |
+| 2026-10-10 | §2 (route map) | The ADR described one route map seeded from `routemap.json`, with the Route Map page regenerated from the code, and did not say how final targets coexist with Q13 while most target pages do not exist yet. | Implemented as a **staged** map (#2201): every entry carries its final `to` plus `stage` (`done`/`interim`/`planned`) and an optional one-hop `interim` target; the owning story flips it. §2 updated. |
+| 2026-10-10 | §3.4 (permanent URLs) | `/companies/:id` was to become permanent "when the vCard writer switches to `routeUrl()`", which presumed a Companies page. Story 0.10 switches the writer before story 1.7 builds that page. | `/companies` and `/companies/:id` are served from #2201 as interim one-hop redirects to `/settings/vendors(/:id)`, so vCards carry the permanent `/companies/:id` now; `/budget/vendors/:id` keeps landing in one hop (on `/settings/vendors/:id` until 1.7). |
+| 2026-10-10 | §3.6 (conditional routes) | All five conditional redirects were expected with the route map. | Live from #2201: Paperless off on `/budget/invoices/new/paperless` (client `RouteGate`) and the member-on-admin-page guard (`RoleGuard`, #2200, checked against the map's `guard`). Planned: AI off on the same page (the prefilled dialog does not exist yet), auto-itemize with Paperless/AI off (taken by the story that rebuilds "Split with AI"; six E2E suites open that page without mocking Paperless status) and `/documents` (the page does not exist). |
+| 2026-10-10 | §2 (two artefacts) | The ADR said `routemap.json` becomes the seed and the Route Map page is regenerated from the code. | `routemap.json` stays the curated record (notes) and `routeMap.ts` the runtime source; `npm run plan:check` enforces agreement on every routing field. The Route Map page is maintained from the notes, not generated. |
