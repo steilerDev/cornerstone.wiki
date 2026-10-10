@@ -5093,7 +5093,7 @@ Updates a budget source's fields. All fields are optional; only provided fields 
 
 **Response** (200 OK):
 
-Returns the updated `BudgetSourceResponse` object wrapped in `{ "budgetSource": ... }`.
+Returns the updated `BudgetSourceResponse` object wrapped in `{ "budgetSource": ... }`. When the call changed `status`, the body also carries a top-level `undo` sibling of `budgetSource` ([contract 11](#11-status-undo-by-snapshot--implemented-2209-story-13-)); Undo restores `status` and `updatedAt` only.
 
 **Error responses:**
 
@@ -11767,11 +11767,12 @@ dates, trigger `autoReschedule` and write events. The client never sends values 
 only, and the server restores what it recorded.
 
 Shared types (`shared/src/types/undo.ts`, exported from `@cornerstone/shared`): `UNDO_WINDOW_MS`
-(`30_000`), `UNDO_SUBJECT_TYPES`, `UndoSubjectType`, `UndoToken`, `UndoRow`, `UndoResponse`, `WithUndo`.
+(`30_000`), `UNDO_SUBJECT_TYPES` (`work_item`, `household_item`, `milestone`, `invoice`, `invoice_deposit`,
+`subsidy_program`, `diary_entry`, `budget_source`), `UndoSubjectType`, `UndoToken`, `UndoRow`, `UndoResponse`, `WithUndo`.
 
 #### Producing a token
 
-Seven existing PATCH routes (the deposit route under both prefixes) add an **`undo`** field to the 200 body
+Eight existing PATCH routes (the deposit route under both prefixes) add an **`undo`** field to the 200 body
 they already return. The field is **additive and top-level**: bare bodies gain an `undo` property next to
 the record's own fields, wrapped bodies gain an `undo` sibling of the wrapper key. Nothing else in the body
 changes. The field is **absent** (never `null`) when no token was issued.
@@ -11784,6 +11785,7 @@ changes. The field is **absent** (never `null`) when no token was issued.
 | `PATCH /api/vendors/:vendorId/invoices/:invoiceId` | `{ "invoice": …, "undo": … }` | `invoice` | `status` | no |
 | `PATCH /api/invoices/:invoiceId/deposits/:depositId` and `PATCH /api/vendors/:vendorId/invoices/:invoiceId/deposits/:depositId` | `{ "deposit": …, "undo": … }` | `invoice_deposit` | `status`, `paidDate`, `claimedDate` | no |
 | `PATCH /api/subsidy-programs/:id` | `{ "subsidyProgram": …, "undo": … }` | `subsidy_program` | `applicationStatus` | no |
+| `PATCH /api/budget-sources/:id` | `{ "budgetSource": …, "undo": … }` | `budget_source` | `status` | no |
 | `PATCH /api/diary-entries/:id` | `DiaryEntryDetail` + `undo` (bare) | `diary_entry` | `metadata.resolutionStatus` (issue entries) | no |
 
 A token is issued when the stored value of at least one status column of the subject differs after the
@@ -11825,6 +11827,7 @@ so no other write interleaves):
 | `invoice` | `invoices` | `status`, `updated_at` |
 | `invoice_deposit` | `invoice_deposits` | `status`, `paid_date`, `claimed_date`, `updated_at` |
 | `subsidy_program` | `subsidy_programs` | `application_status`, `updated_at` |
+| `budget_source` | `budget_sources` | `status`, `updated_at` |
 | `diary_entry` | `diary_entries` | `metadata`, `updated_at` |
 
 - **Rows.** The subject's tracked row, before and after. On the two rescheduling routes (work items,
@@ -11833,7 +11836,10 @@ so no other write interleaves):
 - **Events.** The ids of every system event written during the call (status, milestone delay, invoice
   created), and the full rows of any events that ADR-040 W3 retracted during the call.
 - **Only tracked columns are restored.** A PATCH that also edits other fields (a title, a note) keeps those
-  edits after Undo.
+  edits after Undo. A diary-entry Undo restores the **whole** `metadata` JSON as it was before the request,
+  so any other metadata field changed in the same PATCH reverts too.
+- **Events.** A funding-source (`budget_source`) status change writes no system event, so its snapshot
+  never lists events.
 - **Store.** In server memory (single container, ADR-003), keyed by token, bound to the user who made the
   request, single use. Entries older than `UNDO_WINDOW_MS` are pruned on each write and never served. At
   most **500** snapshots are held; when full, the oldest is dropped. A restart clears the store. No schema.
@@ -11891,6 +11897,15 @@ Processing:
 
 #### Rules on the producing routes
 
+- **Allowed moves are a client rule.** The status menus offer only the moves in the shared maps of
+  `shared/src/lib/statusTransitions.ts` (`TASK_`, `PURCHASE_`, `MILESTONE_`, `INVOICE_`,
+  `PROGRESS_PAYMENT_`, `GRANT_`, `FUNDING_SOURCE_` and `DEFECT_TRANSITIONS`; forward to any later state on
+  the main line, backward one step). Only the deposit route enforces its map on the server
+  (`INVALID_DEPOSIT_STATUS_TRANSITION`); the grant, funding-source and defect routes accept any value of
+  their enum, unchanged by #2209. Grant: eligible → applied · applied → approved, rejected, ←eligible ·
+  approved → received, ←applied · received → ←approved · rejected → ←applied. Funding source: active →
+  exhausted, closed · exhausted → closed, ←active · closed → ←active. Defect: open → in_progress,
+  resolved · in_progress → resolved, ←open · resolved → ←in_progress.
 - **A→B→A writes no events** (ADR-040 W1, W3, W4): `from === to` writes nothing; a manual reverse move by
   the same user inside the Undo window retracts the event of the forward move instead of writing a new one;
   Undo retracts the events of the undone call.
@@ -12225,3 +12240,4 @@ in place.
 | 2026-10-10 | `PATCH /api/invoices/:invoiceId/deposits/:depositId` (state machine) | #2209 review of the transition rules. The section said `pending → pending` "is disallowed and returns 400 `INVALID_DEPOSIT_STATUS_TRANSITION`"; `updateDeposit` validates only when the status changes, so re-sending the current status has always been accepted as a no-op. | Wiki corrected to the code (no behaviour change): the only rejected transition is `claimed → pending`; the same status is a no-op. The allowed targets now come from the shared `PROGRESS_PAYMENT_TRANSITIONS` map in the same order. |
 | 2026-10-10 | Planned contracts table; new contract 19 | #2209 (story 1.3) needed delete counts that match the server before the user confirms, which no endpoint provided. The table header also claimed none of the entries existed although contract 4 shipped in #2199. | Contract 19 `GET /api/delete-impact/:entityType/:id` added (10 entity types; effects mirror each DELETE's cascades and set-nulls; blockers excluded). The header now names the implemented entries (4, 11, 19). |
 | 2026-10-10 | Subsidy Program endpoints (new section) | #2209 review. `GET`/`POST`/`PATCH`/`DELETE /api/subsidy-programs[/:id]` had no section at all; the routes were only named in passing (budget overview table, planned contracts 2a and 11). Writing it up from `server/src/routes/subsidyPrograms.ts` and `subsidyProgramService.ts` found two code gaps: duplicate `categoryIds` reach the `subsidy_program_categories` composite primary key and fail with `500`, and a `PATCH` that changes only `reductionType` to `percentage` skips the ≤ 100 check on the stored `reductionValue`. | Section added (response shape and all five endpoints, including the `undo` sibling on `PATCH`). The contract states the intended rules: duplicate `categoryIds` are a `400 VALIDATION_ERROR`, and the percentage cap applies to the effective type and value. Both code gaps are fixed in #2209. |
+| 2026-10-10 | Contract 11 (producing routes, snapshot, rules); `PATCH /api/budget-sources/:id` | PR #2285 review round 1 (A2, A3). Funding sources got a StatusMenu with Undo, but `PATCH /api/budget-sources/:id` issued no token; contract 11 did not say that a diary-entry Undo restores all of `metadata`; and the grant, funding-source and defect transition maps were not recorded. | `budget_source` added as an Undo subject (`{ budgetSource, undo? }`, tracked `status` and `updated_at`, no events). The `metadata` sentence and the eight shared transition maps added, with which routes enforce them on the server (deposits only). Pointer added to the budget-source PATCH section. |

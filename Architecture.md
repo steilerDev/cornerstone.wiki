@@ -796,12 +796,16 @@ no drawer, no floating menu button and no overlay.
 One interaction grammar for every page (visual spec: Style Guide › Grammar foundations: StatusMenu,
 UndoToast, ConfirmDialog):
 
-- **Status changes use `StatusMenu` + `UndoToast`.** `StatusMenu` (`client/src/components/StatusMenu/`)
-  is the only status control. Its rows come from the per-vocabulary builders in `statusVocabularies.ts`,
+- **Status changes on existing records use `StatusMenu` (with Undo); create forms, and diary drafts until
+  saved, may set an initial status.** `StatusMenu` (`client/src/components/StatusMenu/`) is the only control
+  that changes the status of a saved record; edit forms of saved records carry no status field. Its rows come from the per-vocabulary builders in `statusVocabularies.ts`,
   which read the shared transition maps in `shared/src/lib/statusTransitions.ts` (`TASK_TRANSITIONS`,
-  `PURCHASE_TRANSITIONS`, `MILESTONE_TRANSITIONS`, `INVOICE_TRANSITIONS`, `PROGRESS_PAYMENT_TRANSITIONS`).
+  `PURCHASE_TRANSITIONS`, `MILESTONE_TRANSITIONS`, `INVOICE_TRANSITIONS`, `PROGRESS_PAYMENT_TRANSITIONS`,
+  `GRANT_TRANSITIONS`, `FUNDING_SOURCE_TRANSITIONS`, `DEFECT_TRANSITIONS`). A signed or automatic defect
+  gets no transitions and shows a plain badge.
   The server derives its deposit `ALLOWED_TRANSITIONS` from the same map, so client and server allow the
-  same moves. No page builds its own status `<select>`, checkbox or transition list. A status change goes
+  same moves. No page builds its own transition list, and no edit form of a saved record has a status
+  `<select>` or checkbox. A status change goes
   through `useUndoableStatusChange`, which PATCHes the record and shows the `undo` toast variant
   (`useToast().showUndoToast`, `UNDO_TOAST_MS` = 6 s, below the server's `UNDO_WINDOW_MS` = 30 s). Undo
   (the toast button or Ctrl/⌘ Z) posts only the token to `POST /api/undo/:token`.
@@ -819,7 +823,7 @@ UndoToast, ConfirmDialog):
 
 ### Undo snapshots and delete impact (#2209)
 
-- **Undo snapshots** (`server/src/services/undoService.ts`, API contract 11). The seven status PATCH routes
+- **Undo snapshots** (`server/src/services/undoService.ts`, API contract 11). The eight status PATCH routes
   wrap their service call in `runUndoable`, which reads the tracked columns before and after the
   synchronous call (on the work-item and purchase routes, every `work_items` and `household_items` row, to
   catch `autoReschedule`), and collects the system events written or retracted during it. When a status
@@ -1096,3 +1100,4 @@ in place.
 | 2026-10-10 | Frontend Conventions › Page identity (Placement), App shell and top bar | #2206 (story 1.1). Placement said the breadcrumb row always renders above the page's header row. From #2206 the desktop shell (≥ 1024 px) hosts the row in the top bar's slot. The page also had no section on the shell structure, the bar's sticky position, `--topbar-height`, the shell breakpoint, the `OverflowMenu` entry contract or the shortcut registry. | Design change: Placement now says that `PageBreadcrumbs` portals the row into the bar at ≥ 1024 px when the slot exists and renders it inline otherwise (one instance at any time). Added **App shell and top bar (#2206)**. Source of truth: `client/src/navigation/PageBreadcrumbs.tsx`, `client/src/components/AppShell/AppShell.tsx`. |
 | 2026-10-10 | Frontend Conventions › App shell and top bar, Page identity (Placement, Back to origin) | #2207 (story 1.2a). The shell section described the interim phone layout: a drawer sidebar opened by a floating menu button, an overlay, a `display: none` top bar below 1024 px, a CSS breakpoint shared by four stylesheets (one of them `ThemeToggle.module.css`), `div.footerLegacy` with the theme toggle and Log out, and `AppShellPage.needsDrawer()`. Placement said the breadcrumb row renders inline below 1024 px, Back said it is never `history.back()`, and the `OverflowMenu` contract said there is no render-prop trigger. All of that changed with the phone and tablet shell: a mounted (JS) layout switch, compact top bar, bottom bar, More sheet (`Sheet` in `components/Modal/`, role only while open), `NavAnchor`, the compact Back link with its history rule, the title menu (`renderTrigger`, `current`, `bottom-start`), `--shell-bottom-height` and `--touch-target-min`. The section was rewritten in the same PR as the code; the drawer, FAB, overlay, `.footerLegacy` and `ThemeToggle` are gone. |
 | 2026-10-10 | UX Restructure (EPIC-21) table, Frontend Conventions › Grammar foundations, Undo snapshots and delete impact | #2209 (story 1.3). The EPIC-21 table said the API Contract holds "the 18 planned contracts (plus 2a)"; #2209 adds contract 19 (`GET /api/delete-impact/:entityType/:id`). The page had no rule for status controls or destructive confirmations, and no description of the in-memory Undo store. | Table row updated. New sections: the StatusMenu + UndoToast and ConfirmDialog rules, and the in-process Undo snapshot store, status event ledger and delete-impact service. ADR-040 W3 implementation deviation is logged on ADR-040. |
+| 2026-10-10 | Frontend Conventions › Grammar foundations; Undo snapshots | PR #2285 review round 1. The rule said status changes use StatusMenu with no exception, but create forms (and diary drafts, which are captures not yet created) legitimately set an initial status; the map list lacked grants, funding sources and defects; the Undo paragraph counted seven routes. | Rule narrowed to existing records (create forms and drafts may set an initial status; saved-record edit forms carry no status field). Grant, funding-source and defect maps listed; eight routes (funding sources added). |
