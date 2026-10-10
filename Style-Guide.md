@@ -68,7 +68,8 @@ These are raw color values. Reference these **only** through Layer 2 semantic to
 | `--color-gray-200` | `#e5e7eb` | Default borders                             |
 | `--color-gray-300` | `#d1d5db` | Strong borders, dividers                    |
 | `--color-gray-400` | `#9ca3af` | Placeholder text, disabled text             |
-| `--color-gray-500` | `#6b7280` | Muted text                                  |
+| `--color-gray-500` | `#6b7280` | Muted text (legacy), source-0 dot           |
+| `--color-gray-550` | `#5f6674` | Muted / placeholder / quoted text (light, AA on bg-page, primary, secondary, tertiary) |
 | `--color-gray-600` | `#4b5563` | Subtle text                                 |
 | `--color-gray-700` | `#374151` | Secondary text, sidebar hover               |
 | `--color-gray-800` | `#1f2937` | Sidebar background (light mode), inverse bg |
@@ -81,10 +82,10 @@ These are raw color values. Reference these **only** through Layer 2 semantic to
 | `--color-blue-100` | `#dbeafe` | Primary background tint               |
 | `--color-blue-200` | `#bfdbfe` | Primary background tint (hover)       |
 | `--color-blue-400` | `#60a5fa` | Sidebar focus ring                    |
-| `--color-blue-500` | `#3b82f6` | Primary action, focus border, favicon |
-| `--color-blue-600` | `#2563eb` | Primary hover                         |
-| `--color-blue-700` | `#1d4ed8` | Primary active                        |
-| `--color-blue-800` | `#1e40af` | Badge text on light bg                |
+| `--color-blue-500` | `#3b82f6` | Focus ring base, dark primary active, favicon |
+| `--color-blue-600` | `#2563eb` | Light primary, focus border, active nav item (white text 5.17:1) |
+| `--color-blue-700` | `#1d4ed8` | Light primary hover                   |
+| `--color-blue-800` | `#1e40af` | Light primary active, badge text on light bg |
 
 ### Red (Danger / Error)
 
@@ -94,9 +95,11 @@ These are raw color values. Reference these **only** through Layer 2 semantic to
 | `--color-red-100` | `#fee2e2` | Danger background, blocked badge bg |
 | `--color-red-200` | `#fecaca` | Danger border                       |
 | `--color-red-400` | `#ef4444` | Danger input border                 |
-| `--color-red-500` | `#dc2626` | Danger action                       |
-| `--color-red-600` | `#b91c1c` | Danger hover                        |
-| `--color-red-700` | `#991b1b` | Danger active, badge text           |
+| `--color-red-350` | `#f87171` | Dark danger (new in #2200)          |
+| `--color-red-500` | `#dc2626` | Focus-ring-danger base              |
+| `--color-red-600` | `#b91c1c` | Light danger                        |
+| `--color-red-700` | `#991b1b` | Light danger hover, badge text      |
+| `--color-red-800` | `#7f1d1d` | Light danger active (new in #2200)  |
 
 ### Green (Success)
 
@@ -108,10 +111,29 @@ These are raw color values. Reference these **only** through Layer 2 semantic to
 | `--color-green-100` | `#d1fae5` | Emerald-100; completed badge bg, success badge bg   |
 | `--color-green-150` | `#dcfce7` | Green-100 (non-standard step); user active badge bg |
 | `--color-green-200` | `#bbf7d0` | Success border                                      |
-| `--color-green-500` | `#10b981` | Success action                                      |
-| `--color-green-600` | `#059669` | Success hover                                       |
+| `--color-green-500` | `#10b981` | Dark success hover                                  |
+| `--color-green-600` | `#059669` | Legacy success (no longer `--color-success`)        |
+| `--color-green-650` | `#047857` | Light success (white text 5.48:1; new in #2200)     |
 | `--color-green-700` | `#166534` | Success text on light bg, user active badge text    |
 | `--color-green-900` | `#065f46` | Completed badge text                                |
+
+### Slate (dark mode surfaces, borders, text)
+
+| Token                | Hex       | Usage                                                  |
+| -------------------- | --------- | ------------------------------------------------------ |
+| `--color-slate-950`  | `#0c1424` | Dark page background (`--color-bg-page`), new in #2200 |
+| `--color-slate-900`  | `#0f172a` | Dark sidebar                                           |
+| `--color-slate-600`  | `#1e293b` | Dark cards (`--color-bg-primary`), sidebar hover       |
+| `--color-slate-550`  | `#273449` | Dark secondary / hover / inset surface, new in #2200   |
+| `--color-slate-500`  | `#334155` | Dark tertiary surface, sidebar separator               |
+| `--color-slate-400`  | `#475569` | Dark default border, disabled text                     |
+| `--color-slate-300`  | `#64748b` | Dark strong border                                     |
+| `--color-slate-200`  | `#94a3b8` | Dark muted / body / placeholder text                   |
+| `--color-slate-150`  | `#cbd5e1` | Dark secondary text                                    |
+| `--color-slate-100`  | `#e2e8f0` | Dark sidebar text                                      |
+| `--color-slate-50`   | `#f1f5f9` | Dark primary text                                      |
+
+Removed in #2200 (no consumers): `--color-slate-800`, `--color-slate-700`, `--color-slate-250` and the semantic `--color-sidebar-active`. Do not reintroduce them; use `--color-nav-active-bg` / `--color-nav-active-text` for the active nav item.
 
 ---
 
@@ -121,44 +143,47 @@ Reference these tokens in all component CSS. They automatically adapt to dark mo
 
 ### Backgrounds
 
-| Token                  | Light Value          | Dark Value           | Usage                              |
-| ---------------------- | -------------------- | -------------------- | ---------------------------------- |
-| `--color-bg-primary`   | `#ffffff` (white)    | `#1a1a2e`            | Main page background               |
-| `--color-bg-secondary` | `#f9fafb` (gray-50)  | `#16213e`            | Sidebar of cards, secondary panels |
-| `--color-bg-tertiary`  | `#f3f4f6` (gray-100) | `#1e293b`            | Code blocks, inset regions         |
-| `--color-bg-inverse`   | `#1f2937` (gray-800) | `#f3f4f6` (gray-100) | Tooltips, dark callouts            |
-| `--color-bg-hover`     | `#f9fafb` (gray-50)  | `#1e293b`            | Row/item hover state               |
+| Token                  | Light Value          | Dark Value                 | Usage                                   |
+| ---------------------- | -------------------- | -------------------------- | --------------------------------------- |
+| `--color-bg-page`      | `#f9fafb` (gray-50)  | `#0c1424` (slate-950)      | Page canvas behind cards: `body`, `.pageContent`, auth pages, loading screen. Print resets it to `#f9fafb` in `print.css`. |
+| `--color-bg-primary`   | `#ffffff` (white)    | `#1e293b` (slate-600)      | Cards, panels, modals (sits on bg-page; dark cards reach 1.26:1 against the page) |
+| `--color-bg-secondary` | `#f9fafb` (gray-50)  | `#273449` (slate-550)      | Secondary panels, inset areas           |
+| `--color-bg-tertiary`  | `#f3f4f6` (gray-100) | `#334155` (slate-500)      | Code blocks, inset regions, tracks      |
+| `--color-bg-inverse`   | `#1f2937` (gray-800) | `#f3f4f6` (gray-100)       | Tooltips, dark callouts                 |
+| `--color-bg-hover`     | `#f9fafb` (gray-50)  | `#273449` (slate-550)      | Row/item hover state                    |
+
+Use `--color-bg-page` for the canvas and `--color-bg-primary` for cards. Never use `--color-bg-primary` as a page background.
 
 ### Text
 
 | Token                      | Light Value          | Dark Value            | Usage                                                                                                                                                                                                                                                                                                                                                |
 | -------------------------- | -------------------- | --------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `--color-text-primary`     | `#111827` (gray-900) | `#f1f5f9`             | Headings, prominent labels                                                                                                                                                                                                                                                                                                                           |
-| `--color-text-secondary`   | `#374151` (gray-700) | `#cbd5e1`             | Sub-headings, labels                                                                                                                                                                                                                                                                                                                                 |
-| `--color-text-body`        | `#374151` (gray-700) | `#94a3b8`             | Body copy, descriptions                                                                                                                                                                                                                                                                                                                              |
-| `--color-text-muted`       | `#656c7a` (gray-550) | `#8392aa` (slate-250) | Helper text, metadata (AA on all three backgrounds: light 5.28/5.05/4.80:1, dark 5.41/5.04/4.64:1, primary/secondary/tertiary)                                                                                                                                                                                                                                                                                                                                |
-| `--color-text-subtle`      | `#4b5563` (gray-600) | `#94a3b8`             | Less-prominent secondary copy                                                                                                                                                                                                                                                                                                                        |
+| `--color-text-primary` | `#111827` (gray-900) | `#f1f5f9` (slate-50) | Headings, prominent labels |
+| `--color-text-secondary` | `#374151` (gray-700) | `#cbd5e1` (slate-150) | Sub-headings, labels |
+| `--color-text-body` | `#374151` (gray-700) | `#94a3b8` (slate-200) | Body copy, descriptions |
+| `--color-text-muted` | `#5f6674` (gray-550) | `#94a3b8` (slate-200) | Helper text, metadata. AA on bg-page, bg-primary, bg-secondary and bg-tertiary in both themes |
+| `--color-text-subtle` | `#4b5563` (gray-600) | `#94a3b8` (slate-200) | Less-prominent secondary copy |
 | `--color-text-inverse`     | `#ffffff` (white)    | `#111827` (gray-900)  | Text on dark/inverse surfaces                                                                                                                                                                                                                                                                                                                        |
-| `--color-text-placeholder` | `#9ca3af` (gray-400) | `#475569`             | Form input placeholders                                                                                                                                                                                                                                                                                                                              |
-| `--color-text-disabled`    | `#9ca3af` (gray-400) | `#475569`             | Disabled form elements                                                                                                                                                                                                                                                                                                                               |
-| `--color-text-quoted`      | `#656c7a` (gray-550) | `#94a3b8` (slate-200) | Quoted (not-yet-final) amounts — budget lines linked to quotation-status invoices. Lighter than `--color-text-secondary` to signal "provisional." Meets WCAG AA (light 5.28/5.05/4.80:1 on bg-primary/secondary/tertiary, dark 6.65/6.20/5.71:1). Use `--color-text-secondary` for vendor names and secondary labels; reserve `--color-text-quoted` specifically for monetary values in `quotation` status. |
+| `--color-text-placeholder` | `#5f6674` (gray-550) | `#94a3b8` (slate-200) | **Text only**: input placeholders. Meets 4.5:1 (WCAG 1.4.3) |
+| `--color-text-disabled` | `#9ca3af` (gray-400) | `#475569` (slate-400) | **Non-text only**: disabled control text/borders (exempt from 1.4.3). Never use for readable text; use `--color-text-placeholder` or `--color-text-muted` |
+| `--color-text-quoted` | `#5f6674` (gray-550) | `#94a3b8` (slate-200) | Quoted (not-yet-final) amounts in `quotation` status. AA in both themes. Reserve for those monetary values |
 
 ### Borders
 
 | Token                   | Light Value          | Dark Value           | Usage                           |
 | ----------------------- | -------------------- | -------------------- | ------------------------------- |
-| `--color-border`        | `#e5e7eb` (gray-200) | `#334155`            | Default borders, dividers       |
-| `--color-border-strong` | `#d1d5db` (gray-300) | `#475569`            | Emphasized borders, table lines |
-| `--color-border-focus`  | `#3b82f6` (blue-500) | `#60a5fa` (blue-400) | Focused input border color      |
+| `--color-border` | `#e5e7eb` (gray-200) | `#475569` (slate-400) | Default borders, dividers |
+| `--color-border-strong` | `#d1d5db` (gray-300) | `#64748b` (slate-300) | Emphasized borders, table lines, input outlines |
+| `--color-border-focus` | `#2563eb` (blue-600) | `#60a5fa` (blue-400) | Focused input border color |
 
 ### Primary Action (Blue)
 
 | Token                        | Light Value | Dark Value              | Usage                             |
 | ---------------------------- | ----------- | ----------------------- | --------------------------------- |
-| `--color-primary`            | `#3b82f6`   | `#60a5fa`               | Button background, links          |
-| `--color-primary-hover`      | `#2563eb`   | `#3b82f6`               | Button hover state                |
-| `--color-primary-active`     | `#1d4ed8`   | `#2563eb`               | Button active/pressed             |
-| `--color-primary-text`       | `#ffffff`   | `#111827`               | Text on primary button            |
+| `--color-primary` | `#2563eb` (blue-600) | `#60a5fa` (blue-400) | Button background, links (white text 5.17:1) |
+| `--color-primary-hover` | `#1d4ed8` (blue-700) | `#93c5fd` (blue-300) | Button hover state |
+| `--color-primary-active` | `#1e40af` (blue-800) | `#3b82f6` (blue-500) | Button active/pressed |
+| `--color-primary-text` | `#ffffff` | `#111827` | Text on primary button |
 | `--color-primary-bg`         | `#dbeafe`   | `rgba(59,130,246,0.15)` | Subtle primary tint (tags, etc.)  |
 | `--color-primary-bg-hover`   | `#bfdbfe`   | `rgba(59,130,246,0.25)` | Subtle primary tint hover         |
 | `--color-primary-badge-text` | `#1e40af`   | `#93c5fd`               | Text inside primary-tinted badges |
@@ -167,9 +192,9 @@ Reference these tokens in all component CSS. They automatically adapt to dark mo
 
 | Token                          | Light Value | Dark Value            | Usage                          |
 | ------------------------------ | ----------- | --------------------- | ------------------------------ |
-| `--color-danger`               | `#dc2626`   | `#f87171`             | Destructive button, error icon |
-| `--color-danger-hover`         | `#b91c1c`   | `#ef4444`             | Destructive button hover       |
-| `--color-danger-active`        | `#991b1b`   | `#dc2626`             | Destructive button pressed     |
+| `--color-danger` | `#b91c1c` (red-600) | `#f87171` (red-350) | Destructive button, error icon |
+| `--color-danger-hover` | `#991b1b` (red-700) | `#fca5a5` (red-300) | Destructive button hover |
+| `--color-danger-active` | `#7f1d1d` (red-800) | `#ef4444` (red-400) | Destructive button pressed |
 | `--color-danger-text`          | `#ffffff`   | `#111827`             | Text on danger button          |
 | `--color-danger-bg`            | `#fef2f2`   | `rgba(239,68,68,0.1)` | Error banner background        |
 | `--color-danger-bg-strong`     | `#fee2e2`   | `rgba(239,68,68,0.2)` | Error badge background         |
@@ -181,8 +206,8 @@ Reference these tokens in all component CSS. They automatically adapt to dark mo
 
 | Token                           | Light Value | Dark Value              | Usage                              |
 | ------------------------------- | ----------- | ----------------------- | ---------------------------------- |
-| `--color-success`               | `#10b981`   | `#34d399`               | Success icon, checkmark            |
-| `--color-success-hover`         | `#059669`   | `#10b981`               | Success button hover               |
+| `--color-success` | `#047857` (green-650) | `#34d399` (emerald-400) | Success button, icon, checkmark (white text 5.48:1) |
+| `--color-success-hover` | `#166534` (green-700) | `#10b981` (green-500) | Success button hover |
 | `--color-success-bg`            | `#f0fdf4`   | `rgba(16,185,129,0.1)`  | Success banner background          |
 | `--color-success-border`        | `#bbf7d0`   | `rgba(16,185,129,0.3)`  | Success banner border              |
 | `--color-success-text-on-light` | `#166534`   | `#6ee7b7`               | Success text on light bg           |
@@ -190,16 +215,19 @@ Reference these tokens in all component CSS. They automatically adapt to dark mo
 | `--color-success-badge-bg-alt`  | `#dcfce7`   | `rgba(16,185,129,0.2)`  | Alternate success badge background |
 | `--color-success-badge-text`    | `#065f46`   | `#a7f3d0`               | Success badge text                 |
 
-### Sidebar
+### Sidebar and Navigation
 
 | Token                        | Light Value          | Dark Value | Usage                          |
 | ---------------------------- | -------------------- | ---------- | ------------------------------ |
 | `--color-sidebar-bg`         | `#1f2937` (gray-800) | `#0f172a`  | Sidebar panel background       |
 | `--color-sidebar-text`       | `#f9fafb` (gray-50)  | `#e2e8f0`  | Sidebar text and icons         |
 | `--color-sidebar-hover`      | `#374151` (gray-700) | `#1e293b`  | Nav item hover background      |
-| `--color-sidebar-active`     | `#3b82f6` (blue-500) | `#3b82f6`  | Active nav item background     |
 | `--color-sidebar-focus-ring` | `#60a5fa` (blue-400) | `#60a5fa`  | Keyboard focus ring in sidebar |
 | `--color-sidebar-separator`  | `#374151` (gray-700) | `#334155`  | Horizontal rule in sidebar     |
+| `--color-nav-active-bg`      | `#2563eb` (blue-600) | same       | Active nav item background (defined once in `:root`, no dark override) |
+| `--color-nav-active-text`    | `#ffffff`            | same       | Active nav item text, weight 600 (5.17:1 on the active background) |
+
+`--color-sidebar-active` was removed in #2200. The Settings button in the sidebar uses the same active tokens and sets `aria-current="page"` on `/settings/*`.
 
 ### Focus Rings (Color values)
 
@@ -269,6 +297,17 @@ Theme-invariant: defined once in `:root` and **not** overridden in `[data-theme=
 | `--color-user-active-text`   | `#166534` (green-700) | `#6ee7b7`               | Active user badge text         |
 | `--color-user-inactive-bg`   | `#fee2e2` (red-100)   | `rgba(239,68,68,0.15)`  | Inactive user badge background |
 | `--color-user-inactive-text` | `#991b1b` (red-700)   | `#fca5a5`               | Inactive user badge text       |
+
+### Contrast Guarantees (#2200)
+
+Every text/background token pair used in the app meets WCAG 2.1 AA (4.5:1 normal text, 3:1 large text and meaningful non-text) in **both** themes, enforced by a unit test that resolves the tokens from `tokens.css` (dark falls back to the light value where the dark block has no override). A token change that drops a pair below AA fails CI. Rules that follow:
+
+- A new colour token or a changed value must keep every consuming pair AA; add the pair to the test.
+- `--color-text-placeholder`, `--color-text-muted`, `--color-text-quoted`: readable text, 4.5:1.
+- `--color-text-disabled`: non-text only (disabled controls are exempt from 1.4.3). Never for content users must read.
+- Check `--color-text-muted` and `--color-primary` text on `--color-bg-tertiary` in dark mode, and `--color-primary` on `--color-primary-bg` in light mode (use `--color-primary-badge-text` where it fails).
+- Hover on a bordered control must change border or fill to a visible state: pagination buttons use `--color-bg-hover` plus `border-color: var(--color-primary)`.
+- Disabled controls are exempt, but the surrounding labels are not.
 
 ---
 
@@ -940,6 +979,11 @@ import { EmptyState } from '../components/EmptyState/index.js';
 
 **Pattern guidance**: Use the full form (icon + message + description + action) for the "resource does not exist yet" state. Use the minimal form (message + optional description + text action) for "filter returned no results" — omit the icon in filtered-empty states so the two cases are visually distinct.
 
+
+#### Pattern: "No access" page (role guard)
+
+A signed-in member who opens an admin-only URL (`/settings/users`, `/settings/backups`) sees the **No access** page in place: URL kept, no redirect, sidebar and Settings tabs stay. Built from `EmptyState` (no new component): the message is the page's real `<h1>` via the `messageAs="h1"` prop (default `'p'`, so existing consumers are unchanged), styled by `.messageHeading` (`--font-size-base`, `--font-weight-semibold`, `--color-text-primary`), with a "Back to Home" in-app link as the action. The guard (`RoleGuard`, a pathless layout route) renders nothing while auth loads, so the admin page never flashes. Admin-only Settings tabs (User Management, Backups) are not rendered for members (removed, not disabled).
+
 ---
 
 ### FormError
@@ -1353,7 +1397,19 @@ Accepted deviations from the visual spec on issue #2161, requested by the dev-te
 
 Note: `--color-source-0-dot` still uses slate-300; it is a non-text indicator (3:1 threshold) and is unchanged.
 
+### Deviation Log: roles and contrast (#2200)
+
+| Date       | Change | Reason |
+| ---------- | ------ | ------ |
+| 2026-10-10 | Light primary moved from blue-500 to the blue-600 family (hover 700, active 800, focus border 600); light success to green-650; light danger to red-600 family (hover 700, active 800). | White text on the old fills was below 4.5:1 (blue-500 3.68:1). blue-600 gives 5.17:1, green-650 5.48:1. |
+| 2026-10-10 | Dark surfaces re-tuned: page slate-950 (new `--color-bg-page`), cards slate-600, secondary/hover slate-550 (new), tertiary slate-500; borders slate-400 / slate-300; muted, subtle, body, placeholder and quoted text slate-200; danger red-350 (new) with red-300 hover. | Dark cards were nearly invisible against the page; borders and muted text failed AA. Cards now 1.26:1 against the page. |
+| 2026-10-10 | New palette: slate-950, slate-550, green-650, red-350, red-800. `--color-gray-550` changed `#656c7a` to `#5f6674`. Removed slate-800, slate-700, slate-250, `--color-sidebar-active`. | AA on bg-page and tertiary for muted text; unused tokens deleted. |
+| 2026-10-10 | `--color-text-placeholder` is text-only (light gray-550, dark slate-200); `--color-text-disabled` is non-text-only (light gray-400, dark slate-400). | Placeholders are readable content and need 4.5:1; disabled is exempt. |
+| 2026-10-10 | Active nav item uses `--color-nav-active-bg/-text` (blue-600 / white, both themes), weight 600. Pagination hover: `--color-bg-hover` plus primary border. | Spec deviation: `--color-border-strong` is already the resting border, so it showed no hover change. |
+
+Superseded: the 2026-10-02 `--color-text-muted` rows above (slate-250 `#8392aa`, gray-550 `#656c7a`) describe values that no longer exist.
+
 ---
 
-_Last updated: dark-mode muted text contrast fix (slate-250)_
+_Last updated: roles and contrast tokens (#2200)
 _Managed by the `ux-designer` agent_
