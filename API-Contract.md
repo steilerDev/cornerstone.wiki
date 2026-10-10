@@ -6607,7 +6607,7 @@ interface TimelineHouseholdItem {
   earliestDeliveryDate: string | null; // User-editable constraint (minimum acceptable date)
   latestDeliveryDate: string | null; // User-editable constraint (hard deadline)
   actualDeliveryDate: string | null; // Actual delivery date (set when item arrives)
-  area: AreaSummary | null; // The purchase's area (#2198)
+  area?: AreaSummary | null; // The purchase's area (#2198); always sent by the server
   dependencyIds: HouseholdItemDepRef[]; // References to work item/milestone predecessors
 }
 
