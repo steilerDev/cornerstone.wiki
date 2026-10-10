@@ -441,10 +441,47 @@ One route source for client, server and E2E (#2201). Details and the staged roll
   **route ids, never paths**, under the property `route` (never `to`, which the pattern baseline counts as
   a destination). `navSections(ctx)` drops unserved, admin-only (for members) and Paperless-gated
   (when Paperless is off) entries from the map's `stage`, `guard` and `gate`; it never copies them.
+  **Interim views**: a view whose final home does not exist yet carries `interimUntil: <route id>` and is
+  shown only while that route is **not** served — staging in the same spirit as the route map's
+  `interim`. Today: Money's Funding sources, Grants and Bank report carry `interimUntil: 'financing'`
+  (ADR-038 §1); the story that serves the named route deletes them from NavConfig. Interim views are not
+  views for page identity (`navLabelKeyForRoute` and `isNavView` skip them), so their pages keep their
+  `PAGE_LABEL_KEYS` h1 and the "Money" breadcrumb.
 - **A route change** edits `shared/src/routes/routeMap.ts` and `plan/restructure/routemap.json` (plus the
   [Route Map](Route-Map) page) in the same PR; `npm run plan:check` enforces agreement and that
   `App.tsx` serves every `done`/`interim` entry. A story that builds a target page flips its `stage` to
   `done` and deletes `interim`.
+
+#### Sidebar from NavConfig (EPIC-21, ADR-038 §1)
+
+The sidebar is the navigation (#2205); no page renders a tab row.
+
+- **Rendering**: `Sidebar` (`client/src/components/Sidebar/`) renders `navSections(useNavContext())`:
+  primary and quiet groups in one `<nav>` ("Main navigation"), the footer Settings group in a second
+  `<nav>` ("Settings"); each group is a `<ul>`, and a section's views are a nested `<ul>` rendered
+  **only while the active entry belongs to that section** (no toggle, no hidden-but-focusable items).
+  A section entry always opens its main view. `useNavContext()` returns `{ role, paperlessConfigured }`
+  and calls `GET /api/paperless/status` only when a served NavConfig route is Paperless-gated
+  (`paperlessStatusNeeded()`); it fails closed.
+- **Hrefs**: `navHref(route)` (`client/src/navigation/navActive.ts`) = `routePattern(route)` of a served,
+  parameter-free route; it throws otherwise. Home is `navHref('home')` (`/`), never the legacy
+  `/project`. Interim section routes take their one-hop redirect.
+- **Exactly one active entry, from the route map**: `resolveNavActive(pathname, sections)` matches the
+  pathname to its route-map entry and walks the entry and its `parent` chain; the first id that is a
+  visible view makes that view active (its section gets the "contains active" style, never the active
+  style); else the first id that is a section main route makes that section active; else the section that
+  owns the entry's route-map `section` (`navSectionForRoute`), which covers interim aliases and pages
+  reached only by links. No match, the `System`/`Auth` sections or a section the user cannot see yield
+  `null` (nothing highlighted, no views open). Links set `aria-current="page"` from this result;
+  `NavLink` prefix matching is not used (it highlights two entries and cannot express "contains active").
+- **No tab rows**: the ten copied tab arrays, `pages/shared/budgetTabs.ts` and `ScheduleSubNav` are
+  deleted and `PageLayout` has no `subNav` slot. `client/src/navigation/noTabRows.test.ts` (TypeScript AST over
+  non-test `client/src`) fails on a tab array (an array literal of two or more objects that each have
+  `to`/`href` and `label`/`labelKey`), on a `SubNav` import or `SubNavTab` outside `components/SubNav/`,
+  on any `ScheduleSubNav` and on a `subNav` JSX attribute. `SubNav` itself stays, without consumers, until the `ObjectTabs` story (plan §5.11)
+  extends it and relaxes that guard deliberately.
+- **Admin views** (Users, Backups, Integrations) are hidden from members by `navSections`; the routes stay
+  role-guarded (`RoleGuard`, D-23), so hiding is never the only protection.
 
 #### Page identity (EPIC-21, ADR-038 §1)
 
@@ -544,7 +581,8 @@ hard-codes a parent, a section name or a path.
     and Cancel replaces it with `originHrefOr(…)`, so browser Back never re-enters the flow;
   - delete success: `navigate(list, { replace: true })`;
   - filters, paging and sort: `setSearchParams(…, { replace: true })` (`useTableState` does this for every
-    list); tab rows: `NavLink replace` (`SubNav`). Nothing pushes an entry on mount.
+    list); switching between a section's views is a sidebar link, and React Router's `Link` replaces
+    when the target equals the current location. Nothing pushes an entry on mount.
 - **Baseline**: `Breadcrumbs` renders anchors through `useHref` + `useLinkClickHandler` and **never a
   react-router `Link`**, and its data uses `href`, never `to`, so importing it adds no destinations to the
   click-count baseline (`plan/restructure/scripts/build-baseline.mjs`).
@@ -803,3 +841,4 @@ in place.
 | 2026-10-02 | Authentication (local flow), Deployment (health check) | The local-authentication line said passwords are hashed with argon2id; the server has used `crypto.scrypt` since PR #72 (2026-02-16). The Deployment list named only `GET /api/health`, but the Docker `HEALTHCHECK` probes `GET /api/health/ready`. Found in the #2122 hashing-hardening pass. | Drift, now corrected, plus the #2122 hardening (ADR-010 Amendments: scrypt N = 2^17, legacy N = 2^14 accepted and rehashed on login, readiness self-check cached on success). Both lines rewritten. Mirrored on the API Contract page's Deviation Log. Source of truth: `server/src/services/userService.ts`, `server/src/app.ts`, `Dockerfile`. |
 | 2026-10-09 | Diary Drafts (environment variables) | `DIARY_AUTO_EVENTS` is read by the server (`false` suppresses all automatic diary entries) but was never listed on this page. | Drift noted; owner decision at EPIC-21 approval removes the variable in #2223 (system events always written, a stale value has no effect). A Planned-removal note was added under the Diary Drafts table instead of a table row. See ADR-040 §4. |
 | 2026-10-10 | Frontend Conventions › Page identity (origin validation, in-app path rule, deep links, title options, `objectNames`) | #2204 (story 0.11c). `readOrigin` had its own path check (starts with `/`, not `//`, no `\`), and the server's `isSafeRedirect` had a different, weaker one that accepted `/\evil.example` (an off-site redirect once a browser reads `\` as `/`). Two rules for the same question had already drifted. Signed-out deep links lost their target (D-13), and local sign-in navigated before `AuthContext` knew the user. | Design change: one shared rule, `safeAppPath`, adds the control-character, `://` and length checks and is now the only check for redirect, `next` and origin paths. Added the deep-link flow (`?next=`, refresh before navigating, SSO `?redirect=`), the `useDocumentTitle` options and the `objectNames` `null` = skip meaning. The rule is also in `.claude/checklists/implementation-checklist.md` › EPIC-21. Mirrored on the API Contract's Deviation Log for the OIDC endpoints. |
+| 2026-10-10 | Frontend Conventions › Route map/NavConfig, Sidebar from NavConfig, Page identity (history rules) | #2205 (story 0.12). The page described NavConfig as data only and named `SubNav` (`NavLink replace`) as the tab-row history rule; the sidebar still used `NavLink` prefix matching and ten copied tab arrays plus `ScheduleSubNav` rendered tab rows. Deleting `BUDGET_TABS` alone would have left Funding sources, Grants and the Bank report without a navigation entry until Financing exists. | Added **Sidebar from NavConfig** (rendering, `navHref`, the single-active-entry rule `resolveNavActive`, the no-tab-rows guard) and **interim views** (`interimUntil`) to the NavConfig bullet; the tab-row history rule is gone. Source of truth: `client/src/navigation/{navConfig,navActive,useNavContext}.ts`, `client/src/components/Sidebar/Sidebar.tsx`. |

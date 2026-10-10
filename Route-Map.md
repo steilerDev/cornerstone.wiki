@@ -50,8 +50,8 @@ deletes `interim` in the same pull request.
 
 | Stage     | Count | Meaning                                                                                                  |
 | --------- | ----- | -------------------------------------------------------------------------------------------------------- |
-| `done`    | 49    | Served exactly as the tables below say                                                                   |
-| `interim` | 16    | Served today, not yet in final form: today's page still serves it, or a one-hop redirect to today's equivalent |
+| `done`    | 50    | Served exactly as the tables below say                                                                   |
+| `interim` | 15    | Served today, not yet in final form: today's page still serves it, or a one-hop redirect to today's equivalent |
 | `planned` | 24    | Not served yet: 9 new pages, 2 repair redirects, 10 query maps, 3 conditional redirects                  |
 
 Planned query maps keep rendering today's page with the query intact until their story lands. Code can
@@ -70,13 +70,21 @@ link only to served route ids (`routeUrl()` rejects planned ones at compile time
 | `/settings/vendors/:id` | redirect → `/companies/:id` | page | P1.7 Companies ([#2213](https://github.com/steilerDev/cornerstone/issues/2213)) |
 | `/budget/vendors` | redirect → `/companies` | redirect → `/settings/vendors` | P1.7 Companies ([#2213](https://github.com/steilerDev/cornerstone/issues/2213)) |
 | `/budget/vendors/:id` | redirect → `/companies/:id` | redirect → `/settings/vendors/:id` | P1.7 Companies ([#2213](https://github.com/steilerDev/cornerstone/issues/2213)) |
-| `/settings` | redirect → `/settings/manage` | redirect → `/settings/profile` | P0.12 Sidebar from NavConfig ([#2205](https://github.com/steilerDev/cornerstone/issues/2205)) |
 | `/budget/categories` | redirect → `/settings/manage#cost-categories` | redirect → `/settings/manage?tab=budget-categories` | P1.9 Project setup ([#2215](https://github.com/steilerDev/cornerstone/issues/2215)) |
 | `/tags` | redirect → `/areas` | redirect → `/settings/manage` | P1.11 Areas index ([#2218](https://github.com/steilerDev/cornerstone/issues/2218)) |
 | `/budget/sources` | redirect → `/budget/financing#sources` | page | P4.10 Financing ([#2242](https://github.com/steilerDev/cornerstone/issues/2242)) |
 | `/budget/subsidies` | redirect → `/budget/financing#grants` | page | P4.10 Financing ([#2242](https://github.com/steilerDev/cornerstone/issues/2242)) |
 | `/project/household-items/:id/edit` | redirect → `/project/household-items/:id?edit=overview` | page | P5.5 Purchase page ([#2249](https://github.com/steilerDev/cornerstone/issues/2249)) |
 | `/household-items/:id/edit` | redirect → `/project/household-items/:id?edit=overview` | redirect → `/project/household-items/:id/edit` | P5.5 Purchase page ([#2249](https://github.com/steilerDev/cornerstone/issues/2249)) |
+
+`/settings` is `done` since P0.12 ([#2205](https://github.com/steilerDev/cornerstone/issues/2205)): it lands on Project setup
+(`/settings/manage`), the page the sidebar's Settings opens.
+
+The sidebar has an interim layer of its own for the same reason. Until Financing is served, Money shows
+**Funding sources**, **Grants** and **Bank report** as views (`/budget/sources`, `/budget/subsidies`,
+`/budget/reports`), each marked `interimUntil: 'financing'` in NavConfig. They disappear when `financing`
+is served, and P4.10 deletes them from NavConfig
+([Architecture › Sidebar](Architecture#sidebar-from-navconfig-epic-21-adr-038-1)).
 
 ### Newly served in #2201
 
@@ -257,3 +265,4 @@ query map, used by both the router and `resolveLocation`. The planned `/diary?fi
 | 2026-10-09 | Pages kept or moved | The `*` (404) row listed guard `public`, but in `client/src/App.tsx` the catch-all route sits inside the `AuthGuard` layout route: a signed-out visitor to an unknown URL is sent to `/login` first and sees the 404 only after signing in. | Guard corrected to `member` here and in `plan/restructure/routemap.json` (#2191). |
 | 2026-10-10 | Header, Rollout stage | The page said the route map in `shared/src/routes/` would become the source of truth and this page would be regenerated from it, and listed only final targets. | #2201: `routeMap.ts` is the runtime source, `routemap.json` stays the curated notes record (`plan:check` enforces agreement), and this page is maintained from the notes. Added the Rollout stage section (16 interim entries with the story that removes each, the 4 newly served URLs). |
 | 2026-10-10 | Query maps, Summary, Rollout stage | #2201 left `/schedule?view=calendar` on the path redirect (`/schedule/gantt?view=calendar`, the Schedule view) and its note promised the Calendar mapping; no query map was live and the page did not say whether a map carries the key it matched. | #2202: added the first live query map `/schedule?view=calendar` → `/schedule/calendar` (`stage: done`), and the rule "query maps consume their matched keys". Counts updated (89 entries, 49 done, 11 query maps). |
+| 2026-10-10 | Rollout stage | `/settings` was `interim` (one hop to `/settings/profile`, Account) while the sidebar still had no Settings link to Project setup. | #2205 (P0.12): `stage: done`, `interim` removed; `/settings` lands on `/settings/manage` in one hop. Counts updated (50 done, 15 interim). Interim Money views in NavConfig recorded under Interim targets. |
