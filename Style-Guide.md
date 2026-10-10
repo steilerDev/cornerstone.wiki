@@ -1070,6 +1070,51 @@ List of generated files, each with its own action (e.g. the split-report parts i
 - **Responsive**: below 768px (`max-width: 767px`) rows stack and the action is full width with `min-height: 44px`. (The #2161 spec said 640px; implementation uses the app-wide 767px mobile breakpoint, accepted for consistency with `InfiniteScrollFooter`/`FilterChipGroup`.)
 - **Dark mode**: semantic tokens only; no local overrides.
 
+
+### Breadcrumbs and Back link (page identity)
+
+**File**: `client/src/components/Breadcrumbs/Breadcrumbs.tsx` (story #2202; reused by #2203/#2204). Presentational: `parents: {label, href, dynamic?}[]`, `origin?: {label, href}`, `pending?`, `testId`. Data comes from `usePageBreadcrumbs` / `PageBreadcrumbs` (route-map `parent` chain + NavConfig labels, never the URL). Replaces every per-page back link ("Back to Diary", "Back to Schedule", ...); delete the link, its CSS and its i18n keys. Exception: the photo spot viewer keeps its dark chrome back link.
+
+**Page identity rules**
+
+| Rule | Value |
+|---|---|
+| h1 | list = object plural; view = NavConfig view name; detail = object name; create = "New ‹object›"; edit = "Edit ‹object›". Never a container name ("Project", "Manage", "Budget"). Exactly one h1 per state. |
+| Typed fallback | Empty/whitespace name: "Untitled task/purchase/milestone". Loading: plain noun ("Task"). Not found: "Task not found" / "Purchase not found" / "Milestone not found" (deviation from "keeps the existing text": the old text used banned words, see Accepted UX Deviations). |
+| Tab title | `‹page› · ‹section› · ‹house›` (U+00B7, one space each side) via `useDocumentTitle`. Section dropped when equal to the page text. House = `householdName`, else "Cornerstone". Must never lag the h1. |
+| Breadcrumb | Parents only, never the current page; root first; unserved ancestors skipped; an object ancestor with no loaded name is omitted (row keeps its height). **Views (NavConfig main views and `views[]`) show no trail and no Back.** Nothing to show renders nothing (no empty `<nav>`). |
+| Back | "‹ Back to ‹origin›" only when the origin pathname differs from the nearest breadcrumb parent and the current page. Origin lives in router state (full URL incl. query; label = object name or NavConfig label, never stored translated); no known label = no Back. Back is a normal push and returns the exact URL (Schedule/Calendar view kept). |
+
+**Markup**: `<div class=row>` containing the Back link (plain `<a>`, outside the landmark) and `<nav aria-label="You are here"><ol>` of links; `›` (U+203A) separators are `aria-hidden` spans, not CSS content, no trailing separator. Anchors via `useHref` + `useLinkClickHandler` (EmptyState pattern), not `<Link>`.
+
+**Tokens**
+
+| Element | Tokens |
+|---|---|
+| Row | flex, wrap, `align-items: center`, `column-gap: var(--spacing-4)`, `margin-bottom: var(--spacing-3)` (`--spacing-2` below 768px), `min-height: var(--spacing-8)` |
+| Trail link | `--font-size-sm`, `--font-weight-normal`, `--color-text-muted`, no underline, `--radius-sm`, `color var(--transition-fast)` |
+| Back link | `--font-size-sm`, `--font-weight-medium`, `--color-text-secondary`; `‹` glyph `aria-hidden`, `margin-inline-end: var(--spacing-1)` |
+| Hover | `--color-text-primary` + underline |
+| Focus | `:focus-visible` only: `outline: none; box-shadow: var(--shadow-focus)` |
+| Separator | `--color-text-muted`, `margin-inline: var(--spacing-2)` |
+| Long text | Object-name item `flex: 0 1 auto; min-width: 0` with ellipsis; Back link `max-width: 100%` ellipsis; accessible name stays complete. h1 gets `overflow-wrap: anywhere`. |
+
+**Responsive**
+
+| Width | Behaviour |
+|---|---|
+| < 768px | One element only: Back if present, otherwise the nearest parent as "‹ ‹parent›" (other items `display: none`). Row `min-height: 44px`, link `inline-flex` so the target is at least 44px. |
+| 768-1023px | Full trail, Back to its left, wraps; links `min-height: 44px`. |
+| >= 1024px | Same; pointer target at least 24px. |
+| Print | Row hidden. |
+
+The shell top bar takes over the "‹ Parent" job below 1024px in stories 1.1/1.2a (this row is hidden there; the hook stays). `tokens.css` has no breakpoint tokens; media queries use literal px as in `PageLayout.module.css`.
+
+**Dark mode**: semantic Layer-2 tokens only, no override block. `--color-text-muted` on `--color-bg-page` is 5.52:1 light / 7.18:1 dark; secondary 9.86 / 12.39 (all at least 4.5:1). Links are distinguished by position, separators and underline on hover/focus, so colour is never the only signal.
+
+**Accessibility**: one breadcrumb `<nav>` per page, label differs from sidebar and `AreaBreadcrumb`; no `aria-current` (current page is not in the trail); tab order Back, trail left to right, content; no focus moved on arrival; only a colour transition, so `prefers-reduced-motion` sets `transition: none`. Opening an object, a crumb and Back are pushes; tab, view and filter changes use `replace`; no page navigates on mount.
+
+**Not reused**: `AreaBreadcrumb` is a non-interactive content path (`direction: rtl` truncation), only its `›` and muted type recipe are repeated.
 ---
 
 ---
@@ -1406,6 +1451,7 @@ Note: `--color-source-0-dot` still uses slate-300; it is a non-text indicator (3
 | 2026-10-10 | New palette: slate-950, slate-550, green-650, red-350, red-800. `--color-gray-550` changed `#656c7a` to `#5f6674`. Removed slate-800, slate-700, slate-250, `--color-sidebar-active`. | AA on bg-page and tertiary for muted text; unused tokens deleted. |
 | 2026-10-10 | `--color-text-placeholder` is text-only (light gray-550, dark slate-200); `--color-text-disabled` is non-text-only (light gray-400, dark slate-400). | Placeholders are readable content and need 4.5:1; disabled is exempt. |
 | 2026-10-10 | Active nav item uses `--color-nav-active-bg/-text` (blue-600 / white, both themes), weight 600. Pagination hover: `--color-bg-hover` plus primary border. | Spec deviation: `--color-border-strong` is already the resting border, so it showed no hover change. |
+| 2026-10-10 | Not-found h1 reads "Task not found" / "Purchase not found" (new glossary keys), not the existing "Work Item Not Found" text. | Visual spec R2 said "keeps the existing text", but that text uses banned words; the h1 is page identity (#2202). |
 
 Superseded: the 2026-10-02 `--color-text-muted` rows above (slate-250 `#8392aa`, gray-550 `#656c7a`) describe values that no longer exist.
 
