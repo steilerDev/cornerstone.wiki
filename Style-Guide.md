@@ -233,7 +233,7 @@ Use `--color-bg-page` for the canvas and `--color-bg-primary` for cards. Never u
 
 The sidebar is rendered only from NavConfig (`navSections(ctx)`); no entry, label or path is written in the component. No new token and no new shared component.
 
-**Structure.** Logo (opens Home, `aria-label` "Go to Home") · `<nav aria-label="Main navigation">` with the primary group (Home, Tasks, Purchases, Site diary, Photos, Money, Companies), a `.navSeparator`, then the quiet group (Areas, History, Documents; each only when served, Documents only with Paperless) · pinned footer with a second `<nav aria-label="Settings">` holding the Settings entry (opens Project setup), and nothing else (#2206 moved theme, Log out, version and the GitHub link to the user menu). Each group is a `<ul>`; a section with views nests a `<ul>` inside its `<li>`. Entries that are not served or not allowed for the role are not rendered (removed, never disabled).
+**Structure.** Logo (opens Home, `aria-label` "Go to Home") · `<nav aria-label="Main navigation">` with the primary group (Home, Tasks, Purchases, Site diary, Photos, Money, Companies), a `.navSeparator`, then the quiet group (Areas, History, Documents; each only when served, Documents only with Paperless) · pinned footer with a second `<nav aria-label="Settings">` holding the Settings entry (opens Project setup), and, from 1024px, nothing else (#2206 moved theme, Log out, version and the GitHub link to the user menu). Below 1024px the drawer footer keeps them in a `.footerLegacy` block (`display: none` from 1024px, so exactly one control per action is reachable at any width) until the phone and tablet shell (#2207) removes it. Each group is a `<ul>`; a section with views nests a `<ul>` inside its `<li>`. Entries that are not served or not allowed for the role are not rendered (removed, never disabled).
 
 **Nested views.** They render only while the current route belongs to the section. No chevron, no toggle, no collapsed-but-focusable rows: the section entry is a plain link to its main view ("Tasks" always opens the list; Schedule is a view under Tasks, not an entry of its own). The main view is the section entry itself and is not repeated as a nested row.
 
@@ -257,7 +257,7 @@ The sidebar is rendered only from NavConfig (`navSections(ctx)`); no entry, labe
 
 **Responsive.** Desktop: static 240px panel, the nav region scrolls, footer pinned; at viewport heights up to 640px the whole panel scrolls so an open Settings group never hides the primary list. Tablet and phone (until the phone shell): the existing off-canvas drawer with the same content and nesting; links, including nested and quiet ones, keep `min-height: 44px`. The drawer has no focus management yet (known gap, replaced by the phone shell). Reduced motion: drawer slide and hover transitions are off; state is never conveyed by motion.
 
-**Accessibility.** Tab order is DOM order (logo, main links with nested links right after their parent, quiet group, Settings); links activate with Enter; no roving tabindex. The active state is never colour alone (weight, inset bar, `aria-current`). Labels are the glossary's plain words ("Schedule", never "Gantt").
+**Accessibility.** Tab order is DOM order (logo, main links with nested links right after their parent, quiet group, Settings; below 1024px also theme toggle and Log out); links activate with Enter; no roving tabindex. The active state is never colour alone (weight, inset bar, `aria-current`). Labels are the glossary's plain words ("Schedule", never "Gantt").
 
 ### Focus Rings (Color values)
 
@@ -1148,9 +1148,9 @@ From 1024px the shell top bar (#2206) hosts this row and the page does not rende
 
 ### Top bar and user menu (#2206)
 
-**Files**: `components/TopBar/` (new), `OverflowMenu` (extended: `renderTrigger`, header, separator, link, choice-group rows, `aria-haspopup="menu"`, stronger item focus), `Breadcrumbs` (`layout="bar"`), `.btnIcon` in `shared.module.css`. Desktop only (min-width 1024px); phone and tablet shell is #2207. Full per-element spec: comment on issue #2206.
+**Files**: `components/TopBar/` (new), `OverflowMenu` (extended: `renderTrigger`, header, separator, link, choice-group rows, `aria-haspopup="menu"`, stronger item focus), `Breadcrumbs` (`layout="bar"`), `.btnIcon` in `shared.module.css`. Desktop only (min-width 1024px); phone and tablet shell is #2207. The shell breakpoint is `max-width: 1023px` drawer / `min-width: 1024px` static sidebar and bar. Full per-element spec: comment on issue #2206.
 
-**Structure.** `<header>` (the only banner) sits in `AppShell` between the sidebar and `<main>`, sticky, `--topbar-height` = `calc(var(--spacing-12) + var(--spacing-2))` (56px), `--color-bg-primary`, `border-bottom: 1px solid var(--color-border)`, `padding-inline: var(--spacing-8)`, `z-index: var(--z-dropdown)`. Left slot (`flex: 1 1 0; min-width: 0`) hosts Back and the breadcrumb trail (`Breadcrumbs layout="bar"`: no wrap, no bottom margin); an empty slot renders nothing. Right group: Search, New, bell, avatar (`gap: var(--spacing-2)`), pushed right with `margin-inline-start: auto`.
+**Structure.** `<header>` (the only banner) sits in `AppShell` between the sidebar and `<main>`, sticky, `--topbar-height` = `calc(var(--spacing-12) + var(--spacing-2))` (56px), `--color-bg-primary`, `border-bottom: 1px solid var(--color-border)`, `padding-inline: var(--spacing-8)`, `z-index: calc(var(--z-dropdown) + 1)` (above page-level sticky headers at `--z-dropdown`, below modals). The bar is a sibling of the `.mainContent` wrapper inside a non-scrolling `.shellColumn`, because `.mainContent` never scrolls and a sticky child of it would not stick. Left slot (`flex: 1 1 0; min-width: 0`) hosts Back and the breadcrumb trail (`Breadcrumbs layout="bar"`: no wrap, no bottom margin); an empty slot renders nothing. Right group: Search, New, bell, avatar (`gap: var(--spacing-2)`), pushed right with `margin-inline-start: auto`.
 
 | Element | Recipe |
 |---|---|
@@ -1165,6 +1165,10 @@ From 1024px the shell top bar (#2206) hosts this row and the page does not rende
 **Choice groups** (`role="group"` with `role="menuitemradio"` buttons, `aria-checked`) toggle in place and keep the menu open. Option: `min-height: var(--spacing-8)`, `1px solid var(--color-border-strong)`, hover `--color-bg-hover` + `--color-primary` border; selected: `--color-primary-bg`, `--color-primary-badge-text`, `--color-primary` border, semibold and a leading `✓` (`aria-hidden`), so selection is never colour alone. "English" and "Deutsch" are literal endonyms with `lang`. This is the second in-app "choose one of N" control after the `AutoItemizePage` radio group; it is deliberately a compact option row because the menu must stay short.
 
 **Keyboard** (menu button pattern): Enter/Space/ArrowDown on the avatar opens at the first row, ArrowUp at the last; ArrowDown/Up move across every row (each radio option is a stop) with wrap, Home/End jump; Escape closes and returns focus to the avatar; Tab closes, moves focus to the avatar and continues from there (no trap); outside press and route change close. Keyboard shortcuts opens `KeyboardShortcutsHelp`; on close focus returns to the avatar.
+
+**Floating menu button (below 1024px, signed off in #2206):** neutral, not primary, so the shell contributes no primary-styled button: `--color-bg-primary` fill, `--color-text-primary` glyph, `1px solid var(--color-border-strong)`, `--shadow-md`; hover `--color-bg-hover` plus `border-color: var(--color-primary)`; focus `--shadow-focus` plus `border-color: var(--color-border-focus)`. #2207 replaces it.
+
+**Log out** cannot fail visibly (`AuthContext.logout()` never rejects), so there is no error toast; the row shows "Logging out…" (`aria-disabled`) until the session guard navigates away.
 
 **Dark mode**: Layer-2 tokens only, no override block. **Motion**: panel appears instantly; hover/focus transitions use `--transition-button*` and are off under `prefers-reduced-motion`. **Print**: bar hidden. **Pages that size themselves to the viewport** subtract the bar with `calc(100dvh - var(--topbar-height))` from 1024px.
 
@@ -1224,9 +1228,9 @@ function MyComponent() {
 </BrowserRouter>
 ```
 
-### ThemeToggle Component (retired in #2206)
+### ThemeToggle Component (hidden from 1024px in #2206, deleted in #2207)
 
-> The component, its sidebar footer slot and its CSS are deleted. Theme is now chosen in the user menu (see Top bar and user menu). The text below documents the cycle semantics `ThemeContext` still follows.
+> From 1024px theme is chosen in the user menu (see Top bar and user menu). Below 1024px this component stays in the drawer footer until #2207. The text below documents the cycle semantics `ThemeContext` follows.
 
 **Location**: `client/src/components/ThemeToggle/ThemeToggle.tsx`
 
