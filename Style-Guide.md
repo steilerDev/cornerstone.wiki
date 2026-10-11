@@ -1210,13 +1210,13 @@ From 1024px the shell top bar (#2206) hosts this row and the page does not rende
 
 **Surface.** From 1024px a centred palette dialog (`min(40rem, 100vw - 2rem)`, `--radius-lg`, `--shadow-xl`, upper third of the screen); below 1024px (tablets included) a full-screen `Sheet` with the input in its 56px header and the Close X at the end. The two are mounted conditionally, never hidden with CSS. The body is mounted only while open and the page behind is `inert`, so a screen has one search field (the top bar trigger is a button). No recent searches; the query clears on close unless a list field prefills it.
 
-**Combobox.** `<input type="text" role="combobox">` (16px, so iOS does not zoom) with `aria-controls`, `aria-autocomplete="list"`, `aria-activedescendant`; `role="listbox"` > labelled `role="group"` > `role="option"` rows (a row never contains the Call button; the button is its sibling in a `role="presentation"` wrapper). One persistent `role="status"` live region ("n results", "No results for ‹query›"); never both `role="status"` and `aria-live`. Down/Up move across groups with wrap, Home/End stay with the caret, Enter opens, Shift+Enter calls a company, Escape always closes, Tab cycles input, Clear and Close (options are never tab stops). ⌘K / Ctrl K works from inside text fields (own document listener, because `useKeyboardShortcuts` ignores modifiers) and toggles; `/` focuses the page's `data-page-search` field or opens the palette. Focus returns to the opener (the list field for "Search everywhere"); after choosing a result focus goes to the destination `h1`.
+**Combobox.** `<input type="text" role="combobox">` (16px, so iOS does not zoom) with `aria-controls`, `aria-autocomplete="list"`, `aria-activedescendant`; `role="listbox"` > labelled `role="group"` > `role="option"` rows (a row never contains the Call button; the button is its sibling in a `role="presentation"` wrapper). One persistent `role="status"` live region ("n results", "No results for ‹query›"); never both `role="status"` and `aria-live`. Down/Up move across groups with wrap, Home/End stay with the caret, Enter opens, Shift+Enter calls a company, Escape always closes, Tab cycles input, Clear and Close (options are never tab stops). ⌘K / Ctrl K works from inside text fields (a capture-phase listener on `window` that always calls `preventDefault` on a match, because `useKeyboardShortcuts` ignores modifiers and the diary filter bar stops keydown propagation; both ⌘K and Ctrl K are accepted on every platform) and toggles; `/` focuses the page's `data-page-search` field or opens the palette. Focus returns to the opener (the list field for "Search everywhere"); after choosing a result focus goes to the destination `h1`.
 
 **Rows.** `min-height: var(--touch-target-min)`; line 1 label (`--font-size-base`, medium) plus a status chip or the Call button; line 2 `--font-size-xs` muted: sublabel · phone · date · full area path (ancestors `--color-text-muted`, last level semibold) · parent · "Found in ‹field›". Active = `aria-selected`: `--color-primary-bg` fill plus a 3px `--color-primary` start edge (pointer movement sets it, so there is no separate hover state). Match highlight = `<mark>` with semibold weight and a 2px `--color-primary` underline, never a fill; ranges are mapped through the German fold and dropped when they cannot be mapped exactly.
 
 **States.** Empty: one hint line. One character: destinations only plus "Type at least 2 characters". Loading: skeleton after 200ms, old results stay with a spinner on refetch. No results: `EmptyState`. Documents unavailable: a warning-tinted note in the Documents group (not red). Failure: `FormError` plus "Try again". Debounce 250ms trailing; immediate for prefill, retry and Show more; `AbortController` per request; IME composition ignored. "Show n more" is an option row (limit 20, then a "Showing 20 of 37" note).
 
-**List-field row.** "Search everywhere for ‹text›" (button, 44px, `--color-primary`) sits under a list's search input from 2 characters, also at 0 filtered results; `DataTable` takes `searchEverywhere` (default true; off for Users, Budget sources, Subsidy programs).
+**List-field row.** "Search everywhere for ‹text›" (button, 44px, `--color-primary`) sits under a list's search input from 2 characters, also at 0 filtered results; `DataTable` takes `searchEverywhere` (default true; only Users turns it off; the diary filter bar renders the row too; the documents browser gets none, its search exists only inside pickers). The row's text truncates with CSS ellipsis (full text in the DOM and `title`), never cut in code.
 
 **Dark mode / contrast** (light / dark): muted on panel 5.77 / 5.71, muted on the active row 4.73 / 4.73, muted on footer 5.52 / 4.89, focus border 5.17 / 5.75. Layer 2 tokens only. **Motion**: palette fade with `translateY(-8px)` over `--transition-medium`; instant under `prefers-reduced-motion`.
 
@@ -1555,6 +1555,15 @@ Note: `--color-source-0-dot` still uses slate-300; it is a non-text indicator (3
 | 2026-10-10 | Not-found h1 reads "Task not found" / "Purchase not found" (new glossary keys), not the existing "Work Item Not Found" text. | Visual spec R2 said "keeps the existing text", but that text uses banned words; the h1 is page identity (#2202). |
 
 Superseded: the 2026-10-02 `--color-text-muted` rows above (slate-250 `#8392aa`, gray-550 `#656c7a`) describe values that no longer exist.
+
+### Deviation Log: Command search (#2211)
+
+Where the shipped behaviour differs from the first spec text:
+
+- (D3) The "Search everywhere" row is off only for Users. Funding sources (Budget sources) and Grants (Subsidy programs) are not `DataTable` pages and carry no row; the diary filter bar does. The documents browser gets no row.
+- (D7) Results without a label reuse the names the object's own page uses: an invoice or offer without a number is labelled "Invoice" / "Offer" and a diary entry without a title uses the untitled diary name with its type word and short date.
+- (D8) The row text truncates with CSS ellipsis, not at 40 characters.
+- (D10) ⌘K / Ctrl K is a capture-phase `window` listener (not a `document` listener) that always calls `preventDefault` on a match, because the diary filter bar stops keydown propagation. Both ⌘K and Ctrl K work on every platform.
 
 ### Deviation Log: New menu and object form (#2212)
 
