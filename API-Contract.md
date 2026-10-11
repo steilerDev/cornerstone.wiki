@@ -4096,12 +4096,13 @@ Documents form an ordered evidentiary tier, and each report type declares a tier
 
 The rule depends only on the report `type` and the document's own `attachmentType` — it does **not** consult the invoice's status, the deposit split, or the report's target-status slice. Implemented once, in `server/src/services/shared/attachmentTierUtils.ts` (`isDocumentIncludedForReportType`) — do not hard-code a report type's floor at a second site.
 
-If an invoice has no documents or none survive filtering, the `documents` array is empty. Documents are never omitted for any other reason; they always appear (with null metadata if Paperless is unreachable).
+If an invoice has no documents or none survive filtering, the `documents` array is empty. Documents are never omitted for any other reason; they always appear (with null metadata if Paperless is unreachable, or if the document does not carry the configured filter tag).
 
 **Paperless-ngx Degradation:**
 
 - If Paperless-ngx is unreachable or unconfigured, all document fields (`archiveSerialNumber`, `title`) are `null`
-- The endpoint returns 200 OK; it never returns 5xx due to Paperless failures
+- With `PAPERLESS_FILTER_TAG` configured, a document that does not carry the tag gets `null` `archiveSerialNumber` and `title`, like a missing one
+- The endpoint returns 200 OK for every Paperless failure **except** one: a configured filter tag that cannot be resolved fails the request with `502 PAPERLESS_ERROR` (fail closed, see Paperless-ngx › Filter tag)
 - Documents are never omitted; they always appear with null metadata
 
 **Error responses:**
@@ -4111,6 +4112,7 @@ If an invoice has no documents or none survive filtering, the `documents` array 
 | 400         | `VALIDATION_ERROR` | Invalid report type or missing query params |
 | 401         | `UNAUTHORIZED`     | No valid session                            |
 | 404         | `NOT_FOUND`        | Budget source does not exist                |
+| 502         | `PAPERLESS_ERROR`  | The configured filter tag cannot be resolved |
 
 ---
 
@@ -4258,6 +4260,7 @@ Generate AI-assisted report content: a cover letter and factual descriptions for
 | 502         | `LLM_INVALID_RESPONSE` | LLM returned malformed JSON or missing required fields               |
 | 502         | `LLM_UNREACHABLE`      | LLM provider is unreachable (network error, timeout, or invalid URL) |
 | 502         | `LLM_UPSTREAM_ERROR`   | LLM provider returned HTTP error (non-2xx status)                    |
+| 502         | `PAPERLESS_ERROR`      | The configured filter tag cannot be resolved (the report is built first) |
 | 503         | `LLM_NOT_CONFIGURED`   | LLM gateway is not configured (all LLM env vars not set)             |
 
 **Notes:**
@@ -7115,11 +7118,12 @@ closed**: it never falls back to unfiltered results.
 | `GET /api/paperless/documents` (list and full-text search) | restricted to the tag (`tags__id__all`) | `502 PAPERLESS_ERROR` | unfiltered |
 | By-id reads: `GET /api/paperless/documents/:id`, `…/:id/thumb`, `…/:id/preview`, and every read built on the single-document fetch (`getDocument`: invoice auto-itemize and its preview) | a document without the tag returns `404 NOT_FOUND`, the same shape as a missing document | `502 PAPERLESS_ERROR` | any document |
 | Command search, Paperless group (EPIC-21 contract 6) | restricted to the tag | group `status: "unavailable"` | unfiltered |
+| Linked-document metadata (bulk fetch, `getDocuments`): `GET /api/document-links`, `GET /api/source-reports`, `POST /api/source-reports/generate-content` | a linked document without the tag is treated like a missing one: its metadata is `null` (see each endpoint) | `502 PAPERLESS_ERROR` | any document |
+| Upload: `POST /api/paperless/documents` | the document is tagged with it | `502 PAPERLESS_ERROR`; nothing is sent to Paperless | uploaded untagged |
 
 The `404` for an untagged document is deliberate: a caller cannot tell an existing but hidden document
 from a missing one. `GET /api/paperless/status` reports `filterTag: null` when the configured tag does
-not resolve. Uploads (`POST /api/paperless/documents`) still proceed untagged when the tag cannot be
-resolved (see that endpoint).
+not resolve.
 
 See [ADR-015](ADR-015-Paperless-ngx-Integration-Architecture) for design rationale.
 
@@ -7464,7 +7468,7 @@ Upload a PDF document to Paperless-ngx's consumption pipeline for processing and
 - Only PDF files are accepted. Non-PDF uploads return 400 `VALIDATION_ERROR`.
 - File must be provided in the `document` multipart field. Missing file returns 400 `VALIDATION_ERROR`.
 - Title must be provided in the `title` multipart field. Missing title returns 400 `VALIDATION_ERROR`.
-- If `PAPERLESS_FILTER_TAG` is configured and valid, the document is automatically tagged with that tag. If the tag cannot be resolved, the upload proceeds untagged and logs a warning.
+- If `PAPERLESS_FILTER_TAG` is configured, the document is automatically tagged with that tag. If the tag cannot be resolved, the upload fails with `502 PAPERLESS_ERROR` and nothing is sent to Paperless-ngx, so an upload can never land outside the tag (it would be invisible to Cornerstone).
 - Documents do NOT appear immediately in Paperless-ngx; they are queued for consumption. Query the consumption task status in Paperless-ngx to track progress.
 - File size is limited by the global multipart limit (default 50MB); oversized files return 413 `PAYLOAD_TOO_LARGE`.
 
@@ -7477,7 +7481,7 @@ Upload a PDF document to Paperless-ngx's consumption pipeline for processing and
 | 413         | `PAYLOAD_TOO_LARGE`        | File exceeds the multipart size limit        |
 | 503         | `PAPERLESS_NOT_CONFIGURED` | Paperless-ngx integration not set up         |
 | 502         | `PAPERLESS_UNREACHABLE`    | Cannot connect to Paperless-ngx              |
-| 502         | `PAPERLESS_ERROR`          | Paperless-ngx returned an error              |
+| 502         | `PAPERLESS_ERROR`          | Paperless-ngx returned an error, or the configured filter tag cannot be resolved (nothing uploaded) |
 
 ---
 
@@ -7597,6 +7601,7 @@ List all document links for a given entity, enriched with Paperless-ngx document
 
 - Document metadata is fetched from Paperless-ngx on each request (no caching in Phase 1).
 - If a linked document has been deleted from Paperless-ngx, the `document` field will be `null`. The link itself is preserved.
+- With `PAPERLESS_FILTER_TAG` configured, a linked document that does not carry the tag is treated the same way: `document` is `null` and the link is preserved. If the configured tag cannot be resolved, the request fails with `502 PAPERLESS_ERROR` (see Paperless-ngx › Filter tag).
 - The `content` field is set to `null` in list responses to reduce payload size. Use `GET /api/paperless/documents/:id` for full content.
 - Document links are not paginated (an entity typically has fewer than ~20 linked documents).
 - If Paperless-ngx is not configured, document links are returned without metadata (all `document` fields are `null`).
@@ -7606,6 +7611,7 @@ List all document links for a given entity, enriched with Paperless-ngx document
 | HTTP Status | Error Code         | When                                          |
 | ----------- | ------------------ | --------------------------------------------- |
 | 400         | `VALIDATION_ERROR` | Missing or invalid `entityType` or `entityId` |
+| 502         | `PAPERLESS_ERROR`  | The configured filter tag cannot be resolved  |
 
 ---
 
@@ -12369,3 +12375,5 @@ in place.
 | 2026-10-10 | Contract 11 (producing routes, snapshot, rules); `PATCH /api/budget-sources/:id` | PR #2285 review round 1 (A2, A3). Funding sources got a StatusMenu with Undo, but `PATCH /api/budget-sources/:id` issued no token; contract 11 did not say that a diary-entry Undo restores all of `metadata`; and the grant, funding-source and defect transition maps were not recorded. | `budget_source` added as an Undo subject (`{ budgetSource, undo? }`, tracked `status` and `updated_at`, no events). The `metadata` sentence and the eight shared transition maps added, with which routes enforce them on the server (deposits only). Pointer added to the budget-source PATCH section. |
 | 2026-10-11 | Paperless-ngx Proxy (Environment Variables, new Filter tag subsection), `GET /api/paperless/documents` | #2210 review. `PAPERLESS_FILTER_TAG` was missing from the section's variable table, and the list endpoint said nothing about the tag. In code, when the configured tag could not be resolved (not found, lookup error or timeout), `listDocuments` logged a warning ("All documents will be shown") and returned **unfiltered** results. That broke the user-docs promise that only documents with the tag are visible (`docs/src/getting-started/configuration.md`). | Code wrong, fixed in #2210: the list fails closed with `502 PAPERLESS_ERROR` when a configured tag cannot be resolved; with no tag configured it stays unfiltered. Added the variable row, a Filter tag subsection (one table for list, by-id reads and command search), and a note plus error row on the list endpoint. Uploads are unchanged (they proceed untagged). Source of truth: `server/src/services/paperlessService.ts`. |
 | 2026-10-11 | `GET /api/paperless/documents/:id`, `…/:id/thumb`, `…/:id/preview`; `POST /api/invoices/:invoiceId/auto-itemize` (dry run) and `POST /api/invoices/auto-itemize/preview` | #2210 review, orchestrator decision. By-id reads ignored `PAPERLESS_FILTER_TAG` entirely: any document id, tagged or not, could be read, thumbnailed, previewed or sent to LLM extraction, again contradicting the "only documents with the tag are visible" promise. | Code wrong, fixed in #2210: with a filter tag configured, a document without the tag returns `404 NOT_FOUND` with the same shape as a missing document (no existence oracle), and an unresolvable tag returns `502 PAPERLESS_ERROR`. This covers every read built on the single-document fetch (`getDocument`). The 404 and 502 rows of the five endpoints were updated. Source of truth: `server/src/services/paperlessService.ts`, `server/src/routes/paperless.ts`, `server/src/services/invoiceAutoItemizeService.ts`. |
+| 2026-10-11 | `GET /api/document-links`, `GET /api/source-reports`, `POST /api/source-reports/generate-content`; Paperless-ngx › Filter tag | #2210 review, orchestrator decision. The bulk document fetch (`getDocuments`) behind linked-document metadata ignored `PAPERLESS_FILTER_TAG`: titles, tags and other metadata of documents without the tag were shown wherever they were linked, contradicting the "only documents with the tag are visible" promise. | Code wrong, fixed in #2210: a linked document without the configured tag is treated like a missing one (`document: null` on document links; `null` `archiveSerialNumber` and `title` in source reports; the link or reference itself is kept). An unresolvable tag fails all three endpoints with `502 PAPERLESS_ERROR`, the one exception to the source report's "never 5xx due to Paperless" rule. Filter tag table row, notes and error rows added. Source of truth: `server/src/services/paperlessService.ts`, `server/src/services/documentLinkService.ts`, `server/src/services/sourceReportService.ts`. |
+| 2026-10-11 | `POST /api/paperless/documents`; Paperless-ngx › Filter tag | #2210 review, orchestrator decision. The upload note said that when the configured filter tag cannot be resolved, the upload proceeds untagged and logs a warning. The code did that, so such a document landed in Paperless outside the tag and was then invisible to Cornerstone. | Decision changed: with a filter tag configured but unresolvable, the upload fails with `502 PAPERLESS_ERROR` and nothing is sent to Paperless-ngx. With no tag configured, uploads stay untagged. Note, error row and Filter tag table row updated; the earlier "uploads proceed untagged" sentence of the Filter tag subsection removed. Source of truth: `server/src/services/paperlessService.ts` (`uploadDocument`). |
