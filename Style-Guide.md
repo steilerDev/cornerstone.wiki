@@ -1220,6 +1220,14 @@ From 1024px the shell top bar (#2206) hosts this row and the page does not rende
 
 **Dark mode / contrast** (light / dark): muted on panel 5.77 / 5.71, muted on the active row 4.73 / 4.73, muted on footer 5.52 / 4.89, focus border 5.17 / 5.75. Layer 2 tokens only. **Motion**: palette fade with `translateY(-8px)` over `--transition-medium`; instant under `prefers-reduced-motion`.
 
+### New menu and object form (#2212)
+
+**Status**: specified for #2212 (full spec: comment on issue #2212). New shared components `CreateMenu` and `ObjectForm` (both in `allowedAdditions`). Reuse: `OverflowMenu` (desktop panel, link rows), `Sheet` (phone New sheet; full-screen variant from #2211 with a new `footer` slot), `Modal`, `ConfirmDialog`, `FormError`, `Skeleton`, `.btnSecondary` / `.btnPrimary`.
+
+**New menu.** Order: Diary entry, Task, Purchase, Invoice, Offer, Company, Milestone; then, on Money pages only (absent elsewhere, not disabled), Funding source and Grant. No role or Paperless gating of rows. Rows are anchors with real hrefs. Desktop: the neutral "New ▾" button opens the `UserMenu` panel recipe (`min-width: 14rem`, rows `--spacing-10`, instant). Below 1024px: the bottom bar ＋ slot is a button (`aria-haspopup="dialog"`) opening a bottom `Sheet` titled "New" (rows 44px). Context pre-fill (`areaId`, `companyId`, `date`) is provided by pages through `useCreateContext` and carried as query parameters; a pre-filled field adds no chrome and does not make the form dirty. Programmatic opening: `useCreateMenu().open()`; the shell registers `n` as the fallback, a page's own `n` wins.
+
+**ObjectForm.** Dialog state is the URL (`/…/new`, `?create=1`); the previous page stays visible behind. `Modal` (`min(40rem, 100vw - 2rem)`) from 768px, full-screen `Sheet` below; form state lives above the container so resizing keeps input. Essential fields first, the rest under a collapsed "More details" (auto-expands for pre-fill, error or change). Required = visible "(required)" text plus `aria-required`. Footer: optional "Add another after saving", Cancel, **Save** (the only primary). Validation on Save: first invalid field focused, no summary banner, Save never natively `disabled`; busy = `aria-disabled` "Saving…". Server errors in a `FormError` banner. Dirty close (Close, Cancel, Escape, backdrop, Back) asks "Discard changes?" (Discard / Keep editing); pre-fill is not dirty. Save lands on the new object (focus its `h1`), or with "Add another" stays and shows a `role="status"` confirmation; created from a picker, the dialog shows the child form as a second step ("‹ Back to ‹parent›") and returns with the item selected, so dialogs never stack. Baseline: no literal dialog roles outside `components/Modal`; the shell adds exactly one primary button (Save).
+
 ---
 
 ---
