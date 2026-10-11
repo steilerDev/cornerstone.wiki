@@ -7103,6 +7103,23 @@ Both groups require authentication. All proxy endpoints return `503 SERVICE_UNAV
 | --------------------- | ------- | ------------------------------------------ |
 | `PAPERLESS_URL`       | (none)  | Base URL of the Paperless-ngx instance     |
 | `PAPERLESS_API_TOKEN` | (none)  | API authentication token for Paperless-ngx |
+| `PAPERLESS_FILTER_TAG` | (none) | Optional tag name. When set, only documents with this tag are visible through Cornerstone (see Filter tag below) |
+
+#### Filter tag (`PAPERLESS_FILTER_TAG`)
+
+When a filter tag is configured, Cornerstone shows **only** documents that carry it, and it **fails
+closed**: it never falls back to unfiltered results.
+
+| Read | Tag configured and resolved | Tag configured but unresolvable (not found, lookup error or timeout) | No tag configured |
+| --- | --- | --- | --- |
+| `GET /api/paperless/documents` (list and full-text search) | restricted to the tag (`tags__id__all`) | `502 PAPERLESS_ERROR` | unfiltered |
+| By-id reads: `GET /api/paperless/documents/:id`, `…/:id/thumb`, `…/:id/preview`, and every read built on the single-document fetch (`getDocument`: invoice auto-itemize and its preview) | a document without the tag returns `404 NOT_FOUND`, the same shape as a missing document | `502 PAPERLESS_ERROR` | any document |
+| Command search, Paperless group (EPIC-21 contract 6) | restricted to the tag | group `status: "unavailable"` | unfiltered |
+
+The `404` for an untagged document is deliberate: a caller cannot tell an existing but hidden document
+from a missing one. `GET /api/paperless/status` reports `filterTag: null` when the configured tag does
+not resolve. Uploads (`POST /api/paperless/documents`) still proceed untagged when the tag cannot be
+resolved (see that endpoint).
 
 See [ADR-015](ADR-015-Paperless-ngx-Integration-Architecture) for design rationale.
 
@@ -7219,6 +7236,7 @@ Search and browse documents in Paperless-ngx.
 - The `searchHit` field is only present when a `query` parameter is provided. It is `null` for non-search listings.
 - The `content` field may be truncated for list views. Use the detail endpoint for full content.
 - Tag, correspondent, and document type names are resolved server-side (the Paperless-ngx API returns IDs; the proxy resolves them to names).
+- **Filter tag:** with `PAPERLESS_FILTER_TAG` set, results are restricted to that tag; if the tag cannot be resolved the request fails with `502 PAPERLESS_ERROR` and never returns unfiltered results (see Filter tag above).
 - **Page stability (#2101):** for listings without `query`, the proxy sends Paperless-ngx `ordering=<sortBy>,id` (both keys in the same direction as `sortOrder`). The `id` tiebreaker makes the order total, so consecutive `page` requests neither repeat nor skip documents. This matters because `created` is date-only (API v9+), so ties are common. Full-text searches (`query` set) are ranked by Paperless-ngx's search index, which accepts only a single sort field, so **no tiebreaker is sent and page boundaries are not guaranteed stable**. Clients that accumulate pages (the infinite-scroll document browser) must de-duplicate by `id`.
 
 **Error responses:**
@@ -7227,7 +7245,7 @@ Search and browse documents in Paperless-ngx.
 | ----------- | -------------------------- | ------------------------------------ |
 | 503         | `PAPERLESS_NOT_CONFIGURED` | Paperless-ngx integration not set up |
 | 502         | `PAPERLESS_UNREACHABLE`    | Cannot connect to Paperless-ngx      |
-| 502         | `PAPERLESS_ERROR`          | Paperless-ngx returned an error      |
+| 502         | `PAPERLESS_ERROR`          | Paperless-ngx returned an error, or the configured filter tag cannot be resolved |
 
 ---
 
@@ -7275,10 +7293,10 @@ Fetch metadata for a single Paperless-ngx document.
 
 | HTTP Status | Error Code                 | When                                 |
 | ----------- | -------------------------- | ------------------------------------ |
-| 404         | `NOT_FOUND`                | Document not found in Paperless-ngx  |
+| 404         | `NOT_FOUND`                | Document not found in Paperless-ngx, or (filter tag configured) the document does not carry the filter tag |
 | 503         | `PAPERLESS_NOT_CONFIGURED` | Paperless-ngx integration not set up |
 | 502         | `PAPERLESS_UNREACHABLE`    | Cannot connect to Paperless-ngx      |
-| 502         | `PAPERLESS_ERROR`          | Paperless-ngx returned an error      |
+| 502         | `PAPERLESS_ERROR`          | Paperless-ngx returned an error, or the configured filter tag cannot be resolved |
 
 ---
 
@@ -7303,9 +7321,10 @@ Fetch the thumbnail image for a Paperless-ngx document. Returns a binary image r
 
 | HTTP Status | Error Code                 | When                                 |
 | ----------- | -------------------------- | ------------------------------------ |
-| 404         | `NOT_FOUND`                | Document not found in Paperless-ngx  |
+| 404         | `NOT_FOUND`                | Document not found in Paperless-ngx, or (filter tag configured) the document does not carry the filter tag |
 | 503         | `PAPERLESS_NOT_CONFIGURED` | Paperless-ngx integration not set up |
 | 502         | `PAPERLESS_UNREACHABLE`    | Cannot connect to Paperless-ngx      |
+| 502         | `PAPERLESS_ERROR`          | The configured filter tag cannot be resolved |
 
 ---
 
@@ -7330,9 +7349,10 @@ Fetch the preview PDF or original document for viewing. Returns a binary respons
 
 | HTTP Status | Error Code                 | When                                 |
 | ----------- | -------------------------- | ------------------------------------ |
-| 404         | `NOT_FOUND`                | Document not found in Paperless-ngx  |
+| 404         | `NOT_FOUND`                | Document not found in Paperless-ngx, or (filter tag configured) the document does not carry the filter tag |
 | 503         | `PAPERLESS_NOT_CONFIGURED` | Paperless-ngx integration not set up |
 | 502         | `PAPERLESS_UNREACHABLE`    | Cannot connect to Paperless-ngx      |
+| 502         | `PAPERLESS_ERROR`          | The configured filter tag cannot be resolved |
 
 ---
 
@@ -9720,11 +9740,12 @@ Full `InvoiceBudgetLineListDetailResponse` shape (same as `GET /api/invoices/:in
 | 400         | `VALIDATION_ERROR`             | Missing/invalid fields, `dryRun: false` without `lines`, `lines` exceeds 200 items, empty `invoicePatch` (no properties), or `invoicePatch` field fails validation (e.g., negative `amount`, malformed date)                                                                                                          |
 | 400         | `ITEMIZED_SUM_EXCEEDS_INVOICE` | When `dryRun: false`, the invoice's total itemized amount after the call (surviving junction rows plus this call's VAT-effective `line.totalAmount` values) would exceed `invoice.amount` (computed against the patched `amount` if `invoicePatch.amount` is also set in the same request)                            |
 | 401         | `UNAUTHORIZED`                 | No valid session                                                                                                                                                                                                                                                                                                      |
-| 404         | `NOT_FOUND`                    | Invoice ID does not exist, or Paperless document is not linked to this invoice                                                                                                                                                                                                                                        |
+| 404         | `NOT_FOUND`                    | Invoice ID does not exist, or Paperless document is not linked to this invoice, or (filter tag configured, `dryRun: true`) the document does not carry the filter tag                                                                                                                                                                                                                                        |
 | 409         | `BUDGET_LINE_ALREADY_LINKED`   | An `assign-existing` line is referenced twice in `lines`, is linked to a different invoice, or (`append` mode) is already linked to this invoice. `details: { budgetLineId, budgetLineType, reason }`, `reason` ∈ `duplicate_in_request` \| `linked_to_other_invoice` \| `linked_to_this_invoice`. Nothing is written |
 | 502         | `LLM_UNREACHABLE`              | LLM service (upstream) is unavailable                                                                                                                                                                                                                                                                                 |
 | 502         | `LLM_INVALID_RESPONSE`         | LLM returned malformed or incomplete extraction result                                                                                                                                                                                                                                                                |
 | 502         | `LLM_UPSTREAM_ERROR`           | LLM service error during extraction                                                                                                                                                                                                                                                                                   |
+| 502         | `PAPERLESS_ERROR`              | `dryRun: true` and the configured filter tag cannot be resolved |
 | 503         | `LLM_NOT_CONFIGURED`           | `PAPERLESS_URL` not configured (LLM extraction disabled)                                                                                                                                                                                                                                                              |
 
 **Workflow example:**
@@ -9807,11 +9828,12 @@ Unlike `POST /api/invoices/:invoiceId/auto-itemize` (which is keyed on an existi
 | ----------- | -------------------------- | --------------------------------------------------------- |
 | 400         | `VALIDATION_ERROR`         | Missing/invalid `paperlessDocumentId`, OCR text too large |
 | 401         | `UNAUTHORIZED`             | No valid session                                          |
-| 404         | `NOT_FOUND`                | Paperless document ID does not exist                      |
+| 404         | `NOT_FOUND`                | Paperless document ID does not exist, or (filter tag configured) it does not carry the filter tag |
 | 502         | `LLM_UNREACHABLE`          | LLM service unavailable                                   |
 | 502         | `LLM_INVALID_RESPONSE`     | LLM returned malformed extraction result                  |
 | 502         | `LLM_UPSTREAM_ERROR`       | LLM service error                                         |
 | 502         | `PAPERLESS_UNREACHABLE`    | Cannot fetch the document from Paperless-ngx              |
+| 502         | `PAPERLESS_ERROR`          | The configured filter tag cannot be resolved              |
 | 503         | `LLM_NOT_CONFIGURED`       | LLM gateway not configured (`llmEnabled` is false)        |
 | 503         | `PAPERLESS_NOT_CONFIGURED` | Paperless-ngx integration not configured                  |
 
@@ -11696,7 +11718,12 @@ where `digits()` keeps only `0–9`. So "12 34" finds a stored "12-34…" (synth
 1. the folded `label` equals the folded query;
 2. the folded `label` starts with it;
 3. the folded `label` contains it;
-4. another field matched.
+4. another field matched (the label did not; a `null` label always ranks here).
+
+Rank and `matchedField` are independent: `matchedField` is always the first matching field in the
+group's order. In every database group that order starts with the label's field, so ranks 1–3 always
+report the label's field (`title`, `name`, `invoiceNumber` or `description`) and rank 4 reports a
+later one.
 
 Ties: `updated_at` descending, then `id` ascending. The Paperless group keeps Paperless's own order.
 
@@ -12340,3 +12367,5 @@ in place.
 | 2026-10-10 | Planned contracts table; new contract 19 | #2209 (story 1.3) needed delete counts that match the server before the user confirms, which no endpoint provided. The table header also claimed none of the entries existed although contract 4 shipped in #2199. | Contract 19 `GET /api/delete-impact/:entityType/:id` added (10 entity types; effects mirror each DELETE's cascades and set-nulls; blockers excluded). The header now names the implemented entries (4, 11, 19). |
 | 2026-10-10 | Subsidy Program endpoints (new section) | #2209 review. `GET`/`POST`/`PATCH`/`DELETE /api/subsidy-programs[/:id]` had no section at all; the routes were only named in passing (budget overview table, planned contracts 2a and 11). Writing it up from `server/src/routes/subsidyPrograms.ts` and `subsidyProgramService.ts` found two code gaps: duplicate `categoryIds` reach the `subsidy_program_categories` composite primary key and fail with `500`, and a `PATCH` that changes only `reductionType` to `percentage` skips the ≤ 100 check on the stored `reductionValue`. | Section added (response shape and all five endpoints, including the `undo` sibling on `PATCH`). The contract states the intended rules: duplicate `categoryIds` are a `400 VALIDATION_ERROR`, and the percentage cap applies to the effective type and value. Both code gaps are fixed in #2209. |
 | 2026-10-10 | Contract 11 (producing routes, snapshot, rules); `PATCH /api/budget-sources/:id` | PR #2285 review round 1 (A2, A3). Funding sources got a StatusMenu with Undo, but `PATCH /api/budget-sources/:id` issued no token; contract 11 did not say that a diary-entry Undo restores all of `metadata`; and the grant, funding-source and defect transition maps were not recorded. | `budget_source` added as an Undo subject (`{ budgetSource, undo? }`, tracked `status` and `updated_at`, no events). The `metadata` sentence and the eight shared transition maps added, with which routes enforce them on the server (deposits only). Pointer added to the budget-source PATCH section. |
+| 2026-10-11 | Paperless-ngx Proxy (Environment Variables, new Filter tag subsection), `GET /api/paperless/documents` | #2210 review. `PAPERLESS_FILTER_TAG` was missing from the section's variable table, and the list endpoint said nothing about the tag. In code, when the configured tag could not be resolved (not found, lookup error or timeout), `listDocuments` logged a warning ("All documents will be shown") and returned **unfiltered** results. That broke the user-docs promise that only documents with the tag are visible (`docs/src/getting-started/configuration.md`). | Code wrong, fixed in #2210: the list fails closed with `502 PAPERLESS_ERROR` when a configured tag cannot be resolved; with no tag configured it stays unfiltered. Added the variable row, a Filter tag subsection (one table for list, by-id reads and command search), and a note plus error row on the list endpoint. Uploads are unchanged (they proceed untagged). Source of truth: `server/src/services/paperlessService.ts`. |
+| 2026-10-11 | `GET /api/paperless/documents/:id`, `…/:id/thumb`, `…/:id/preview`; `POST /api/invoices/:invoiceId/auto-itemize` (dry run) and `POST /api/invoices/auto-itemize/preview` | #2210 review, orchestrator decision. By-id reads ignored `PAPERLESS_FILTER_TAG` entirely: any document id, tagged or not, could be read, thumbnailed, previewed or sent to LLM extraction, again contradicting the "only documents with the tag are visible" promise. | Code wrong, fixed in #2210: with a filter tag configured, a document without the tag returns `404 NOT_FOUND` with the same shape as a missing document (no existence oracle), and an unresolvable tag returns `502 PAPERLESS_ERROR`. This covers every read built on the single-document fetch (`getDocument`). The 404 and 502 rows of the five endpoints were updated. Source of truth: `server/src/services/paperlessService.ts`, `server/src/routes/paperless.ts`, `server/src/services/invoiceAutoItemizeService.ts`. |
