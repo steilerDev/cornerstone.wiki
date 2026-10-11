@@ -845,10 +845,12 @@ Creating an object is a dialog over the page you are on, not a page (PLT-048, WR
 spec: Style Guide › New menu and object form). The URL stays real (`/project/work-items/new`), so deep
 links, reloads, the legacy redirects and the E2E entry points keep working.
 
-- **Dialog routes**: `DIALOG_ROUTE_IDS = ['workItemNew', 'householdItemNew', 'milestoneNew']`
-  (`client/src/navigation/dialogRoutes.ts`, pure, no React). Each has a list route behind it, read from
-  the route map's `parent` (`dialogParentRoute(id)`: `workItems`, `householdItems`, `milestones`), never
-  hard-coded. Their `<Route>` declarations stay in `App.tsx` with the **list page** as `element`, so
+- **Dialog routes**: `DIALOG_ROUTE_IDS = ['workItemNew', 'householdItemNew', 'milestoneNew',
+  'companyNew']` (`client/src/navigation/dialogRoutes.ts`, pure, no React; `companyNew` =
+  `/companies/new` since #2213). Each has a list route behind it, read from the route map's `parent`
+  (`dialogParentRoute(id)`: `workItems`, `householdItems`, `milestones`, `companies`), never
+  hard-coded. A static `/…/new` segment outranks the sibling `/…/:id` route, in React Router and in the
+  shared matcher alike. Their `<Route>` declarations stay in `App.tsx` with the **list page** as `element`, so
   `plan:check` route coverage and the legacy redirects still match; the display mapping below means they
   never render on their own.
 - **Background location in history state**: an opener pushes the create URL with
@@ -961,7 +963,7 @@ links, reloads, the legacy redirects and the E2E entry points keep working.
   | Purchase | `householdItemNew` (dialog) | — | `areaId` → area, `companyId` → vendor |
   | Invoice | `invoices` | `create=1` | `companyId` → company |
   | Offer | `invoices` | `create=1`, `kind=offer` (status `quotation`) | `companyId` → company |
-  | Company | `vendors` | `create=1` | — |
+  | Company | `companyNew` (dialog) | — | — |
   | Milestone | `milestoneNew` (dialog) | — | `date` → target date |
   | Funding source (Money only) | `budgetSources` | `create=1` | — |
   | Grant (Money only) | `budgetSubsidies` | `create=1` | — |
@@ -976,7 +978,7 @@ links, reloads, the legacy redirects and the E2E entry points keep working.
   Calendar view provides the visible date (today when shown, else the first day of the displayed month or
   week); the Gantt view provides no date; area pages arrive with story 1.11.
 - **Interim `?create=1` surfaces (`useCreateQuery`)**: until their ObjectForm schemas exist (Invoices
-  and Offers P4.9, Companies 5.10b, Funding sources and Grants the Financing page), the New menu opens the
+  and Offers P4.9, Funding sources and Grants the Financing page), the New menu opens the
   existing create UI on its list page. `useCreateQuery({ ready?, prefillKeys?, onOpen })`
   (`client/src/hooks/useCreateQuery.ts`) calls `onOpen({ kind, prefill })` once per `?create=1`
   occurrence, **on every URL change** (not only on mount, so New › Invoice works while already on
@@ -984,9 +986,20 @@ links, reloads, the legacy redirects and the E2E entry points keep working.
   `replace` (other parameters kept; no write when the URL is already clean). Pages using
   `useTableState` reserve those keys with the module-level constant `createReservedParams(prefillKeys)`.
   Invoices: the create modal or the Paperless picker (unchanged gating), `kind=offer` presets status
-  `quotation`, `companyId` presets the company. Companies: the create modal. Funding sources and Grants:
+  `quotation`, `companyId` presets the company. Funding sources and Grants:
   the inline create form, scrolled into view with its first field focused. These open in place, so
-  Cancel stays on that list.
+  Cancel stays on that list. Companies left this list in #2213: `?create=1` on `/companies` (old links)
+  is replaced (`replace`) by `/companies/new`, which opens in deep-link mode over the list.
+- **Create from a picker (`CompanyCreateProvider`, #2213)**: a company picker (`SearchPicker` with a
+  `createAction`, `show: 'noExactMatch'`, row "New company ‹text›") may sit on a page or inside a
+  `Modal` that is not an ObjectForm, so it cannot use the ObjectForm child step or a dialog route
+  without leaving its page. `CompanyCreateProvider` (rendered once by `App.tsx`, around `<Routes>` and
+  `<ObjectFormRoutes />`) exposes `RequestCompanyCreate(name) → Promise<CompanyOption | null>` through
+  `CompanyCreateContext`; pickers reach it via `useCompanyCreateAction()`. It renders the company
+  `ObjectForm` (Name pre-filled, not dirty) with no URL change and resolves with the new company on
+  Save or `null` on Cancel; it never navigates. One request at a time (a second resolves `null` at
+  once), and a host `Modal` passes `dismissible={!isCreating}` so dialogs never stack under it. It is
+  not a screen and adds no route. Without the provider (unit tests) pickers show no create row.
 - **Shortcuts**:
   - **Fallback owners**: `useKeyboardShortcuts(shortcuts, { fallback: true })` registers a fallback
     (`ShortcutRegistry.register(id, shortcuts, { fallback })`). Its handler does nothing when a
@@ -1442,3 +1455,4 @@ in place.
 | 2026-10-11 | Frontend Conventions › Dialog routes, the New menu and ObjectForm (context pre-fill, real location) | PR #2287 architect review. The section said each create route's `carries` lists exactly the keys it reads, but `diaryEntryNew` carries `areaId` as well as `date` while `DiaryEntryCreatePage` reads only `date`. It also did not say which location code inside `<Routes location={display}>` must use to build URLs: `AuthGuard` read the display location, so a signed-out deep link to a create URL got `next` = the parent list and lost the dialog and its pre-fill. | `carries` reworded: it lists the keys a route reads and may also reserve keys for a planned surface of the same route (`areaId` for the P2.3 capture screen). Added the rule that anything inside `<Routes location={display}>` that builds a URL from the requested location, `AuthGuard` included, reads the real location through `useRealLocation()` (`navigation/realLocation.ts`), so `next` keeps the full create URL. Source of truth: `client/src/navigation/realLocation.ts`, `client/src/components/AuthGuard/AuthGuard.tsx`, `shared/src/routes/routeMap.ts`. |
 | 2026-10-11 | Frontend Conventions › App shell and top bar (Search placeholders, `useFocusTrap`); new section Command search | #2211 (story 1.5). The shell section still described the desktop Search button and the compact search icon as inert placeholders, the page had no description of the command search, and `useFocusTrap` counted `[href]` elements with `tabindex="-1"` as tab stops. | Search is live in both top bars. New section documents `CommandSearchProvider`/`useCommandSearch`, the request keyed by the real location key, mount-only-while-open with the shell root `inert`, the window capture-phase ⌘K listener (`preventDefault()` on every match), the single shell `/` fallback with `data-page-search`, the history rules for item results (`replace` left unset, so the same URL replaces) and "Go to" destinations, `INTERIM_UNTIL`, abort detection by signal, 401 → `refreshAuth()`, focus return and the baseline exemption. `useFocusTrap` skips `tabindex="-1"`. Source of truth: the #2211 spec and `client/src/components/CommandSearch/`. |
 | 2026-10-11 | Frontend Conventions › App shell and top bar (More sheet, `Sheet` options), Command search (open state, same-URL close) | PR #2288 architect review. The code drops a command-search request whose key no longer matches during render, which the page did not say; the More and New sheets kept a stale open key, so Back then Forward reopened them (history entries keep their key). `Sheet` gained `hideTitle` and `contentMaxWidth`, and `Modal` `hideTitle` and `variant="palette"`, without a mention. The same-URL bullet implied the location key does not change, but React Router's same-URL replace issues a new key. | Documented the stale-key drop for the search and the sheets (the sheets' fix lands in PR #2288), the new `Sheet`/`Modal` props, and the corrected same-URL note. Source of truth: `client/src/components/AppShell/AppShell.tsx`, `client/src/components/Modal/{Sheet,Modal}.tsx`. |
+| 2026-10-11 | Frontend Conventions › Dialog routes, the New menu and ObjectForm; Areas & Trades | #2213 (P1.7). Companies were listed as an interim `?create=1` surface until 5.10b, and the New menu's Company row opened `/companies?create=1`; the section had no way to create an object from a picker outside an ObjectForm. | `companyNew` (`/companies/new`) joins `DIALOG_ROUTE_IDS` (parent `companies`); the Company row opens it as a dialog; `?create=1` on `/companies` is replaced by it. New `CompanyCreateProvider` bullet for picker create. Trade management paragraph added. |

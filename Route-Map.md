@@ -35,8 +35,8 @@ Redirects are client-side, use `replace`, carry the query string, and never chai
 
 | Measure                                  | Count |
 | ---------------------------------------- | ----- |
-| Entries                                  | 89    |
-| Pages after the change                   | 42 (31 kept or moved incl. `/` and `*`, 11 new) |
+| Entries                                  | 90    |
+| Pages after the change                   | 43 (31 kept or moved incl. `/` and `*`, 12 new) |
 | Path redirects                           | 31    |
 | Query maps                               | 11 (1 live, 10 planned) |
 | Conditional redirects                    | 5     |
@@ -50,8 +50,8 @@ deletes `interim` in the same pull request.
 
 | Stage     | Count | Meaning                                                                                                  |
 | --------- | ----- | -------------------------------------------------------------------------------------------------------- |
-| `done`    | 50    | Served exactly as the tables below say                                                                   |
-| `interim` | 15    | Served today, not yet in final form: today's page still serves it, or a one-hop redirect to today's equivalent |
+| `done`    | 57    | Served exactly as the tables below say                                                                   |
+| `interim` | 9     | Served today, not yet in final form: today's page still serves it, or a one-hop redirect to today's equivalent |
 | `planned` | 24    | Not served yet: 9 new pages, 2 repair redirects, 10 query maps, 3 conditional redirects                  |
 
 Planned query maps keep rendering today's page with the query intact until their story lands. Code can
@@ -64,18 +64,17 @@ link only to served route ids (`routeUrl()` rejects planned ones at compile time
 | `/` | Home page | redirect → `/project/overview` | P3.3 Home ([#2230](https://github.com/steilerDev/cornerstone/issues/2230)) |
 | `/project/overview` | redirect → `/` | page (today's dashboard) | P3.3 Home ([#2230](https://github.com/steilerDev/cornerstone/issues/2230)) |
 | `/project` | redirect → `/` | redirect → `/project/overview` | P3.3 Home ([#2230](https://github.com/steilerDev/cornerstone/issues/2230)) |
-| `/companies` | Companies page | redirect → `/settings/vendors` | P1.7 Companies ([#2213](https://github.com/steilerDev/cornerstone/issues/2213)) |
-| `/companies/:id` | Company page | redirect → `/settings/vendors/:id` | P1.7 Companies ([#2213](https://github.com/steilerDev/cornerstone/issues/2213)) |
-| `/settings/vendors` | redirect → `/companies` | page | P1.7 Companies ([#2213](https://github.com/steilerDev/cornerstone/issues/2213)) |
-| `/settings/vendors/:id` | redirect → `/companies/:id` | page | P1.7 Companies ([#2213](https://github.com/steilerDev/cornerstone/issues/2213)) |
-| `/budget/vendors` | redirect → `/companies` | redirect → `/settings/vendors` | P1.7 Companies ([#2213](https://github.com/steilerDev/cornerstone/issues/2213)) |
-| `/budget/vendors/:id` | redirect → `/companies/:id` | redirect → `/settings/vendors/:id` | P1.7 Companies ([#2213](https://github.com/steilerDev/cornerstone/issues/2213)) |
 | `/budget/categories` | redirect → `/settings/manage#cost-categories` | redirect → `/settings/manage?tab=budget-categories` | P1.9 Project setup ([#2215](https://github.com/steilerDev/cornerstone/issues/2215)) |
 | `/tags` | redirect → `/areas` | redirect → `/settings/manage` | P1.11 Areas index ([#2218](https://github.com/steilerDev/cornerstone/issues/2218)) |
 | `/budget/sources` | redirect → `/budget/financing#sources` | page | P4.10 Financing ([#2242](https://github.com/steilerDev/cornerstone/issues/2242)) |
 | `/budget/subsidies` | redirect → `/budget/financing#grants` | page | P4.10 Financing ([#2242](https://github.com/steilerDev/cornerstone/issues/2242)) |
 | `/project/household-items/:id/edit` | redirect → `/project/household-items/:id?edit=overview` | page | P5.5 Purchase page ([#2249](https://github.com/steilerDev/cornerstone/issues/2249)) |
 | `/household-items/:id/edit` | redirect → `/project/household-items/:id?edit=overview` | redirect → `/project/household-items/:id/edit` | P5.5 Purchase page ([#2249](https://github.com/steilerDev/cornerstone/issues/2249)) |
+
+The six Companies entries (`/companies`, `/companies/:id`, `/settings/vendors`, `/settings/vendors/:id`,
+`/budget/vendors`, `/budget/vendors/:id`) are `done` since P1.7 ([#2213](https://github.com/steilerDev/cornerstone/issues/2213)):
+the two Companies pages are served at their final URLs and the four old URLs redirect to them in one hop
+(`LIVE_REDIRECT_ROUTES`). The Company page keeps today's content until its redesign (5.10b).
 
 `/settings` is `done` since P0.12 ([#2205](https://github.com/steilerDev/cornerstone/issues/2205)): it lands on Project setup
 (`/settings/manage`), the page the sidebar's Settings opens.
@@ -164,8 +163,9 @@ conditional redirects stay planned (see ADR-038 Deviation Log).
 | `/budget/financing/sources/:id` | `/budget/financing/sources/:id` | new | Money | member | none | — | `tab` | NEW Funding source page (summary, Overview, Cost with Move, History incl. bank report events; Documents panel when Paperless is on). |
 | `/budget/financing/grants/:id` | `/budget/financing/grants/:id` | new | Money | member | none | — | `tab` | NEW Grant page: rate, eligible-costs cap, expected grant, eligible tasks and purchases (linking from the grant side), History. |
 | `/budget/invoices/:id/convert` | `/budget/invoices/:id/convert` | new | Money | member | none | — | — | NEW Convert offer to final invoice page (replaces the 108-field modal; dense cost-line table grouped by task). |
-| `/companies` | `/companies` | new | Companies | member | none | — | `q`, `sortBy`, `sortOrder`, `page`, `pageSize`, filters, `group`, `create` | NEW path for the Companies list (moved from /settings/vendors); flat A–Z by default. Interim until 5.10b (#2212): `?create=1` opens the create-company modal on the list (carried through the interim redirect); the page then removes the key (replace). |
-| `/companies/:id` | `/companies/:id` | new | Companies | member | none | **yes** | `tab` | NEW Company page (Overview, Work, Payments, Site diary, History). **Permanent** once the vCard writer emits it (story 0.10). |
+| `/companies` | `/companies` | new | Companies | member | none | — | `q`, `sortBy`, `sortOrder`, `page`, `pageSize`, filters, `create`, `trades` | Companies list (moved from /settings/vendors), flat A–Z; Trade chips filter (`tradeId`, inside filters). `?trades=1` opens the Trades sheet (Back closes it). `?create=1` (old links, New-menu bookmarks) is replaced by the New company dialog, `/companies/new`, in deep-link mode. #2213. |
+| `/companies/new` | `/companies/new` | new | Companies | member | none | — | — | Opens the New company dialog (ObjectForm) over the page you came from, or over the Companies list on a deep link (Architecture › Dialog routes). #2213. |
+| `/companies/:id` | `/companies/:id` | new | Companies | member | none | **yes** | `tab` | Company page, served since #2213 with today's content; the redesign (Overview, Work, Payments, Site diary, History) is 5.10b. **Permanent** (vCard URL). |
 | `/areas` | `/areas` | new | Areas | member | none | — | — | NEW Areas index (tree with counts; the one home for managing areas); sidebar secondary group. |
 | `/areas/:id` | `/areas/:id` | new | Areas | member | none | — | — | NEW Area page (sections Now & next here, Latest from the site, Companies here, Rooms, Cost; each links into its filtered home list). |
 | `/history` | `/history` | new | History | member | none | — | `q`, `type`, `object`, `dateFrom`, `dateTo`, `include` | NEW History: all system events (filters type, object, date; include diary entries); sidebar secondary group. |
@@ -267,3 +267,4 @@ query map, used by both the router and `resolveLocation`. The planned `/diary?fi
 | 2026-10-10 | Query maps, Summary, Rollout stage | #2201 left `/schedule?view=calendar` on the path redirect (`/schedule/gantt?view=calendar`, the Schedule view) and its note promised the Calendar mapping; no query map was live and the page did not say whether a map carries the key it matched. | #2202: added the first live query map `/schedule?view=calendar` → `/schedule/calendar` (`stage: done`), and the rule "query maps consume their matched keys". Counts updated (89 entries, 49 done, 11 query maps). |
 | 2026-10-10 | Rollout stage | `/settings` was `interim` (one hop to `/settings/profile`, Account) while the sidebar still had no Settings link to Project setup. | #2205 (P0.12): `stage: done`, `interim` removed; `/settings` lands on `/settings/manage` in one hop. Counts updated (50 done, 15 interim). Interim Money views in NavConfig recorded under Interim targets. |
 | 2026-10-11 | Pages kept, New pages | The three `/…/new` dialog routes carried no query and said the dialog opens over the list only; `/budget/invoices` did not carry the New menu's `kind`/`companyId`, and `/companies` did not carry `create`. | #2212 (P1.6): `carries` set to exactly the keys each target reads (task `areaId`; purchase `areaId`, `companyId`; milestone `date`; invoices `+ kind, companyId`; companies `+ create`), in `routeMap.ts` and `routemap.json` alike. Dialogs open over the page you came from (Architecture › Dialog routes). |
+| 2026-10-11 | Summary, Rollout stage, New pages | #2213 (P1.7) served the Companies pages. The six Companies entries were `interim`; the list carried `group` for a "group by Trade" that the story dropped (the Trade chips filter instead), lacked `trades` for the Trades sheet, and there was no create URL for the company ObjectForm. | Six entries `done` (`interim` removed), new dialog route `companyNew` (`/companies/new`, parent `companies`); `/companies` carries `create` and `trades`, not `group`. Counts updated (90 entries, 57 done, 9 interim). |
