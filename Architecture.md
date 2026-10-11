@@ -641,8 +641,9 @@ hard-codes a parent, a section name or a path.
 #### App shell and top bar (#2206, #2207)
 
 The shell has two layouts, switched at 1024 px. **From 1024 px**: the sidebar and the desktop top bar
-(breadcrumb row on the left; Search and the attention bell, inert `aria-disabled` placeholders
-until story 1.5 and the attention story; the New menu, live since #2212; the user menu on the right). **Below 1024 px** (phones
+(breadcrumb row on the left; Search, live since #2211 (see Command search); the attention bell, an
+inert `aria-disabled` placeholder until the attention story; the New menu, live since #2212; the user
+menu on the right). **Below 1024 px** (phones
 and tablets alike, no separate rail): the compact top bar, the bottom bar and the More sheet. There is
 no drawer, no floating menu button and no overlay.
 
@@ -673,7 +674,7 @@ no drawer, no floating menu button and no overlay.
 - **Compact top bar** (`TopBar variant="compact"`): the breadcrumb slot (holding the compact Back link,
   see Page identity › Placement), the house name (`HouseNameProvider`, else the product name), shown
   only while the slot is empty (`.slotCompact:has(> *) + .houseName`), the page title, and a search icon
-  (inert until story 1.5). The title is the page's h1 text once that h1 has scrolled up under the bar
+  (opens the full-screen command search, #2211). The title is the page's h1 text once that h1 has scrolled up under the bar
   (`useScrolledPastHeading`, `client/src/hooks/`: an `IntersectionObserver` on the `main` h1, re-attached
   by a `MutationObserver` when the h1 changes, reset per `location.key`); it is `aria-hidden` because the
   h1 already names the page. There is no avatar, New or bell below 1024 px: the More sheet holds the user
@@ -728,8 +729,10 @@ no drawer, no floating menu button and no overlay.
   (`document.activeElement` at mount), then `returnFocusRef`, then `focusPageHeading()`, never `<body>`.
 - **`useFocusTrap`** (`client/src/components/Modal/useFocusTrap.ts`, with `getFocusableElements`): the
   one focus-trap implementation, shared by `Modal` and `Sheet`. While `active`, `Escape` calls the
-  latest `onEscape` and `Tab`/`Shift+Tab` wrap inside the container; disabled controls are skipped. A
-  new dialog-like surface uses it instead of its own keydown loop.
+  latest `onEscape` and `Tab`/`Shift+Tab` wrap inside the container; disabled controls and elements
+  whose `tabindex` attribute is `-1` are skipped (#2211: a `[href]` with `tabindex="-1"`, such as a
+  command-search result anchor, would otherwise become the trap's last element and Tab would leave the
+  dialog). A new dialog-like surface uses it instead of its own keydown loop.
 - **`NavAnchor`** (`client/src/navigation/NavAnchor.tsx`): a real `<a>` (middle click and copy link
   work) built with `useHref` + `useLinkClickHandler`, with optional `replace`, `state` (history state
   passed to the navigation; the New sheet uses it for origin and dialog background) and an `onNavigate`
@@ -988,6 +991,112 @@ links, reloads, the legacy redirects and the E2E entry points keep working.
 - **Behind the dialog**: the page is hidden from assistive technology by the container's `aria-modal`
   and focus trap, not by `inert` (the host sits outside `AppShell`). The New sheet, which lives in
   `AppShell`, marks `.shellColumn` `inert` like the More sheet.
+
+#### Command search (#2211, EPIC-21)
+
+One search field for the whole app (WRK-069; visual spec: [Style Guide › Command search](Style-Guide#command-search-2211);
+API: API Contract › EPIC-21 contract 6, `GET /api/search`). It finds objects through the server and
+places ("Go to") through NavConfig and the glossary, client-side.
+
+- **Components** (`client/src/components/CommandSearch/`):
+  - `CommandSearchContext.tsx`: `CommandSearchProvider`, `useCommandSearch()` (`available`, `isOpen`,
+    `open({ query?, returnFocusRef? })`, `close`, `toggle`), the ⌘K listener, the shell `/` fallback and
+    `usePaperlessBaseUrl()` (the Paperless browser URL, fetched lazily once per shell; errors give
+    `null`). Outside a provider the hook returns a detached no-op API with `available: false`, like
+    `useCreateMenu()`. The context module **never imports the host** (`CommandSearch.tsx`), so a
+    consumer such as `TopBar` or `DataTable` does not pull the palette into its import closure.
+  - `CommandSearch.tsx` (the host), `CommandSearchBody.tsx` (input row and listbox, exported as two
+    parts), `SearchResultRow.tsx`, `HighlightedText.tsx` (ranges from `findMatchRanges` in
+    `client/src/lib/searchHighlight.ts`: fold-aware, mapped back to the original string),
+    `useCommandSearchQuery.ts` (request state), `commandSearchModel.ts` (pure: option order and ids,
+    line-2 parts, label fallbacks, destination href and `replace`) and `SearchEverywhereRow.tsx` (the
+    list-field row). Only `CommandSearch` counts as a shared component in the pattern baseline; the other
+    files live inside its folder.
+- **Open state and lifetime**: `AppShell` owns the request, `{ key, query, returnFocusRef? } | null`,
+  keyed by the real location key (`useRealLocationKey()`), and derives
+  `searchOpen = request !== null && request.key === realKey`. As with the More sheet and the New menu,
+  this is derived state, not an effect: **every real navigation closes the search**, whether a result
+  click, a sidebar or breadcrumb link, or browser Back. Opening and closing never touch history, so Back
+  from an open search closes it by navigating back. `CommandSearchProvider` sits inside
+  `CreateMenuProvider`, and `open()` closes the desktop New panel first.
+- **Mounted only while open**: the host renders only while `searchOpen`. A closed search has no DOM; its
+  query and pending requests go with it (`useCommandSearchQuery` aborts every request and clears every
+  timer on unmount), and the next open starts empty unless `open({ query })` pre-fills it.
+- **Containers**: from 1024 px (`wide`, AppShell's `TOP_BAR_MEDIA_QUERY` result) a `Modal`
+  `variant="palette"` with `hideTitle` (the title stays as the accessible name, visually hidden); below
+  1024 px a `Sheet variant="fullScreen" hideTitle` with the input in `headerStart` and the results as the
+  body. One of the two is mounted, never hidden with CSS. The query state lives in the host **above** the
+  container, so resizing across 1024 px keeps the query and the results; a layout effect refocuses the
+  input by id after the switch (the ObjectForm pattern).
+- **Background `inert`**: while the search is open `AppShell`'s root `div` gets `inert`, and the host
+  renders **after** that `div` as its sibling (the `Sheet` is not portaled, so inside the root it would be
+  inert itself). The page's own list field is unreachable while the search is open, so a screen never
+  has two live search fields (AC7). `.shellColumn` keeps its own `inert` for the More and New sheets.
+- **No stacking**: `open()` and ⌘K do nothing while another `[aria-modal="true"]` exists (ObjectForm, a
+  confirm, a picker modal, a sheet). The search never opens over a dialog.
+- **⌘K / Ctrl K**: one `keydown` listener on `window` in the **capture** phase, registered by the
+  provider. It matches `(metaKey || ctrlKey) && !altKey && !shiftKey && key.toLowerCase() === 'k'`,
+  ignoring `repeat` and `isComposing`, on every platform (the top-bar buttons declare
+  `aria-keyshortcuts="Control+K Meta+K"`). While open it closes the search; while closed, with no other
+  modal, it opens it; both call `preventDefault()`. It works while focus is in a text field. Capture on
+  `window` is required: a field that calls React `stopPropagation()` on keydown (`DiaryFilterBar`) stops
+  native propagation at the React root, so a bubbling `document` listener never sees the key.
+  `useKeyboardShortcuts` is not used for ⌘K because it ignores modified keys and editable targets.
+- **`/` and `data-page-search`**: the shell registers `/` once, as a **fallback** shortcut
+  (`useKeyboardShortcuts(…, { fallback: true })`). It focuses and selects the page's own list field (the
+  visible element marked `data-page-search`: the `DataTable` toolbar field and `DiaryFilterBar`), and
+  opens the search when there is none. A page marks at most one field `data-page-search`, and pages no
+  longer register `/` themselves. `WorkItemsPage` and `MilestonesPage` build their `?` help from
+  `useShortcutRegistry()?.snapshot()`, so the shell's `/` and `n` rows stay listed.
+- **`n` owners** (mechanism unchanged, see Dialog routes › Shortcuts): the shell's fallback `n` opens the
+  New menu; Tasks, Milestones, Purchases, Companies, Invoices and Site diary own a page `n` that opens
+  their own create surface and wins there.
+- **"Search everywhere" from a list field**: `SearchEverywhereRow` under a list's search input calls
+  `open({ query, returnFocusRef: <the list field> })`. `DataTable` takes `searchEverywhere` (default
+  `true`; `UserManagementPage` passes `false`); `DiaryFilterBar` renders the row too. Picker modals
+  (`DocumentBrowser` inside a picker) get no row, because the search never opens over a modal.
+- **Results and history** (refines Page identity › History rules):
+  - item results are `NavAnchor`s whose `href` comes from `searchResultTarget()` (the route map's
+    `routeUrl()`, never a string from the response). They **push** with `state={useOriginState()}`, so the
+    object page shows "Back to ‹origin›";
+  - "Go to" destinations follow the **sidebar rule**: `replace` when the current page is its section's
+    entry or a view (`active.exact`) **and** the destination resolves to the same section
+    (`resolveNavActive(pathnameOf(href), sections)?.sectionId === active.sectionId`), otherwise push.
+    `commandSearchModel` computes it from AppShell's `active` and `sections`;
+  - external (Paperless) rows and modified or middle clicks do not navigate in-app and keep the search
+    open;
+  - when a result's target equals the current location, the host also calls `onClose()` itself.
+- **Destinations**: `findSearchDestinations(query, ctx, labelOf)`
+  (`client/src/navigation/searchDestinations.ts`) matches NavConfig labels, glossary canon, German forms
+  and `formerly` aliases from the first character. NavConfig entries pass through `navSections(ctx)`, so
+  unserved, admin-only and Paperless-gated places never appear, and interim NavConfig views follow their
+  `interimUntil`. Glossary terms without a NavConfig entry come from `TERM_EXTRAS` (a route plus an
+  optional preset filter, e.g. Paid → Invoices with `status=paid`). Extras that stand in for a planned
+  page are listed in `INTERIM_UNTIL` with the route that replaces them (`Area` → `areas`, `History` →
+  `history`) and drop out once that route is served, so a term never appears twice; the story that serves
+  such a route deletes its extra and its `INTERIM_UNTIL` entry. A destination from NavConfig carries
+  `labelKey` and is labelled `t(labelKey)`; any other uses the term's glossary form (`chip ?? singular`)
+  in the UI language.
+- **Requests** (`useCommandSearchQuery`): 250 ms trailing debounce (immediate for a pre-filled query,
+  Retry and Show more); one `AbortController` per request, the previous one aborted; a response whose
+  `query` differs from the current trimmed query is dropped, and stale responses are never
+  auto-activated. **A cancelled request is detected with `controller.signal.aborted`, never
+  `err.name`**: `apiClient` wraps every fetch rejection, `AbortError` included, in `NetworkError`. Below
+  `SEARCH_QUERY_MIN_LENGTH` (2) nothing is sent and only destinations show.
+- **Session expiry**: `apiClient` has no global 401 handling. A `401` from `GET /api/search` calls
+  `useAuth().refreshAuth()`; the user becomes `null`, `AuthGuard` redirects to login with `next`, and the
+  shell (and the search with it) unmounts. The error state shows in the meantime.
+- **Focus**: initial focus is the input (`initialFocusRef`). On dismissal focus returns through
+  `useFocusRestore`; when opened with `returnFocusRef`, `skipOpenerRef` starts `true`, so the list field
+  wins over the row button that opened the search. On choosing a result the host nulls the return target,
+  sets `skipOpenerRef` and calls `focusPageHeadingWhenReady()` before the navigation, so focus lands on the
+  destination `h1`, never on `<body>`. Options are never tab stops (`tabindex="-1"`, driven by
+  `aria-activedescendant`), which is why `useFocusTrap` skips `tabindex="-1"` (App shell › `useFocusTrap`).
+- **Pattern baseline**: `plan/restructure/scripts/build-baseline.mjs` exempts `components/CommandSearch/`
+  from search-field counting, like `components/SearchPicker/` and `*Picker*.tsx`. The combobox is the
+  one global search field and sits in the shell's import closure, so counting it would raise
+  `screens.shell.searchFields`. `SearchEverywhereRow` is a button, so no page's `searchFields` rises, and
+  rows render through `NavAnchor`, so the shell adds no click-count destinations.
 
 #### Grammar foundations: status changes and confirmations (#2209, EPIC-21)
 
@@ -1301,3 +1410,4 @@ in place.
 | 2026-10-10 | Frontend Conventions › Grammar foundations; Undo snapshots | PR #2285 review round 1. The rule said status changes use StatusMenu with no exception, but create forms (and diary drafts, which are captures not yet created) legitimately set an initial status; the map list lacked grants, funding sources and defects; the Undo paragraph counted seven routes. | Rule narrowed to existing records (create forms and drafts may set an initial status; saved-record edit forms carry no status field). Grant, funding-source and defect maps listed; eight routes (funding sources added). |
 | 2026-10-11 | Frontend Conventions › Page identity (title ordering, history rules), App shell and top bar (New placeholder, bottom bar ＋ slot, `Sheet`, `NavAnchor`, `OverflowMenu`, shortcut registry); new section Dialog routes, the New menu and ObjectForm | #2212 (story 1.6). The page described create flows as pages (`/…/new` rendering a create page whose Cancel replaces with the origin), the top-bar New as an inert placeholder, the ＋ slot as a link to `/diary/new`, `Sheet` as bottom-only, and the shortcut snapshot as plain last-wins. | New section documents the dialog-route mechanism (history-state background, `Routes location={display}`, `readBackground` through `safeAppPath`, Cancel/Save/Back history, the POP hold for "Discard changes?"), `CreateMenu`, `ObjectForm`, context pre-fill and `useCreateQuery`. Create Cancel over a background is `navigate(-1)`; New is live; ＋ opens the New sheet; `Sheet` gains `variant="fullScreen"` and the shared `useFocusRestore`; `NavAnchor` gains `state`, `OverflowMenu` gains `controlRef`; fallback shortcuts lose to page shortcuts and shortcuts are off while a modal is open. |
 | 2026-10-11 | Frontend Conventions › Dialog routes, the New menu and ObjectForm (context pre-fill, real location) | PR #2287 architect review. The section said each create route's `carries` lists exactly the keys it reads, but `diaryEntryNew` carries `areaId` as well as `date` while `DiaryEntryCreatePage` reads only `date`. It also did not say which location code inside `<Routes location={display}>` must use to build URLs: `AuthGuard` read the display location, so a signed-out deep link to a create URL got `next` = the parent list and lost the dialog and its pre-fill. | `carries` reworded: it lists the keys a route reads and may also reserve keys for a planned surface of the same route (`areaId` for the P2.3 capture screen). Added the rule that anything inside `<Routes location={display}>` that builds a URL from the requested location, `AuthGuard` included, reads the real location through `useRealLocation()` (`navigation/realLocation.ts`), so `next` keeps the full create URL. Source of truth: `client/src/navigation/realLocation.ts`, `client/src/components/AuthGuard/AuthGuard.tsx`, `shared/src/routes/routeMap.ts`. |
+| 2026-10-11 | Frontend Conventions › App shell and top bar (Search placeholders, `useFocusTrap`); new section Command search | #2211 (story 1.5). The shell section still described the desktop Search button and the compact search icon as inert placeholders, the page had no description of the command search, and `useFocusTrap` counted `[href]` elements with `tabindex="-1"` as tab stops. | Search is live in both top bars. New section documents `CommandSearchProvider`/`useCommandSearch`, the request keyed by the real location key, mount-only-while-open with the shell root `inert`, the window capture-phase ⌘K listener, the single shell `/` fallback with `data-page-search`, the history rules for item results and "Go to" destinations, `INTERIM_UNTIL`, abort detection by signal, 401 → `refreshAuth()`, focus return and the baseline exemption. `useFocusTrap` skips `tabindex="-1"`. Source of truth: the #2211 spec and `client/src/components/CommandSearch/`. |

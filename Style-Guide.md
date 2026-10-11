@@ -1206,7 +1206,7 @@ From 1024px the shell top bar (#2206) hosts this row and the page does not rende
 
 ### Command search (#2211)
 
-**Status**: specified for #2211 (full spec: comment on issue #2211). New shared component `CommandSearch` (in `allowedAdditions`); `Modal` gains `variant="palette"`, `Sheet` gains `variant="fullScreen"` (+ `hideTitle`, `headerStart`), `AreaBreadcrumb` gains `variant="path"`. Reuse: `Badge` via `useStatusBadgeVariants`, `Skeleton` (inside `aria-hidden`), `Spinner`, `EmptyState`, `FormError`, `NavAnchor`.
+**Status**: specified for #2211 (full spec: comment on issue #2211). New shared component `CommandSearch` (in `allowedAdditions`); `Modal` gains `variant="palette"`, `Sheet` gains `variant="fullScreen"` (+ `hideTitle`, `headerStart`), `AreaBreadcrumb` gains `variant="path"`. Reuse: `Badge` via `useStatusBadgeVariants`, `Skeleton` (inside `aria-hidden`), `Spinner`, `EmptyState`, `FormError`, `NavAnchor`. Mechanics (open state, ⌘K and `/` handling, history, focus, 401): [Architecture › Command search](Architecture#command-search-2211-epic-21).
 
 **Surface.** From 1024px a centred palette dialog (`min(40rem, 100vw - 2rem)`, `--radius-lg`, `--shadow-xl`, upper third of the screen); below 1024px (tablets included) a full-screen `Sheet` with the input in its 56px header and the Close X at the end. The two are mounted conditionally, never hidden with CSS. The body is mounted only while open and the page behind is `inert`, so a screen has one search field (the top bar trigger is a button). No recent searches; the query clears on close unless a list field prefills it.
 
