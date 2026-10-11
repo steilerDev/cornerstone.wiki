@@ -196,6 +196,19 @@ The database connection lifecycle is managed by a Fastify plugin (`server/src/pl
 
 The plugin is registered first in the Fastify app to guarantee the database is available before any route handler executes. If migrations fail, the plugin throws and the server does not start.
 
+#### SQL functions
+
+`server/src/db/sqlFunctions.ts` (`registerSqlFunctions`) registers two deterministic application-defined
+SQL functions on the better-sqlite3 connection: `fold(text)`, the case-, accent- and German-digraph-
+insensitive search form, and `digits(text)`, the digits of a phone number. The db plugin calls it right
+after opening the connection, so every app query can use them; both return `NULL` for `NULL`. They exist
+only on connections that register them: every test that queries with them must call
+`registerSqlFunctions` on its own connection, and they must never appear in a migration, view, index or
+`CHECK` (the migration runner and the backup validator open connections without them). The same fold runs
+client-side as `foldSearchText` from `@cornerstone/shared` (`shared/src/lib/searchFold.ts`), the single
+definition both sides call. Search (API Contract › EPIC-21 contract 6) uses them with `LIKE` over full
+scans, with no FTS index.
+
 ### Error Handling
 
 All API errors are handled by a centralized Fastify error handler plugin ([ADR-009](ADR-009-API-Error-Handling-Strategy)). The pattern works as follows:
@@ -366,7 +379,7 @@ client/src/i18n/
 
 **Error translation:** Server error messages remain English. The client translates `ErrorCode` values to display messages using the `errors` translation namespace.
 
-**Union-derived keys (#2029):** A string-literal union that must be enumerated at runtime is declared as an `as const` tuple, with the type derived from it so the two cannot drift (`export const SOURCE_REPORT_TYPES = [...] as const; export type SourceReportType = (typeof SOURCE_REPORT_TYPES)[number]`; likewise `BUDGET_SOURCE_TYPES`, `INVOICE_STATUSES`, `ATTACHMENT_TYPES`). The tuple lives in `@cornerstone/shared` when the server also uses the union, and is client-local when only the client enumerates it (`REPORT_SKIP_REASONS` in `client/src/lib/reportContent/types.ts`). Any translation key built from a union member goes through a key set in the `I18N_UNION_KEYS` registry in `client/src/i18n/unionKeys.ts` (`set.key(member)` returns `${prefix}.${member}`), never through a template-literal key at the call site. `client/src/i18n/templateLiteralKeys.test.ts` scans `client/src` for template-literal `t()` keys and fails on any match outside its explicit allow-list of non-union sites, so a new union key built by template literal is caught at test time (#2136). The factory is module-private, so every key set lives in the registry, and `unionKeys.test.ts` iterates the registry against every locale: adding a union member without a translation fails a test instead of rendering a raw key (in the report PDFs, to a bank). The module is pure data with no i18next import, so it respects the injection-only locale contract of [ADR-034](ADR-034-Client-Side-Report-PDF-Generation): consumers pass `set.key(member)` to their own injected or hook-provided `t()`. Each status vocabulary has exactly one canonical key set in the `common` namespace (`statusVocabulary.*`, #2192), whose labels are the glossary v1 words; the domain glossary is read through `client/src/i18n/glossary.ts`, whose former names are the client-side search aliases of API-Contract planned contract 6.
+**Union-derived keys (#2029):** A string-literal union that must be enumerated at runtime is declared as an `as const` tuple, with the type derived from it so the two cannot drift (`export const SOURCE_REPORT_TYPES = [...] as const; export type SourceReportType = (typeof SOURCE_REPORT_TYPES)[number]`; likewise `BUDGET_SOURCE_TYPES`, `INVOICE_STATUSES`, `ATTACHMENT_TYPES`). The tuple lives in `@cornerstone/shared` when the server also uses the union, and is client-local when only the client enumerates it (`REPORT_SKIP_REASONS` in `client/src/lib/reportContent/types.ts`). Any translation key built from a union member goes through a key set in the `I18N_UNION_KEYS` registry in `client/src/i18n/unionKeys.ts` (`set.key(member)` returns `${prefix}.${member}`), never through a template-literal key at the call site. `client/src/i18n/templateLiteralKeys.test.ts` scans `client/src` for template-literal `t()` keys and fails on any match outside its explicit allow-list of non-union sites, so a new union key built by template literal is caught at test time (#2136). The factory is module-private, so every key set lives in the registry, and `unionKeys.test.ts` iterates the registry against every locale: adding a union member without a translation fails a test instead of rendering a raw key (in the report PDFs, to a bank). The module is pure data with no i18next import, so it respects the injection-only locale contract of [ADR-034](ADR-034-Client-Side-Report-PDF-Generation): consumers pass `set.key(member)` to their own injected or hook-provided `t()`. Each status vocabulary has exactly one canonical key set in the `common` namespace (`statusVocabulary.*`, #2192), whose labels are the glossary v1 words; the domain glossary is read through `client/src/i18n/glossary.ts`, whose former names are the client-side search aliases of API-Contract EPIC-21 contract 6 (`findSearchDestinations`, #2210).
 
 **Context tree:**
 

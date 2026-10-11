@@ -11288,7 +11288,7 @@ interface BackupSchedulerStatusResponse {
 
 ## EPIC-21 (UX restructure): Planned contracts
 
-> **Status: Planned — EPIC-21 (UX restructure, [#2190](https://github.com/steilerDev/cornerstone/issues/2190)). Only the entries marked "Implemented" (4, 11, 19) exist; the rest do not exist yet.** Each entry
+> **Status: Planned — EPIC-21 (UX restructure, [#2190](https://github.com/steilerDev/cornerstone/issues/2190)). Only the entries marked "Implemented" (4, 6, 11, 19) exist; the rest do not exist yet.** Each entry
 > is replaced by its final, implemented specification in the story that ships it (and the "Planned" marker
 > removed). Story ids are the plan's ids (`plan/restructure`); the matching GitHub issue numbers are on
 > the EPIC-21 epic. Design records: [ADR-038](ADR-038-Information-Architecture-v2) (routes, navigation),
@@ -11311,7 +11311,7 @@ interface BackupSchedulerStatusResponse {
 | 3   | `POST /api/schedule` with `overrides`                            | additive request  | 5.3               | yes |
 | 4   | Timeline and work-item lists: `isLate`, planned vs projected dates | additive fields + engine semantics | 0.8 | yes |
 | 5   | Diary entry rules                                                | changed validation + new lookup | 2.1 | yes |
-| 6   | `GET /api/search`                                                | new endpoint      | 1.4               | yes |
+| 6   | `GET /api/search` (command search) — implemented (#2210)         | new endpoint      | 1.4               | yes |
 | 7   | `PATCH /api/photos/tags` (bulk area/orientation tags)            | new endpoint      | 2.7               | yes |
 | 8   | Companies list fields on `GET /api/vendors`                      | additive fields   | 1.7, 4.12         | yes |
 | 9   | `GET /api/integrations/status` (admin)                           | new endpoint      | 1.10              | yes |
@@ -11589,53 +11589,150 @@ the `400` cases above.
 
 ---
 
-### 6. `GET /api/search` — Planned (story 1.4) 🔒
+### 6. `GET /api/search` — Implemented (#2210, story 1.4) 🔒
 
-One aggregator for the command search.
+One read-only aggregator for the command search (the search UI is #2211). It searches every household
+object type at once and returns a bounded, ranked group per type.
 
-**Query:** `q` (required, 2–100 characters after trimming), `types` (optional, comma-separated subset of
-the group types below), `limit` (per group, default 5, max 20).
+Shared types (`shared/src/types/search.ts`): `SEARCH_RESULT_TYPES`, `SearchResultType`,
+`SEARCH_MATCHED_FIELDS`, `SearchMatchedField`, `SEARCH_QUERY_MIN_LENGTH` (2), `SEARCH_QUERY_MAX_LENGTH`
+(100), `SEARCH_DEFAULT_LIMIT` (5), `SEARCH_MAX_LIMIT` (20), `SearchAreaRef`, `SearchParentRef`,
+`SearchResultItem`, `SearchGroupStatus`, `SearchGroup`, `SearchResponse`, `SearchQuery`. The fold is
+`foldSearchText` (with `searchDigits`) in `shared/src/lib/searchFold.ts`.
 
-**Matching:** case- and umlaut-folded substring match. A deterministic SQLite function `fold(text)` is
-registered on the better-sqlite3 connection (db plugin): lower-case, `ä→a`, `ö→o`, `ü→u`, `ß→ss`, and the
-digraphs `ae→a`, `oe→o`, `ue→u`, so "Müller", "Mueller" and "muller" fold alike and "fussboden" finds
-"Fußboden". The query is folded the same way; `LIKE` wildcards in it are escaped. Full scans are
-acceptable at this scale (no FTS index; revisit only if a search exceeds 200 ms on a realistic dataset).
+**Auth required**: yes (member or admin). No searched object is admin-only.
 
-**Response 200:**
+**Query parameters:**
+
+| Parameter | Type    | Required | Rules |
+| --------- | ------- | -------- | ----- |
+| `q`       | string  | yes      | 2–100 characters **after trimming**, else `400 VALIDATION_ERROR` (`details.q`). |
+| `types`   | string  | no       | Comma-separated group types (below). Entries are trimmed, empties dropped, duplicates removed. Any unknown value → `400 VALIDATION_ERROR` with `details.unknownTypes: string[]`. Absent or empty = all types. |
+| `limit`   | integer | no       | Items per group, 1–20, default 5. Outside that range or not an integer → `400 VALIDATION_ERROR` (schema). |
+
+Unknown query parameters are dropped silently (AJV `removeAdditional`), not rejected.
+
+**Groups:**
+
+- The response has one group per requested type, always in this fixed order: `work_item`, `milestone`,
+  `household_item`, `invoice`, `vendor`, `diary_entry`, `area`, `budget_line`, `paperless_document`. The
+  order of `types` in the request does not change it.
+- A group with no matches is still present (`total: 0`, `items: []`).
+- `paperless_document` is **omitted** when Paperless is not configured, and no outbound call is made, even
+  when `types` names it (`types=paperless_document` then returns `groups: []`, not an error).
+- `status` is `"ok"`, or `"unavailable"` for the Paperless group only: an upstream error or the 3 s
+  timeout. An unavailable group has `total: 0` and `items: []` and never fails the request.
+- `total` counts every match before `limit`.
+
+**Response 200** (synthetic values):
 
 ```json
 {
   "query": "muller",
   "groups": [
+    { "type": "work_item", "total": 0, "status": "ok", "items": [] },
     { "type": "vendor", "total": 2, "status": "ok",
-      "items": [{ "id": "v-1", "label": "Company A", "sublabel": "Drywall", "matchedField": "name",
-                  "phone": "+49 000 000000", "areaPath": null, "parent": null }] },
+      "items": [{ "id": "v-1", "label": "Company A", "sublabel": "Drywall", "matchedField": "contactName",
+                  "status": null, "kind": null, "date": null, "phone": "+XX XXX XXXXXX",
+                  "areaPath": null, "parent": null }] },
     { "type": "paperless_document", "total": 0, "status": "unavailable", "items": [] }
   ]
 }
 ```
 
-| Group `type` | Fields searched | Notes |
+`query` is the trimmed `q`.
+
+**`SearchResultItem` fields** (every field is always present; unused ones are `null`):
+
+| Field | Type | Meaning |
 | --- | --- | --- |
-| `work_item` | title, description | `areaPath` set |
-| `milestone` | title, description | |
-| `household_item` | name, description | `areaPath` set |
-| `invoice` | invoice number, notes, the company's name | offers included (`sublabel` names the kind) |
-| `vendor` | name, trade name, phone, email, contact persons' names, phones, emails | `phone` = company phone, else the first contact person's |
-| `diary_entry` | title, body (manual, saved entries only) | |
-| `area` | name, description | `areaPath` = ancestors |
-| `budget_line` | description | `parent` = the owning work item or household item |
-| `paperless_document` | Paperless full-text search (only when configured) | proxied; a failure or timeout (3 s) sets `status: "unavailable"`, never fails the request |
+| `id` | string | The object id. Milestone and Paperless ids (integers) are stringified. |
+| `label` | string \| null | The object's own name (see the group table). `null` for an invoice without a number or a diary entry without a title; the client supplies the fallback. |
+| `sublabel` | string \| null | Raw data only, never UI words: the company name for invoices, the trade name for companies; otherwise `null`. |
+| `matchedField` | `SearchMatchedField` | The first matching field, in the per-group order of the group table. |
+| `status` | string \| null | The object's raw status enum. Set for `work_item`, `household_item` and `invoice` (for invoices, `quotation` is an offer); otherwise `null`. The server never sends UI words for it. |
+| `kind` | string \| null | The diary `entryType`; otherwise `null`. |
+| `date` | string \| null | ISO date: invoice date, milestone target date, diary entry date, Paperless created date; otherwise `null`. |
+| `phone` | string \| null | Companies only: the company phone if non-blank, else the first contact person's phone (by `created_at`, then `id`); otherwise `null`. |
+| `areaPath` | `{ id, name }[]` \| null | Root first. `work_item`, `household_item`: the item's area chain including its own area, `null` when it has no area. `area`: the ancestors only (the area itself is the `label`), `[]` for a root area. Otherwise `null`. |
+| `parent` | `{ type, id, label }` \| null | `budget_line` only; `type` is `work_item`, `household_item` or `invoice`. A work-item cost line names its work item and a purchase cost line its purchase. An orphan work-item cost line ([ADR-030](ADR-030-Orphan-Budget-Lines-And-Origin-Column)) names its linked invoice, else `parent` is `null`. `label` is the work item title, the purchase name, or the invoice number (else the company name). |
 
-- Items carry entity type and id only; the client builds URLs with the route map's `routeUrl()`
-  (ADR-038), never from strings in the response.
-- **Glossary aliases and destinations** ("Gantt" → Schedule, former names) are matched **client-side**
-  from NavConfig and the glossary; the server does not know UI labels.
+**`matchedField` values:** `title`, `description`, `name`, `invoiceNumber`, `notes`, `companyName`,
+`tradeName`, `phone`, `email`, `contactName`, `contactPhone`, `contactEmail`, `body`, `fullText`.
 
-**Errors:** `400 VALIDATION_ERROR` (missing or too short/long `q`, unknown `types` value).
-**Security:** read-only across all entity types; parameterised queries only; the Paperless call reuses
-the existing proxy and never exposes the token.
+| Group `type` | Fields searched, in `matchedField` order | `label` | Other fields set |
+| --- | --- | --- | --- |
+| `work_item` | `title`, `description` | title | `status`, `areaPath` |
+| `milestone` | `title`, `description` | title | `date` (target date) |
+| `household_item` | `name`, `description` | name | `status`, `areaPath` |
+| `invoice` | `invoiceNumber`, `notes` (shown as the description), `companyName`. All statuses, offers (`quotation`) included | invoice number | `sublabel` (company), `status`, `date` |
+| `vendor` | `name`, `tradeName`, `phone`, `email`, then the contact persons' `contactName`, `contactPhone`, `contactEmail` | name | `sublabel` (trade), `phone` |
+| `diary_entry` | `title`, `body`. Manual, saved entries only: drafts (of every author) and automatic entries are excluded | title | `kind`, `date` |
+| `area` | `name`, `description` | name | `areaPath` (ancestors) |
+| `budget_line` | `description`. Work-item and purchase cost lines; a line without a description never matches | description | `parent` |
+| `paperless_document` | `fullText`: Paperless full-text search, only when configured | title | `date` (created) |
+
+**Matching:** a case-, accent- and German-digraph-insensitive substring match. The deterministic SQLite
+function `fold(text)` is registered on every app connection (Architecture › Database › SQL functions),
+and the query is folded the same way by `foldSearchText`. The fold, in this order:
+
+1. Unicode NFD;
+2. lower-case (this turns `ẞ` into `ß`, so it must come before step 3);
+3. `ß → ss`;
+4. strip combining marks (U+0300–U+036F), so `ä → a`, `é → e`;
+5. `ae → a`, `oe → o`, `ue → u`.
+
+So "Müller", "Mueller" and "muller" fold alike, and "fussboden" finds "Fußboden". The query is folded
+first, then escaped for `LIKE … ESCAPE '\'` (`%`, `_` and `\` match literally), and every value is bound.
+**Known limitation:** a query that starts inside a digraph does not match ("ebel" does not find "Goebel",
+which folds to "gobel").
+
+**Phone matching:** besides the folded substring match, the company phone and the contact persons' phones
+also match on digits alone when the query holds at least 3 digits: `digits(phone) LIKE %digits(q)%`,
+where `digits()` keeps only `0–9`. So "12 34" finds a stored "12-34…" (synthetic).
+
+**Ranking within a group:**
+
+1. the folded `label` equals the folded query;
+2. the folded `label` starts with it;
+3. the folded `label` contains it;
+4. another field matched.
+
+Ties: `updated_at` descending, then `id` ascending. The Paperless group keeps Paperless's own order.
+
+**Paperless:** one `GET /api/documents/?query=…&page=1&page_size=<limit>` to the configured instance,
+restricted to the `PAPERLESS_FILTER_TAG` tag like the document browser, with a 3 s timeout (abort). It
+runs alongside the database queries. Any failure yields `status: "unavailable"`; the upstream error text,
+the request URL and the token are never returned or logged.
+
+**Performance:** full scans of `fold()` with `LIKE`, no FTS index. The agreed response time is a
+**≤ 200 ms median** for the database part, on a synthetic dataset twice a realistic household's size
+(`searchService.performance.test.ts`); Paperless is capped separately at 3 s. Revisit (FTS or stored
+folded columns, with an ADR) only if that budget is missed.
+
+**Client-side, not in this response:**
+
+- Items carry the group type and id only; the client builds URLs with the route map's `routeUrl()`
+  (ADR-038), never from strings in the response (`client/src/navigation/searchResultTarget.ts`). Two
+  targets are **interim stopgaps** while their routes are `planned`: an `area` result opens Settings ›
+  Manage › Areas until route `area` is built, and a `paperless_document` result opens the document in
+  Paperless itself (`<Paperless browser URL>/documents/<id>/details`) until route `documents` is built.
+  The story that builds each route replaces its target.
+- **Glossary aliases and destinations** ("Gantt" → Schedule, former names, German names) are matched
+  client-side from NavConfig and the glossary (`findSearchDestinations`); the server knows no UI labels.
+
+**Errors:**
+
+| Status | Code | When |
+| --- | --- | --- |
+| 400 | `VALIDATION_ERROR` | `q` missing, or shorter than 2 / longer than 100 characters after trimming; an unknown `types` value (`details.unknownTypes`); `limit` not an integer 1–20 |
+| 401 | `UNAUTHORIZED` | No valid session |
+
+**Security:** read-only across all object types; parameterised queries only (no `sql.raw` with input), and
+`LIKE` wildcards are escaped. No user-account data is searched or returned (no users, no `createdBy`, no
+author names). Drafts are excluded for every author, the requester included. Backups, DAV tokens and
+integration settings are never searched. The Paperless call uses the filter tag like the document
+browser, never exposes the token, and never returns the upstream error text.
 
 ---
 
