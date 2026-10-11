@@ -207,7 +207,9 @@ only on connections that register them: every test that queries with them must c
 `CHECK` (the migration runner and the backup validator open connections without them). The same fold runs
 client-side as `foldSearchText` from `@cornerstone/shared` (`shared/src/lib/searchFold.ts`), the single
 definition both sides call. Search (API Contract › EPIC-21 contract 6) uses them with `LIKE` over full
-scans, with no FTS index.
+scans, with no FTS index. A list endpoint that offers text search over the same object reuses that
+object's search field list from `searchService` rather than a second copy, so the list and the command
+search agree on what a text matches (first case: `GET /api/vendors` `q`, #2213).
 
 ### Error Handling
 
@@ -1172,6 +1174,16 @@ EPIC-18 replaces the generic tagging system with two purpose-built dimensions:
 **Areas** — hierarchical spatial organization of the construction project. Areas represent physical locations (e.g., "Ground Floor > Kitchen > Island") using a self-referencing `parent_id` with arbitrary nesting depth. Each work item and household item belongs to at most one area (M:1, nullable). Areas enable cost breakdowns by location ("how much did the kitchen cost?").
 
 **Trades** — flat craft/skill classification. Trades represent the kind of work performed (e.g., "Plumbing", "Electrical"). Trades are assigned to vendors (not directly to work items). A work item's trade is derived transitively via `work_items.assigned_vendor_id -> vendors.trade_id`. This avoids denormalization while enabling trade-based cost analysis.
+
+**Trade management (#2213)**: trades are managed in the Trades sheet of the Companies page
+(`/companies?trades=1`; `trades` is in the `companies` route's `carries`), not in Settings. The sheet
+creates, renames, merges (`POST /api/trades/:id/merge`: the duplicate's companies move to the kept
+trade, then the duplicate is deleted; no Undo) and deletes (blocked while companies use the trade).
+Renaming a built-in trade clears its `translation_key`, so the typed name shows in every locale.
+`color`, `description` and `sort_order` stay in the schema and the API but no view renders the colour or
+description and no screen edits the three: before #2213 the colour was shown only as a swatch in the
+Settings Trades tab itself, so hiding it removes no capability. Trades are listed A–Z by translated name,
+client-side. A future view that wants trade colour must add an editor back with it.
 
 **Vendor assignment**: Work items support direct vendor assignment via `assigned_vendor_id`, mutually exclusive with `assigned_user_id` (enforced by CHECK constraint). This models the distinction: either you do the work yourself, or a contractor does.
 

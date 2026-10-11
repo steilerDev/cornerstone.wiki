@@ -1812,7 +1812,11 @@ Trades provide flat craft/skill classification. Trades are assigned to vendors a
 
 #### `GET /api/trades`
 
-Returns all trades sorted by `sort_order` ascending, then `name` ascending.
+Returns all trades sorted by `sort_order` ascending, then `name` ascending. Each item carries
+`vendorCount` (#2213), the number of companies whose `trade_id` is this trade; the Trades sheet shows it
+("‹n› companies"), states it in the Merge dialog ("‹n› companies move to ‹kept trade›") and uses it to
+show Delete as blocked before the user confirms. Clients that display trades A–Z by their translated
+name sort client-side.
 
 **Auth required**: Yes
 
@@ -1832,9 +1836,11 @@ Returns all trades sorted by `sort_order` ascending, then `name` ascending.
       "name": "Plumbing",
       "color": "#0EA5E9",
       "description": "Water supply, drainage, gas piping",
+      "translationKey": "trades.plumbing",
       "sortOrder": 0,
       "createdAt": "2026-03-19T10:00:00.000Z",
-      "updatedAt": "2026-03-19T10:00:00.000Z"
+      "updatedAt": "2026-03-19T10:00:00.000Z",
+      "vendorCount": 3
     }
   ]
 }
@@ -1848,11 +1854,24 @@ interface TradeResponse {
   name: string;
   color: string | null;
   description: string | null;
+  translationKey: string | null; // built-in trades only; the client shows t(translationKey) with `name` as fallback
   sortOrder: number;
   createdAt: string;
   updatedAt: string;
 }
+
+// GET /api/trades items (#2213)
+interface TradeListItem extends TradeResponse {
+  vendorCount: number;
+}
+
+interface TradeListResponse {
+  trades: TradeListItem[];
+}
 ```
+
+`color`, `description` and `sortOrder` stay in the data and the API, but since #2213 no view renders the
+colour or description and no screen edits the three (Architecture › Areas & Trades).
 
 **Error responses:**
 
@@ -1977,6 +1996,11 @@ Updates a trade. All fields are optional; only provided fields are updated.
 | `description` | string \| null | Max 2000 characters; null clears the field           |
 | `sortOrder`   | integer        | >= 0                                                 |
 
+**Renaming a built-in trade (#2213).** When `name` is given and its trimmed value differs from the stored
+`name` (case-sensitive), the server also sets `translation_key` to `NULL`, in the same `UPDATE`. Without
+it the client keeps showing `t(translationKey)` and the rename has no visible effect in any locale. The
+new name then shows as typed in every locale. A `name` equal to the stored one keeps the key.
+
 **Response** (200 OK):
 
 ```json
@@ -2041,6 +2065,85 @@ Deletes a trade. Fails with 409 Conflict if the trade is referenced by any vendo
   }
   ```
 - Trades with no vendor references can be freely deleted.
+- The Trades sheet shows Delete as blocked up front from the list's `vendorCount`; the `409` above stays
+  the authority (another user may have assigned the trade since the list loaded). Trades have no
+  `GET /api/delete-impact` entry (EPIC-21 contract 19): a delete that succeeds affects nothing else.
+
+---
+
+#### `POST /api/trades/:id/merge`
+
+Merges the trade `:id` (the duplicate) into `targetTradeId` (the trade to keep), #2213: every company
+whose `trade_id` is `:id` gets `targetTradeId`, then `:id` is deleted. Nothing else references
+`trades` (`vendors.trade_id` is the only foreign key), so no data is lost. Not undoable (no snapshot,
+no `undo` token); the confirm dialog states the consequence with the duplicate's `vendorCount`.
+
+**Auth required**: Yes (member or admin)
+
+**Path parameters:**
+
+| Parameter | Type   | Description                         |
+| --------- | ------ | ----------------------------------- |
+| `id`      | string | Trade UUID of the trade to remove   |
+
+**Request body:**
+
+```json
+{ "targetTradeId": "trade-electrical" }
+```
+
+| Field           | Type   | Required | Validation                                         |
+| --------------- | ------ | -------- | -------------------------------------------------- |
+| `targetTradeId` | string | Yes      | Non-empty; an existing trade; not equal to `:id`   |
+
+**Behaviour.** One transaction:
+1. `:id` must exist (`404`), `targetTradeId` must exist and differ from `:id` (`400`).
+2. `UPDATE vendors SET trade_id = :targetTradeId, updated_at = :now WHERE trade_id = :id` (the moved
+   companies' `updated_at` changes, like any edit of their trade).
+3. `DELETE FROM trades WHERE id = :id`.
+
+The kept trade's `name`, `translationKey`, `color`, `description` and `sortOrder` are unchanged.
+
+**Response** (200 OK):
+
+```json
+{
+  "trade": {
+    "id": "trade-electrical",
+    "name": "Electrical",
+    "color": null,
+    "description": null,
+    "translationKey": "trades.electrical",
+    "sortOrder": 1,
+    "createdAt": "2026-03-19T10:00:00.000Z",
+    "updatedAt": "2026-03-19T10:00:00.000Z",
+    "vendorCount": 5
+  },
+  "movedVendorCount": 2
+}
+```
+
+```typescript
+interface TradeMergeRequest {
+  targetTradeId: string;
+}
+
+interface TradeMergeResponse {
+  trade: TradeListItem; // the kept trade, vendorCount after the merge
+  movedVendorCount: number; // companies moved from :id (0 is valid)
+}
+```
+
+**Error responses:**
+
+| HTTP Status | Error Code         | When                                                                  |
+| ----------- | ------------------ | --------------------------------------------------------------------- |
+| 400         | `VALIDATION_ERROR` | `targetTradeId` missing or empty; equals `:id`; target trade does not exist |
+| 401         | `UNAUTHORIZED`     | No valid session                                                      |
+| 404         | `NOT_FOUND`        | Trade `:id` does not exist                                            |
+
+A missing target is `400`, not `404`, matching how other bodies treat an unknown referenced id (e.g.
+`tradeId` on `POST /api/vendors`). A second merge of the same `:id` (double submit) returns `404`.
 
 ---
 
@@ -3317,20 +3420,36 @@ Vendors/contractors are a core budget management entity. The vendor list may gro
 
 #### `GET /api/vendors`
 
-Returns a paginated, searchable list of vendors sorted by name ascending.
+Returns a paginated, searchable list of vendors (companies) sorted by name ascending. The Companies
+list (`/companies`, story 1.7, #2213) reads it.
 
 **Auth required**: Yes
 
 **Query parameters:**
 
-| Parameter   | Type    | Default | Description                                                                    |
-| ----------- | ------- | ------- | ------------------------------------------------------------------------------ |
-| `page`      | integer | `1`     | Page number (1-indexed)                                                        |
-| `pageSize`  | integer | `25`    | Items per page (max 100)                                                       |
-| `q`         | string  | (none)  | Search filter matching `name` or trade name (case-insensitive substring match) |
-| `tradeId`   | string  | (none)  | Filter by trade UUID                                                           |
-| `sortBy`    | string  | `name`  | Sort field. One of: `name`, `trade`, `created_at`, `updated_at`                |
-| `sortOrder` | string  | `asc`   | Sort direction: `asc` or `desc`                                                |
+| Parameter   | Type    | Default | Description                                                                                       |
+| ----------- | ------- | ------- | ------------------------------------------------------------------------------------------------- |
+| `page`      | integer | `1`     | Page number (1-indexed)                                                                           |
+| `pageSize`  | integer | `25`    | Items per page (max 100)                                                                          |
+| `q`         | string  | (none)  | Folded search over the company and its contact persons (see **Search** below)                     |
+| `tradeId`   | string  | (none)  | Filter by trade UUID. An unknown id is not an error; it matches no company. Combines with `q` (AND) |
+| `sortBy`    | string  | `name`  | Sort field. One of: `name`, `trade`, `last_on_site`, `created_at`, `updated_at`                   |
+| `sortOrder` | string  | `asc`   | Sort direction: `asc` or `desc`                                                                   |
+
+**Search (`q`, #2213).** The list uses the same matcher as the `vendor` group of `GET /api/search`
+(EPIC-21 contract 6), with one field list shared by both, so a company the command search finds for a
+text is also in the list for that text. After trimming, an empty `q` is no filter. A company matches when
+`fold(q)` is a substring of `fold()` of any of: its name, its trade's stored `name`, its phone, its e-mail,
+or the name, phone or e-mail of any of its contact persons. When `q` holds at least 3 digits, it also
+matches when `digits(q)` is a substring of `digits()` of the company's phone or of any contact person's
+phone, so a digit run typed without spaces or separators finds a number stored with them. `fold`/`digits` are the SQL functions in Architecture › SQL
+functions (ä/ae, ö/oe, ü/ue, ß/ss and case fold alike); the client does no folding. `q` filters only;
+it does not change the sort (no relevance rank, unlike `/api/search`). The trade text matched is the
+stored `trades.name`; the translated display name of a built-in trade is client-side only (the Trade
+chip, `tradeId`, is the locale-independent filter).
+
+**Sort.** `last_on_site` sorts by `lastOnSite`; companies without one come **last in both directions**.
+Every sort breaks ties by `name` ascending, then `id` ascending, so paging is stable.
 
 **Response** (200 OK):
 
@@ -3346,6 +3465,8 @@ Returns a paginated, searchable list of vendors sorted by name ascending.
       "address": "123 Main St, Springfield",
       "notes": "Licensed and insured",
       "firstContactPhone": null,
+      "contactCount": 2,
+      "lastOnSite": "2026-02-18",
       "createdBy": {
         "id": "550e8400-e29b-41d4-a716-446655440000",
         "displayName": "Admin User",
@@ -3364,7 +3485,24 @@ Returns a paginated, searchable list of vendors sorted by name ascending.
 }
 ```
 
-`firstContactPhone` (string | null): phone of the first contact person (by creation order) with a non-blank phone; `null` when none has one. List endpoint only. The UI shows it when the vendor has no phone of its own.
+`firstContactPhone` (string | null): phone of the first contact person (by creation order) with a non-blank phone; `null` when none has one. List endpoint only. The UI shows it when the vendor has no phone of its own (a `phone` that is `null` or blank after trimming).
+
+List-only fields (`VendorListItem`, `shared/src/types/vendor.ts`; story 1.7, #2213; always sent by this endpoint, optional in the type like `firstContactPhone`):
+
+| Field          | Type             | Meaning |
+| -------------- | ---------------- | ------- |
+| `contactCount` | number           | Number of contact persons (`vendor_contacts` rows) of the company. `0` when none |
+| `lastOnSite`   | string \| null   | `YYYY-MM-DD`: the latest `entry_date` of a **saved** (`status = 'saved'`) `daily_log` diary entry whose `metadata.vendorId` is this company; `null` when there is none |
+
+`lastOnSite` source: `daily_log` is the only diary entry type that links a company (`DailyLogMetadata.vendorId`,
+validated against `vendors` on write). `delivery` entries carry the supplier as free text (`metadata.vendor`),
+which links nothing and is not used; drafts and automatic entries never count. The date is taken as
+stored (no cap at today). Computed in SQL (`MAX(entry_date)` grouped by `json_extract(metadata, '$.vendorId')`, joined to
+`vendors`) so `sortBy=last_on_site` sorts before paging; no index or schema change, a scan of the
+`daily_log` rows is cheap at this scale.
+Work-item actual dates are deliberately **not** a fallback: a task's actual start or end says when work was
+recorded as started or done, not that the company was on site, and mixing the two would make the column
+mean two things.
 
 **Error responses:**
 
@@ -11338,7 +11476,7 @@ interface BackupSchedulerStatusResponse {
 | 5   | Diary entry rules                                                | changed validation + new lookup | 2.1 | yes |
 | 6   | `GET /api/search` (command search) — implemented (#2210)         | new endpoint      | 1.4               | yes |
 | 7   | `PATCH /api/photos/tags` (bulk area/orientation tags)            | new endpoint      | 2.7               | yes |
-| 8   | Companies list fields on `GET /api/vendors`                      | additive fields   | 1.7, 4.12         | yes |
+| 8   | Companies list fields on `GET /api/vendors` (1.7 part specified, #2213) | additive fields | 1.7, 4.12 | yes |
 | 9   | `GET /api/integrations/status` (admin)                           | new endpoint      | 1.10              | yes |
 | 10  | Area counts and `GET /api/areas/:id/summary`                     | additive + new    | 1.11, 5.7         | yes |
 | 11  | Status Undo by snapshot (`undo` token, `POST /api/undo/:token`) — implemented (#2209) | additive + new | 1.3 | yes |
@@ -11804,14 +11942,17 @@ tags — values that differ per photo, so the request takes per-photo values.
 
 | Field | Story | Meaning |
 | --- | --- | --- |
-| `phoneDisplay` | 1.7 | `{ "value": string, "source": "company" \| "contact", "contactName": string \| null }` or `null` — the company's phone, else the first contact person's |
-| `contactCount` | 1.7 | number of contact persons |
-| `lastOnSite` | 1.7 | date of the latest saved manual diary entry that names the company (`metadata.vendorId`), or `null` |
+| `contactCount` | 1.7 | **Specified** in Vendor Endpoints › `GET /api/vendors` (#2213) |
+| `lastOnSite` | 1.7 | **Specified** in Vendor Endpoints › `GET /api/vendors` (#2213): latest saved `daily_log` with `metadata.vendorId` |
 | `stillToPay` | 4.12 | ADR-039 "Still to pay" for the company's offers and invoices (`claimed` never counts). The same figure `VendorDetail.outstandingBalance` returns since #2194 (D-06 fixed there) |
 | `offers` | 4.12 | `{ "count": number, "amount": number, "remaining": number }` (Remaining on offer) |
 | `paid` | 4.12 | ADR-039 "Paid" for the company |
 
-`sortBy` gains `still_to_pay` and `last_on_site`. `GET /api/vendors/:id` (`VendorDetail`) gains the same
+`sortBy` gains `last_on_site` (1.7, specified with the list) and `still_to_pay` (4.12).
+The planned `phoneDisplay` object is **dropped** (#2213): `firstContactPhone` (#2197) already carries the
+fallback number, and the client shows `phone`, else `firstContactPhone`. Contract 10's `vendorsHere`
+uses the same two fields. Story 1.7 also adds `vendorCount` to `GET /api/trades` and
+`POST /api/trades/:id/merge` (Trade Endpoints). `GET /api/vendors/:id` (`VendorDetail`) gains the same
 fields; its `outstandingBalance` (already ADR-039 "Still to pay" since #2194) stays as an alias of `stillToPay`,
 computed by the same `computeOpenAmounts` call, until the client stops reading it.
 **Errors:** unchanged.
@@ -11873,7 +12014,7 @@ is unchanged. The delete dialog uses the existing `409 AREA_IN_USE` details for 
   "counts": { "workItems": { "total": 19, "open": 11, "late": 4 }, "photos": { "total": 410, "latestDate": "2026-09-29" }, "vendors": 5 },
   "nowAndNext": [{ "type": "work_item", "id": "wi-1", "label": "Task A", "status": "in_progress", "isLate": true, "isHeldUp": false, "holdsUpCount": 12 }],
   "latestFromSite": [{ "diaryEntryId": "de-1", "entryDate": "2026-09-29", "title": "Drywall", "photoCountHere": 6 }],
-  "vendorsHere": [{ "id": "v-1", "name": "Company A", "phoneDisplay": { "value": "+49 000 000000", "source": "company", "contactName": null }, "workItemCount": 4 }],
+  "vendorsHere": [{ "id": "v-1", "name": "Company A", "phone": "<company phone>", "firstContactPhone": null, "workItemCount": 4 }],
   "children": [{ "id": "ar-5", "name": "Kitchen", "photoCount": 60 }],
   "ancestorContext": { "workItems": 0, "householdItems": 0 },
   "cost": { "expectedCost": 120000, "paid": 29000, "expectedGrants": 13000 }
@@ -12374,3 +12515,4 @@ in place.
 | 2026-10-11 | `GET /api/paperless/documents/:id`, `…/:id/thumb`, `…/:id/preview`; `POST /api/invoices/:invoiceId/auto-itemize` (dry run) and `POST /api/invoices/auto-itemize/preview` | #2210 review, orchestrator decision. By-id reads ignored `PAPERLESS_FILTER_TAG` entirely: any document id, tagged or not, could be read, thumbnailed, previewed or sent to LLM extraction, again contradicting the "only documents with the tag are visible" promise. | Code wrong, fixed in #2210: with a filter tag configured, a document without the tag returns `404 NOT_FOUND` with the same shape as a missing document (no existence oracle), and an unresolvable tag returns `502 PAPERLESS_ERROR`. This covers every read built on the single-document fetch (`getDocument`). The 404 and 502 rows of the five endpoints were updated. Source of truth: `server/src/services/paperlessService.ts`, `server/src/routes/paperless.ts`, `server/src/services/invoiceAutoItemizeService.ts`. |
 | 2026-10-11 | `GET /api/document-links`, `GET /api/source-reports`, `POST /api/source-reports/generate-content`; Paperless-ngx › Filter tag | #2210 review, orchestrator decision. The bulk document fetch (`getDocuments`) behind linked-document metadata ignored `PAPERLESS_FILTER_TAG`: titles, tags and other metadata of documents without the tag were shown wherever they were linked, contradicting the "only documents with the tag are visible" promise. | Code wrong, fixed in #2210: a linked document without the configured tag is treated like a missing one (`document: null` on document links; `null` `archiveSerialNumber` and `title` in source reports; the link or reference itself is kept). An unresolvable tag degrades like an unreachable Paperless: every linked document is treated as missing (all metadata `null`), and the three endpoints keep their "never 5xx due to Paperless" behaviour; nothing about a document is shown, so this still fails closed. (A first pass of this entry returned `502 PAPERLESS_ERROR` instead; changed by orchestrator decision so the invoice and report pages keep working while Paperless is down.) Filter tag table row and notes added; no error rows change. Source of truth: `server/src/services/paperlessService.ts`, `server/src/services/documentLinkService.ts`, `server/src/services/sourceReportService.ts`. |
 | 2026-10-11 | `POST /api/paperless/documents`; Paperless-ngx › Filter tag | #2210 review, orchestrator decision. The upload note said that when the configured filter tag cannot be resolved, the upload proceeds untagged and logs a warning. The code did that, so such a document landed in Paperless outside the tag and was then invisible to Cornerstone. | Decision changed: with a filter tag configured but unresolvable, the upload fails with `502 PAPERLESS_ERROR` and nothing is sent to Paperless-ngx. With no tag configured, uploads stay untagged. Note, error row and Filter tag table row updated; the earlier "uploads proceed untagged" sentence of the Filter tag subsection removed. Source of truth: `server/src/services/paperlessService.ts` (`uploadDocument`). |
+| 2026-10-11 | Trade Endpoints (`TradeResponse`, `PATCH /api/trades/:id`); Vendor Endpoints (`GET /api/vendors`); EPIC-21 contracts 8 and 10 | #2213 (story 1.7) design. `TradeResponse` here lacked `translationKey`, which every trade response has sent since migration 0030. Renaming a built-in trade kept its `translation_key`, so the client went on showing the translation and the rename had no visible effect; the page did not say what a rename does to the key. Contract 8 planned a `phoneDisplay` object although `firstContactPhone` (#2197) had already shipped for the same purpose. | `translationKey` documented. Rename rule specified: a changed `name` clears `translation_key` (code change in #2213). `phoneDisplay` dropped in favour of `phone` + `firstContactPhone` (contract 10 example aligned). New: `vendorCount` on `GET /api/trades`, `POST /api/trades/:id/merge`, and on `GET /api/vendors` `contactCount`, `lastOnSite`, `sortBy=last_on_site`, stable tie-breaks and the folded `q` matcher shared with `/api/search` (previously a plain `LIKE` over name and trade name only). |
