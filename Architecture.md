@@ -779,8 +779,10 @@ no drawer, no floating menu button and no overlay.
   literal size.
 - **Bar stacking**: both bars use `z-index: calc(var(--z-dropdown) + 1)`. Page elements at
   `--z-dropdown` (for example the Auto-itemize page header) come later in the DOM and would otherwise
-  paint over the open user menu. Portaled page menus and the sheet (`--z-overlay`) and modals
-  (`--z-modal`) stay above the bars. Do not raise the bars to `--z-overlay`.
+  paint over the open user menu. The sheet (`--z-overlay`), modals (`--z-modal`), dialogs stacked on
+  them and the popover portals (`OverflowMenu` `.menuFixed`, `AnchoredPanel`, both at
+  `calc(var(--z-modal) + 100)`) stay above the bars; see Grammar foundations › Dialog stacking. Do not
+  raise the bars to `--z-overlay`.
 - **Breadcrumb hosting**: `AppShell` keeps the bar's slot element in state and provides it through
   `BreadcrumbSlotContext` (`client/src/navigation/breadcrumbSlot.ts`, with `TOP_BAR_MEDIA_QUERY`). Both
   top-bar variants render the slot. See Page identity › Placement.
@@ -1154,7 +1156,18 @@ UndoToast, ConfirmDialog):
   enabled for a retry. The only exception is the bank-report wizard's confirmations, which story 4.11
   moves to the dialog's planned `tone="primary"`.
 - **Dialog primitives live in `client/src/components/Modal/`** (`Modal`, `Sheet`, `AnchoredPanel`,
-  `scrollLock.ts`), so the pattern baseline's `handRolledDialogs` count only sees real hand-rolled dialogs.
+  `scrollLock.ts`, `dialogLayer.ts`, `useFocusTrap.ts`), so the pattern baseline's `handRolledDialogs`
+  count only sees real hand-rolled dialogs.
+- **Dialog stacking (#2213).** Dialogs may stack (e.g. the Trades sheet's Merge `ConfirmDialog` over it,
+  or the company create dialog over a picker's host `Modal`). `dialogLayer.ts` keeps the open `Modal`s and
+  `Sheet`s in **open order**, whatever their kind or DOM position (`useDialogLevel`). The first open dialog
+  keeps its stylesheet layer (`Modal` `--z-modal`, `Sheet` `--z-overlay`); a dialog opened at level n ≥ 1
+  gets `calc(var(--z-modal) + 2n)` on its backdrop and `+ 2n + 1` on its panel (`dialogLayerStyle`). Only
+  the **topmost** dialog handles Escape and Tab: `useFocusTrap` keeps a stack and ignores keys in the
+  others. Popovers (`OverflowMenu`'s fixed portal `.menuFixed`, `AnchoredPanel`) sit at
+  `calc(var(--z-modal) + 100)`, above every dialog, so a menu opened inside a stacked dialog is never
+  covered. More than ~49 stacked dialogs would reach the popover layer; nothing comes close.
+  ObjectForm flows still never stack (child step instead), per Dialog routes.
 - **A→B→A leaves no History.** A manual reverse move inside the Undo window, or an Undo, removes the
   forward move's system event instead of adding another (ADR-040 W1, W3, W4).
 
@@ -1456,3 +1469,4 @@ in place.
 | 2026-10-11 | Frontend Conventions › App shell and top bar (Search placeholders, `useFocusTrap`); new section Command search | #2211 (story 1.5). The shell section still described the desktop Search button and the compact search icon as inert placeholders, the page had no description of the command search, and `useFocusTrap` counted `[href]` elements with `tabindex="-1"` as tab stops. | Search is live in both top bars. New section documents `CommandSearchProvider`/`useCommandSearch`, the request keyed by the real location key, mount-only-while-open with the shell root `inert`, the window capture-phase ⌘K listener (`preventDefault()` on every match), the single shell `/` fallback with `data-page-search`, the history rules for item results (`replace` left unset, so the same URL replaces) and "Go to" destinations, `INTERIM_UNTIL`, abort detection by signal, 401 → `refreshAuth()`, focus return and the baseline exemption. `useFocusTrap` skips `tabindex="-1"`. Source of truth: the #2211 spec and `client/src/components/CommandSearch/`. |
 | 2026-10-11 | Frontend Conventions › App shell and top bar (More sheet, `Sheet` options), Command search (open state, same-URL close) | PR #2288 architect review. The code drops a command-search request whose key no longer matches during render, which the page did not say; the More and New sheets kept a stale open key, so Back then Forward reopened them (history entries keep their key). `Sheet` gained `hideTitle` and `contentMaxWidth`, and `Modal` `hideTitle` and `variant="palette"`, without a mention. The same-URL bullet implied the location key does not change, but React Router's same-URL replace issues a new key. | Documented the stale-key drop for the search and the sheets (the sheets' fix lands in PR #2288), the new `Sheet`/`Modal` props, and the corrected same-URL note. Source of truth: `client/src/components/AppShell/AppShell.tsx`, `client/src/components/Modal/{Sheet,Modal}.tsx`. |
 | 2026-10-11 | Frontend Conventions › Dialog routes, the New menu and ObjectForm; Areas & Trades | #2213 (P1.7). Companies were listed as an interim `?create=1` surface until 5.10b, and the New menu's Company row opened `/companies?create=1`; the section had no way to create an object from a picker outside an ObjectForm. | `companyNew` (`/companies/new`) joins `DIALOG_ROUTE_IDS` (parent `companies`); the Company row opens it as a dialog; `?create=1` on `/companies` is replaced by it. New `CompanyCreateProvider` bullet for picker create. Trade management paragraph added. |
+| 2026-10-11 | App shell and top bar › Bar stacking; Frontend Conventions › Grammar foundations (Dialog stacking) | #2213 dev-team-lead review. The bar-stacking note put portaled page menus at the sheet's level (`--z-overlay`) below modals, and the page had no rule for one dialog opened over another: stacked dialogs shared one layer, so which one painted on top depended on DOM position, and nothing said which open dialog handles Escape and Tab. | #2213 adds `dialogLayer.ts` (open-order levels: first dialog keeps its layer, level n at `calc(var(--z-modal) + 2n)`), a stacked `useFocusTrap` (topmost dialog only), and moves the `OverflowMenu` portal and `AnchoredPanel` to `calc(var(--z-modal) + 100)`. Note and new Dialog stacking bullet updated. Source of truth: `client/src/components/Modal/dialogLayer.ts`, `useFocusTrap.ts`, `OverflowMenu.module.css`, `AnchoredPanel.module.css`. |
