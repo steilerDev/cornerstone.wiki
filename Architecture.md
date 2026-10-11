@@ -854,6 +854,11 @@ links, reloads, the legacy redirects and the E2E entry points keep working.
   `RealLocationKeyContext` (`navigation/realLocation.ts`) carries the real `location.key` to code inside
   `<Routes>` (`useDocumentTitle`). A reload keeps `history.state`, so a reloaded dialog still has its
   background.
+  **Anything inside `<Routes location={display}>` that builds a URL from the requested location reads
+  the real location** through `useRealLocation()` (`navigation/realLocation.ts`), never `useLocation()`.
+  This includes `AuthGuard`'s sign-in redirect: a signed-out deep link to a create URL
+  (`/project/work-items/new?areaId=…`) keeps its full URL in `next` (Page identity › Deep links through
+  sign-in), not the parent list that is displayed behind it.
 - **Background validation (`readBackground`)** is the only reader of `state.background`. It accepts an
   object whose `pathname + search + hash` passes **`safeAppPath`** (Page identity › In-app path rule),
   whose pathname is **not** a dialog route (no dialog behind a dialog) and whose `key` is a string. The
@@ -949,7 +954,9 @@ links, reloads, the legacy redirects and the E2E entry points keep working.
   | Funding source (Money only) | `budgetSources` | `create=1` | — |
   | Grant (Money only) | `budgetSubsidies` | `create=1` | — |
 
-  Each route's `carries` in the route map lists exactly the keys it reads. **Validation**
+  Each route's `carries` in the route map lists the keys it reads, and may also hold keys reserved for
+  a planned surface of the same route (`diaryEntryNew` carries `areaId` for the P2.3 capture screen,
+  while today's page reads only `date`). **Validation**
   (`sanitizePrefill`, `prefillFromSearch`): `date` must match `^\d{4}-\d{2}-\d{2}$` and be a real
   calendar date; ids must be 1–64 characters of `[A-Za-z0-9_-]`; anything else is dropped silently. An id
   that is not among a field's loaded options is cleared in both the initial and the current values, so
@@ -1293,3 +1300,4 @@ in place.
 | 2026-10-10 | UX Restructure (EPIC-21) table, Frontend Conventions › Grammar foundations, Undo snapshots and delete impact | #2209 (story 1.3). The EPIC-21 table said the API Contract holds "the 18 planned contracts (plus 2a)"; #2209 adds contract 19 (`GET /api/delete-impact/:entityType/:id`). The page had no rule for status controls or destructive confirmations, and no description of the in-memory Undo store. | Table row updated. New sections: the StatusMenu + UndoToast and ConfirmDialog rules, and the in-process Undo snapshot store, status event ledger and delete-impact service. ADR-040 W3 implementation deviation is logged on ADR-040. |
 | 2026-10-10 | Frontend Conventions › Grammar foundations; Undo snapshots | PR #2285 review round 1. The rule said status changes use StatusMenu with no exception, but create forms (and diary drafts, which are captures not yet created) legitimately set an initial status; the map list lacked grants, funding sources and defects; the Undo paragraph counted seven routes. | Rule narrowed to existing records (create forms and drafts may set an initial status; saved-record edit forms carry no status field). Grant, funding-source and defect maps listed; eight routes (funding sources added). |
 | 2026-10-11 | Frontend Conventions › Page identity (title ordering, history rules), App shell and top bar (New placeholder, bottom bar ＋ slot, `Sheet`, `NavAnchor`, `OverflowMenu`, shortcut registry); new section Dialog routes, the New menu and ObjectForm | #2212 (story 1.6). The page described create flows as pages (`/…/new` rendering a create page whose Cancel replaces with the origin), the top-bar New as an inert placeholder, the ＋ slot as a link to `/diary/new`, `Sheet` as bottom-only, and the shortcut snapshot as plain last-wins. | New section documents the dialog-route mechanism (history-state background, `Routes location={display}`, `readBackground` through `safeAppPath`, Cancel/Save/Back history, the POP hold for "Discard changes?"), `CreateMenu`, `ObjectForm`, context pre-fill and `useCreateQuery`. Create Cancel over a background is `navigate(-1)`; New is live; ＋ opens the New sheet; `Sheet` gains `variant="fullScreen"` and the shared `useFocusRestore`; `NavAnchor` gains `state`, `OverflowMenu` gains `controlRef`; fallback shortcuts lose to page shortcuts and shortcuts are off while a modal is open. |
+| 2026-10-11 | Frontend Conventions › Dialog routes, the New menu and ObjectForm (context pre-fill, real location) | PR #2287 architect review. The section said each create route's `carries` lists exactly the keys it reads, but `diaryEntryNew` carries `areaId` as well as `date` while `DiaryEntryCreatePage` reads only `date`. It also did not say which location code inside `<Routes location={display}>` must use to build URLs: `AuthGuard` read the display location, so a signed-out deep link to a create URL got `next` = the parent list and lost the dialog and its pre-fill. | `carries` reworded: it lists the keys a route reads and may also reserve keys for a planned surface of the same route (`areaId` for the P2.3 capture screen). Added the rule that anything inside `<Routes location={display}>` that builds a URL from the requested location, `AuthGuard` included, reads the real location through `useRealLocation()` (`navigation/realLocation.ts`), so `next` keeps the full create URL. Source of truth: `client/src/navigation/realLocation.ts`, `client/src/components/AuthGuard/AuthGuard.tsx`, `shared/src/routes/routeMap.ts`. |
