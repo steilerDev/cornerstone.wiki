@@ -1228,6 +1228,18 @@ From 1024px the shell top bar (#2206) hosts this row and the page does not rende
 
 **ObjectForm.** Dialog state is the URL (`/…/new`, `?create=1`); the previous page stays visible behind. `Modal` (`min(40rem, 100vw - 2rem)`) from 768px, full-screen `Sheet` below; form state lives above the container so resizing keeps input. Essential fields first, the rest under a collapsed "More details" (auto-expands for pre-fill, error or change). Required = visible "(required)" text plus `aria-required`. Footer: optional "Add another after saving", Cancel, **Save** (the only primary). Validation on Save: first invalid field focused, no summary banner, Save never natively `disabled`; busy = `aria-disabled` "Saving…". Server errors in a `FormError` banner. Dirty close (Close, Cancel, Escape, backdrop, Back) asks "Discard changes?" (Discard / Keep editing); pre-fill is not dirty. Save lands on the new object (focus its `h1`), or with "Add another" stays and shows a `role="status"` confirmation; created from a picker, the dialog shows the child form as a second step ("‹ Back to ‹parent›") and returns with the item selected, so dialogs never stack. Baseline: no literal dialog roles outside `components/Modal`; the shell adds no primary button; `ObjectForm`, rendered from the router root, has the only one: Save.
 
+### Companies, Trades and the call button (#2213)
+
+**Status**: specified for #2213 (full spec: comment on issue #2213; the implementation spec amends it, see the Deviation Log). New shared components `CallButton` and `TradesManager` (both in `allowedAdditions`); `SearchPicker` gains a create-row mode. Reuse: `DataTable`, `FilterChipGroup`, `OverflowMenu`, `ConfirmDialog`, `Modal`/`Sheet`, `ObjectForm`, `TradePicker`, `Skeleton`, `EmptyState`, `FormError`. The Trade header enum filter is replaced by chips (one filter, one control).
+
+**CallButton** (`components/CallButton/`). One implementation of the Call recipe for the Companies list, the command search row and the Company page. An `<a href="tel:…">` (the href keeps digits and `+`) styled as `.btnSecondary` (`composes` on the plain `.button` selector only) with the 14px phone glyph (`aria-hidden`) and the text "Call", or "Call ‹number›" in phone cards (`showNumber`). Height `--spacing-8` with a fine pointer, `--touch-target-min` under `(pointer: coarse)`, and always 44px with `fullWidth` (card variant: full card width, centred). Focus: `box-shadow: var(--shadow-focus)` plus `border-color: var(--color-border-focus)`. **The accessible name always starts with the visible text** (WCAG 2.5.3): "Call" gives "Call ‹name› on ‹number›"; "Call ‹number›" gives "Call ‹number›, ‹name›". The number is also real text in the Phone cell so it can be read and copied. A company with no number anywhere shows "—" and no button. Dark mode: Layer 2 tokens only.
+
+**Companies list.** Columns: Name (link; default A–Z, no sort indicator until the user sorts), Trade (plain text), Phone (`CallButton` plus number; the company number, else the first contact person's), Contact persons (count, tabular numerals, 0 as "—"), Last on site, ⋯ (`OverflowMenu`, Delete). Hidden by default in column settings: Address, Notes, E-mail (mailto link), Date added, Last updated. Trade chips: `FilterChipGroup` with "All trades" first, 44px, scrolling horizontally, `tradeId` in the URL; a chip for a trade that no longer exists falls back to "All trades". One primary on the page: "New company" (the empty state shows its own and the header one hides). Below 768px: cards with the full-width Call button last; at 768-1023px the table, hiding Contact persons before Phone if it does not fit. A phone number is reached by More, Companies, Call (phone) or sidebar Companies, Call (desktop).
+
+**TradesManager** (`components/TradesManager/`, hosted in `Modal` from 768px and a bottom `Sheet` below; opened by the "Trades" `.btnSecondary` and `?trades=1`, which Back closes). Content: a "New trade" input (16px, `maxLength` 200 to match the server) with Add; an A–Z `<ul aria-label="Trades">` whose rows (`min-height: var(--touch-target-min)`) show the name and a `--font-size-xs` `--color-text-muted` line "‹n› companies", each with a ⋯ menu: Rename (in place; Enter saves, Escape cancels to that row's ⋯; renaming a built-in trade replaces its translation and says so), Merge duplicates (a `ConfirmDialog` with a `TradePicker` "Keep this trade" and a server-counted line; the danger action is `aria-disabled` until a target is chosen; no Undo, and the dialog says so) and Delete (`ConfirmDialog`; `blocked` with "Merge instead" while companies use the trade). No primary button inside; the footer is one "Done" `.btnSecondary`. Busy = `aria-disabled`; one persistent `role="status"` announces changes. Focus after a merge goes to the kept trade's row; after a delete to the next row.
+
+**SearchPicker create row.** `createAction.show` is `'always'` (default, the old behaviour) or `'noExactMatch'`: the row "New company ‹text›" is last, only for a non-empty trimmed query, after loading and without an error, when no result equals the text (umlaut-folded on both sides); with zero results it replaces the "No results" line. `min-height: var(--touch-target-min)`, `--color-primary` text, leading `+` (`aria-hidden`), the label truncates with CSS ellipsis and carries `title`. Choosing it opens the `ObjectForm` child step with the name prefilled (not dirty); it returns with the item selected and focus on the picker input.
+
 ---
 
 ---
@@ -1574,6 +1586,17 @@ Where the shipped behaviour differs from the first spec text:
 - (c) A pointer open of the New menu keeps focus on the trigger; only a keyboard open moves focus to the first row.
 - (d) The page behind the dialog is hidden from assistive technology by `aria-modal`, not by `inert`.
 - (e) The Gantt view pre-fills no date for the New menu.
+
+### Deviation Log: Companies and Trades (#2213)
+
+Where the implementation spec differs from the first visual spec:
+
+- (S5) The trade name input allows 200 characters (the server limit), not 100.
+- (S6) The Call button's accessible name always starts with its visible text. The first spec claimed "Call ‹number›" is a prefix of "Call ‹name› on ‹number›"; it is not, so that variant is named "Call ‹number›, ‹name›".
+- (S7) A hidden-by-default E-mail column keeps the mailto links the old Contact column carried (MNY-136 "Call or e-mail").
+- (S8) The default Name sort shows no `aria-sort` indicator: `DataTable` has no default-sort concept, and every list shows none until the user sorts.
+- (E1) The company fields of the invoice create modal and the purchase form become search pickers with the create row, so AC5 holds there; other native company selects (task assignment, filters, detail pages) stay selects.
+- (E2) Creating a company from the invoice edit modal stacks one dialog over it (the first spec said dialogs never stack). Accepted with a guard: the lower dialog is not dismissible while the company form is open, so one Escape closes only the top dialog and Tab stays inside it; focus returns to the picker input.
 
 ---
 
