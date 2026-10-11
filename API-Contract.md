@@ -1999,7 +1999,8 @@ Updates a trade. All fields are optional; only provided fields are updated.
 **Renaming a built-in trade (#2213).** When `name` is given and its trimmed value differs from the stored
 `name` (case-sensitive), the server also sets `translation_key` to `NULL`, in the same `UPDATE`. Without
 it the client keeps showing `t(translationKey)` and the rename has no visible effect in any locale. The
-new name then shows as typed in every locale. A `name` equal to the stored one keeps the key.
+new name then shows as typed in every locale. A `name` equal to the stored one keeps the key. The same
+rule applies to `PATCH /api/budget-categories/:id` and `PATCH /api/household-item-categories/:id`.
 
 **Response** (200 OK):
 
@@ -3314,6 +3315,11 @@ Updates a budget category's name, description, color, and/or sort order.
 | `color`       | string \| null | Hex color code or null to clear                      |
 | `sortOrder`   | integer        | >= 0                                                 |
 
+**Renaming a built-in category (#2213).** Same rule as `PATCH /api/trades/:id`: when `name` is given and
+its trimmed value differs from the stored `name` (case-sensitive), the server sets `translation_key` to
+`NULL` in the same `UPDATE`, so the typed name shows in every locale. A `name` equal to the stored one
+keeps the key.
+
 **Response** (200 OK):
 
 ```json
@@ -3432,6 +3438,7 @@ list (`/companies`, story 1.7, #2213) reads it.
 | `page`      | integer | `1`     | Page number (1-indexed)                                                                           |
 | `pageSize`  | integer | `25`    | Items per page (max 100)                                                                          |
 | `q`         | string  | (none)  | Folded search over the company and its contact persons (see **Search** below)                     |
+| `tradeIds`  | string  | (none)  | Comma-separated trade ids the client matched `q` against by translated name; ORed into the `q` match (see **Trade ids** below). Ignored without a non-empty `q` |
 | `tradeId`   | string  | (none)  | Filter by trade UUID. An unknown id is not an error; it matches no company. Combines with `q` (AND) |
 | `sortBy`    | string  | `name`  | Sort field. One of: `name`, `trade`, `last_on_site`, `created_at`, `updated_at`                   |
 | `sortOrder` | string  | `asc`   | Sort direction: `asc` or `desc`                                                                   |
@@ -3445,8 +3452,25 @@ matches when `digits(q)` is a substring of `digits()` of the company's phone or 
 phone, so a digit run typed without spaces or separators finds a number stored with them. `fold`/`digits` are the SQL functions in Architecture › SQL
 functions (ä/ae, ö/oe, ü/ue, ß/ss and case fold alike); the client does no folding. `q` filters only;
 it does not change the sort (no relevance rank, unlike `/api/search`). The trade text matched is the
-stored `trades.name`; the translated display name of a built-in trade is client-side only (the Trade
-chip, `tradeId`, is the locale-independent filter).
+stored `trades.name`; translated names are covered by `tradeIds`.
+
+**Trade ids (`tradeIds`, #2213).** The translated display name of a built-in trade (`t(translationKey)`)
+exists only in the client, so the server cannot match it. The client therefore folds the typed text with
+`foldSearchText` and compares it (substring) with the folded display name of every trade it holds
+(`useTrades`), and sends the ids of the trades that match as `tradeIds`. The server then treats a company
+as matching `q` when the text match above holds **or** `vendors.trade_id IN (tradeIds)`. Rules (shared with
+`GET /api/search`, one parser):
+
+- Comma-separated; entries trimmed, empties dropped, duplicates removed. Absent or empty = no trade term.
+- At most **50** entries after de-duplication and each 1–64 characters; otherwise `400 VALIDATION_ERROR`
+  with `details.tradeIds`. (Trades are a small list, see Trade Endpoints; 50 bounds the `IN (…)` list.)
+- Ids are bound parameters. Unknown ids are **ignored** (they match no company); no existence check, no
+  error.
+- Only used together with a non-empty `q`. It widens the text match; it never filters on its own.
+  `tradeId` stays the filter and still combines with AND, so `tradeId=A&q=x&tradeIds=B` returns companies
+  of trade A that match `x` by text (`B` can't add any, since they are not in A).
+- The client sends it whenever at least one trade matches; an English stored name matching twice (text
+  and id) is harmless.
 
 **Sort.** `last_on_site` sorts by `lastOnSite`; companies without one come **last in both directions**.
 Every sort breaks ties by `name` ascending, then `id` ascending, so paging is stable.
@@ -9118,6 +9142,11 @@ Updates a household item category. All fields are optional; at least one must be
 | `color`     | string \| null | No       | Hex color code `#RRGGBB` format; null clears color  |
 | `sortOrder` | number         | No       | Non-negative integer                                |
 
+**Renaming a built-in category (#2213).** Same rule as `PATCH /api/trades/:id`: when `name` is given and
+its trimmed value differs from the stored `name` (case-sensitive), the server sets `translation_key` to
+`NULL` in the same `UPDATE`, so the typed name shows in every locale. A `name` equal to the stored one
+keeps the key.
+
 **Response** (200 OK):
 
 ```json
@@ -11772,6 +11801,7 @@ Shared types (`shared/src/types/search.ts`): `SEARCH_RESULT_TYPES`, `SearchResul
 | `q`       | string  | yes      | 2–100 characters **after trimming**, else `400 VALIDATION_ERROR` (`details.q`). |
 | `types`   | string  | no       | Comma-separated group types (below). Entries are trimmed, empties dropped, duplicates removed. Any unknown value → `400 VALIDATION_ERROR` with `details.unknownTypes: string[]`. Absent or empty = all types. |
 | `limit`   | integer | no       | Items per group, 1–20, default 5. Outside that range or not an integer → `400 VALIDATION_ERROR` (schema). |
+| `tradeIds` | string | no       | #2213. Comma-separated trade ids the client matched `q` against by translated trade name. Same parser and limits as on `GET /api/vendors` (Vendor Endpoints › Trade ids: ≤ 50 entries, each 1–64 characters, else `400 VALIDATION_ERROR` with `details.tradeIds`; unknown ids ignored). Affects the `vendor` group only: a company whose `trade_id` is in the list matches, with `matchedField: "tradeName"` and the non-label rank (after equals, starts with and contains on the label), unless a better field matched. It counts in `total`. |
 
 Unknown query parameters are dropped silently (AJV `removeAdditional`), not rejected.
 
@@ -12516,3 +12546,4 @@ in place.
 | 2026-10-11 | `GET /api/document-links`, `GET /api/source-reports`, `POST /api/source-reports/generate-content`; Paperless-ngx › Filter tag | #2210 review, orchestrator decision. The bulk document fetch (`getDocuments`) behind linked-document metadata ignored `PAPERLESS_FILTER_TAG`: titles, tags and other metadata of documents without the tag were shown wherever they were linked, contradicting the "only documents with the tag are visible" promise. | Code wrong, fixed in #2210: a linked document without the configured tag is treated like a missing one (`document: null` on document links; `null` `archiveSerialNumber` and `title` in source reports; the link or reference itself is kept). An unresolvable tag degrades like an unreachable Paperless: every linked document is treated as missing (all metadata `null`), and the three endpoints keep their "never 5xx due to Paperless" behaviour; nothing about a document is shown, so this still fails closed. (A first pass of this entry returned `502 PAPERLESS_ERROR` instead; changed by orchestrator decision so the invoice and report pages keep working while Paperless is down.) Filter tag table row and notes added; no error rows change. Source of truth: `server/src/services/paperlessService.ts`, `server/src/services/documentLinkService.ts`, `server/src/services/sourceReportService.ts`. |
 | 2026-10-11 | `POST /api/paperless/documents`; Paperless-ngx › Filter tag | #2210 review, orchestrator decision. The upload note said that when the configured filter tag cannot be resolved, the upload proceeds untagged and logs a warning. The code did that, so such a document landed in Paperless outside the tag and was then invisible to Cornerstone. | Decision changed: with a filter tag configured but unresolvable, the upload fails with `502 PAPERLESS_ERROR` and nothing is sent to Paperless-ngx. With no tag configured, uploads stay untagged. Note, error row and Filter tag table row updated; the earlier "uploads proceed untagged" sentence of the Filter tag subsection removed. Source of truth: `server/src/services/paperlessService.ts` (`uploadDocument`). |
 | 2026-10-11 | Trade Endpoints (`TradeResponse`, `PATCH /api/trades/:id`); Vendor Endpoints (`GET /api/vendors`); EPIC-21 contracts 8 and 10 | #2213 (story 1.7) design. `TradeResponse` here lacked `translationKey`, which every trade response has sent since migration 0030. Renaming a built-in trade kept its `translation_key`, so the client went on showing the translation and the rename had no visible effect; the page did not say what a rename does to the key. Contract 8 planned a `phoneDisplay` object although `firstContactPhone` (#2197) had already shipped for the same purpose. | `translationKey` documented. Rename rule specified: a changed `name` clears `translation_key` (code change in #2213). `phoneDisplay` dropped in favour of `phone` + `firstContactPhone` (contract 10 example aligned). New: `vendorCount` on `GET /api/trades`, `POST /api/trades/:id/merge`, and on `GET /api/vendors` `contactCount`, `lastOnSite`, `sortBy=last_on_site`, stable tie-breaks and the folded `q` matcher shared with `/api/search` (previously a plain `LIKE` over name and trade name only). |
+| 2026-10-11 | `PATCH /api/budget-categories/:id`, `PATCH /api/household-item-categories/:id`; `GET /api/vendors` and `GET /api/search` (`tradeIds`) | #2213 design, orchestrator decisions. Both category PATCH services had the trade bug: a rename kept `translation_key`, so a built-in category kept showing its translation. Search over trade names matched only the stored English `trades.name`, so a German user typing a built-in trade's German name found no company (AC3). | Rename rule (a changed `name` clears `translation_key`) recorded for both category endpoints; code change in #2213. New optional `tradeIds` parameter on both endpoints: the client resolves translated trade names to ids and the server ORs `trade_id IN (…)` into the vendor text match (≤ 50 ids, unknown ids ignored). |

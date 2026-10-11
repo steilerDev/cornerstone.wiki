@@ -1179,7 +1179,10 @@ EPIC-18 replaces the generic tagging system with two purpose-built dimensions:
 (`/companies?trades=1`; `trades` is in the `companies` route's `carries`), not in Settings. The sheet
 creates, renames, merges (`POST /api/trades/:id/merge`: the duplicate's companies move to the kept
 trade, then the duplicate is deleted; no Undo) and deletes (blocked while companies use the trade).
-Renaming a built-in trade clears its `translation_key`, so the typed name shows in every locale.
+Renaming a built-in trade, budget category or household-item category clears its `translation_key`, so
+the typed name shows in every locale. Translated trade names exist only in the client, so text search
+over companies (`GET /api/vendors` `q`, `GET /api/search`) takes a client-resolved `tradeIds` list
+that the server ORs into the match.
 `color`, `description` and `sort_order` stay in the schema and the API but no view renders the colour or
 description and no screen edits the three: before #2213 the colour was shown only as a swatch in the
 Settings Trades tab itself, so hiding it removes no capability. Trades are listed A–Z by translated name,
