@@ -525,7 +525,11 @@ hard-codes a parent, a section name or a path.
   passive **`useEffect`**, which runs after every layout effect of the same commit. So a page that has
   not adopted the hook never keeps the previous page's title, and an adopting page always wins. The hook
   has **no cleanup** (a passive cleanup would run after the fallback and overwrite it) and depends on the
-  pathname, so two objects with the same name still re-assert the title.
+  pathname, so two objects with the same name still re-assert the title. It also depends on the **real**
+  location key (`useRealLocationKey()`, `client/src/navigation/realLocation.ts`; falls back to
+  `useLocation().key` without a provider): opening or closing a dialog route changes the real location
+  but not the display location, and the page behind must re-assert its title when the dialog closes
+  (see Dialog routes).
 - **Title options**: `useDocumentTitle(pageTitle, { section?, house? })`, both default `true`.
   `section: false` drops the section segment (No access renders at an admin route, but its title is
   "No access · ‹house›"). `house: false` uses the product name `Cornerstone` instead of the house name
@@ -587,7 +591,8 @@ hard-codes a parent, a section name or a path.
 - **In-app path rule (`safeAppPath`)**: `safeAppPath(value)` (`shared/src/routes/safePath.ts`, exported
   from `@cornerstone/shared`) is the **single** rule for every URL taken from a query parameter, history
   state or a request: the server's OIDC `redirect` (`isSafeRedirect`), the sign-in page's `next`
-  (`readNextParam`) and the origin's `to` (`readOrigin`). It returns the value unchanged or `null`; it
+  (`readNextParam`), the origin's `to` (`readOrigin`) and a dialog route's background location
+  (`readBackground`, #2212). It returns the value unchanged or `null`; it
   never decodes or rewrites. Accepted: a string of 1 to `MAX_APP_PATH_LENGTH` (2048) characters that
   starts with `/`, does not start with `//`, and contains no `\`, no `://` and no ASCII control character
   (U+0000 to U+001F, U+007F). Browsers read `\` as `/` and strip tab and newline inside URLs, so
@@ -613,7 +618,9 @@ hard-codes a parent, a section name or a path.
 - **History rules** (plan §4.6):
   - create success: `navigate(detail, { replace: true, state: forwardOriginState(location.state) })`, so
     Back never returns to an empty form and the original origin survives;
-  - create Cancel: `navigate(originHrefOr(location.state, list), { replace: true })`;
+  - create Cancel: `navigate(originHrefOr(location.state, list), { replace: true })`. On a dialog route
+    opened over a page (a valid `background` in history state) Cancel is `navigate(-1)` instead; see
+    Dialog routes › Close paths;
   - edit Save/Cancel, and every edit-like flow that returns to its target (e.g. Split with AI returning to
     the invoice): `navigate(-1)` when the page was opened from that target (the origin pathname equals the
     target's `routeUrl`), else `navigate(target, { replace: true })`, so history keeps no duplicate entry;
@@ -634,8 +641,8 @@ hard-codes a parent, a section name or a path.
 #### App shell and top bar (#2206, #2207)
 
 The shell has two layouts, switched at 1024 px. **From 1024 px**: the sidebar and the desktop top bar
-(breadcrumb row on the left; Search, New and the attention bell, inert `aria-disabled` placeholders
-until stories 1.5, 1.6 and the attention story; the user menu on the right). **Below 1024 px** (phones
+(breadcrumb row on the left; Search and the attention bell, inert `aria-disabled` placeholders
+until story 1.5 and the attention story; the New menu, live since #2212; the user menu on the right). **Below 1024 px** (phones
 and tablets alike, no separate rail): the compact top bar, the bottom bar and the More sheet. There is
 no drawer, no floating menu button and no overlay.
 
@@ -675,8 +682,10 @@ no drawer, no floating menu button and no overlay.
   the bottom, with the safe-area insets as padding. Its slots come from NavConfig's id tuple `PHONE_BAR`
   (`home`, `diary`, `capture`, `photos`, `more`), never from an array of link objects (the baseline
   counts `to` objects, and `noTabRows` flags label+href arrays). Home, Site diary and Photos take the
-  section's label and `navHref(section.route)`; the ＋ slot links to `navHref(PHONE_CAPTURE_ROUTE)`
-  (`diaryEntryNew`, `/diary/new`, until Capture lands in P2.3) with the label `topBar.new`; More is a
+  section's label and `navHref(section.route)`; the ＋ slot (id `capture`) is a `button` labelled
+  `topBar.new` that opens the **New sheet** (`CreateSheet`, #2212; `aria-haspopup="dialog"`,
+  `aria-expanded`, `aria-controls` the sheet, never `aria-current`); Diary entry is the sheet's first row
+  until P2.3 restores one-tap capture. More is a
   `button` (`aria-haspopup="dialog"`, `aria-expanded`, `aria-controls` the sheet). Section slots
   replace exactly like the sidebar (`replace = isCurrent && active.exact`). **More is highlighted**
   (`aria-current="true"`) when the active section is not one of `PHONE_BAR_SECTIONS`, i.e. it lives in
@@ -708,12 +717,22 @@ no drawer, no floating menu button and no overlay.
   page scroll; and `AppShell` sets `inert` on `.shellColumn`, so the bars and the page cannot be
   reached. Stacking: backdrop `--z-overlay`, panel `--z-overlay` + 1, above both bars. The panel's
   `max-height` leaves the top bar visible (`100dvh - var(--topbar-height)`).
+  **Variants and options (#2212)**: `variant="bottom"` (default, the above) or `variant="fullScreen"`
+  (the whole viewport, safe-area padded, body scrolls between a 56 px header and an optional `footer`;
+  ObjectForm below 768 px). Optional props: `footer`, `headerStart` (a slot before the h2, e.g. "‹ Back
+  to …"), `initialFocusRef` (mount focus: it, else the first focusable control of the body, else Close),
+  `dismissible` (default true; `false` makes Escape, backdrop and Close inert, Close gets
+  `aria-disabled`), `restoreFocusOnUnmount` with `skipOpenerRef` (for conditionally mounted sheets), and
+  `returnFocusRef` is optional. `Modal` gains `headerStart` too. Both containers restore focus through
+  one chain, **`useFocusRestore`** (`components/Modal/useFocusRestore.ts`): the opener
+  (`document.activeElement` at mount), then `returnFocusRef`, then `focusPageHeading()`, never `<body>`.
 - **`useFocusTrap`** (`client/src/components/Modal/useFocusTrap.ts`, with `getFocusableElements`): the
   one focus-trap implementation, shared by `Modal` and `Sheet`. While `active`, `Escape` calls the
   latest `onEscape` and `Tab`/`Shift+Tab` wrap inside the container; disabled controls are skipped. A
   new dialog-like surface uses it instead of its own keydown loop.
 - **`NavAnchor`** (`client/src/navigation/NavAnchor.tsx`): a real `<a>` (middle click and copy link
-  work) built with `useHref` + `useLinkClickHandler`, with optional `replace` and an `onNavigate`
+  work) built with `useHref` + `useLinkClickHandler`, with optional `replace`, `state` (history state
+  passed to the navigation; the New sheet uses it for origin and dialog background) and an `onNavigate`
   callback that runs before the in-app navigation. Bar and sheet links use it. It is **not** a
   react-router `Link`, so the shell adds no destinations to the click-count baseline
   (`shell.destinations` stays 2). `to` is always a `navHref()`/`routeUrl()` result, never a string
@@ -771,7 +790,10 @@ no drawer, no floating menu button and no overlay.
   behaviour), `wrapperClassName`, `placement` (`'bottom-end'` by default, `'top-end'`, and
   `'bottom-start'`: a non-portal, left-aligned panel below the trigger, used by the title menu; with
   `usePortal` it falls back to `'bottom-end'`), `menuClassName`, `menuTestId`, `triggerRef` (a
-  caller-owned ref, used to return focus after a dialog that the menu opened), and `closeSignal`. The
+  caller-owned ref, used to return focus after a dialog that the menu opened), `controlRef` (#2212: an
+  `OverflowMenuControl` with `open(focus: 'first' | 'last', returnTo?)`, `close()` and `isOpen()`, so a
+  shortcut can open the menu with focus on a row; Escape and Tab then return focus to `returnTo` when it
+  is still connected, else to the trigger), and `closeSignal`. The
   menu is open only while `closeSignal` equals its value at the moment the menu opened. This is derived
   state, not an effect. Pass `location.key` to close the menu on navigation.
 
@@ -787,7 +809,8 @@ no drawer, no floating menu button and no overlay.
   `AppShell`) holds a ref-backed `Map`. Its registry object is memoised once, so registering never
   re-renders. `useKeyboardShortcuts` registers its list under a `useId()` owner, and does nothing
   without a provider. `snapshot()` returns the lists in registration order, de-duplicated by key (the
-  last one wins). The Keyboard shortcuts entries of the user menu and the More sheet take a snapshot
+  last one wins, except that a non-fallback owner always wins over a **fallback** one; see Dialog routes
+  › Shortcuts). The Keyboard shortcuts entries of the user menu and the More sheet take a snapshot
   when they open the help dialog (`KeyboardShortcutsHelp`, with `EmptyState` when the page has none);
   closing it returns focus to the avatar or the More button.
 - **User menu** (`client/src/components/UserMenu/`, ≥ 1024 px): a header (name and role), then Account
@@ -803,6 +826,161 @@ no drawer, no floating menu button and no overlay.
 - **No primary button in the shell** (pattern baseline `screens.shell.primaryButtons` is 0): the bars'
   buttons are secondary or icon buttons, the ＋ slot is a bar slot whose icon sits on a neutral circle,
   and no shell rule sets a background to `--color-primary`.
+
+#### Dialog routes, the New menu and ObjectForm (#2212, EPIC-21)
+
+Creating an object is a dialog over the page you are on, not a page (PLT-048, WRK-017, HHI-002; visual
+spec: Style Guide › New menu and object form). The URL stays real (`/project/work-items/new`), so deep
+links, reloads, the legacy redirects and the E2E entry points keep working.
+
+- **Dialog routes**: `DIALOG_ROUTE_IDS = ['workItemNew', 'householdItemNew', 'milestoneNew']`
+  (`client/src/navigation/dialogRoutes.ts`, pure, no React). Each has a list route behind it, read from
+  the route map's `parent` (`dialogParentRoute(id)`: `workItems`, `householdItems`, `milestones`), never
+  hard-coded. Their `<Route>` declarations stay in `App.tsx` with the **list page** as `element`, so
+  `plan:check` route coverage and the legacy redirects still match; the display mapping below means they
+  never render on their own.
+- **Background location in history state**: an opener pushes the create URL with
+  `state.background = { pathname, search, hash, state, key }`, the location the user is looking at
+  (the display location, i.e. `useLocation()` inside `<Routes>`). `RoutedApp` in `App.tsx` reads the
+  real location once and renders `<Routes location={displayLocationFor(real)}>`:
+  - a valid background → the display location **is** the background, so the page you came from keeps
+    rendering behind the dialog;
+  - a dialog route **without** a background (deep link, reload in a new tab, a legacy redirect) → the
+    parent list: `{ pathname: routeUrl(parent), search: '', hash: '', state: real.state, key: real.key }`.
+    The list behaves as a view (no trail, exact highlight), and `useTableState` never reads `areaId` or
+    `date` as table filters;
+  - anything else → the real location.
+
+  `RealLocationKeyContext` (`navigation/realLocation.ts`) carries the real `location.key` to code inside
+  `<Routes>` (`useDocumentTitle`). A reload keeps `history.state`, so a reloaded dialog still has its
+  background.
+- **Background validation (`readBackground`)** is the only reader of `state.background`. It accepts an
+  object whose `pathname + search + hash` passes **`safeAppPath`** (Page identity › In-app path rule),
+  whose pathname is **not** a dialog route (no dialog behind a dialog) and whose `key` is a string. The
+  nested `state` is kept with any nested `background` removed (`backgroundStateFor` strips it when
+  writing, too). Anything else is `null`, i.e. deep-link mode. The value becomes a router location, so a
+  crafted `history.replaceState` can never render a foreign or `javascript:` location.
+  `forwardOriginState` forwards only `origin`, so a background never survives a Save.
+- **Why not a data router with `useBlocker`**: the app uses `BrowserRouter`. Moving to
+  `createBrowserRouter` would change error boundaries (route errors would no longer reach
+  `ChunkLoadErrorBoundary`) and every hook test built on `MemoryRouter`, out of proportion for one guard.
+- **The host sits at the router root**: `ObjectFormRoutes` (`client/src/objectForms/`) renders after
+  `<Routes>` in `RoutedApp`, not inside `AppShell`. It must see the **real** location (inside
+  `<Routes location>`, `useLocation()` returns the display location), and it keeps the pattern baseline
+  honest: `screens.shell` counts the `AppShell` import closure, so a host there would raise
+  `shell.primaryButtons` from 0 to 1 with ObjectForm's Save. `App.tsx` is not a screen; ObjectForm counts
+  toward no screen. While a dialog is open its Save is the only primary on screen. The host renders
+  nothing without a signed-in user. One small component per schema (`TaskDialog`, `PurchaseDialog`,
+  `MilestoneDialog`) calls its schema hook (`useTaskFormSchema`, `usePurchaseFormSchema`,
+  `useMilestoneFormSchema` in `objectForms/`), keyed by dialog route id, never by `location.key`.
+- **Close paths and history** (refines Page identity › History rules):
+  - **Cancel, Escape, Close ✕** with a background: `navigate(-1)`. The opener pushed exactly one entry,
+    so the entry before is the background. Without a background:
+    `navigate(originHrefOr(state, routeUrl(parent)), { replace: true })`.
+  - **Save**: `navigate(result.href, { replace: true, state: forwardOriginState(real.state) })`. Back
+    from the new object returns to the page you came from. No toast: the destination page is the
+    confirmation.
+  - **Browser Back** pops the entry; the dialog unmounts because the real URL changed.
+  - **Add another** (task schema): Save keeps the dialog, resets the values except `keep` fields, shows
+    a persistent `role="status"` confirmation and dispatches `notifyObjectCreated(schema.id)`
+    (`client/src/lib/objectCreatedEvents.ts`, window event `cornerstone:object-created`), on which the
+    list behind reloads silently (no skeleton, rows kept).
+- **"Discard changes?" on Back, without a blocker**: `ObjectForm` reports `onDirtyChange(dirty)`. When
+  the real location leaves the dialog route with `useNavigationType() === 'POP'` while dirty, the host
+  **holds** the form: it keeps rendering ObjectForm for the held location with `leaveRequested`, which
+  opens the discard `ConfirmDialog`. Keep editing → `navigate(1)` returns to the dialog entry and the
+  host clears the hold (the form is keyed by route id, so the input survives). Discard → the host clears
+  the hold; the URL is already the background. PUSH and REPLACE away from a dialog come only from the
+  form itself (Save, Cancel), because nothing behind a modal is reachable, so they are not guarded.
+  Cancel, Escape and ✕ on a dirty form open the same confirm. There is no `beforeunload` guard (not
+  in the UX spec; Playwright auto-dismisses it and would hang tests that reload a dirty form).
+- **Focus**: initial focus is the first empty required field, else the first field, never ✕
+  (`initialFocusRef`, computed in a layout effect). Close restores focus through `useFocusRestore`
+  (see App shell › `Sheet`). When the dialog was opened from the New menu or sheet
+  (`state.createOpener === true`, `hasCreateOpener`) the menu row is gone, so the fallback is
+  `[data-create-trigger]` (the top-bar New button or the ＋ slot, whichever is mounted). After Save the
+  opener is skipped and focus goes to the destination h1 (`focusPageHeading()`). The discard confirm
+  passes the opener as its `returnFocusRef`.
+- **Container switch at 768 px**: `useMediaQuery('(min-width: 768px)')` picks `Modal` from 768 px and
+  `Sheet variant="fullScreen"` below. Values, errors, the step stack and the dirty baseline live in
+  ObjectForm above the container, and the focused field is refocused by id after a switch. Media queries
+  cannot read custom properties, so the literal `768px` is used.
+- **`ObjectForm`** (`client/src/components/ObjectForm/`): a schema-driven create form
+  (`ObjectFormSchema`: `id`, translated `title`, `fields`, `initialValues`, `addAnother?`, `prefill?`
+  mapping pre-fill keys to fields, `validate`, `submit` returning `{ id, href, label }`,
+  `addedMessage?`). Field kinds `text`, `textarea`, `number`, `date`, `url`, `select`, `custom`; the
+  field `name` is the DOM id, so existing E2E locators stay valid. Essential fields first, the rest
+  behind a "More details" disclosure; Cancel before Save; Save is always enabled and errors show on the
+  attempt (first invalid field focused). A `400 VALIDATION_ERROR` maps `details.fields[].path` to fields
+  and shows our own "Check this value." text, never the server message; anything else shows a
+  `FormError` banner through `translateApiError`. **Create from a picker**: a custom field's render
+  context has `createChild({ schema, prefill, onCreated })`, which pushes a child step into the same
+  dialog ("‹ Back to ‹parent›" in `headerStart`); the child's Save sets the parent field's value and pops
+  the step.
+- **`CreateMenu`** (`client/src/components/CreateMenu/`): the New menu. From 1024 px the top bar's
+  "New ▾" (`CreateMenu`, an `OverflowMenu` with link rows); below 1024 px the ＋ slot opens `CreateSheet`
+  (a `Sheet`, rows are `NavAnchor`s). Entries come from `navigation/createEntries.ts`:
+  `CREATE_MENU_ENTRY_IDS` (Diary entry · Task · Purchase · Invoice · Offer · Company · Milestone ·
+  Funding source · Grant) and `CREATE_TARGETS`, an object keyed by entry id (never an array of
+  `to`/`href` + label objects, which the baseline and `noTabRows` would count) giving each entry's
+  `route`, fixed `query`, accepted `prefill` keys, `moneyOnly` and `dialog`. Funding source and Grant
+  show only on Money pages. `CreateMenuProvider` (in `AppShell`) provides `useCreateMenu()`
+  (`open`/`close`/`isOpen`; `open` does nothing while a modal is open) and `useCreateContext()`.
+- **Openers**: every create entry point (menu rows, list primaries, empty states, `n`, the Home "Add"
+  menu and Quick Actions card until 3.3, the Schedule "Add" menu until its story) uses
+  `useOpenCreate()` (`navigate`, push) or `useCreateEntryLink(id)` (`{ to, state }` for anchors), from
+  `navigation/useOpenCreate.ts`. State = origin + (dialog targets) `backgroundStateFor(display location)`
+  + (menu and sheet) `createOpener: true`. **Never a bare `navigate(routeUrl('…New'))`**: it would open
+  the dialog in deep-link mode over the list instead of over the current page. Both hooks work outside a
+  `CreateMenuProvider` (pre-fill is then empty). A plain `href` to a create URL (e.g. `CalendarView`'s
+  empty state) is allowed and opens in deep-link mode.
+- **Context pre-fill**: pages call `useCreateContext({ areaId?, companyId?, date? })`; `createHref(id,
+  context)` appends only the keys the target accepts (`CREATE_PREFILL_KEYS`, `navigation/createQuery.ts`):
+
+  | Entry | Route | Fixed query | Pre-fill → field |
+  | --- | --- | --- | --- |
+  | Diary entry | `diaryEntryNew` | — | `date` → entry date |
+  | Task | `workItemNew` (dialog) | — | `areaId` → area |
+  | Purchase | `householdItemNew` (dialog) | — | `areaId` → area, `companyId` → vendor |
+  | Invoice | `invoices` | `create=1` | `companyId` → company |
+  | Offer | `invoices` | `create=1`, `kind=offer` (status `quotation`) | `companyId` → company |
+  | Company | `vendors` | `create=1` | — |
+  | Milestone | `milestoneNew` (dialog) | — | `date` → target date |
+  | Funding source (Money only) | `budgetSources` | `create=1` | — |
+  | Grant (Money only) | `budgetSubsidies` | `create=1` | — |
+
+  Each route's `carries` in the route map lists exactly the keys it reads. **Validation**
+  (`sanitizePrefill`, `prefillFromSearch`): `date` must match `^\d{4}-\d{2}-\d{2}$` and be a real
+  calendar date; ids must be 1–64 characters of `[A-Za-z0-9_-]`; anything else is dropped silently. An id
+  that is not among a field's loaded options is cleared in both the initial and the current values, so
+  it never makes the form dirty. Wired today: the company page provides `companyId`, the Schedule's
+  Calendar view provides the visible date (today when shown, else the first day of the displayed month or
+  week); the Gantt view provides no date; area pages arrive with story 1.11.
+- **Interim `?create=1` surfaces (`useCreateQuery`)**: until their ObjectForm schemas exist (Invoices
+  and Offers P4.9, Companies 5.10b, Funding sources and Grants the Financing page), the New menu opens the
+  existing create UI on its list page. `useCreateQuery({ ready?, prefillKeys?, onOpen })`
+  (`client/src/hooks/useCreateQuery.ts`) calls `onOpen({ kind, prefill })` once per `?create=1`
+  occurrence, **on every URL change** (not only on mount, so New › Invoice works while already on
+  Invoices) and only when `ready`, then removes `create`, `kind` and the declared pre-fill keys with
+  `replace` (other parameters kept; no write when the URL is already clean). Pages using
+  `useTableState` reserve those keys with the module-level constant `createReservedParams(prefillKeys)`.
+  Invoices: the create modal or the Paperless picker (unchanged gating), `kind=offer` presets status
+  `quotation`, `companyId` presets the company. Companies: the create modal. Funding sources and Grants:
+  the inline create form, scrolled into view with its first field focused. These open in place, so
+  Cancel stays on that list.
+- **Shortcuts**:
+  - **Fallback owners**: `useKeyboardShortcuts(shortcuts, { fallback: true })` registers a fallback
+    (`ShortcutRegistry.register(id, shortcuts, { fallback })`). Its handler does nothing when a
+    non-fallback owner registered the same key, and `snapshot()` lists the non-fallback entry whatever
+    the registration order. The shell registers `n` ("Open the New menu") as a fallback; Tasks and
+    Milestones keep their own `n` (open the New task / New milestone dialog), which wins there.
+  - **Off while a modal is open**: `useKeyboardShortcuts` returns early while
+    `document.querySelector('[aria-modal="true"]')` matches, so no page shortcut fires behind a dialog,
+    a sheet or a confirm (each handles its own Escape). Consequently no in-app PUSH can happen behind an
+    open ObjectForm.
+- **Behind the dialog**: the page is hidden from assistive technology by the container's `aria-modal`
+  and focus trap, not by `inert` (the host sits outside `AppShell`). The New sheet, which lives in
+  `AppShell`, marks `.shellColumn` `inert` like the More sheet.
 
 #### Grammar foundations: status changes and confirmations (#2209, EPIC-21)
 
@@ -1114,3 +1292,4 @@ in place.
 | 2026-10-10 | Frontend Conventions › App shell and top bar, Page identity (Placement, Back to origin) | #2207 (story 1.2a). The shell section described the interim phone layout: a drawer sidebar opened by a floating menu button, an overlay, a `display: none` top bar below 1024 px, a CSS breakpoint shared by four stylesheets (one of them `ThemeToggle.module.css`), `div.footerLegacy` with the theme toggle and Log out, and `AppShellPage.needsDrawer()`. Placement said the breadcrumb row renders inline below 1024 px, Back said it is never `history.back()`, and the `OverflowMenu` contract said there is no render-prop trigger. All of that changed with the phone and tablet shell: a mounted (JS) layout switch, compact top bar, bottom bar, More sheet (`Sheet` in `components/Modal/`, role only while open), `NavAnchor`, the compact Back link with its history rule, the title menu (`renderTrigger`, `current`, `bottom-start`), `--shell-bottom-height` and `--touch-target-min`. The section was rewritten in the same PR as the code; the drawer, FAB, overlay, `.footerLegacy` and `ThemeToggle` are gone. |
 | 2026-10-10 | UX Restructure (EPIC-21) table, Frontend Conventions › Grammar foundations, Undo snapshots and delete impact | #2209 (story 1.3). The EPIC-21 table said the API Contract holds "the 18 planned contracts (plus 2a)"; #2209 adds contract 19 (`GET /api/delete-impact/:entityType/:id`). The page had no rule for status controls or destructive confirmations, and no description of the in-memory Undo store. | Table row updated. New sections: the StatusMenu + UndoToast and ConfirmDialog rules, and the in-process Undo snapshot store, status event ledger and delete-impact service. ADR-040 W3 implementation deviation is logged on ADR-040. |
 | 2026-10-10 | Frontend Conventions › Grammar foundations; Undo snapshots | PR #2285 review round 1. The rule said status changes use StatusMenu with no exception, but create forms (and diary drafts, which are captures not yet created) legitimately set an initial status; the map list lacked grants, funding sources and defects; the Undo paragraph counted seven routes. | Rule narrowed to existing records (create forms and drafts may set an initial status; saved-record edit forms carry no status field). Grant, funding-source and defect maps listed; eight routes (funding sources added). |
+| 2026-10-11 | Frontend Conventions › Page identity (title ordering, history rules), App shell and top bar (New placeholder, bottom bar ＋ slot, `Sheet`, `NavAnchor`, `OverflowMenu`, shortcut registry); new section Dialog routes, the New menu and ObjectForm | #2212 (story 1.6). The page described create flows as pages (`/…/new` rendering a create page whose Cancel replaces with the origin), the top-bar New as an inert placeholder, the ＋ slot as a link to `/diary/new`, `Sheet` as bottom-only, and the shortcut snapshot as plain last-wins. | New section documents the dialog-route mechanism (history-state background, `Routes location={display}`, `readBackground` through `safeAppPath`, Cancel/Save/Back history, the POP hold for "Discard changes?"), `CreateMenu`, `ObjectForm`, context pre-fill and `useCreateQuery`. Create Cancel over a background is `navigate(-1)`; New is live; ＋ opens the New sheet; `Sheet` gains `variant="fullScreen"` and the shared `useFocusRestore`; `NavAnchor` gains `state`, `OverflowMenu` gains `controlRef`; fallback shortcuts lose to page shortcuts and shortcuts are off while a modal is open. |
