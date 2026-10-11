@@ -1226,7 +1226,7 @@ From 1024px the shell top bar (#2206) hosts this row and the page does not rende
 
 **New menu.** Order: Diary entry, Task, Purchase, Invoice, Offer, Company, Milestone; then, on Money pages only (absent elsewhere, not disabled), Funding source and Grant. No role or Paperless gating of rows. Rows are anchors with real hrefs. Desktop: the neutral "New ▾" button opens the `UserMenu` panel recipe (`min-width: 14rem`, rows `--spacing-10`, instant). Below 1024px: the bottom bar ＋ slot is a button (`aria-haspopup="dialog"`) opening a bottom `Sheet` titled "New" (rows 44px). Context pre-fill (`areaId`, `companyId`, `date`) is provided by pages through `useCreateContext` and carried as query parameters; a pre-filled field adds no chrome and does not make the form dirty. Programmatic opening: `useCreateMenu().open()`; the shell registers `n` as the fallback, a page's own `n` wins.
 
-**ObjectForm.** Dialog state is the URL (`/…/new`, `?create=1`); the previous page stays visible behind. `Modal` (`min(40rem, 100vw - 2rem)`) from 768px, full-screen `Sheet` below; form state lives above the container so resizing keeps input. Essential fields first, the rest under a collapsed "More details" (auto-expands for pre-fill, error or change). Required = visible "(required)" text plus `aria-required`. Footer: optional "Add another after saving", Cancel, **Save** (the only primary). Validation on Save: first invalid field focused, no summary banner, Save never natively `disabled`; busy = `aria-disabled` "Saving…". Server errors in a `FormError` banner. Dirty close (Close, Cancel, Escape, backdrop, Back) asks "Discard changes?" (Discard / Keep editing); pre-fill is not dirty. Save lands on the new object (focus its `h1`), or with "Add another" stays and shows a `role="status"` confirmation; created from a picker, the dialog shows the child form as a second step ("‹ Back to ‹parent›") and returns with the item selected, so dialogs never stack. Baseline: no literal dialog roles outside `components/Modal`; the shell adds exactly one primary button (Save).
+**ObjectForm.** Dialog state is the URL (`/…/new`, `?create=1`); the previous page stays visible behind. `Modal` (`min(40rem, 100vw - 2rem)`) from 768px, full-screen `Sheet` below; form state lives above the container so resizing keeps input. Essential fields first, the rest under a collapsed "More details" (auto-expands for pre-fill, error or change). Required = visible "(required)" text plus `aria-required`. Footer: optional "Add another after saving", Cancel, **Save** (the only primary). Validation on Save: first invalid field focused, no summary banner, Save never natively `disabled`; busy = `aria-disabled` "Saving…". Server errors in a `FormError` banner. Dirty close (Close, Cancel, Escape, backdrop, Back) asks "Discard changes?" (Discard / Keep editing); pre-fill is not dirty. Save lands on the new object (focus its `h1`), or with "Add another" stays and shows a `role="status"` confirmation; created from a picker, the dialog shows the child form as a second step ("‹ Back to ‹parent›") and returns with the item selected, so dialogs never stack. Baseline: no literal dialog roles outside `components/Modal`; the shell adds no primary button; `ObjectForm`, rendered from the router root, has the only one: Save.
 
 ---
 
@@ -1555,6 +1555,16 @@ Note: `--color-source-0-dot` still uses slate-300; it is a non-text indicator (3
 | 2026-10-10 | Not-found h1 reads "Task not found" / "Purchase not found" (new glossary keys), not the existing "Work Item Not Found" text. | Visual spec R2 said "keeps the existing text", but that text uses banned words; the h1 is page identity (#2202). |
 
 Superseded: the 2026-10-02 `--color-text-muted` rows above (slate-250 `#8392aa`, gray-550 `#656c7a`) describe values that no longer exist.
+
+### Deviation Log: New menu and object form (#2212)
+
+Where the shipped behaviour differs from the first spec text:
+
+- (a) The shell adds no primary button. `ObjectForm`, rendered from the router root, has the only one: Save.
+- (b) The discard confirm keeps the shared danger action (not `tone="primary"`).
+- (c) A pointer open of the New menu keeps focus on the trigger; only a keyboard open moves focus to the first row.
+- (d) The page behind the dialog is hidden from assistive technology by `aria-modal`, not by `inert`.
+- (e) The Gantt view pre-fills no date for the New menu.
 
 ---
 
