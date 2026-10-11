@@ -11703,7 +11703,9 @@ Ties: `updated_at` descending, then `id` ascending. The Paperless group keeps Pa
 **Paperless:** one `GET /api/documents/?query=…&page=1&page_size=<limit>` to the configured instance,
 restricted to the `PAPERLESS_FILTER_TAG` tag like the document browser, with a 3 s timeout (abort). It
 runs alongside the database queries. Any failure yields `status: "unavailable"`; the upstream error text,
-the request URL and the token are never returned or logged.
+the request URL and the token are never returned or logged. When `PAPERLESS_FILTER_TAG` is configured
+but cannot be resolved (tag not found, lookup error or timeout), the group is `unavailable`: search never
+falls back to an unfiltered query. When no filter tag is configured, the search runs unfiltered.
 
 **Performance:** full scans of `fold()` with `LIKE`, no FTS index. The agreed response time is a
 **≤ 200 ms median** for the database part, on a synthetic dataset twice a realistic household's size
