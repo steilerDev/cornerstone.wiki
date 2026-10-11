@@ -1204,6 +1204,22 @@ From 1024px the shell top bar (#2206) hosts this row and the page does not rende
 
 **Safe areas and zoom**: the bars and the sheet use `env(safe-area-inset-*, 0rem)`; `.pageContent` has **no** safe-area side padding (without `viewport-fit=cover` the side insets are 0, and a non-zero value would break `TimelinePage`'s `margin: -2rem` escape); no `viewport-fit=cover`; no `user-scalable`/`maximum-scale`; `touch-action: manipulation` only. Dark mode: Layer 2 tokens only, no override block. Retired by #2207: `ThemeToggle`, `.footerLegacy`, `.menuFab`, the drawer and its overlay.
 
+### Command search (#2211)
+
+**Status**: specified for #2211 (full spec: comment on issue #2211). New shared component `CommandSearch` (in `allowedAdditions`); `Modal` gains `variant="palette"`, `Sheet` gains `variant="fullScreen"` (+ `hideTitle`, `headerStart`), `AreaBreadcrumb` gains `variant="path"`. Reuse: `Badge` via `useStatusBadgeVariants`, `Skeleton` (inside `aria-hidden`), `Spinner`, `EmptyState`, `FormError`, `NavAnchor`.
+
+**Surface.** From 1024px a centred palette dialog (`min(40rem, 100vw - 2rem)`, `--radius-lg`, `--shadow-xl`, upper third of the screen); below 1024px (tablets included) a full-screen `Sheet` with the input in its 56px header and the Close X at the end. The two are mounted conditionally, never hidden with CSS. The body is mounted only while open and the page behind is `inert`, so a screen has one search field (the top bar trigger is a button). No recent searches; the query clears on close unless a list field prefills it.
+
+**Combobox.** `<input type="text" role="combobox">` (16px, so iOS does not zoom) with `aria-controls`, `aria-autocomplete="list"`, `aria-activedescendant`; `role="listbox"` > labelled `role="group"` > `role="option"` rows (a row never contains the Call button; the button is its sibling in a `role="presentation"` wrapper). One persistent `role="status"` live region ("n results", "No results for ‹query›"); never both `role="status"` and `aria-live`. Down/Up move across groups with wrap, Home/End stay with the caret, Enter opens, Shift+Enter calls a company, Escape always closes, Tab cycles input, Clear and Close (options are never tab stops). ⌘K / Ctrl K works from inside text fields (own document listener, because `useKeyboardShortcuts` ignores modifiers) and toggles; `/` focuses the page's `data-page-search` field or opens the palette. Focus returns to the opener (the list field for "Search everywhere"); after choosing a result focus goes to the destination `h1`.
+
+**Rows.** `min-height: var(--touch-target-min)`; line 1 label (`--font-size-base`, medium) plus a status chip or the Call button; line 2 `--font-size-xs` muted: sublabel · phone · date · full area path (ancestors `--color-text-muted`, last level semibold) · parent · "Found in ‹field›". Active = `aria-selected`: `--color-primary-bg` fill plus a 3px `--color-primary` start edge (pointer movement sets it, so there is no separate hover state). Match highlight = `<mark>` with semibold weight and a 2px `--color-primary` underline, never a fill; ranges are mapped through the German fold and dropped when they cannot be mapped exactly.
+
+**States.** Empty: one hint line. One character: destinations only plus "Type at least 2 characters". Loading: skeleton after 200ms, old results stay with a spinner on refetch. No results: `EmptyState`. Documents unavailable: a warning-tinted note in the Documents group (not red). Failure: `FormError` plus "Try again". Debounce 250ms trailing; immediate for prefill, retry and Show more; `AbortController` per request; IME composition ignored. "Show n more" is an option row (limit 20, then a "Showing 20 of 37" note).
+
+**List-field row.** "Search everywhere for ‹text›" (button, 44px, `--color-primary`) sits under a list's search input from 2 characters, also at 0 filtered results; `DataTable` takes `searchEverywhere` (default true; off for Users, Budget sources, Subsidy programs).
+
+**Dark mode / contrast** (light / dark): muted on panel 5.77 / 5.71, muted on the active row 4.73 / 4.73, muted on footer 5.52 / 4.89, focus border 5.17 / 5.75. Layer 2 tokens only. **Motion**: palette fade with `translateY(-8px)` over `--transition-medium`; instant under `prefers-reduced-motion`.
+
 ---
 
 ---
