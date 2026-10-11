@@ -705,8 +705,10 @@ no drawer, no floating menu button and no overlay.
   into fields). Activating it takes the shortcut snapshot, **closes the sheet, then opens**
   `KeyboardShortcutsHelp`: the sheet and the dialog both listen to `Escape` on `document`, so they must
   never be stacked. Closing the dialog returns focus to the More button. The sheet is open only while
-  its open key equals `location.key`, so **any navigation closes it** (derived state, not an effect);
-  it also closes, and never reopens, when the viewport grows to 1024 px.
+  its open key equals `location.key`, so **any navigation closes it** (derived state, not an effect).
+  The key is cleared during render as soon as it differs, because browser history entries keep their
+  key: without the clear, Back and then Forward would land on the old key and reopen the sheet. It
+  also closes, and never reopens, when the viewport grows to 1024 px.
 - **`Sheet`** (`client/src/components/Modal/Sheet.tsx`, exported from `components/Modal/index.ts`): the
   bottom-sheet dialog. It lives in `components/Modal/`, the dialog family's home, because the pattern
   baseline counts every intrinsic `role="dialog"`/`aria-modal` outside `components/Modal/` as a
@@ -724,7 +726,12 @@ no drawer, no floating menu button and no overlay.
   to …"), `initialFocusRef` (mount focus: it, else the first focusable control of the body, else Close),
   `dismissible` (default true; `false` makes Escape, backdrop and Close inert, Close gets
   `aria-disabled`), `restoreFocusOnUnmount` with `skipOpenerRef` (for conditionally mounted sheets), and
-  `returnFocusRef` is optional. `Modal` gains `headerStart` too. Both containers restore focus through
+  `returnFocusRef` is optional. #2211 adds `hideTitle` (the h2 stays as the accessible name, visually
+  hidden; with `headerStart` the slot grows to fill the header) and, for `fullScreen` only,
+  `contentMaxWidth` (a CSS length: header content and body are centred in a column of at most that
+  width while the panel still fills the screen; omitted, nothing changes). `Modal` gains `headerStart`
+  too, and with #2211 `hideTitle` and `variant="palette"` (no header row or Close button, a wide panel
+  in the upper third; the command search only). Both containers restore focus through
   one chain, **`useFocusRestore`** (`components/Modal/useFocusRestore.ts`): the opener
   (`document.activeElement` at mount), then `returnFocusRef`, then `focusPageHeading()`, never `<body>`.
 - **`useFocusTrap`** (`client/src/components/Modal/useFocusTrap.ts`, with `getFocusableElements`): the
@@ -1016,8 +1023,10 @@ places ("Go to") through NavConfig and the glossary, client-side.
   keyed by the real location key (`useRealLocationKey()`), and derives
   `searchOpen = request !== null && request.key === realKey`. As with the More sheet and the New menu,
   this is derived state, not an effect: **every real navigation closes the search**, whether a result
-  click, a sidebar or breadcrumb link, or browser Back. Opening and closing never touch history, so Back
-  from an open search closes it by navigating back. `CommandSearchProvider` sits inside
+  click, a sidebar or breadcrumb link, or browser Back. A request whose key differs from `realKey` is
+  dropped during render, so going Back and then Forward to the entry it was opened on never reopens it
+  (history entries keep their key). Opening and closing never touch history, so Back from an open
+  search closes it by navigating back. `CommandSearchProvider` sits inside
   `CreateMenuProvider`, and `open()` closes the desktop New panel first.
 - **Mounted only while open**: the host renders only while `searchOpen`. A closed search has no DOM; its
   query and pending requests go with it (`useCommandSearchQuery` aborts every request and clears every
@@ -1069,7 +1078,9 @@ places ("Go to") through NavConfig and the glossary, client-side.
     `commandSearchModel` computes it from AppShell's `active` and `sections`;
   - external (Paperless) rows and modified or middle clicks do not navigate in-app and keep the search
     open;
-  - when a result's target equals the current location, the host also calls `onClose()` itself.
+  - when a result's target equals the current location, the host also calls `onClose()` itself. React
+    Router's same-URL replace already gives the location a new key, which closes the search; the
+    explicit close only guarantees it does not depend on that.
 - **Destinations**: `findSearchDestinations(query, ctx, labelOf)`
   (`client/src/navigation/searchDestinations.ts`) matches NavConfig labels, glossary canon, German forms
   and `formerly` aliases from the first character. NavConfig entries pass through `navSections(ctx)`, so
@@ -1415,3 +1426,4 @@ in place.
 | 2026-10-11 | Frontend Conventions › Page identity (title ordering, history rules), App shell and top bar (New placeholder, bottom bar ＋ slot, `Sheet`, `NavAnchor`, `OverflowMenu`, shortcut registry); new section Dialog routes, the New menu and ObjectForm | #2212 (story 1.6). The page described create flows as pages (`/…/new` rendering a create page whose Cancel replaces with the origin), the top-bar New as an inert placeholder, the ＋ slot as a link to `/diary/new`, `Sheet` as bottom-only, and the shortcut snapshot as plain last-wins. | New section documents the dialog-route mechanism (history-state background, `Routes location={display}`, `readBackground` through `safeAppPath`, Cancel/Save/Back history, the POP hold for "Discard changes?"), `CreateMenu`, `ObjectForm`, context pre-fill and `useCreateQuery`. Create Cancel over a background is `navigate(-1)`; New is live; ＋ opens the New sheet; `Sheet` gains `variant="fullScreen"` and the shared `useFocusRestore`; `NavAnchor` gains `state`, `OverflowMenu` gains `controlRef`; fallback shortcuts lose to page shortcuts and shortcuts are off while a modal is open. |
 | 2026-10-11 | Frontend Conventions › Dialog routes, the New menu and ObjectForm (context pre-fill, real location) | PR #2287 architect review. The section said each create route's `carries` lists exactly the keys it reads, but `diaryEntryNew` carries `areaId` as well as `date` while `DiaryEntryCreatePage` reads only `date`. It also did not say which location code inside `<Routes location={display}>` must use to build URLs: `AuthGuard` read the display location, so a signed-out deep link to a create URL got `next` = the parent list and lost the dialog and its pre-fill. | `carries` reworded: it lists the keys a route reads and may also reserve keys for a planned surface of the same route (`areaId` for the P2.3 capture screen). Added the rule that anything inside `<Routes location={display}>` that builds a URL from the requested location, `AuthGuard` included, reads the real location through `useRealLocation()` (`navigation/realLocation.ts`), so `next` keeps the full create URL. Source of truth: `client/src/navigation/realLocation.ts`, `client/src/components/AuthGuard/AuthGuard.tsx`, `shared/src/routes/routeMap.ts`. |
 | 2026-10-11 | Frontend Conventions › App shell and top bar (Search placeholders, `useFocusTrap`); new section Command search | #2211 (story 1.5). The shell section still described the desktop Search button and the compact search icon as inert placeholders, the page had no description of the command search, and `useFocusTrap` counted `[href]` elements with `tabindex="-1"` as tab stops. | Search is live in both top bars. New section documents `CommandSearchProvider`/`useCommandSearch`, the request keyed by the real location key, mount-only-while-open with the shell root `inert`, the window capture-phase ⌘K listener (`preventDefault()` on every match), the single shell `/` fallback with `data-page-search`, the history rules for item results (`replace` left unset, so the same URL replaces) and "Go to" destinations, `INTERIM_UNTIL`, abort detection by signal, 401 → `refreshAuth()`, focus return and the baseline exemption. `useFocusTrap` skips `tabindex="-1"`. Source of truth: the #2211 spec and `client/src/components/CommandSearch/`. |
+| 2026-10-11 | Frontend Conventions › App shell and top bar (More sheet, `Sheet` options), Command search (open state, same-URL close) | PR #2288 architect review. The code drops a command-search request whose key no longer matches during render, which the page did not say; the More and New sheets kept a stale open key, so Back then Forward reopened them (history entries keep their key). `Sheet` gained `hideTitle` and `contentMaxWidth`, and `Modal` `hideTitle` and `variant="palette"`, without a mention. The same-URL bullet implied the location key does not change, but React Router's same-URL replace issues a new key. | Documented the stale-key drop for the search and the sheets (the sheets' fix lands in PR #2288), the new `Sheet`/`Modal` props, and the corrected same-URL note. Source of truth: `client/src/components/AppShell/AppShell.tsx`, `client/src/components/Modal/{Sheet,Modal}.tsx`. |
