@@ -1598,7 +1598,17 @@ Where the implementation spec differs from the first visual spec:
 - (E1) The company fields of the invoice create modal and the purchase form become search pickers with the create row, so AC5 holds there; other native company selects (task assignment, filters, detail pages) stay selects.
 - (E2) Creating a company from the invoice edit modal stacks one dialog over it (the first spec said dialogs never stack). Accepted with a guard: the lower dialog is not dismissible while the company form is open, so one Escape closes only the top dialog and Tab stays inside it; focus returns to the picker input.
 
+### Deviation Log: Settings > Account (#2214)
+
+Where the implementation spec differs from the first visual spec (comment on issue #2214), all accepted:
+
+- (A1) The Regenerate `ConfirmDialog` uses the default danger tone, not `tone="primary"`. `ConfirmDialog` supports only `danger`; a primary branch would put a primary-class button into the shared component and raise `primaryButtons` on every screen that imports it. Invalidating the old token is destructive for the connected apps, so danger fits, and it matches Revoke. Wording is unchanged ("Create a new token?" / "Create new token").
+- (A2) The Copy and Hide token buttons sit outside the token's `role="status" aria-atomic="true"` region, which wraps only the warning and the `<code>`. A separate, always-mounted, visually hidden `role="status"` (no `aria-atomic`) announces "Token copied", so the "Copy" to "Copied" label swap never re-reads the secret.
+- (A3) Busy buttons use `aria-disabled="true"` and stay focusable; fields are `readOnly` while busy, never `disabled`. Focus after Generate or Regenerate goes to Copy, after Hide token to Regenerate, after Revoke to the section heading (`tabIndex={-1}`), never `<body>`.
+- (A4) The first section heading is "Your details", not "Profile": "Profile" is a former name of Account in the glossary (`formerly`), so it may not be a label. Capmap placement strings that say `Account > Profile` name the surface and should be updated to `Account > Your details` in the same PR so the capmap and the page agree.
+- (A5) The password form shows for `authProvider === 'local'`, including a local account linked to single sign-on (it still has a password). The SSO note replaces the form only for SSO-only accounts. The Sign-in method row shows when `oidcEnabled || authProvider === 'oidc' || oidcLinked`.
+
 ---
 
-_Last updated: roles and contrast tokens (#2200)
+_Last updated: Settings > Account deviations (#2214)
 _Managed by the `ux-designer` agent_
