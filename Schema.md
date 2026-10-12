@@ -1970,6 +1970,18 @@ Stores application-level settings (not per-user) as key-value pairs. Used for ho
 - **No per-user timestamp**: Unlike `user_preferences`, there is no `created_at`. Settings are application-global, and modification timestamps are sufficient.
 - **Story #1877**: Initial implementation stores `household_name` and `household_address` for Bank Report Wizard sender metadata.
 
+**Known keys:**
+
+| Key                 | Value                     | Read when absent | Since  | Written by                         |
+| ------------------- | ------------------------- | ---------------- | ------ | ---------------------------------- |
+| `household_name`    | text, max 200, or NULL    | `null`           | #1877  | `PATCH /api/settings` `householdName`    |
+| `household_address` | text, max 500, or NULL    | `null`           | #1877  | `PATCH /api/settings` `householdAddress` |
+| `entries_language`  | `de` or `en` (never NULL) | `de`             | #2215  | `PATCH /api/settings` `entriesLanguage`  |
+
+`entries_language` ("Language of your entries") needs **no migration**: the row is created on first write,
+and a missing row or a value outside `ENTRIES_LANGUAGES` reads as `de`. Validation lives in the route's JSON
+schema (enum), not in the table.
+
 ### Migration File (0016 -- Household Item Categories)
 
 `server/src/db/migrations/0016_household_item_categories.sql`

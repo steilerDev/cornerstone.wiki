@@ -3163,7 +3163,8 @@ Budget categories are a small, finite collection (typically 10-20 items). They a
 
 #### `GET /api/budget-categories`
 
-Returns all budget categories sorted by `sort_order` ascending.
+Returns all budget categories sorted by `sort_order` ascending, then `name` ascending (#2215: the
+`name` tie-break makes the order deterministic when rows share a `sort_order`).
 
 **Auth required**: Yes
 
@@ -3224,19 +3225,26 @@ Creates a new budget category.
 | `name`        | string  | Yes      | 1-100 characters. Must be unique (case-insensitive).   |
 | `description` | string  | No       | Max 500 characters.                                    |
 | `color`       | string  | No       | Hex color code matching `/^#[0-9A-Fa-f]{6}$/`, or null |
-| `sortOrder`   | integer | No       | >= 0. Default: 0                                       |
+| `sortOrder`   | integer | No       | >= 0. Default: appended (see below)                    |
+
+**Default position (#2215).** When `sortOrder` is omitted the new category is appended:
+`sort_order = MAX(sort_order) + 1` over the list (0 when the list is empty). Before #2215 the default
+was `0`, which put a new row at the top among the rows sharing `0`.
 
 **Response** (201 Created):
 
 ```json
 {
-  "id": "a1b2c3d4-e5f6-7890-abcd-ef1234567890",
-  "name": "Appliances",
-  "description": "Kitchen and household appliances",
-  "color": "#F472B6",
-  "sortOrder": 10,
-  "createdAt": "2026-02-20T14:00:00.000Z",
-  "updatedAt": "2026-02-20T14:00:00.000Z"
+  "budgetCategory": {
+    "id": "a1b2c3d4-e5f6-7890-abcd-ef1234567890",
+    "name": "Appliances",
+    "description": "Kitchen and household appliances",
+    "color": "#F472B6",
+    "translationKey": null,
+    "sortOrder": 10,
+    "createdAt": "2026-02-20T14:00:00.000Z",
+    "updatedAt": "2026-02-20T14:00:00.000Z"
+  }
 }
 ```
 
@@ -3247,6 +3255,14 @@ Creates a new budget category.
 | 400         | `VALIDATION_ERROR` | Empty name, name too long, description too long, invalid color format, negative sortOrder |
 | 401         | `UNAUTHORIZED`     | No valid session                                                                          |
 | 409         | `CONFLICT`         | A category with the same name already exists (case-insensitive)                           |
+
+---
+
+#### `PATCH /api/budget-categories/reorder`
+
+Saves the whole order of the list in one request (#2215). Body `{ "ids": string[] }` with every id of the
+list exactly once; `200 OK` with `{ "categories": [...] }` in the new order; `409 REORDER_SET_MISMATCH` when the
+ids are not exactly the current set. Full specification: [Reference List Reorder](#reference-list-reorder).
 
 ---
 
@@ -3266,13 +3282,16 @@ Returns a single budget category.
 
 ```json
 {
-  "id": "bc-materials",
-  "name": "Materials",
-  "description": "Raw materials and building supplies",
-  "color": "#3B82F6",
-  "sortOrder": 0,
-  "createdAt": "2026-02-20T10:00:00.000Z",
-  "updatedAt": "2026-02-20T10:00:00.000Z"
+  "budgetCategory": {
+    "id": "bc-materials",
+    "name": "Materials",
+    "description": "Raw materials and building supplies",
+    "color": "#3B82F6",
+    "translationKey": "budgetCategories.materials",
+    "sortOrder": 0,
+    "createdAt": "2026-02-20T10:00:00.000Z",
+    "updatedAt": "2026-02-20T10:00:00.000Z"
+  }
 }
 ```
 
@@ -3324,13 +3343,16 @@ keeps the key.
 
 ```json
 {
-  "id": "bc-materials",
-  "name": "Building Materials",
-  "description": "Updated description",
-  "color": "#2563EB",
-  "sortOrder": 0,
-  "createdAt": "2026-02-20T10:00:00.000Z",
-  "updatedAt": "2026-02-20T15:00:00.000Z"
+  "budgetCategory": {
+    "id": "bc-materials",
+    "name": "Building Materials",
+    "description": "Updated description",
+    "color": "#2563EB",
+    "translationKey": null,
+    "sortOrder": 0,
+    "createdAt": "2026-02-20T10:00:00.000Z",
+    "updatedAt": "2026-02-20T15:00:00.000Z"
+  }
 }
 ```
 
@@ -3347,7 +3369,7 @@ keeps the key.
 
 #### `DELETE /api/budget-categories/:id`
 
-Deletes a budget category. Fails with 409 Conflict if the category is referenced by work item budget lines (via `work_item_budgets.budget_category_id`) or by subsidy programs (via `subsidy_program_categories`).
+Deletes a budget category. Fails with 409 Conflict if the category is referenced by work item budget lines (via `work_item_budgets.budget_category_id`), by household item budget lines (via `household_item_budgets.budget_category_id`) or by subsidy programs (via `subsidy_program_categories`).
 
 **Auth required**: Yes
 
@@ -3377,7 +3399,8 @@ Deletes a budget category. Fails with 409 Conflict if the category is referenced
       "message": "Budget category is in use and cannot be deleted",
       "details": {
         "subsidyProgramCount": 2,
-        "budgetLineCount": 3
+        "budgetLineCount": 3,
+        "householdBudgetCount": 0
       }
     }
   }
@@ -7070,6 +7093,7 @@ All error codes are defined as an `ErrorCode` string literal union type in `@cor
 | `SAME_SOURCE`                       | 400         | Same source and target            | Budget-line move between sources where source and target are the same budget source                                                                                                                                                                 |
 | `EMPTY_SELECTION`                   | 400         | Nothing selected                  | Budget-line move with no budget line IDs, or report-content generation with no invoices selected                                                                                                                                                    |
 | `STALE_OWNERSHIP`                   | 409         | Stale budget-line ownership       | Budget-line move where one or more IDs do not exist or no longer belong to the specified source                                                                                                                                                     |
+| `REORDER_SET_MISMATCH`             | 409         | Reference list changed            | Reference-list reorder (`PATCH …/reorder` on budget categories, household item categories, orientations) whose `ids` are not exactly the current set; `details.missingIds`, `details.unknownIds` |
 | `INVOICES_NOT_CLAIMABLE`            | 409         | Invoices not claimable            | Source-report claim where one or more invoices are not in a claimable state; `details.invoiceIds` lists them                                                                                                                                        |
 | `PAPERLESS_NOT_CONFIGURED`          | 503         | Paperless-ngx not configured      | `/api/paperless/*` (except `/status`) and invoice auto-itemize when `PAPERLESS_URL`/`PAPERLESS_API_TOKEN` are not set                                                                                                                               |
 | `PAPERLESS_UNREACHABLE`             | 502         | Paperless-ngx unreachable         | Network failure connecting to the Paperless-ngx instance                                                                                                                                                                                            |
@@ -8998,7 +9022,7 @@ Household item categories are user-manageable lookup values. Categories are not 
 
 #### `GET /api/household-item-categories`
 
-Returns all household item categories, sorted by `sortOrder` ascending.
+Returns all household item categories, sorted by `sortOrder` ascending, then `name` ascending (#2215).
 
 **Auth required**: Yes
 
@@ -9055,7 +9079,7 @@ Creates a new household item category.
 | ----------- | -------------- | -------- | --------------------------------------------------- |
 | `name`      | string         | Yes      | 1-100 characters; must be unique (case-insensitive) |
 | `color`     | string \| null | No       | Hex color code `#RRGGBB` format. Default: null      |
-| `sortOrder` | number         | No       | Non-negative integer. Default: 0                    |
+| `sortOrder` | number         | No       | Non-negative integer. Default: appended (#2215)     |
 
 **Response** (201 Created):
 
@@ -9079,6 +9103,17 @@ Creates a new household item category.
 | 409         | `CONFLICT`         | A category with the same name already exists (case-insensitive) |
 
 ---
+
+#### `PATCH /api/household-item-categories/reorder`
+
+Saves the whole order of the list in one request (#2215). Body `{ "ids": string[] }` with every id of the
+list exactly once; `200 OK` with `{ "categories": [...] }` in the new order; `409 REORDER_SET_MISMATCH` when the
+ids are not exactly the current set. Full specification: [Reference List Reorder](#reference-list-reorder).
+
+---
+
+When `sortOrder` is omitted on create, the category is appended: `sort_order = MAX(sort_order) + 1`
+(0 when the list is empty; #2215, previously `0`).
 
 #### `GET /api/household-item-categories/:id`
 
@@ -9342,16 +9377,25 @@ Application-level settings for household metadata consumed by the Bank Report Wi
 #### Shared Types
 
 ```typescript
+/** Languages the household writes its own entries in (#2215). Runtime tuple; type derived from it. */
+export const ENTRIES_LANGUAGES = ['de', 'en'] as const;
+export type EntriesLanguage = (typeof ENTRIES_LANGUAGES)[number];
+/** Value returned while no `entries_language` row exists (or the stored value is not in the tuple). */
+export const DEFAULT_ENTRIES_LANGUAGE: EntriesLanguage = 'de';
+
 /** Household-wide settings for Bank Report Wizard and other features. */
 interface HouseholdSettings {
   householdName: string | null;
   householdAddress: string | null;
+  /** "Language of your entries" (#2215). Never null: falls back to DEFAULT_ENTRIES_LANGUAGE. */
+  entriesLanguage: EntriesLanguage;
 }
 
 /** Request body for updating household settings. */
 interface UpdateHouseholdSettingsRequest {
   householdName?: string | null;
   householdAddress?: string | null;
+  entriesLanguage?: EntriesLanguage;
 }
 ```
 
@@ -9361,6 +9405,17 @@ interface UpdateHouseholdSettingsRequest {
 - Setting a field to `null` clears it; omitting a field leaves it unchanged
 - Settings return nulls before any values have been written (lazy initialization)
 - Story #1877: Initial use case is Bank Report Wizard sender metadata
+- **`entriesLanguage` (#2215, Settings › Project setup › House, "Language of your entries")**: the
+  language the household writes its notes, descriptions and other free text in. It is **not** the UI
+  language (that is the per-user `locale` preference, Settings › Account) and not a server env setting
+  (so not on `GET /api/config`). Stored in `app_settings` under the key `entries_language` as `de` or `en`;
+  **no migration** (rows are lazily created). It is never null: an absent row, or a stored value outside
+  `ENTRIES_LANGUAGES`, reads as `DEFAULT_ENTRIES_LANGUAGE` (`de`). It cannot be cleared, only changed.
+- **Client use of `entriesLanguage`**: user-entered text is rendered with `lang={entriesLanguage}` on its
+  element so the browser's `hyphens: auto` hyphenates with the right dictionary. The UI reads it from the
+  settings it already loads for the house name (one fetch, shared context); no other endpoint carries it.
+- **Who may change settings**: any authenticated user, admin or member (the Project setup page is
+  member-guarded). This holds for all three fields.
 
 ---
 
@@ -9376,14 +9431,16 @@ Returns current household settings.
 {
   "settings": {
     "householdName": "Johnson Family",
-    "householdAddress": "123 Main Street, Springfield, IL 62701, USA"
+    "householdAddress": "123 Main Street, Springfield, IL 62701, USA",
+    "entriesLanguage": "de"
   }
 }
 ```
 
 **Notes:**
 
-- Returns nulls for any settings not yet configured
+- Returns nulls for name and address not yet configured, and `"de"` for `entriesLanguage` when it is not
+  configured
 - Does not require prior writes (settings are lazily initialized)
 
 **Error responses:**
@@ -9405,16 +9462,18 @@ Updates household settings. All fields are optional; only provided fields are up
 ```json
 {
   "householdName": "Johnson Family",
-  "householdAddress": "123 Main Street, Springfield, IL 62701, USA"
+  "householdAddress": "123 Main Street, Springfield, IL 62701, USA",
+  "entriesLanguage": "en"
 }
 ```
 
-| Field              | Type           | Validation                                           |
-| ------------------ | -------------- | ---------------------------------------------------- |
-| `householdName`    | string \| null | Optional. Max 200 characters; null clears the field. |
-| `householdAddress` | string \| null | Optional. Max 500 characters; null clears the field. |
+| Field              | Type           | Validation                                                                    |
+| ------------------ | -------------- | ----------------------------------------------------------------------------- |
+| `householdName`    | string \| null | Optional. Max 200 characters; null clears the field.                          |
+| `householdAddress` | string \| null | Optional. Max 500 characters; null clears the field.                          |
+| `entriesLanguage`  | string         | Optional. JSON schema `enum: ENTRIES_LANGUAGES` (`de`, `en`); null is a `400`. |
 
-At least one field must be provided.
+At least one field must be provided (the service's "no fields" check counts `entriesLanguage`).
 
 **Response** (200 OK):
 
@@ -9422,16 +9481,17 @@ At least one field must be provided.
 {
   "settings": {
     "householdName": "Johnson Family",
-    "householdAddress": "123 Main Street, Springfield, IL 62701, USA"
+    "householdAddress": "123 Main Street, Springfield, IL 62701, USA",
+    "entriesLanguage": "en"
   }
 }
 ```
 
 **Error responses:**
 
-| HTTP Status | Error Code         | When                                                   |
-| ----------- | ------------------ | ------------------------------------------------------ |
-| 400         | `VALIDATION_ERROR` | No fields provided, fields too long, or invalid values |
+| HTTP Status | Error Code         | When                                                                                      |
+| ----------- | ------------------ | ----------------------------------------------------------------------------------------- |
+| 400         | `VALIDATION_ERROR` | No fields provided, fields too long, `entriesLanguage` null or not in `ENTRIES_LANGUAGES` |
 | 401         | `UNAUTHORIZED`     | No valid session                                       |
 
 ---
@@ -11135,7 +11195,13 @@ Returns all orientations, sorted by `sortOrder` ascending, then `name` ascending
 
 ### `POST /api/orientations`
 
-Create an orientation. **Auth:** any authenticated user. Body: `{ name (required, 1–200), description? (string|null, ≤2000), sortOrder? (integer ≥0) }`. **Success:** `201 Created` with `{ "orientation": OrientationResponse }`.
+Create an orientation. **Auth:** any authenticated user. Body: `{ name (required, 1–200), description? (string|null, ≤2000), sortOrder? (integer ≥0) }`. When `sortOrder` is omitted the orientation is appended: `sort_order = MAX(sort_order) + 1`, 0 when the list is empty (#2215; previously `0`). **Success:** `201 Created` with `{ "orientation": OrientationResponse }`.
+
+### `PATCH /api/orientations/reorder`
+
+Saves the whole order of the orientations in one request (#2215). Body `{ "ids": string[] }`; `200 OK` with
+`{ "orientations": OrientationResponse[] }` in the new order; `409 REORDER_SET_MISMATCH` when the ids are
+not exactly the current set. Full specification: [Reference List Reorder](#reference-list-reorder).
 
 ### `GET /api/orientations/:id`
 
@@ -11148,6 +11214,84 @@ Update name, description, and/or sortOrder (at least one property required). **A
 ### `DELETE /api/orientations/:id`
 
 Delete an orientation. Photos referencing it have their `orientation_id` set to `NULL`. **Auth:** any authenticated user. **Success:** `204 No Content`. **Errors:** `404 NOT_FOUND`.
+
+---
+
+## Reference List Reorder
+
+**Specified for #2215 (EPIC-21 story 1.9, Settings › Project setup); implemented by that story.**
+
+One request saves the whole order of a reference list, so a failure can never leave a half-saved order.
+The `ReferenceList` component (drag, keyboard reorder, row ⋯ Move up / Move down) sends it once per
+completed move. The three lists share one request shape, one validation rule and one error code:
+
+| List (UI name)        | Table                       | Endpoint                                     | Response body                                     |
+| --------------------- | --------------------------- | -------------------------------------------- | ------------------------------------------------- |
+| Cost categories       | `budget_categories`         | `PATCH /api/budget-categories/reorder`       | `{ "categories": BudgetCategory[] }`              |
+| Purchase categories   | `household_item_categories` | `PATCH /api/household-item-categories/reorder` | `{ "categories": HouseholdItemCategory[] }`     |
+| Photo orientations    | `orientations`              | `PATCH /api/orientations/reorder`            | `{ "orientations": OrientationResponse[] }`       |
+
+The response body is exactly what the list's `GET` returns (for orientations: without a `search` filter),
+so the client replaces its list with it. The three tables already have `sort_order INTEGER NOT NULL
+DEFAULT 0` and a sort-order index; **no schema change, no migration**.
+
+**Auth:** any authenticated user (member or admin), the same as the lists' create, edit and delete. 🔒
+
+**Shared type** (`shared/src/types/referenceList.ts`, exported from `@cornerstone/shared`):
+
+```typescript
+/** Body of PATCH /api/{budget-categories|household-item-categories|orientations}/reorder. */
+export interface ReorderReferenceListRequest {
+  /** Every id of the list exactly once, in the new order (index 0 first). */
+  ids: string[];
+}
+```
+
+**Request body:**
+
+```json
+{ "ids": ["bc-labor", "bc-materials", "bc-permits"] }
+```
+
+| Field | Type     | Required | Validation (JSON schema, `400 VALIDATION_ERROR`)                                 |
+| ----- | -------- | -------- | -------------------------------------------------------------------------------- |
+| `ids` | string[] | Yes      | `minItems: 1`, `maxItems: 500`, `uniqueItems: true`; each item 1–64 characters  |
+
+`additionalProperties: false` (Fastify's AJV removes unknown properties rather than rejecting them).
+
+**Behaviour.** In one `better-sqlite3` transaction (the read and the writes in the same transaction):
+
+1. Read the ids of every row of the list.
+2. Compare as sets. When `ids` is not exactly that set, nothing is written and the server answers
+   `409 REORDER_SET_MISMATCH` with
+   `details: { "missingIds": string[], "unknownIds": string[] }` (`missingIds`: rows the request left
+   out; `unknownIds`: request ids with no row). A length mismatch always shows up in one of the two.
+3. For each position `i` of `ids`, set `sort_order = i` and `updated_at = now` on that row **when its
+   `sort_order` differs from `i`**; rows already in place are not written.
+4. Return the list as its `GET` does: `sort_order` ascending, then `name` ascending.
+
+After a reorder the list's `sort_order` values are exactly `0 … n-1`, which also closes gaps left by
+deletes. The per-row `sortOrder` field of `POST` and `PATCH /:id` stays in the contract for compatibility;
+the Project setup page does not use it.
+
+**Why 409 and not 400.** The body is well formed; it is stale against the server, typically because another
+user added or deleted a row since the list was loaded (the `STALE_OWNERSHIP` precedent). The client
+rolls back its optimistic order, shows "Could not save the new order. Try again.", and **re-fetches the
+list** before the next move.
+
+**Routing.** `/reorder` is a static segment registered in the same plugin as `/:id`; Fastify matches the
+static route first, so `PATCH /:id` is never reached with `id = "reorder"`. No list id is the string
+`reorder` (ids are UUIDs or the seeded `bc-…` / `hic-…` slugs).
+
+**Error responses:**
+
+| HTTP Status | Error Code             | When                                                                                         |
+| ----------- | ---------------------- | -------------------------------------------------------------------------------------------- |
+| 400         | `VALIDATION_ERROR`     | `ids` missing or not an array, empty, more than 500 items, a duplicate id, an id of a bad length |
+| 401         | `UNAUTHORIZED`         | No valid session                                                                             |
+| 409         | `REORDER_SET_MISMATCH` | `ids` is not exactly the list's current set of ids; `details.missingIds` / `details.unknownIds` |
+
+There is no Undo for these lists (Style Guide › Project setup); a wrong move is corrected by moving again.
 
 ---
 
@@ -11517,9 +11661,13 @@ interface BackupSchedulerStatusResponse {
 | 17  | `GET /api/history` + event metadata + backfill migration         | new endpoint + data migration | 2.4, 2.5 | yes |
 | 18  | Preference keys: Home sections, "Not now", migrated column ids   | new keys + data migration | 3.3, 5.1 | yes |
 | 19  | `GET /api/delete-impact/:entityType/:id` (delete counts for ConfirmDialog) — implemented (#2209) | new endpoint | 1.3 | yes |
+| 20  | `entriesLanguage` on `GET`/`PATCH /api/settings` — specified (#2215), see [Household Settings](#household-settings) | additive field | 1.9 | no |
+| 21  | `PATCH …/reorder` for budget categories, household item categories, orientations — specified (#2215), see [Reference List Reorder](#reference-list-reorder) | new endpoints | 1.9 | yes |
 
 Contract 2a is not in the plan's list of 18; it is the API half of §2.0 #15 ("a grant lists its eligible
 tasks and purchases", linked from the grant page) and is added here so story 4.10 has a contract.
+Contracts 20 and 21 are not in the plan's list either; story 1.9 (#2215) added them for "Language of
+your entries" and for saving a list order atomically (orchestrator decisions 2 and 7 on #2215).
 Contract 19 is not in the plan's list either; story 1.3 (#2209) added it because a DELETE response cannot
 inform a confirmation dialog before the user confirms, and the dialog's counts must match the server.
 
@@ -12552,3 +12700,4 @@ in place.
 | 2026-10-11 | `PATCH /api/budget-categories/:id`, `PATCH /api/household-item-categories/:id`; `GET /api/vendors` and `GET /api/search` (`tradeIds`) | #2213 design, orchestrator decisions. Both category PATCH services had the trade bug: a rename kept `translation_key`, so a built-in category kept showing its translation. Search over trade names matched only the stored English `trades.name`, so a German user typing a built-in trade's German name found no company (AC3). | Rename rule (a changed `name` clears `translation_key`) recorded for both category endpoints; code change in #2213. New optional `tradeIds` parameter on both endpoints: the client resolves translated trade names to ids and the server ORs `trade_id IN (…)` into the vendor text match (≤ 50 ids, unknown ids ignored). |
 | 2026-10-11 | EPIC-21 contract 8 | #2213 spec review (E5). Contract 8 said `GET /api/vendors/:id` gains "the same fields" as the list, while Vendor Endpoints specified `contactCount`/`lastOnSite` as list-only. | Contract 8 now says the 1.7 fields are list-only; only the 4.12 money fields also go on `VendorDetail`. No code change. |
 | 2026-10-11 | `GET /api/vendors` (`q`), EPIC-21 contract 6 (`q`) | PR #2289 round 2. `GET /api/search` already capped the raw `q` at 500 characters in its schema, undocumented; `GET /api/vendors` had no cap at all on the text that now feeds the folded matcher. | Both schemas use the shared `SEARCH_QUERY_RAW_MAX_LENGTH` (500); over it → `400 VALIDATION_ERROR`. Documented on both endpoints. |
+| 2026-10-12 | `POST`, `GET /:id`, `PATCH /:id` and `DELETE /api/budget-categories`; budget and household item category lists; orientation, budget and household item category create | #2215 design. (1) Drift: the three single-category responses were documented as a bare object, but `server/src/routes/budgetCategories.ts` wraps them as `{ "budgetCategory": … }` and includes `translationKey`; the `CATEGORY_IN_USE` details omitted `householdBudgetCount` and the DELETE text omitted `household_item_budgets`. (2) Decision change: omitted `sortOrder` on create defaulted to `0`, which puts a new row at the top, while the Project setup spec appends new rows; the two category lists had no tie-break for equal `sort_order`. | (1) Code is right; the examples, details and DELETE text are corrected. (2) Create appends (`MAX(sort_order) + 1`, 0 when empty) on all three lists, and both category lists order by `sort_order`, then `name`, as orientations already do; implemented by #2215. New section Reference List Reorder, error code `REORDER_SET_MISMATCH`, and `entriesLanguage` on Household Settings (contracts 20, 21). |

@@ -462,6 +462,13 @@ One route source for client, server and E2E (#2201). Details and the staged roll
   (ADR-038 §1); the story that serves the named route deletes them from NavConfig. Interim views are not
   views for page identity (`navLabelKeyForRoute` and `isNavView` skip them), so their pages keep their
   `PAGE_LABEL_KEYS` h1 and the "Money" breadcrumb.
+  **Interim page content** follows the same rule outside NavConfig: content whose final home is a route
+  that is not served yet is rendered only while `!isRouteServed(<route id>)` (from `@cornerstone/shared`,
+  derived from the route map's `stage`), with a code comment naming the story that serves the route, and
+  its replacement (usually a pointer row) renders under `isRouteServed(<route id>)`. Flipping the route's
+  `stage` in that story therefore swaps them with no other edit; the story then deletes the dead interim
+  branch. Today: Settings › Project setup's **Areas** card (#2215; `areas`, served by #2218), whose
+  pointer row and `?tab=areas` redirect to `routeUrl('areas')` use the same condition.
 - **A route change** edits `shared/src/routes/routeMap.ts` and `plan/restructure/routemap.json` (plus the
   [Route Map](Route-Map) page) in the same PR; `npm run plan:check` enforces agreement and that
   `App.tsx` serves every `done`/`interim` entry. A story that builds a target page flips its `stage` to
