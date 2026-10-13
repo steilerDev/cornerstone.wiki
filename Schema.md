@@ -1976,10 +1976,14 @@ Stores application-level settings (not per-user) as key-value pairs. Used for ho
 | ------------------- | ------------------------- | ---------------- | ------ | ---------------------------------- |
 | `household_name`    | text, max 200, or NULL    | `null`           | #1877  | `PATCH /api/settings` `householdName`    |
 | `household_address` | text, max 500, or NULL    | `null`           | #1877  | `PATCH /api/settings` `householdAddress` |
-| `entries_language`  | `de` or `en` (never NULL) | `de`             | #2215  | `PATCH /api/settings` `entriesLanguage`  |
+| `entries_language`  | `de` or `en` (never NULL) | derived, see below | #2215  | `PATCH /api/settings` `entriesLanguage`  |
 
-`entries_language` ("Language of your entries") needs **no migration**: the row is created on first write,
-and a missing row or a value outside `ENTRIES_LANGUAGES` reads as `de`. Validation lives in the route's JSON
+`entries_language` ("Language of your entries") needs **no migration**: the row is created by the first
+`PATCH /api/settings` that carries `entriesLanguage`. While it is missing (or holds a value outside
+`ENTRIES_LANGUAGES`) the value is derived on read, never written: the `locale` row in `user_preferences` of
+the earliest-created user (`users` ordered by `created_at`, then `id`; any role, deactivated included) if it
+is `de` or `en`, else `en`. Users are never hard-deleted, so that user never changes and no other user's
+locale can change the result (API Contract › Household Settings). Validation lives in the route's JSON
 schema (enum), not in the table.
 
 ### Migration File (0016 -- Household Item Categories)
@@ -3043,3 +3047,4 @@ ALTER TABLE photos ADD COLUMN annotated_at TEXT;
 | 2026-10-02 | `users` table, `password_hash` column | Follow-up to the row above (#2122 hashing hardening). That row's resolution described the value only as `$scrypt$…`. The parameters are part of the stored string and are now load-bearing: new hashes use `n=131072,r=8,p=1`, only that set and the legacy `n=16384,r=8,p=1` set verify, and a legacy hash is rewritten after the user's next successful login. Not drift: a deliberate change made in the same story. | Column description now gives the full format, both accepted parameter sets and the rehash-on-login rule. No migration: legacy rows stay valid and are rewritten lazily; a row with any other parameters never verifies. Rationale in ADR-010, Amendments (#2122). Source of truth: `server/src/services/userService.ts` (`hashPassword`, `verifyPassword`, `passwordNeedsRehash`, `rehashPassword`), `server/src/routes/auth.ts`. |
 | 2026-10-08 | `diary_entries` (`entry_type` CHECK, Entry types) | EPIC-21 planning. The CHECK constraint and the entry-types table omitted `invoice_created`, which migration 0025 added (`0025_add_invoice_created_entry_type.sql`) and `onInvoiceCreated` writes. | Page was outdated. `invoice_created` added to both, citing migration 0025. Source of truth: `server/src/db/schema.ts` (`diaryEntries.entryType`), migration 0025. |
 | 2026-10-08 | `diary_entries` (Metadata JSON shapes, Source entity types) | EPIC-21 planning (ADR-040). The page gave automatic entries a metadata shape `{ changeSummary?, previousValue?, newValue?, … }`; the code has never written it — `createAutomaticDiaryEntry` (`server/src/services/diaryService.ts`) stores `metadata: null` and `createdBy: null`. The source-entity table also omitted the `invoice_deposit` value that deposit events actually write. | Page was wrong about metadata (now states `NULL`, with the planned ADR-040 shape marked Planned) and incomplete about source types (the `invoice_deposit` value is documented as defect D-16 with its planned fix). No schema change. |
+| 2026-10-13 | `app_settings` (known keys) | #2215. The known-keys table (commit 0429a8a) gave `entries_language` a fixed unset value of `de`; the owner then decided it follows the language of the person who set up the house. | Decision change: unset value derived on read from the earliest-created user's stored `locale` (`de`/`en`), else `en`; never written by a read. No schema change. Mirrored on the API Contract page. |

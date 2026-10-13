@@ -9380,14 +9380,14 @@ Application-level settings for household metadata consumed by the Bank Report Wi
 /** Languages the household writes its own entries in (#2215). Runtime tuple; type derived from it. */
 export const ENTRIES_LANGUAGES = ['de', 'en'] as const;
 export type EntriesLanguage = (typeof ENTRIES_LANGUAGES)[number];
-/** Value returned while no `entries_language` row exists (or the stored value is not in the tuple). */
-export const DEFAULT_ENTRIES_LANGUAGE: EntriesLanguage = 'de';
+/** Last step of the unset-value resolution (see "Unset value" below). */
+export const FALLBACK_ENTRIES_LANGUAGE: EntriesLanguage = 'en';
 
 /** Household-wide settings for Bank Report Wizard and other features. */
 interface HouseholdSettings {
   householdName: string | null;
   householdAddress: string | null;
-  /** "Language of your entries" (#2215). Never null: falls back to DEFAULT_ENTRIES_LANGUAGE. */
+  /** "Language of your entries" (#2215). Never null: resolved as in "Unset value" when no row exists. */
   entriesLanguage: EntriesLanguage;
 }
 
@@ -9409,8 +9409,36 @@ interface UpdateHouseholdSettingsRequest {
   language the household writes its notes, descriptions and other free text in. It is **not** the UI
   language (that is the per-user `locale` preference, Settings › Account) and not a server env setting
   (so not on `GET /api/config`). Stored in `app_settings` under the key `entries_language` as `de` or `en`;
-  **no migration** (rows are lazily created). It is never null: an absent row, or a stored value outside
-  `ENTRIES_LANGUAGES`, reads as `DEFAULT_ENTRIES_LANGUAGE` (`de`). It cannot be cleared, only changed.
+  **no migration** (rows are lazily created). It is never null, and it cannot be cleared, only changed.
+- **Unset value of `entriesLanguage` (owner decision on #2215: "until someone sets it, it matches the
+  language of the person who set up the house").** While no valid `entries_language` row exists (no row,
+  or a stored value outside `ENTRIES_LANGUAGES`), the server **derives** the value on every read and
+  **never writes it**:
+  1. **The founder** is the earliest-created user: `SELECT id FROM users ORDER BY created_at ASC, id ASC
+     LIMIT 1`, regardless of role and of deactivation. That is the account `POST /api/auth/setup` created
+     (OIDC provisioning refuses an empty `users` table, so nothing can precede it).
+  2. If the founder's `user_preferences` row with `key = 'locale'` holds `de` or `en`, that is the value.
+  3. Otherwise (no founder yet, no stored locale, `system`, or anything else) it is
+     `FALLBACK_ENTRIES_LANGUAGE` (`en`). The server cannot see a browser language, so `system` is not
+     resolved further.
+
+  **Why it cannot flip because of another user.** The founder is fixed for the life of the database:
+  users are never hard-deleted (deactivation keeps the row), `created_at` and `id` never change, and the
+  query ignores `role`, so promoting, demoting, adding or deactivating users does not change who the
+  founder is. Only the founder's **own** `locale` preference is read, so another user's locale change
+  never reaches the derivation. The founder changing their own UI language does move the unset value;
+  that is the owner's rule taken literally ("matches the language of the person who set up the house").
+  The first `PATCH /api/settings` that carries `entriesLanguage` writes the row, and from then on the
+  stored value is returned and nothing is derived. The client never writes the derived value back (the
+  House form sends `entriesLanguage` only when the user changed the select), so loading the page does not
+  freeze it by accident.
+
+  **Rejected alternatives.** Freezing the value on the first `GET` races with the client's first locale
+  sync right after setup (both run on the first page load), so the stored result would depend on request
+  order. Writing it during `POST /api/auth/setup` would need the client to send a language to the setup
+  endpoint (an auth-route change) and would still leave every existing instance without a row. "Earliest
+  admin" would change with role changes. A read-time derivation over a fixed founder is the smallest
+  deterministic rule.
 - **Client use of `entriesLanguage`**: user-entered text is rendered with `lang={entriesLanguage}` on its
   element so the browser's `hyphens: auto` hyphenates with the right dictionary. The UI reads it from the
   settings it already loads for the house name (one fetch, shared context); no other endpoint carries it.
@@ -9439,8 +9467,8 @@ Returns current household settings.
 
 **Notes:**
 
-- Returns nulls for name and address not yet configured, and `"de"` for `entriesLanguage` when it is not
-  configured
+- Returns nulls for name and address not yet configured. `entriesLanguage` is always present: the stored
+  value, else the founder's stored `de`/`en` locale, else `"en"` (see "Unset value of `entriesLanguage`")
 - Does not require prior writes (settings are lazily initialized)
 
 **Error responses:**
@@ -11293,6 +11321,13 @@ static route first, so `PATCH /:id` is never reached with `id = "reorder"`. No l
 
 There is no Undo for these lists (Style Guide › Project setup); a wrong move is corrected by moving again.
 
+**Deleting from these lists on Project setup (#2215).** Orientations use `GET /api/delete-impact/orientation/:id`
+(effect `photosLoseOrientation`). The two category lists have **no** delete-impact type: anything that
+references them blocks the DELETE, so a successful delete affects nothing else. Their ConfirmDialog calls
+`DELETE /api/budget-categories/:id` / `DELETE /api/household-item-categories/:id` and, on
+`409 CATEGORY_IN_USE`, shows the blocked state from `error.details` (`subsidyProgramCount`,
+`budgetLineCount`, `householdBudgetCount` for cost categories; `householdItemCount` for purchase categories).
+
 ---
 
 ## EPIC-17: CalDAV/CardDAV Server
@@ -12701,3 +12736,4 @@ in place.
 | 2026-10-11 | EPIC-21 contract 8 | #2213 spec review (E5). Contract 8 said `GET /api/vendors/:id` gains "the same fields" as the list, while Vendor Endpoints specified `contactCount`/`lastOnSite` as list-only. | Contract 8 now says the 1.7 fields are list-only; only the 4.12 money fields also go on `VendorDetail`. No code change. |
 | 2026-10-11 | `GET /api/vendors` (`q`), EPIC-21 contract 6 (`q`) | PR #2289 round 2. `GET /api/search` already capped the raw `q` at 500 characters in its schema, undocumented; `GET /api/vendors` had no cap at all on the text that now feeds the folded matcher. | Both schemas use the shared `SEARCH_QUERY_RAW_MAX_LENGTH` (500); over it → `400 VALIDATION_ERROR`. Documented on both endpoints. |
 | 2026-10-12 | `POST`, `GET /:id`, `PATCH /:id` and `DELETE /api/budget-categories`; budget and household item category lists; orientation, budget and household item category create | #2215 design. (1) Drift: the three single-category responses were documented as a bare object, but `server/src/routes/budgetCategories.ts` wraps them as `{ "budgetCategory": … }` and includes `translationKey`; the `CATEGORY_IN_USE` details omitted `householdBudgetCount` and the DELETE text omitted `household_item_budgets`. (2) Decision change: omitted `sortOrder` on create defaulted to `0`, which puts a new row at the top, while the Project setup spec appends new rows; the two category lists had no tie-break for equal `sort_order`. | (1) Code is right; the examples, details and DELETE text are corrected. (2) Create appends (`MAX(sort_order) + 1`, 0 when empty) on all three lists, and both category lists order by `sort_order`, then `name`, as orientations already do; implemented by #2215. New section Reference List Reorder, error code `REORDER_SET_MISMATCH`, and `entriesLanguage` on Household Settings (contracts 20, 21). |
+| 2026-10-13 | Household Settings (`entriesLanguage` unset value) | #2215 owner decision after the first version of contract 20 (commit 0429a8a) fixed the unset value at `de` for every instance. | Decision change: the unset value is derived on read from the founder's (earliest-created user's) stored `locale` (`de`/`en`), else `en`; never written by a read; the first `PATCH` with `entriesLanguage` stores it. `DEFAULT_ENTRIES_LANGUAGE` replaced by `FALLBACK_ENTRIES_LANGUAGE = 'en'`. Mirrored on the Schema page (`app_settings` known keys). |
