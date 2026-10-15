@@ -849,6 +849,10 @@ With `specialOptions` (e.g. a "None / unassigned" choice):
 - Calling `onChange('')` from the clear button resets the picker to its empty state.
 - When `value` is externally reset to `''`, the component self-clears.
 - `showItemsOnFocus` triggers a full list load on input focus (useful when the dataset is small enough to show all items without filtering first).
+- **Trailing slot (`renderTrailing`, #2295 follow-up).** A same-line, right-aligned text after the title (an amount, a short status). Rendered as the last child of the option button in `.resultTrailing`: `flex-shrink: 0`, `margin-left: auto`, `--font-size-sm`, `--color-text-secondary`, `font-variant-numeric: tabular-nums`, `text-align: right`, `white-space: nowrap`. A long status phrase (not an amount) must wrap instead (`white-space: normal`, `max-width: 50%`) so it never ellipsizes the title; the title block keeps `min-width: 0`. The secondary line stays under the title (company name under an invoice number).
+- **Add mode (`clearOnSelect`).** For add-style lists: a pick or a created item calls `onChange` / `onSelectItem` but shows no selected chip; the input empties and keeps focus without reopening the list, so focus never drops to `<body>`. Consumers keep `value=""`. Pickers that choose one value keep the default chip with "Clear selection".
+- **Per-row test id (`getOptionTestId`)** puts a `data-testid` on each result option; **`inputAriaProps['aria-label']`** names an input that has no visible `<label>` (an input with a label uses `htmlFor` instead and gets no `aria-label`).
+- Rows of a portaled listbox are reached with ArrowDown/ArrowUp from the input, never with Tab (a preselected value shows as the selected chip, not as prefilled input text).
 
 ---
 
