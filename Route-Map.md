@@ -50,11 +50,14 @@ deletes `interim` in the same pull request.
 
 | Stage     | Count | Meaning                                                                                                  |
 | --------- | ----- | -------------------------------------------------------------------------------------------------------- |
-| `done`    | 57    | Served exactly as the tables below say                                                                   |
-| `interim` | 9     | Served today, not yet in final form: today's page still serves it, or a one-hop redirect to today's equivalent |
-| `planned` | 24    | Not served yet: 9 new pages, 2 repair redirects, 10 query maps, 3 conditional redirects                  |
+| `done`    | 58    | Served exactly as the tables below say                                                                   |
+| `interim` | 14    | Served today, not yet in final form: today's page still serves it, or a one-hop redirect to today's equivalent |
+| `planned` | 18    | Not served yet: 9 new pages, 2 repair redirects, 4 query maps, 3 conditional redirects                   |
 
-Planned query maps keep rendering today's page with the query intact until their story lands. Code can
+Planned query maps keep rendering today's page with the query intact until their story lands.
+A query map whose base path is a **page** is served by that page itself (`stage: 'interim'`,
+`interim: 'page'`): the router cannot apply it, because `RouteRedirect` handles only redirect bases, and a
+`done` query map on a page base fails `plan:check` (rule 4). See [Page-served query maps](#page-served-query-maps). Code can
 link only to served route ids (`routeUrl()` rejects planned ones at compile time and run time).
 
 ### Interim targets
@@ -64,7 +67,6 @@ link only to served route ids (`routeUrl()` rejects planned ones at compile time
 | `/` | Home page | redirect → `/project/overview` | P3.3 Home ([#2230](https://github.com/steilerDev/cornerstone/issues/2230)) |
 | `/project/overview` | redirect → `/` | page (today's dashboard) | P3.3 Home ([#2230](https://github.com/steilerDev/cornerstone/issues/2230)) |
 | `/project` | redirect → `/` | redirect → `/project/overview` | P3.3 Home ([#2230](https://github.com/steilerDev/cornerstone/issues/2230)) |
-| `/budget/categories` | redirect → `/settings/manage#cost-categories` | redirect → `/settings/manage?tab=budget-categories` | P1.9 Project setup ([#2215](https://github.com/steilerDev/cornerstone/issues/2215)) |
 | `/tags` | redirect → `/areas` | redirect → `/settings/manage` | P1.11 Areas index ([#2218](https://github.com/steilerDev/cornerstone/issues/2218)) |
 | `/budget/sources` | redirect → `/budget/financing#sources` | page | P4.10 Financing ([#2242](https://github.com/steilerDev/cornerstone/issues/2242)) |
 | `/budget/subsidies` | redirect → `/budget/financing#grants` | page | P4.10 Financing ([#2242](https://github.com/steilerDev/cornerstone/issues/2242)) |
@@ -75,6 +77,9 @@ The six Companies entries (`/companies`, `/companies/:id`, `/settings/vendors`, 
 `/budget/vendors`, `/budget/vendors/:id`) are `done` since P1.7 ([#2213](https://github.com/steilerDev/cornerstone/issues/2213)):
 the two Companies pages are served at their final URLs and the four old URLs redirect to them in one hop
 (`LIVE_REDIRECT_ROUTES`). The Company page keeps today's content until its redesign (5.10b).
+
+`/budget/categories` is `done` since P1.9 ([#2215](https://github.com/steilerDev/cornerstone/issues/2215)): it
+redirects in one hop to `/settings/manage#cost-categories` (`interim` removed).
 
 `/settings` is `done` since P0.12 ([#2205](https://github.com/steilerDev/cornerstone/issues/2205)): it lands on Project setup
 (`/settings/manage`), the page the sidebar's Settings opens.
@@ -212,7 +217,7 @@ conditional redirects stay planned (see ADR-038 Deviation Log).
 
 ### Query maps
 
-11 entries: 1 live (`done`, #2202), 10 planned.
+11 entries: 1 live (`done`, #2202), 6 page-served (`interim`, `interim: 'page'`, #2215), 4 planned.
 
 **Query maps consume the keys they match.** The matched pair is removed from the carried query: the
 target of `/schedule?view=calendar` is `/schedule/calendar`, not `/schedule/calendar?view=calendar`.
@@ -254,6 +259,23 @@ query map, used by both the router and `resolveLocation`. The planned `/diary?fi
 | `/settings/users, /settings/backups, /settings/integrations (member)` | `* (No access)` | conditional | Settings | admin | none | — | all query parameters | Role guard: members get the "No access" page with "Go to Home" (D-23). |
 
 
+### Page-served query maps
+
+Since P1.9 ([#2215](https://github.com/steilerDev/cornerstone/issues/2215)) the six
+`/settings/manage?tab=…` entries are `stage: 'interim'` with `interim: 'page'` (`to` and `match` unchanged):
+Project setup reads `?tab=`, replaces the URL in history (no new entry) with the section anchor and drops
+`tab`; an unknown value only drops `tab`. They stay `interim` while `/settings/manage` is a page, since a
+`done` query map needs a redirect base (`plan:check` rule 4).
+
+| Current URL | Final target | Served today by Project setup |
+| --- | --- | --- |
+| `/settings/manage?tab=household` | `/settings/manage#house` | `#house` |
+| `/settings/manage?tab=budget-categories` | `/settings/manage#cost-categories` | `#cost-categories` |
+| `/settings/manage?tab=hi-categories` | `/settings/manage#purchase-categories` | `#purchase-categories` |
+| `/settings/manage?tab=orientations` | `/settings/manage#orientations` | `#orientations` |
+| `/settings/manage?tab=trades` | `/settings/manage#trades` | `#trades` (the pointer row to Companies › Trades) |
+| `/settings/manage?tab=areas` | `/areas` | `#areas` (the interim Areas card) while `areas` is unserved; a `replace` navigation to `routeUrl('areas')` once P1.11 ([#2218](https://github.com/steilerDev/cornerstone/issues/2218)) serves it |
+
 ## Deviation Log
 
 | Date       | Section | Deviation | Resolution |
@@ -268,3 +290,4 @@ query map, used by both the router and `resolveLocation`. The planned `/diary?fi
 | 2026-10-10 | Rollout stage | `/settings` was `interim` (one hop to `/settings/profile`, Account) while the sidebar still had no Settings link to Project setup. | #2205 (P0.12): `stage: done`, `interim` removed; `/settings` lands on `/settings/manage` in one hop. Counts updated (50 done, 15 interim). Interim Money views in NavConfig recorded under Interim targets. |
 | 2026-10-11 | Pages kept, New pages | The three `/…/new` dialog routes carried no query and said the dialog opens over the list only; `/budget/invoices` did not carry the New menu's `kind`/`companyId`, and `/companies` did not carry `create`. | #2212 (P1.6): `carries` set to exactly the keys each target reads (task `areaId`; purchase `areaId`, `companyId`; milestone `date`; invoices `+ kind, companyId`; companies `+ create`), in `routeMap.ts` and `routemap.json` alike. Dialogs open over the page you came from (Architecture › Dialog routes). |
 | 2026-10-11 | Summary, Rollout stage, New pages | #2213 (P1.7) served the Companies pages. The six Companies entries were `interim`; the list carried `group` for a "group by Trade" that the story dropped (the Trade chips filter instead), lacked `trades` for the Trades sheet, and there was no create URL for the company ObjectForm. | Six entries `done` (`interim` removed), new dialog route `companyNew` (`/companies/new`, parent `companies`); `/companies` carries `create` and `trades`, not `group`. Counts updated (90 entries, 57 done, 9 interim). |
+| 2026-10-15 | Rollout stage, Interim targets, Query maps | #2215 (P1.9, decision E3). The page listed the six `/settings/manage?tab=…` query maps as planned and `/budget/categories` as interim. Project setup now serves the six URLs itself, and a `done` query map on a page base fails `plan:check` rule 4. | Six entries `interim` with `interim: 'page'`, `/budget/categories` `done` (`interim` removed) in `shared/src/routes/routeMap.ts` (`routemap.json` has no stage). New subsection Page-served query maps. Counts 58 done, 14 interim, 18 planned (query maps 4 planned). |

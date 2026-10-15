@@ -1789,19 +1789,7 @@ Deletes an area. Fails with 409 Conflict if the area or any of its descendant ar
 
 **Notes:**
 
-- The `AREA_IN_USE` error response includes a `details` field indicating reference counts:
-  ```json
-  {
-    "error": {
-      "code": "AREA_IN_USE",
-      "message": "Area is in use and cannot be deleted",
-      "details": {
-        "workItemCount": 3,
-        "householdItemCount": 1
-      }
-    }
-  }
-  ```
+- `AREA_IN_USE`: `details` is **not sent**: the error is raised with `suppressDetails` (#315 hardening), so its counts reach only the server log and the response carries `code` and `message` alone. Server-side counts (log only): `workItemCount`, `householdItemCount`.
 - Deletion cascades to all descendant areas (via ON DELETE CASCADE on `parent_id`), but only if the entire subtree has no item references.
 
 ---
@@ -2053,18 +2041,7 @@ Deletes a trade. Fails with 409 Conflict if the trade is referenced by any vendo
 
 **Notes:**
 
-- The `TRADE_IN_USE` error response includes a `details` field:
-  ```json
-  {
-    "error": {
-      "code": "TRADE_IN_USE",
-      "message": "Trade is in use and cannot be deleted",
-      "details": {
-        "vendorCount": 2
-      }
-    }
-  }
-  ```
+- `TRADE_IN_USE`: `details` is **not sent**: the error is raised with `suppressDetails` (#315 hardening), so its counts reach only the server log and the response carries `code` and `message` alone. Server-side counts (log only): `vendorCount`.
 - Trades with no vendor references can be freely deleted.
 - The Trades sheet shows Delete as blocked up front from the list's `vendorCount`; the `409` above stays
   the authority (another user may have assigned the trade since the list loaded). Trades have no
@@ -2975,18 +2952,7 @@ Deletes a budget line. Fails with 409 Conflict if the budget line has invoices l
 
 **Notes:**
 
-- The `BUDGET_LINE_IN_USE` error response includes a `details` field indicating the number of linked invoices:
-  ```json
-  {
-    "error": {
-      "code": "BUDGET_LINE_IN_USE",
-      "message": "Budget line has linked invoices and cannot be deleted",
-      "details": {
-        "invoiceCount": 3
-      }
-    }
-  }
-  ```
+- `BUDGET_LINE_IN_USE`: `details` is **not sent**: the error is raised with `suppressDetails` (#315 hardening), so its counts reach only the server log and the response carries `code` and `message` alone. Server-side counts (log only): `invoiceCount`.
 - Budget lines with no linked invoices can be freely deleted.
 - The budget line must belong to the specified work item. If the budget line exists but belongs to a different work item, a 404 is returned.
 
@@ -3391,20 +3357,7 @@ Deletes a budget category. Fails with 409 Conflict if the category is referenced
 
 **Notes:**
 
-- The `CATEGORY_IN_USE` error response includes a `details` field indicating what references the category:
-  ```json
-  {
-    "error": {
-      "code": "CATEGORY_IN_USE",
-      "message": "Budget category is in use and cannot be deleted",
-      "details": {
-        "subsidyProgramCount": 2,
-        "budgetLineCount": 3,
-        "householdBudgetCount": 0
-      }
-    }
-  }
-  ```
+- `CATEGORY_IN_USE`: `details` is **not sent**: the error is raised with `suppressDetails` (#315 hardening), so its counts reach only the server log and the response carries `code` and `message` alone. Server-side counts (log only): `subsidyProgramCount`, `budgetLineCount`, `householdBudgetCount`.
 
 ---
 
@@ -3761,19 +3714,7 @@ Deletes a vendor. Fails with 409 Conflict if the vendor has invoices or is refer
 
 **Notes:**
 
-- The `VENDOR_IN_USE` error response includes a `details` field indicating what references the vendor:
-  ```json
-  {
-    "error": {
-      "code": "VENDOR_IN_USE",
-      "message": "Vendor is in use and cannot be deleted",
-      "details": {
-        "invoiceCount": 3,
-        "budgetLineCount": 2
-      }
-    }
-  }
-  ```
+- `VENDOR_IN_USE`: `details` is **not sent**: the error is raised with `suppressDetails` (#315 hardening), so its counts reach only the server log and the response carries `code` and `message` alone. Server-side counts (log only): `invoiceCount`, `budgetLineCount`.
 - Vendors with no invoices and no budget line references can be freely deleted.
 
 ---
@@ -5325,18 +5266,7 @@ Deletes a budget source. Fails with 409 Conflict if the source is referenced by 
     }
   }
   ```
-- The `BUDGET_SOURCE_IN_USE` error response includes a `details` field indicating the number of referencing budget lines:
-  ```json
-  {
-    "error": {
-      "code": "BUDGET_SOURCE_IN_USE",
-      "message": "Budget source is in use and cannot be deleted",
-      "details": {
-        "budgetLineCount": 5
-      }
-    }
-  }
-  ```
+- `BUDGET_SOURCE_IN_USE`: `details` is **not sent**: the error is raised with `suppressDetails` (#315 hardening), so its counts reach only the server log and the response carries `code` and `message` alone. Server-side counts (log only): `budgetLineCount`.
 - Budget sources with no budget line references can be freely deleted.
 
 ---
@@ -5683,7 +5613,7 @@ Deletes a subsidy program, its category links, its purchase links (`household_it
 | --- | --- | --- |
 | 401 | `UNAUTHORIZED` | No valid session |
 | 404 | `NOT_FOUND` | No program with that id |
-| 409 | `SUBSIDY_PROGRAM_IN_USE` | Tasks are linked to the program (`work_item_subsidies`); `details.workItemCount` |
+| 409 | `SUBSIDY_PROGRAM_IN_USE` | Tasks are linked to the program (`work_item_subsidies`); `details` not sent (#315, `workItemCount` is logged only) |
 
 ---
 
@@ -9230,7 +9160,7 @@ Deletes a household item category. Fails if any household items reference this c
 
 **Notes:**
 
-- The `CATEGORY_IN_USE` error includes `details.householdItemCount` indicating how many household items reference the category.
+- `CATEGORY_IN_USE`: `details` is **not sent**: the error is raised with `suppressDetails` (#315 hardening), so its counts reach only the server log and the response carries `code` and `message` alone. Server-side counts (log only): `householdItemCount`.
 
 ---
 
@@ -11321,12 +11251,13 @@ static route first, so `PATCH /:id` is never reached with `id = "reorder"`. No l
 
 There is no Undo for these lists (Style Guide › Project setup); a wrong move is corrected by moving again.
 
-**Deleting from these lists on Project setup (#2215).** Orientations use `GET /api/delete-impact/orientation/:id`
-(effect `photosLoseOrientation`). The two category lists have **no** delete-impact type: anything that
-references them blocks the DELETE, so a successful delete affects nothing else. Their ConfirmDialog calls
-`DELETE /api/budget-categories/:id` / `DELETE /api/household-item-categories/:id` and, on
-`409 CATEGORY_IN_USE`, shows the blocked state from `error.details` (`subsidyProgramCount`,
-`budgetLineCount`, `householdBudgetCount` for cost categories; `householdItemCount` for purchase categories).
+**Deleting from these lists on Project setup (#2215, decision E1).** Orientations use
+`GET /api/delete-impact/orientation/:id` (effect `photosLoseOrientation`). The two category lists have
+**no** delete-impact type: anything that references them blocks the DELETE, so a successful delete affects
+nothing else. Their ConfirmDialog calls `DELETE /api/budget-categories/:id` /
+`DELETE /api/household-item-categories/:id` and, on `409 CATEGORY_IN_USE`, switches to its blocked state
+with a **fixed sentence per list and no counts**: the error's `details` are suppressed since the #315
+hardening and stay suppressed (no server change). The client branches on `error.code` only.
 
 ---
 
@@ -12220,7 +12151,9 @@ never as an error.
 ```
 
 `subtree` counts the area and all its descendants (roll-up rule 1). Without `include=counts` the response
-is unchanged. The delete dialog uses the existing `409 AREA_IN_USE` details for the blocking lists.
+is unchanged. The delete dialog **cannot** read counts from `409 AREA_IN_USE`: its `details` are
+suppressed (#315). It branches on the code and, where it shows numbers, takes them from `counts.subtree`
+above.
 
 **`GET /api/areas/:id/summary`** (story 5.7):
 
@@ -12737,3 +12670,4 @@ in place.
 | 2026-10-11 | `GET /api/vendors` (`q`), EPIC-21 contract 6 (`q`) | PR #2289 round 2. `GET /api/search` already capped the raw `q` at 500 characters in its schema, undocumented; `GET /api/vendors` had no cap at all on the text that now feeds the folded matcher. | Both schemas use the shared `SEARCH_QUERY_RAW_MAX_LENGTH` (500); over it → `400 VALIDATION_ERROR`. Documented on both endpoints. |
 | 2026-10-12 | `POST`, `GET /:id`, `PATCH /:id` and `DELETE /api/budget-categories`; budget and household item category lists; orientation, budget and household item category create | #2215 design. (1) Drift: the three single-category responses were documented as a bare object, but `server/src/routes/budgetCategories.ts` wraps them as `{ "budgetCategory": … }` and includes `translationKey`; the `CATEGORY_IN_USE` details omitted `householdBudgetCount` and the DELETE text omitted `household_item_budgets`. (2) Decision change: omitted `sortOrder` on create defaulted to `0`, which puts a new row at the top, while the Project setup spec appends new rows; the two category lists had no tie-break for equal `sort_order`. | (1) Code is right; the examples, details and DELETE text are corrected. (2) Create appends (`MAX(sort_order) + 1`, 0 when empty) on all three lists, and both category lists order by `sort_order`, then `name`, as orientations already do; implemented by #2215. New section Reference List Reorder, error code `REORDER_SET_MISMATCH`, and `entriesLanguage` on Household Settings (contracts 20, 21). |
 | 2026-10-13 | Household Settings (`entriesLanguage` unset value) | #2215 owner decision after the first version of contract 20 (commit 0429a8a) fixed the unset value at `de` for every instance. | Decision change: the unset value is derived on read from the founder's (earliest-created user's) stored `locale` (`de`/`en`), else `en`; never written by a read; the first `PATCH` with `entriesLanguage` stores it. `DEFAULT_ENTRIES_LANGUAGE` replaced by `FALLBACK_ENTRIES_LANGUAGE = 'en'`. Mirrored on the Schema page (`app_settings` known keys). |
+| 2026-10-15 | Reference List Reorder (deleting from the lists); `DELETE` notes of areas, trades, budget lines, budget categories, vendors, budget sources, subsidy programs, household item categories; EPIC-21 contract 10 | #2215 spec review (E1). Every `*_IN_USE` error is raised with `suppressDetails = true` (`server/src/errors/AppError.ts`, #315 hardening), so `errorHandler` never sends `details`; the route tests assert it is undefined. The page showed `details` JSON for six of them, `details.workItemCount` / `details.householdItemCount` for two more, and the #2215 note (commit 0429a8a) and contract 10 told dialogs to read counts from `details`. | Code is right; the #315 hardening stays (owner decision E1 on #2215). Each note now says `details` is not sent and names the logged counts; the #2215 category dialog shows a fixed blocked sentence per list with no counts; contract 10 takes area numbers from `counts.subtree`. |
