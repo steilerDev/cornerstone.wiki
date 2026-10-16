@@ -361,6 +361,14 @@ See [ADR-021: Internationalization Architecture](ADR-021-Internationalization-Ar
 
 **Locale preference values:** `'en'` | `'de'` | `'system'` (same tri-state pattern as theme preference).
 
+**Form of address (#2298, owner decision 2026-10-16):** German UI text addresses the user informally
+("du", "dein", "dich"; imperatives in the du form). Text written *to third parties* keeps the formal "Sie":
+the generated cover letters to banks and authorities and the LLM prompt text. A "Sie"/"sie" that refers to
+a thing or a third party (an invoice, the recipient) is not an address form and is unaffected. The rule
+lives in the glossary, `client/src/i18n/glossary.json` `_meta.addressForm` (one entry per `_meta.locales`
+locale, validated by `client/src/i18n/glossary.ts`), and the translator enforces it like glossary terms.
+A new locale adds its `addressForm` entry together with its term forms.
+
 **Translation file structure:**
 
 ```
@@ -1477,3 +1485,4 @@ in place.
 | 2026-10-11 | Frontend Conventions › App shell and top bar (More sheet, `Sheet` options), Command search (open state, same-URL close) | PR #2288 architect review. The code drops a command-search request whose key no longer matches during render, which the page did not say; the More and New sheets kept a stale open key, so Back then Forward reopened them (history entries keep their key). `Sheet` gained `hideTitle` and `contentMaxWidth`, and `Modal` `hideTitle` and `variant="palette"`, without a mention. The same-URL bullet implied the location key does not change, but React Router's same-URL replace issues a new key. | Documented the stale-key drop for the search and the sheets (the sheets' fix lands in PR #2288), the new `Sheet`/`Modal` props, and the corrected same-URL note. Source of truth: `client/src/components/AppShell/AppShell.tsx`, `client/src/components/Modal/{Sheet,Modal}.tsx`. |
 | 2026-10-11 | Frontend Conventions › Dialog routes, the New menu and ObjectForm; Areas & Trades | #2213 (P1.7). Companies were listed as an interim `?create=1` surface until 5.10b, and the New menu's Company row opened `/companies?create=1`; the section had no way to create an object from a picker outside an ObjectForm. | `companyNew` (`/companies/new`) joins `DIALOG_ROUTE_IDS` (parent `companies`); the Company row opens it as a dialog; `?create=1` on `/companies` is replaced by it. New `CompanyCreateProvider` bullet for picker create. Trade management paragraph added. |
 | 2026-10-11 | App shell and top bar › Bar stacking; Frontend Conventions › Grammar foundations (Dialog stacking) | #2213 dev-team-lead review. The bar-stacking note put portaled page menus at the sheet's level (`--z-overlay`) below modals, and the page had no rule for one dialog opened over another: stacked dialogs shared one layer, so which one painted on top depended on DOM position, and nothing said which open dialog handles Escape and Tab. | #2213 adds `dialogLayer.ts` (open-order levels: first dialog keeps its layer, level n at `calc(var(--z-modal) + 2n)`), a stacked `useFocusTrap` (topmost dialog only), and moves the `OverflowMenu` portal and `AnchoredPanel` to `calc(var(--z-modal) + 100)`. Note and new Dialog stacking bullet updated. Source of truth: `client/src/components/Modal/dialogLayer.ts`, `useFocusTrap.ts`, `OverflowMenu.module.css`, `AnchoredPanel.module.css`. |
+| 2026-10-16 | Internationalization › Form of address | #2298 introduced an owner rule (informal "du" in German UI text) that no architecture page recorded; the PR first stored it as an unvalidated `_meta.germanAddressForm` string. | Decision recorded: the rule is part of the glossary schema as `_meta.addressForm` (per locale, validated by `glossary.ts`), with the third-party formal exceptions. Source of truth: `client/src/i18n/glossary.json`, `client/src/i18n/glossary.ts`, CLAUDE.md › Internationalization & Translation. |
