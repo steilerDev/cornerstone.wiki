@@ -50,9 +50,9 @@ deletes `interim` in the same pull request.
 
 | Stage     | Count | Meaning                                                                                                  |
 | --------- | ----- | -------------------------------------------------------------------------------------------------------- |
-| `done`    | 59    | Served exactly as the tables below say                                                                   |
-| `interim` | 14    | Served today, not yet in final form: today's page still serves it, or a one-hop redirect to today's equivalent |
-| `planned` | 17    | Not served yet: 8 new pages, 2 repair redirects, 4 query maps, 3 conditional redirects                   |
+| `done`    | 61    | Served exactly as the tables below say                                                                   |
+| `interim` | 13    | Served today, not yet in final form: today's page still serves it, or a one-hop redirect to today's equivalent |
+| `planned` | 16    | Not served yet: 7 new pages, 2 repair redirects, 4 query maps, 3 conditional redirects                   |
 
 Planned query maps keep rendering today's page with the query intact until their story lands.
 A query map whose base path is a **page** is served by that page itself (`stage: 'interim'`,
@@ -67,7 +67,6 @@ link only to served route ids (`routeUrl()` rejects planned ones at compile time
 | `/` | Home page | redirect → `/project/overview` | P3.3 Home ([#2230](https://github.com/steilerDev/cornerstone/issues/2230)) |
 | `/project/overview` | redirect → `/` | page (today's dashboard) | P3.3 Home ([#2230](https://github.com/steilerDev/cornerstone/issues/2230)) |
 | `/project` | redirect → `/` | redirect → `/project/overview` | P3.3 Home ([#2230](https://github.com/steilerDev/cornerstone/issues/2230)) |
-| `/tags` | redirect → `/areas` | redirect → `/settings/manage` | P1.11 Areas index ([#2218](https://github.com/steilerDev/cornerstone/issues/2218)) |
 | `/budget/sources` | redirect → `/budget/financing#sources` | page | P4.10 Financing ([#2242](https://github.com/steilerDev/cornerstone/issues/2242)) |
 | `/budget/subsidies` | redirect → `/budget/financing#grants` | page | P4.10 Financing ([#2242](https://github.com/steilerDev/cornerstone/issues/2242)) |
 | `/project/household-items/:id/edit` | redirect → `/project/household-items/:id?edit=overview` | page | P5.5 Purchase page ([#2249](https://github.com/steilerDev/cornerstone/issues/2249)) |
@@ -84,6 +83,12 @@ redirects in one hop to `/settings/manage#cost-categories` (`interim` removed).
 `/settings/integrations` (`settingsIntegrations`) is `done` since P1.10
 ([#2217](https://github.com/steilerDev/cornerstone/issues/2217)): the page is served inside the admin
 `RoleGuard` next to Backups, and NavConfig's existing Settings view shows it once served.
+
+`/areas` (`areas`) and the `/tags` redirect are `done` since P1.11
+([#2218](https://github.com/steilerDev/cornerstone/issues/2218)): the Areas index is served at its final URL
+and `/tags` redirects to it in one hop (`interim` removed). `/settings/manage?tab=areas` stays
+`interim: 'page'` (rule 4: Project setup is a page), and Project setup now always answers it with a
+`replace` navigation to `routeUrl('areas')`. The Area page (`area`, `/areas/:id`) stays `planned` (P5.7).
 
 `/settings` is `done` since P0.12 ([#2205](https://github.com/steilerDev/cornerstone/issues/2205)): it lands on Project setup
 (`/settings/manage`), the page the sidebar's Settings opens.
@@ -278,7 +283,7 @@ Project setup reads `?tab=`, replaces the URL in history (no new entry) with the
 | `/settings/manage?tab=hi-categories` | `/settings/manage#purchase-categories` | `#purchase-categories` |
 | `/settings/manage?tab=orientations` | `/settings/manage#orientations` | `#orientations` |
 | `/settings/manage?tab=trades` | `/settings/manage#trades` | `#trades` (the pointer row to Companies › Trades) |
-| `/settings/manage?tab=areas` | `/areas` | `#areas` (the interim Areas card) while `areas` is unserved; a `replace` navigation to `routeUrl('areas')` once P1.11 ([#2218](https://github.com/steilerDev/cornerstone/issues/2218)) serves it |
+| `/settings/manage?tab=areas` | `/areas` | a `replace` navigation to `routeUrl('areas')` (since P1.11, [#2218](https://github.com/steilerDev/cornerstone/issues/2218); before it `#areas`, the interim Areas card) |
 
 ## Deviation Log
 
@@ -296,3 +301,4 @@ Project setup reads `?tab=`, replaces the URL in history (no new entry) with the
 | 2026-10-11 | Summary, Rollout stage, New pages | #2213 (P1.7) served the Companies pages. The six Companies entries were `interim`; the list carried `group` for a "group by Trade" that the story dropped (the Trade chips filter instead), lacked `trades` for the Trades sheet, and there was no create URL for the company ObjectForm. | Six entries `done` (`interim` removed), new dialog route `companyNew` (`/companies/new`, parent `companies`); `/companies` carries `create` and `trades`, not `group`. Counts updated (90 entries, 57 done, 9 interim). |
 | 2026-10-15 | Rollout stage, Interim targets, Query maps | #2215 (P1.9, decision E3). The page listed the six `/settings/manage?tab=…` query maps as planned and `/budget/categories` as interim. Project setup now serves the six URLs itself, and a `done` query map on a page base fails `plan:check` rule 4. | Six entries `interim` with `interim: 'page'`, `/budget/categories` `done` (`interim` removed) in `shared/src/routes/routeMap.ts` (`routemap.json` has no stage). New subsection Page-served query maps. Counts 58 done, 14 interim, 18 planned (query maps 4 planned). |
 | 2026-10-18 | Rollout stage | #2217 (P1.10). `settingsIntegrations` was `planned`. | Stage `done` in `shared/src/routes/routeMap.ts` (no `routemap.json` change: it has no stage). Counts 59 done, 14 interim, 17 planned (8 new pages). |
+| 2026-10-19 | Rollout stage, Interim targets, Page-served query maps | #2218 (P1.11). `areas` was `planned` and `/tags` `interim` (one hop to `/settings/manage`); `?tab=areas` was served by the interim Areas card. | `areas` and `/tags` `done` (`/tags` `interim` removed) in `shared/src/routes/routeMap.ts` (`routemap.json` has no stage); `?tab=areas` stays `interim: 'page'` and always navigates to `routeUrl('areas')`. Counts 61 done, 13 interim, 16 planned (7 new pages). |

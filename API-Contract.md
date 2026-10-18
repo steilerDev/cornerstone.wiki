@@ -1564,8 +1564,9 @@ Returns all areas as a flat list sorted by `sort_order` ascending, then `name` a
 | Parameter | Type   | Default | Description                                       |
 | --------- | ------ | ------- | ------------------------------------------------- |
 | `search`  | string | (none)  | Filter by name (case-insensitive substring match) |
+| `include` | string | (none)  | Only the value `counts` (#2218, EPIC-21 contract 10): every area gains `counts`. Any other value → `400 VALIDATION_ERROR`. Combines with `search` |
 
-**Response** (200 OK):
+**Response** (200 OK, without `include`):
 
 ```json
 {
@@ -1609,11 +1610,15 @@ interface AreaResponse {
 }
 ```
 
+With `include=counts` each element is an `AreaWithCounts` (`AreaResponse` plus `counts`, see EPIC-21
+contract 10). 🔒
+
 **Error responses:**
 
-| HTTP Status | Error Code     | When             |
-| ----------- | -------------- | ---------------- |
-| 401         | `UNAUTHORIZED` | No valid session |
+| HTTP Status | Error Code         | When                                     |
+| ----------- | ------------------ | ---------------------------------------- |
+| 400         | `VALIDATION_ERROR` | `include` is a value other than `counts` |
+| 401         | `UNAUTHORIZED`     | No valid session                         |
 
 ---
 
@@ -1679,7 +1684,7 @@ Creates a new area.
 | `parentId`    | string \| null | No       | Must be a valid area UUID if provided. Default: null (top-level).  |
 | `color`       | string \| null | No       | Hex color code matching `/^#[0-9A-Fa-f]{6}$/`, or null             |
 | `description` | string \| null | No       | Max 2000 characters                                                |
-| `sortOrder`   | integer        | No       | >= 0. Default: 0                                                   |
+| `sortOrder`   | integer        | No       | >= 0. Default (#2218): appended after its siblings, `MAX(sort_order) + 1` among areas with the same `parentId` (`IS NULL` at top level), or 0 when it has none |
 
 **Response** (201 Created):
 
@@ -1737,6 +1742,15 @@ Updates an area. All fields are optional; only provided fields are updated.
 | `description` | string \| null | Max 2000 characters; null clears the field                                     |
 | `sortOrder`   | integer        | >= 0                                                                           |
 
+**Rules (#2218):** 🔒
+
+- **Sibling names.** Whenever `name` **or** `parentId` changes, the (new) name is checked against the
+  siblings under the (new) parent, case-insensitively (`LOWER()`, which folds ASCII letters only),
+  excluding the area itself → `409 CONFLICT`. Before #2218 a `parentId`-only move skipped the check.
+- **Move appends.** A `parentId` that differs from the stored one, sent without `sortOrder`, sets
+  `sort_order` to `MAX(sort_order) + 1` among the new siblings (0 when there are none). With `sortOrder`
+  the given value wins. A `parentId` equal to the stored one changes nothing.
+
 **Response** (200 OK):
 
 ```json
@@ -1777,7 +1791,14 @@ Deletes an area. Fails with 409 Conflict if the area or any of its descendant ar
 | --------- | ------ | ----------- |
 | `id`      | string | Area UUID   |
 
-**Response** (204 No Content): Empty body.
+**Response** (200 OK, #2218; `204` before): `DeleteAreaResponse`, always with a token. 🔒
+
+```json
+{ "undo": { "token": "u_6f1c0d9e2a7b4c5d8e9f0a1b2c3d4e5f", "expiresAt": "2026-10-19T09:00:30.000Z" } }
+```
+
+`POST /api/undo/:token` restores the deleted subtree and the photos' area links (EPIC-21 contract 11 ›
+Delete snapshots).
 
 **Error responses:**
 
@@ -1791,6 +1812,17 @@ Deletes an area. Fails with 409 Conflict if the area or any of its descendant ar
 
 - `AREA_IN_USE`: `details` is **not sent**: the error is raised with `suppressDetails` (#315 hardening), so its counts reach only the server log and the response carries `code` and `message` alone. Server-side counts (log only): `workItemCount`, `householdItemCount`.
 - Deletion cascades to all descendant areas (via ON DELETE CASCADE on `parent_id`), but only if the entire subtree has no item references.
+- The Areas index shows the blocked state **before** the user confirms, from the client roll-up of the
+  `include=counts` totals (`workItems.total + householdItems.total` over the subtree, open or not, which
+  is exactly the server's `AREA_IN_USE` condition). A `409 AREA_IN_USE` that still arrives (another user
+  booked an item meanwhile) makes the page refetch the tree and switch the dialog to its blocked state.
+
+---
+
+#### `PATCH /api/areas/reorder`
+
+Saves the order of one sibling group (#2218). Specified under Reference List Reorder › Areas: one sibling
+group. 🔒
 
 ---
 
@@ -7023,7 +7055,7 @@ All error codes are defined as an `ErrorCode` string literal union type in `@cor
 | `SAME_SOURCE`                       | 400         | Same source and target            | Budget-line move between sources where source and target are the same budget source                                                                                                                                                                 |
 | `EMPTY_SELECTION`                   | 400         | Nothing selected                  | Budget-line move with no budget line IDs, or report-content generation with no invoices selected                                                                                                                                                    |
 | `STALE_OWNERSHIP`                   | 409         | Stale budget-line ownership       | Budget-line move where one or more IDs do not exist or no longer belong to the specified source                                                                                                                                                     |
-| `REORDER_SET_MISMATCH`             | 409         | Reference list changed            | Reference-list reorder (`PATCH …/reorder` on budget categories, household item categories, orientations) whose `ids` are not exactly the current set; `details.missingIds`, `details.unknownIds` |
+| `REORDER_SET_MISMATCH`             | 409         | Reference list changed            | Reference-list reorder (`PATCH …/reorder` on budget categories, household item categories, orientations, and one sibling group of areas, #2218) whose `ids` are not exactly the current set; `details.missingIds`, `details.unknownIds` |
 | `INVOICES_NOT_CLAIMABLE`            | 409         | Invoices not claimable            | Source-report claim where one or more invoices are not in a claimable state; `details.invoiceIds` lists them                                                                                                                                        |
 | `PAPERLESS_NOT_CONFIGURED`          | 503         | Paperless-ngx not configured      | `/api/paperless/*` (except `/status`) and invoice auto-itemize when `PAPERLESS_URL`/`PAPERLESS_API_TOKEN` are not set                                                                                                                               |
 | `PAPERLESS_UNREACHABLE`             | 502         | Paperless-ngx unreachable         | Network failure connecting to the Paperless-ngx instance                                                                                                                                                                                            |
@@ -11189,7 +11221,8 @@ Delete an orientation. Photos referencing it have their `orientation_id` set to 
 
 ## Reference List Reorder
 
-**Specified for #2215 (EPIC-21 story 1.9, Settings › Project setup); implemented by that story.**
+**Implemented by #2215 (EPIC-21 story 1.9, Settings › Project setup).** The area sibling group is
+specified for #2218 (story 1.11), see Areas: one sibling group below.
 
 One request saves the whole order of a reference list, so a failure can never leave a half-saved order.
 The `ReferenceList` component (drag, keyboard reorder, row ⋯ Move up / Move down) sends it once per
@@ -11262,6 +11295,30 @@ static route first, so `PATCH /:id` is never reached with `id = "reorder"`. No l
 | 409         | `REORDER_SET_MISMATCH` | `ids` is not exactly the list's current set of ids; `details.missingIds` / `details.unknownIds` |
 
 There is no Undo for these lists (Style Guide › Project setup); a wrong move is corrected by moving again.
+
+### Areas: one sibling group (#2218) 🔒
+
+`PATCH /api/areas/reorder` saves the order of **one sibling group** of the area tree: the children of one
+parent, or the top-level areas. Everything above applies (one transaction, set comparison, writes only
+where `sort_order` differs, `409 REORDER_SET_MISMATCH`, no Undo, static `/reorder` segment registered
+before `/:id`), with these differences:
+
+- **Body** (`ReorderAreasRequest extends ReorderReferenceListRequest { parentId: string | null }`):
+  `{ "parentId": "area-ground", "ids": ["area-kitchen", "area-living", "area-hall"] }`. `parentId` is
+  **required**, `string | null` (`null` = top level), at most 64 characters; `ids` as above.
+- **The set** is the current children of `parentId` (`parent_id = ?`, or `parent_id IS NULL` for
+  `null`). Only that group is written; reorder never re-parents (a move goes through
+  `PATCH /api/areas/:id` with `parentId`).
+- **Unknown parent:** a non-null `parentId` with no area → `400 VALIDATION_ERROR` "Parent area does not
+  exist" (the create wording), checked before the set comparison.
+- **Response 200:** `{ "areas": AreaResponse[] }`, the whole list exactly as `GET /api/areas` returns it
+  (no `search`, no `counts`). The page merges it into the tree it holds; counts do not change.
+
+| HTTP Status | Error Code | When |
+| --- | --- | --- |
+| 400 | `VALIDATION_ERROR` | as for the other lists, plus `parentId` missing, not a string or null, or longer than 64 characters; a non-null `parentId` with no area |
+| 401 | `UNAUTHORIZED` | No valid session |
+| 409 | `REORDER_SET_MISMATCH` | `ids` is not exactly the current children of `parentId`; `details.missingIds` / `details.unknownIds` |
 
 **Deleting from these lists on Project setup (#2215, decision E1).** Orientations use
 `GET /api/delete-impact/orientation/:id` (effect `photosLoseOrientation`). The two category lists have
@@ -11629,8 +11686,8 @@ interface BackupSchedulerStatusResponse {
 | 7   | `PATCH /api/photos/tags` (bulk area/orientation tags)            | new endpoint      | 2.7               | yes |
 | 8   | Companies list fields on `GET /api/vendors` (1.7 part specified, #2213) | additive fields | 1.7, 4.12 | yes |
 | 9   | `GET /api/settings/integrations` (admin) — implemented (#2217)    | new endpoint      | 1.10              | yes |
-| 10  | Area counts and `GET /api/areas/:id/summary`                     | additive + new    | 1.11, 5.7         | yes |
-| 11  | Status Undo by snapshot (`undo` token, `POST /api/undo/:token`) — implemented (#2209) | additive + new | 1.3 | yes |
+| 10  | Area counts (1.11 part specified, #2218) and `GET /api/areas/:id/summary` | additive + new | 1.11, 5.7 | yes |
+| 11  | Status Undo by snapshot (`undo` token, `POST /api/undo/:token`) — implemented (#2209); area delete Undo specified (#2218) | additive + new | 1.3, 1.11 | yes |
 | 12  | `GET /api/diary-entries/related` (derived Site diary)            | new endpoint      | 4.12, 5.4, 5.5    | yes |
 | 13  | `GET /api/vendors/:id/relations`                                 | new endpoint      | 4.12              | yes |
 | 14  | `POST /api/source-reports/batches/:batchId/revert`               | new endpoint      | 4.11              | yes |
@@ -11639,8 +11696,8 @@ interface BackupSchedulerStatusResponse {
 | 17  | `GET /api/history` + event metadata + backfill migration         | new endpoint + data migration | 2.4, 2.5 | yes |
 | 18  | Preference keys: Home sections, "Not now", migrated column ids   | new keys + data migration | 3.3, 5.1 | yes |
 | 19  | `GET /api/delete-impact/:entityType/:id` (delete counts for ConfirmDialog) — implemented (#2209) | new endpoint | 1.3 | yes |
-| 20  | `entriesLanguage` on `GET`/`PATCH /api/settings` — specified (#2215), see [Household Settings](#household-settings) | additive field | 1.9 | no |
-| 21  | `PATCH …/reorder` for budget categories, household item categories, orientations — specified (#2215), see [Reference List Reorder](#reference-list-reorder) | new endpoints | 1.9 | yes |
+| 20  | `entriesLanguage` on `GET`/`PATCH /api/settings` — implemented (#2215), see [Household Settings](#household-settings) | additive field | 1.9 | no |
+| 21  | `PATCH …/reorder` for budget categories, household item categories, orientations — implemented (#2215); areas specified (#2218), see [Reference List Reorder](#reference-list-reorder) | new endpoints | 1.9 | yes |
 
 Contract 2a is not in the plan's list of 18; it is the API half of §2.0 #15 ("a grant lists its eligible
 tasks and purchases", linked from the grant page) and is added here so story 4.10 has a contract.
@@ -12040,8 +12097,9 @@ folded columns, with an ADR) only if that budget is missed.
 
 - Items carry the group type and id only; the client builds URLs with the route map's `routeUrl()`
   (ADR-038), never from strings in the response (`client/src/navigation/searchResultTarget.ts`). Two
-  targets are **interim stopgaps** while their routes are `planned`: an `area` result opens Settings ›
-  Manage › Areas until route `area` is built, and a `paperless_document` result opens the document in
+  targets are **interim stopgaps** while their routes are `planned`: an `area` result opens the Areas
+  index (`routeUrl('areas')`, from #2218; before it Settings › Manage `?tab=areas`) until route `area`
+  (P5.7) is built, and a `paperless_document` result opens the document in
   Paperless itself (`<Paperless browser URL>/documents/<id>/details`) until route `documents` is built.
   The story that builds each route replaces its target.
 - **Glossary aliases and destinations** ("Gantt" → Schedule, former names, German names) are matched
@@ -12282,19 +12340,46 @@ never probed (a probe would cost money or need a user's sign-in).
 
 ---
 
-### 10. Area counts and area summary — Planned (stories 1.11, 5.7) 🔒
+### 10. Area counts and area summary — Specified: list counts (#2218); summary Planned (5.7) 🔒
 
-**`GET /api/areas?include=counts`** (story 1.11): each area gains
+**`GET /api/areas?include=counts`** (story 1.11, #2218). Each area gains its **direct** counts: items
+booked on the area itself, never on a descendant. The client adds up a subtree (roll-up rule 1 below), so
+a parent row equals its children plus its own direct counts (the Areas index shows those as the quiet
+"Whole building (no floor)" row). One request serves the whole tree; there is no per-area endpoint.
+Without `include` the response is unchanged.
 
-```json
-{ "counts": { "workItems": 3, "householdItems": 1, "photos": 40,
-              "subtree": { "workItems": 19, "householdItems": 6, "photos": 410 } } }
+Shared types (`shared/src/types/area.ts`, exported from `@cornerstone/shared`):
+
+```typescript
+export interface AreaCounts {
+  workItems: { total: number; open: number };      // area_id = this area; open: status <> 'completed'
+  householdItems: { total: number; open: number }; // area_id = this area; open: status <> 'arrived'
+  photos: { total: number; latestDate: string | null }; // Photos page scope, see below
+}
+export interface AreaWithCounts extends AreaResponse { counts: AreaCounts }
+export interface AreaListWithCountsResponse { areas: AreaWithCounts[] }
 ```
 
-`subtree` counts the area and all its descendants (roll-up rule 1). Without `include=counts` the response
-is unchanged. The delete dialog **cannot** read counts from `409 AREA_IN_USE`: its `details` are
-suppressed (#315). It branches on the code and, where it shows numbers, takes them from `counts.subtree`
-above.
+```json
+{ "areas": [ { "id": "area-ground", "name": "Ground Floor", "parentId": null, "...": "AreaResponse",
+  "counts": { "workItems": { "total": 7, "open": 3 }, "householdItems": { "total": 5, "open": 2 },
+              "photos": { "total": 12, "latestDate": "2026-10-03" } } } ] }
+```
+
+- Every area carries `counts`; an area with nothing booked has zeros and `latestDate: null`.
+- **Photos** use the Photos page scope (`DIARY_PHOTO_SCOPE`: photos of **saved** diary entries,
+  `photos.entity_type = 'diary_entry'`), so the tree agrees with the Photos page. `latestDate` is
+  `MAX(diary_entries.entry_date)` (`YYYY-MM-DD`) over those photos; its roll-up is the maximum over the
+  subtree. This is deliberately **not** the set `GET /api/delete-impact/area/:id` reports as
+  `photosLoseArea`: that effect counts every photo whose `area_id` the DELETE nulls (draft-entry and
+  non-diary photos too), because a confirmation must state exactly what the delete does. The two numbers
+  can differ, so the UI never presents them as the same figure.
+- **Delete blocking.** The delete dialog cannot read counts from `409 AREA_IN_USE`: its `details` are
+  suppressed (#315). It takes its blocked counts from the **client roll-up of these direct counts**
+  (`total`, not `open`, of tasks and purchases over the subtree: exactly the server's `AREA_IN_USE`
+  condition). Contract 19 is unchanged (decision A5 on #2218).
+- Three grouped, parameterised queries (work items, household items, photos joined to `diary_entries`),
+  merged in `server/src/services/areaCountsService.ts`.
 
 **`GET /api/areas/:id/summary`** (story 5.7):
 
@@ -12328,7 +12413,7 @@ only, and the server restores what it recorded.
 
 Shared types (`shared/src/types/undo.ts`, exported from `@cornerstone/shared`): `UNDO_WINDOW_MS`
 (`30_000`), `UNDO_SUBJECT_TYPES` (`work_item`, `household_item`, `milestone`, `invoice`, `invoice_deposit`,
-`subsidy_program`, `diary_entry`, `budget_source`), `UndoSubjectType`, `UndoToken`, `UndoRow`, `UndoResponse`, `WithUndo`.
+`subsidy_program`, `diary_entry`, `budget_source`, and from #2218 `area`, appended last), `UndoSubjectType`, `UndoToken`, `UndoRow`, `UndoResponse`, `WithUndo`.
 
 #### Producing a token
 
@@ -12454,6 +12539,33 @@ Processing:
 | 401 | `UNAUTHORIZED` | No valid session |
 | 404 | `NOT_FOUND` | Unknown, used, expired, or another user's token. Message: "Undo is no longer available" |
 | 409 | `CONFLICT` | A snapshot row changed (or was deleted) after the operation; `details.changed: [{ "type": "work_item", "id": "wi-4" }]`. The token is consumed and nothing is restored |
+
+#### Delete snapshots (restore kind, #2218) 🔒
+
+A second snapshot kind restores a **deleted** record instead of previous column values. Today one route
+issues it: `DELETE /api/areas/:id`, which answers `200 { "undo": UndoToken }` on every successful delete
+(subject type `area`). Store, token format, user binding, single use, `UNDO_WINDOW_MS`, pruning and the
+500 cap are those above; the status-route rules do not apply.
+
+- **Snapshot**, read in the same transaction as the delete: the full rows of the whole deleted subtree
+  (`id`, `name`, `parent_id`, `color`, `description`, `sort_order`, `created_at`, `updated_at`), parents
+  first; and every photo whose `area_id` is in the subtree, as `(photoId, areaId)` pairs.
+- **`POST /api/undo/:token`**, after the lookup step above (the token is consumed by `200` and `409` alike):
+  1. **Conflict check.** `409 CONFLICT` with `details: { "changed": [{ "type": "area", "id": "<root id>" }] }`
+     and nothing restored when the root's parent no longer exists, or when an area with the root's name
+     (case-insensitive, `LOWER()`) now exists under that parent.
+  2. **Restore, in one transaction.** Re-insert the rows parents first with their original `id`,
+     `created_at`, `updated_at` and `sort_order` (a sibling group may then hold two equal `sort_order`
+     values; `name` breaks the tie until the next reorder).
+  3. Set `area_id` back only on snapshot photos whose `area_id` is still `NULL`. Photos deleted or
+     re-tagged since are skipped silently: the later action wins and is not a conflict. Their
+     `updated_at` is not touched (the delete's set-null did not touch it either).
+  4. Respond `{ "restored": [{ "type": "area", "id": "<root id>" }], "retractedEventIds": [] }`. An area
+     delete writes no events.
+- **Server shape.** `undoService` stays generic: its `Snapshot` is a union of `kind: 'status'` (the shape
+  above) and `kind: 'restore'` (`{ subject: UndoRow; restore(tx) }`), issued by `issueRestoreToken`. The
+  area-specific code (`deleteArea` returning the snapshot, `restoreDeletedAreas`) lives in `areaService`.
+- `AREA_IN_USE` is unchanged (`409`, no `details`): a blocked delete issues no token.
 
 #### Rules on the producing routes
 
@@ -12706,6 +12818,13 @@ Shared types (`shared/src/types/deleteImpact.ts`): `DELETE_IMPACT_ENTITY_TYPES`,
 | `household_item` | `household_items.id` | `costLines`: `household_item_budgets` (cascade); `invoiceLinks`: `invoice_budget_lines` on those cost lines (cascade); `notes`: `household_item_notes` (cascade); `taskDependencies`: the purchase's own "waits for" rows in `household_item_deps` (`household_item_id` = this purchase; each predecessor is a task or a milestone; cascade). The kind name is shared with `work_item`, where it counts task-to-task dependencies; on a purchase it counts what the purchase waits for; `grantLinks`: `household_item_subsidies` (cascade); `documentLinks` (`entity_type = 'household_item'`) | none |
 | `diary_entry` | `diary_entries.id` | `photos`: photos with `entity_type = 'diary_entry'` (files and rows deleted by the service) | none |
 
+**Blockers stay out of this endpoint (decision A5, #2218).** The Areas index asked for its blocking task
+and purchase counts here. They are not added: blockers are not effects, and the page already holds them
+exactly (the client roll-up of contract 10's direct `total` counts equals the `AREA_IN_USE` condition). A
+stale `409 AREA_IN_USE` makes the page refetch and show the blocked state. A screen that must show
+blockers without holding such counts gets a separate `blockers` field through the architect, never a new
+effect kind.
+
 Not reported: rows that only belong to the record's own configuration and disappear with it
 (`subsidy_program_categories`). A diary entry's effects are returned for automatic entries too, because
 their DELETE is allowed (#808).
@@ -12814,3 +12933,4 @@ in place.
 | 2026-10-15 | Reference List Reorder (deleting from the lists); `DELETE` notes of areas, trades, budget lines, budget categories, vendors, budget sources, subsidy programs, household item categories; EPIC-21 contract 10 | #2215 spec review (E1). Every `*_IN_USE` error is raised with `suppressDetails = true` (`server/src/errors/AppError.ts`, #315 hardening), so `errorHandler` never sends `details`; the route tests assert it is undefined. The page showed `details` JSON for six of them, `details.workItemCount` / `details.householdItemCount` for two more, and the #2215 note (commit 0429a8a) and contract 10 told dialogs to read counts from `details`. | Code is right; the #315 hardening stays (owner decision E1 on #2215). Each note now says `details` is not sent and names the logged counts; the #2215 category dialog shows a fixed blocked sentence per list with no counts; contract 10 takes area numbers from `counts.subtree`. |
 | 2026-10-18 | EPIC-21 contract 9; `GET /api/paperless/status` | #2217 design. (1) Contract 9 was planned as `GET /api/integrations/status` with a `probe` parameter and `reachable` fields, and listed a `diary.draftRetentionDays` card that the UX spec does not have. (2) Drift: `GET /api/paperless/status` returns `paperlessUrl` and `filterTag`, which the section never listed, and its probe had no time limit. | (1) Decision change (owner decisions 1 to 4 on #2217): contract 9 is `GET /api/settings/integrations`, config only, admin only, typed `IntegrationsStatusResponse` with per-card `env` lists; reachability stays on `GET /api/paperless/status`. (2) The two fields are documented and the probe is capped at 5 s (implemented by #2217). Also recorded: the effective photo upload limit is `min(PHOTO_MAX_FILE_SIZE_MB, 50)` MiB. |
 | 2026-10-18 | EPIC-21 contract 9 (`redirectUri`, `davUrl`, URL rules); DAV token management (`GET /api/users/me/dav/token`); `GET /api/paperless/status` (`paperlessUrl`) | #2217 spec review (escalations D8 and DAV). Contract 9 called `redirectUri` "the exact value sent to the provider", which would carry any `user:pass@` from `EXTERNAL_URL`; `paperlessUrl` was returned to every member unreduced; and Account's calendar card, which every user sees, built the DAV address from the browser origin while the admin-only integrations endpoint built it on the server. | Decision: one helper (`publicUrlWithoutCredentials`, `buildDavUrl`) for every URL shown to a browser; `redirectUri` is the value sent to the provider without embedded credentials; `paperlessUrl` is stripped (in scope for #2217); `GET /api/users/me/dav/token` gains `davUrl` for all signed-in users, built by the same helper. |
+| 2026-10-19 | Area Endpoints (`GET`, `POST`, `PATCH /:id`, new `PATCH /reorder`, `DELETE`); EPIC-21 contracts 6, 10, 11, 19, 21; Reference List Reorder; Error Codes (`REORDER_SET_MISMATCH`) | #2218 design (P1.11 Areas index). (1) Contract 10 specified `counts` with a server `subtree` block; the UX needs per-area direct counts with open/total and a latest photo date, rolled up client-side. (2) `POST` defaulted `sortOrder` to 0, so a new area landed first among equal siblings; a `PATCH` that only changed `parentId` kept the old `sort_order` and skipped the sibling-name check. (3) `DELETE` returned `204` with no Undo. (4) Contract 6's `area` target still named Settings › Manage. (5) Contracts 20 and 21 still read "specified" after #2215 merged. | (1) Decision change: direct counts only (`AreaCounts`), `include` enum `counts`, photos in the Photos page scope; blocked counts from the client roll-up; contract 19 unchanged (A5). (2) Decision change: create and move append (`MAX(sort_order) + 1` among the target siblings); the sibling-name check runs on a move too (bug fix in #2218). New `PATCH /api/areas/reorder` scoped to one sibling group. (3) `DELETE` answers `200 { undo }`; `UNDO_SUBJECT_TYPES` gains `area`; new restore snapshot kind with its 409 cases. (4) Now `routeUrl('areas')` until route `area` exists. (5) Marked implemented. |

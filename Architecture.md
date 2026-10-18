@@ -496,8 +496,8 @@ One route source for client, server and E2E (#2201). Details and the staged roll
   derived from the route map's `stage`), with a code comment naming the story that serves the route, and
   its replacement (usually a pointer row) renders under `isRouteServed(<route id>)`. Flipping the route's
   `stage` in that story therefore swaps them with no other edit; the story then deletes the dead interim
-  branch. Today: Settings › Project setup's **Areas** card (#2215; `areas`, served by #2218), whose
-  pointer row and `?tab=areas` redirect to `routeUrl('areas')` use the same condition.
+  branch. No interim page content is left today (the last one, Project setup's Areas card, was deleted
+  by #2218 when it served `areas`).
 - **A route change** edits `shared/src/routes/routeMap.ts` and `plan/restructure/routemap.json` (plus the
   [Route Map](Route-Map) page) in the same PR; `npm run plan:check` enforces agreement and that
   `App.tsx` serves every `done`/`interim` entry. A story that builds a target page flips its `stage` to
@@ -1140,8 +1140,8 @@ places ("Go to") through NavConfig and the glossary, client-side.
   unserved, admin-only and Paperless-gated places never appear, and interim NavConfig views follow their
   `interimUntil`. Glossary terms without a NavConfig entry come from `TERM_EXTRAS` (a route plus an
   optional preset filter, e.g. Paid → Invoices with `status=paid`). Extras that stand in for a planned
-  page are listed in `INTERIM_UNTIL` with the route that replaces them (`Area` → `areas`, `History` →
-  `history`) and drop out once that route is served, so a term never appears twice; the story that serves
+  page are listed in `INTERIM_UNTIL` with the route that replaces them (`History` →
+  `history`; `Area` → `areas` was deleted by #2218) and drop out once that route is served, so a term never appears twice; the story that serves
   such a route deletes its extra and its `INTERIM_UNTIL` entry. A destination from NavConfig carries
   `labelKey` and is labelled `t(labelKey)`; any other uses the term's glossary form (`chip ?? singular`)
   in the UI language.
@@ -1238,6 +1238,15 @@ EPIC-18 replaces the generic tagging system with two purpose-built dimensions:
 **Areas** — hierarchical spatial organization of the construction project. Areas represent physical locations (e.g., "Ground Floor > Kitchen > Island") using a self-referencing `parent_id` with arbitrary nesting depth. Each work item and household item belongs to at most one area (M:1, nullable). Areas enable cost breakdowns by location ("how much did the kitchen cost?").
 
 **Trades** — flat craft/skill classification. Trades represent the kind of work performed (e.g., "Plumbing", "Electrical"). Trades are assigned to vendors (not directly to work items). A work item's trade is derived transitively via `work_items.assigned_vendor_id -> vendors.trade_id`. This avoids denormalization while enabling trade-based cost analysis.
+
+**Area management (#2218)**: areas are managed on the Areas index (`/areas`, route `areas`, NavConfig
+secondary group), not in Settings; Project setup keeps a pointer row to it. One request,
+`GET /api/areas?include=counts`, returns each area's **direct** counts and the client rolls them up over
+the subtree (API Contract › EPIC-21 contract 10), so blocked deletes are known before the user confirms
+and `GET /api/delete-impact/area/:id` stays effects-only. Order is saved per sibling group
+(`PATCH /api/areas/reorder`); create and move append among the target siblings. `DELETE /api/areas/:id`
+returns an Undo token whose restore snapshot re-inserts the subtree and re-links its photos (contract 11 ›
+Delete snapshots).
 
 **Trade management (#2213)**: trades are managed in the Trades sheet of the Companies page
 (`/companies?trades=1`; `trades` is in the `companies` route's `carries`), not in Settings. The sheet
@@ -1533,3 +1542,4 @@ in place.
 | 2026-10-16 | Internationalization › Form of address | #2298 introduced an owner rule (informal "du" in German UI text) that no architecture page recorded; the PR first stored it as an unvalidated `_meta.germanAddressForm` string. | Decision recorded: the rule is part of the glossary schema as `_meta.addressForm` (per locale, validated by `glossary.ts`), with the third-party formal exceptions. Source of truth: `client/src/i18n/glossary.json`, `client/src/i18n/glossary.ts`, CLAUDE.md › Internationalization & Translation. |
 | 2026-10-18 | Authentication › Frontend auth, Initial Setup Flow (step 5); Command search › Session expiry | PR #2302. The page said only that the app calls `GET /api/auth/me` on start. `AuthGuard` actually ran its own check and treated every failure, including an aborted request, as signed out, and `AuthContext` cleared the user when a refresh failed; the old guard also ignored the context, so the documented search-401 sign-out never happened. Setup step 5 omitted the context refresh the fix adds. | Code fixed by #2302; page now documents the single `AuthContext` check (abort on supersede and unmount), the `status` values, the rule that only `user: null` or a 401 signs out, the guard's retry panel, `signingOut`, and the refresh after setup. Session expiry now holds as written and notes the transient-failure case. Source: `client/src/contexts/AuthContext.tsx`, `client/src/components/AuthGuard/AuthGuard.tsx`, `client/src/lib/authFailure.ts`, `client/src/pages/SetupPage/SetupPage.tsx`. |
 | 2026-10-18 | Configuration › Settings › Integrations (new) | #2217 design. The page listed every environment variable but not where an operator can see their effect, and nothing recorded that `PHOTO_MAX_FILE_SIZE_MB` above 50 never takes effect because of the multipart 50 MiB cap in `server/src/app.ts`. | New subsection: the Integrations page as the single place for variable names, the two-endpoint design, the secret rule, the server-side `env` lists, and the effective photo limit with the startup warning #2217 adds. |
+| 2026-10-19 | Frontend Conventions › interim page content; Areas & Trades | #2218 (P1.11). The interim-content paragraph named Project setup's Areas card as the current example; nothing said where areas are managed after EPIC-21. | Paragraph updated (no interim page content left; the card is deleted by #2218). New "Area management" paragraph: Areas index, direct counts with client roll-up, sibling-group reorder, append on create/move, delete Undo. |
