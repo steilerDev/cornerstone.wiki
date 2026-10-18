@@ -1368,6 +1368,28 @@ Restore never renames the data directory, which is a `VOLUME` mount point in the
 
 The orphan cleanup job is a `node-cron` task that runs daily at `03:00` server time (in-process, sharing the scheduler pattern with `backupService`). It deletes diary entries where `status = 'draft' AND updated_at < datetime('now', '-N days')`. Photo cascade uses the existing `deletePhotosForEntity` path. See ADR-022 for the full draft model.
 
+### Settings › Integrations (#2217)
+
+Every variable above is read once at start (`server/src/plugins/config.ts`) and cannot be changed from the
+app. **Settings › Integrations** (`/settings/integrations`, route `settingsIntegrations`, admin only) is the
+read-only status board for them and **the only screen that shows environment-variable names** (AC5 of
+#2217; an E2E grep enforces it). Every other screen says what is unavailable in plain words and, for
+admins, links to the matching card (`routeUrl('settingsIntegrations')` + `#paperless`,
+`#automatic-backups`, …).
+
+- **Two calls, no waiting on outside services.** The page reads `GET /api/settings/integrations`
+  (config only, no network, admin only; API Contract › EPIC-21 contract 9) for every card, and
+  `GET /api/paperless/status` (5 s cap) only for the Paperless Connected / Can't connect chip and its
+  "Check again". AI and single sign-on are never probed.
+- **No secrets reach the browser.** Tokens, keys and client secrets are never returned, not even as an
+  "is set" flag. Outside service addresses are reduced to their host on the server; the public address
+  (`EXTERNAL_URL`) is shown in full without user info. The client renders only what the endpoint returns.
+- **One source for variable names.** The `env` lists come from the server next to the config parser, so
+  a renamed variable cannot leave a stale name on the page.
+- **Photo upload limit.** Uploads are capped at `min(PHOTO_MAX_FILE_SIZE_MB, 50)` MiB: the multipart
+  plugin's 50 MiB hard cap (`server/src/app.ts`) also bounds the configured value. A value above 50 logs a
+  startup warning (#2217). The page shows the effective limit.
+
 ## Deployment
 
 - Single Docker container built from a multi-stage Dockerfile
@@ -1510,3 +1532,4 @@ in place.
 | 2026-10-11 | App shell and top bar › Bar stacking; Frontend Conventions › Grammar foundations (Dialog stacking) | #2213 dev-team-lead review. The bar-stacking note put portaled page menus at the sheet's level (`--z-overlay`) below modals, and the page had no rule for one dialog opened over another: stacked dialogs shared one layer, so which one painted on top depended on DOM position, and nothing said which open dialog handles Escape and Tab. | #2213 adds `dialogLayer.ts` (open-order levels: first dialog keeps its layer, level n at `calc(var(--z-modal) + 2n)`), a stacked `useFocusTrap` (topmost dialog only), and moves the `OverflowMenu` portal and `AnchoredPanel` to `calc(var(--z-modal) + 100)`. Note and new Dialog stacking bullet updated. Source of truth: `client/src/components/Modal/dialogLayer.ts`, `useFocusTrap.ts`, `OverflowMenu.module.css`, `AnchoredPanel.module.css`. |
 | 2026-10-16 | Internationalization › Form of address | #2298 introduced an owner rule (informal "du" in German UI text) that no architecture page recorded; the PR first stored it as an unvalidated `_meta.germanAddressForm` string. | Decision recorded: the rule is part of the glossary schema as `_meta.addressForm` (per locale, validated by `glossary.ts`), with the third-party formal exceptions. Source of truth: `client/src/i18n/glossary.json`, `client/src/i18n/glossary.ts`, CLAUDE.md › Internationalization & Translation. |
 | 2026-10-18 | Authentication › Frontend auth, Initial Setup Flow (step 5); Command search › Session expiry | PR #2302. The page said only that the app calls `GET /api/auth/me` on start. `AuthGuard` actually ran its own check and treated every failure, including an aborted request, as signed out, and `AuthContext` cleared the user when a refresh failed; the old guard also ignored the context, so the documented search-401 sign-out never happened. Setup step 5 omitted the context refresh the fix adds. | Code fixed by #2302; page now documents the single `AuthContext` check (abort on supersede and unmount), the `status` values, the rule that only `user: null` or a 401 signs out, the guard's retry panel, `signingOut`, and the refresh after setup. Session expiry now holds as written and notes the transient-failure case. Source: `client/src/contexts/AuthContext.tsx`, `client/src/components/AuthGuard/AuthGuard.tsx`, `client/src/lib/authFailure.ts`, `client/src/pages/SetupPage/SetupPage.tsx`. |
+| 2026-10-18 | Configuration › Settings › Integrations (new) | #2217 design. The page listed every environment variable but not where an operator can see their effect, and nothing recorded that `PHOTO_MAX_FILE_SIZE_MB` above 50 never takes effect because of the multipart 50 MiB cap in `server/src/app.ts`. | New subsection: the Integrations page as the single place for variable names, the two-endpoint design, the secret rule, the server-side `env` lists, and the effective photo limit with the startup warning #2217 adds. |

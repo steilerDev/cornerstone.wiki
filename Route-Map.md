@@ -50,9 +50,9 @@ deletes `interim` in the same pull request.
 
 | Stage     | Count | Meaning                                                                                                  |
 | --------- | ----- | -------------------------------------------------------------------------------------------------------- |
-| `done`    | 58    | Served exactly as the tables below say                                                                   |
+| `done`    | 59    | Served exactly as the tables below say                                                                   |
 | `interim` | 14    | Served today, not yet in final form: today's page still serves it, or a one-hop redirect to today's equivalent |
-| `planned` | 18    | Not served yet: 9 new pages, 2 repair redirects, 4 query maps, 3 conditional redirects                   |
+| `planned` | 17    | Not served yet: 8 new pages, 2 repair redirects, 4 query maps, 3 conditional redirects                   |
 
 Planned query maps keep rendering today's page with the query intact until their story lands.
 A query map whose base path is a **page** is served by that page itself (`stage: 'interim'`,
@@ -80,6 +80,10 @@ the two Companies pages are served at their final URLs and the four old URLs red
 
 `/budget/categories` is `done` since P1.9 ([#2215](https://github.com/steilerDev/cornerstone/issues/2215)): it
 redirects in one hop to `/settings/manage#cost-categories` (`interim` removed).
+
+`/settings/integrations` (`settingsIntegrations`) is `done` since P1.10
+([#2217](https://github.com/steilerDev/cornerstone/issues/2217)): the page is served inside the admin
+`RoleGuard` next to Backups, and NavConfig's existing Settings view shows it once served.
 
 `/settings` is `done` since P0.12 ([#2205](https://github.com/steilerDev/cornerstone/issues/2205)): it lands on Project setup
 (`/settings/manage`), the page the sidebar's Settings opens.
@@ -291,3 +295,4 @@ Project setup reads `?tab=`, replaces the URL in history (no new entry) with the
 | 2026-10-11 | Pages kept, New pages | The three `/…/new` dialog routes carried no query and said the dialog opens over the list only; `/budget/invoices` did not carry the New menu's `kind`/`companyId`, and `/companies` did not carry `create`. | #2212 (P1.6): `carries` set to exactly the keys each target reads (task `areaId`; purchase `areaId`, `companyId`; milestone `date`; invoices `+ kind, companyId`; companies `+ create`), in `routeMap.ts` and `routemap.json` alike. Dialogs open over the page you came from (Architecture › Dialog routes). |
 | 2026-10-11 | Summary, Rollout stage, New pages | #2213 (P1.7) served the Companies pages. The six Companies entries were `interim`; the list carried `group` for a "group by Trade" that the story dropped (the Trade chips filter instead), lacked `trades` for the Trades sheet, and there was no create URL for the company ObjectForm. | Six entries `done` (`interim` removed), new dialog route `companyNew` (`/companies/new`, parent `companies`); `/companies` carries `create` and `trades`, not `group`. Counts updated (90 entries, 57 done, 9 interim). |
 | 2026-10-15 | Rollout stage, Interim targets, Query maps | #2215 (P1.9, decision E3). The page listed the six `/settings/manage?tab=…` query maps as planned and `/budget/categories` as interim. Project setup now serves the six URLs itself, and a `done` query map on a page base fails `plan:check` rule 4. | Six entries `interim` with `interim: 'page'`, `/budget/categories` `done` (`interim` removed) in `shared/src/routes/routeMap.ts` (`routemap.json` has no stage). New subsection Page-served query maps. Counts 58 done, 14 interim, 18 planned (query maps 4 planned). |
+| 2026-10-18 | Rollout stage | #2217 (P1.10). `settingsIntegrations` was `planned`. | Stage `done` in `shared/src/routes/routeMap.ts` (no `routemap.json` change: it has no stage). Counts 59 done, 14 interim, 17 planned (8 new pages). |

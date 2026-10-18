@@ -7281,11 +7281,23 @@ Returns the current status of the Paperless-ngx integration (configured, reachab
 }
 ```
 
+Every response also carries two fields the examples above omit:
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `paperlessUrl` | string \| null | The browser-facing base URL for document links: `PAPERLESS_EXTERNAL_URL`, else `PAPERLESS_URL`; `null` when not configured |
+| `filterTag` | string \| null | `PAPERLESS_FILTER_TAG` when it resolves to an existing tag; `null` when unset, not found, or unreachable |
+
 **Notes:**
 
 - This endpoint always returns 200 OK. The status is encoded in the response body.
 - Unlike other proxy endpoints, this does not return 503 when Paperless-ngx is not configured.
 - The `reachable` check makes a lightweight call to the Paperless-ngx API to verify connectivity.
+- **Time limit (#2217):** the probe and the filter-tag lookup share one `AbortSignal.timeout(5000)`. When
+  it fires, the response is `reachable: false` with `error: "Timed out after 5 s"`; it is never a 5xx.
+  Before #2217 the probe had no limit and hung for as long as the upstream did.
+- `error` is the upstream failure text with hosts and ports replaced by `<host>`. Clients must not render
+  it (Settings › Integrations shows its own sentence); it stays for logs and diagnostics.
 
 ---
 
@@ -11616,7 +11628,7 @@ interface BackupSchedulerStatusResponse {
 | 6   | `GET /api/search` (command search) — implemented (#2210)         | new endpoint      | 1.4               | yes |
 | 7   | `PATCH /api/photos/tags` (bulk area/orientation tags)            | new endpoint      | 2.7               | yes |
 | 8   | Companies list fields on `GET /api/vendors` (1.7 part specified, #2213) | additive fields | 1.7, 4.12 | yes |
-| 9   | `GET /api/integrations/status` (admin)                           | new endpoint      | 1.10              | yes |
+| 9   | `GET /api/settings/integrations` (admin) — specified (#2217)     | new endpoint      | 1.10              | yes |
 | 10  | Area counts and `GET /api/areas/:id/summary`                     | additive + new    | 1.11, 5.7         | yes |
 | 11  | Status Undo by snapshot (`undo` token, `POST /api/undo/:token`) — implemented (#2209) | additive + new | 1.3 | yes |
 | 12  | `GET /api/diary-entries/related` (derived Site diary)            | new endpoint      | 4.12, 5.4, 5.5    | yes |
@@ -12106,38 +12118,158 @@ computed by the same `computeOpenAmounts` call, until the client stops reading i
 
 ---
 
-### 9. `GET /api/integrations/status` — Planned (story 1.10) 🔒
+### 9. `GET /api/settings/integrations` — Specified (#2217, story 1.10) 🔒
 
-Read-only status for Settings › Integrations — **the only screen that shows environment-variable names**.
+Read-only configuration status for **Settings › Integrations** (`/settings/integrations`), the only screen
+that shows environment-variable names. **Config only:** the handler reads `fastify.config` and the
+in-process backup scheduler, makes no network call and no database query, so it answers at once. The
+Paperless card's Connected / Can't connect comes from the existing `GET /api/paperless/status` (capped at
+5 s, below), which the page calls separately, so a slow Paperless never delays the page. Nothing here is
+writable: every value is set by environment variables at start.
 
-**Auth:** **admin only** — `403 FORBIDDEN` for members.
+**Auth:** **admin only** (`preHandler: requireRole('admin')`, as the backup endpoints). Members get
+`403 FORBIDDEN`; the page answers members with the "No access" page in place (`RoleGuard`).
 
-**Query:** `probe` (boolean, default `false`) — also test reachability of Paperless-ngx (and the LLM
-provider) with a 3 s timeout each.
+**Shared types** (`shared/src/types/integrations.ts`, exported from `@cornerstone/shared`):
 
-**Response 200:**
+```typescript
+/** Environment variables a card names: required to switch it on, and optional tuning. */
+export interface IntegrationEnv {
+  required: string[];
+  optional: string[];
+}
 
-```json
-{
-  "paperless": { "configured": true, "reachable": true, "baseUrlHost": "paperless.example.local", "externalUrlSet": true, "filterTag": "house", "env": ["PAPERLESS_URL", "PAPERLESS_API_TOKEN", "PAPERLESS_EXTERNAL_URL", "PAPERLESS_FILTER_TAG"] },
-  "llm": { "configured": true, "reachable": null, "provider": "openai", "model": "model-x", "env": ["LLM_BASE_URL", "LLM_API_KEY", "LLM_MODEL", "LLM_PROVIDER", "LLM_REQUEST_TIMEOUT_MS", "LLM_MAX_TOKENS"] },
-  "oidc": { "configured": false, "jitProvisioning": false, "env": ["OIDC_ISSUER", "OIDC_CLIENT_ID", "OIDC_CLIENT_SECRET", "OIDC_JIT_PROVISIONING"] },
-  "dav": { "externalUrlSet": true, "env": ["EXTERNAL_URL"] },
-  "backups": { "dir": "/backups", "cadence": "0 2 * * *", "retention": 10, "lastBackupAt": "2026-10-05T02:00:03Z", "env": ["BACKUP_DIR", "BACKUP_CADENCE", "BACKUP_RETENTION"] },
-  "money": { "currency": "EUR", "vatRate": 0.19, "env": ["CURRENCY", "VAT_RATE"] },
-  "diary": { "draftRetentionDays": 30, "env": ["DIARY_DRAFT_RETENTION_DAYS"] },
-  "photos": { "storagePath": "/app/data/photos", "maxFileSizeMb": 20, "env": ["PHOTO_STORAGE_PATH", "PHOTO_MAX_FILE_SIZE_MB"] },
-  "proxy": { "trustProxy": "false", "secureCookies": true, "externalUrl": "https://house.example.com", "env": ["TRUST_PROXY", "SECURE_COOKIES", "EXTERNAL_URL"] }
+export interface IntegrationsStatusResponse {
+  paperless: {
+    configured: boolean; // PAPERLESS_URL and PAPERLESS_API_TOKEN both set
+    host: string | null; // host of PAPERLESS_EXTERNAL_URL, else of PAPERLESS_URL; null when not configured
+    filterTag: string | null; // PAPERLESS_FILTER_TAG as configured (existence is checked by /api/paperless/status)
+    env: IntegrationEnv;
+  };
+  ai: {
+    configured: boolean; // config.llmEnabled: LLM_BASE_URL, LLM_API_KEY and LLM_MODEL all set
+    provider: 'openai' | 'anthropic' | 'gemini' | 'ollama' | 'generic' | null; // null when not configured
+    model: string | null;
+    host: string | null; // host of LLM_BASE_URL
+    env: IntegrationEnv;
+  };
+  singleSignOn: {
+    configured: boolean; // config.oidcEnabled: issuer, client id and client secret all set
+    issuerHost: string | null; // host of OIDC_ISSUER
+    jitProvisioning: boolean; // OIDC_JIT_PROVISIONING (inert while not configured)
+    redirectUri: string; // buildOidcRedirectUri(EXTERNAL_URL, request origin): the exact value sent to the provider
+    env: IntegrationEnv;
+  };
+  calendarContacts: {
+    davUrl: string; // `${EXTERNAL_URL || request origin}/dav/`; always on (each user creates a token)
+    env: IntegrationEnv; // both lists empty
+  };
+  backups: {
+    enabled: boolean; // scheduler.enabled: a valid BACKUP_CADENCE
+    cadence: string | null; // BACKUP_CADENCE as configured (also when invalid, so the admin can see it)
+    retention: number | null; // BACKUP_RETENTION; null = keep all
+    lastRun: BackupSchedulerLastRun | null; // same value as GET /api/backups/scheduler-status
+    nextRun: string | null; // first entry of scheduler nextRuns (ISO 8601 UTC)
+    env: IntegrationEnv;
+  };
+  diaryEvents: {
+    enabled: boolean; // DIARY_AUTO_EVENTS (default true); see the note on #2223 below
+    env: IntegrationEnv;
+  };
+  money: {
+    currency: string; // CURRENCY (ISO 4217)
+    vatRate: number; // VAT_RATE as a fraction
+    env: IntegrationEnv;
+  };
+  photos: {
+    storagePath: string; // resolved absolute PHOTO_STORAGE_PATH
+    maxFileSizeBytes: number; // the limit uploads actually enforce, see below
+    env: IntegrationEnv;
+  };
+  publicAddress: {
+    externalUrl: string | null; // EXTERNAL_URL with user info, query and hash removed; null when unset
+    trustProxy: boolean;
+    secureCookies: boolean;
+    env: IntegrationEnv;
+  };
 }
 ```
 
-`diary` has no `autoEvents` field: system events are always written, and `DIARY_AUTO_EVENTS` is removed
-(Planned removal, #2223).
+**`env` lists** (built from the names `server/src/plugins/config.ts` reads, so the page and the parser
+cannot drift):
 
-**Never returned:** secrets (`PAPERLESS_API_TOKEN`, `LLM_API_KEY`, `OIDC_CLIENT_SECRET`), full upstream
-URLs with credentials, or tokens of any kind. `reachable` is `null` unless `probe=true`.
-**Errors:** `403 FORBIDDEN`; `500 INTERNAL_ERROR`. A failing probe is reported as `reachable: false`,
-never as an error.
+| Key | `required` | `optional` |
+| --- | --- | --- |
+| `paperless` | `PAPERLESS_URL`, `PAPERLESS_API_TOKEN` | `PAPERLESS_EXTERNAL_URL`, `PAPERLESS_FILTER_TAG` |
+| `ai` | `LLM_BASE_URL`, `LLM_API_KEY`, `LLM_MODEL` | `LLM_PROVIDER`, `LLM_REQUEST_TIMEOUT_MS`, `LLM_MAX_TOKENS` |
+| `singleSignOn` | `OIDC_ISSUER`, `OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET` | `OIDC_JIT_PROVISIONING` |
+| `calendarContacts` | none | none |
+| `backups` | `BACKUP_CADENCE` | `BACKUP_RETENTION`, `BACKUP_DIR` |
+| `diaryEvents` | none | `DIARY_AUTO_EVENTS` |
+| `money` | none | `CURRENCY`, `VAT_RATE` |
+| `photos` | none | `PHOTO_STORAGE_PATH`, `PHOTO_MAX_FILE_SIZE_MB` |
+| `publicAddress` | none | `EXTERNAL_URL`, `TRUST_PROXY`, `SECURE_COOKIES` |
+
+`LLM_API_KEY` is required because `llmEnabled` needs all three (also for a local provider).
+
+**Response 200** (synthetic values):
+
+```json
+{
+  "paperless": { "configured": true, "host": "docs.example.test", "filterTag": "house",
+    "env": { "required": ["PAPERLESS_URL", "PAPERLESS_API_TOKEN"], "optional": ["PAPERLESS_EXTERNAL_URL", "PAPERLESS_FILTER_TAG"] } },
+  "ai": { "configured": false, "provider": null, "model": null, "host": null, "env": { "required": ["LLM_BASE_URL", "LLM_API_KEY", "LLM_MODEL"], "optional": ["LLM_PROVIDER", "LLM_REQUEST_TIMEOUT_MS", "LLM_MAX_TOKENS"] } },
+  "singleSignOn": { "configured": true, "issuerHost": "login.example.test", "jitProvisioning": false,
+    "redirectUri": "https://house.example.test/api/auth/oidc/callback", "env": { "required": ["OIDC_ISSUER", "OIDC_CLIENT_ID", "OIDC_CLIENT_SECRET"], "optional": ["OIDC_JIT_PROVISIONING"] } },
+  "calendarContacts": { "davUrl": "https://house.example.test/dav/", "env": { "required": [], "optional": [] } },
+  "backups": { "enabled": true, "cadence": "0 2 * * *", "retention": 10,
+    "lastRun": { "timestamp": "2026-10-17T02:00:00.000Z", "success": true }, "nextRun": "2026-10-19T02:00:00.000Z",
+    "env": { "required": ["BACKUP_CADENCE"], "optional": ["BACKUP_RETENTION", "BACKUP_DIR"] } },
+  "diaryEvents": { "enabled": true, "env": { "required": [], "optional": ["DIARY_AUTO_EVENTS"] } },
+  "money": { "currency": "EUR", "vatRate": 0.19, "env": { "required": [], "optional": ["CURRENCY", "VAT_RATE"] } },
+  "photos": { "storagePath": "/app/data/photos", "maxFileSizeBytes": 20971520, "env": { "required": [], "optional": ["PHOTO_STORAGE_PATH", "PHOTO_MAX_FILE_SIZE_MB"] } },
+  "publicAddress": { "externalUrl": "https://house.example.test", "trustProxy": true, "secureCookies": true,
+    "env": { "required": [], "optional": ["EXTERNAL_URL", "TRUST_PROXY", "SECURE_COOKIES"] } }
+}
+```
+
+**Secret and URL rules (AC4).**
+- Never returned: `PAPERLESS_API_TOKEN`, `LLM_API_KEY`, `OIDC_CLIENT_SECRET`, `OIDC_CLIENT_ID`, session or
+  DAV tokens, and no "is set" flag for any secret (`configured` is the only signal, and it combines several
+  variables).
+- **Hosts** are `new URL(value).host` (hostname plus a non-default port): no scheme, user info, path, query
+  or hash. A value that does not parse yields `null` (config validation makes this unreachable today).
+- **`externalUrl`** is the public address by definition and is returned in full, minus user info, query
+  and hash. `redirectUri` and `davUrl` are built from it (else from the request origin, which honours
+  `TRUST_PROXY` exactly as the OIDC flow does), so the page shows the same callback the server sends.
+- `filterTag`, `model`, `cadence` and `storagePath` are operator settings, not secrets; the page is
+  admin-only. The security-engineer confirms `storagePath` in review (owner decision 3, #2217).
+- The response is built field by field from the typed config, never by spreading `fastify.config`, and
+  the route has a response schema with `additionalProperties: false` at every level, so a config field
+  added later cannot leak through. Integration tests seed fake secret strings and assert they appear
+  nowhere in the serialized body.
+
+**`photos.maxFileSizeBytes`** is the limit uploads really enforce:
+`min(PHOTO_MAX_FILE_SIZE_MB, 50) × 1024 × 1024`. The multipart plugin caps every upload at 50 MiB
+(`server/src/app.ts`), so a configured value above 50 has never taken effect. From #2217 the config
+loader logs a startup warning when `PHOTO_MAX_FILE_SIZE_MB` exceeds 50 (it does not fail startup, to
+keep existing deployments running), and the photo routes use the same `min` for their check and message.
+
+**`diaryEvents` and #2223.** ADR-040 removes `DIARY_AUTO_EVENTS` (#2223, open). Until then the card
+reports it. The story that removes the variable sets `enabled: true` permanently and empties
+`diaryEvents.env.optional` in the same PR.
+
+**Errors:**
+
+| HTTP Status | Error Code | When |
+| --- | --- | --- |
+| 401 | `UNAUTHORIZED` | No valid session |
+| 403 | `FORBIDDEN` | The user is a member |
+| 500 | `INTERNAL_ERROR` | Unexpected failure (no partial body) |
+
+The planned `probe` query parameter and the in-response `reachable` fields are **dropped** (owner
+decision 1 on #2217): reachability is `GET /api/paperless/status`'s job, and AI and single sign-on are
+never probed (a probe would cost money or need a user's sign-in).
 
 ---
 
@@ -12671,3 +12803,4 @@ in place.
 | 2026-10-12 | `POST`, `GET /:id`, `PATCH /:id` and `DELETE /api/budget-categories`; budget and household item category lists; orientation, budget and household item category create | #2215 design. (1) Drift: the three single-category responses were documented as a bare object, but `server/src/routes/budgetCategories.ts` wraps them as `{ "budgetCategory": … }` and includes `translationKey`; the `CATEGORY_IN_USE` details omitted `householdBudgetCount` and the DELETE text omitted `household_item_budgets`. (2) Decision change: omitted `sortOrder` on create defaulted to `0`, which puts a new row at the top, while the Project setup spec appends new rows; the two category lists had no tie-break for equal `sort_order`. | (1) Code is right; the examples, details and DELETE text are corrected. (2) Create appends (`MAX(sort_order) + 1`, 0 when empty) on all three lists, and both category lists order by `sort_order`, then `name`, as orientations already do; implemented by #2215. New section Reference List Reorder, error code `REORDER_SET_MISMATCH`, and `entriesLanguage` on Household Settings (contracts 20, 21). |
 | 2026-10-13 | Household Settings (`entriesLanguage` unset value) | #2215 owner decision after the first version of contract 20 (commit 0429a8a) fixed the unset value at `de` for every instance. | Decision change: the unset value is derived on read from the founder's (earliest-created user's) stored `locale` (`de`/`en`), else `en`; never written by a read; the first `PATCH` with `entriesLanguage` stores it. `DEFAULT_ENTRIES_LANGUAGE` replaced by `FALLBACK_ENTRIES_LANGUAGE = 'en'`. Mirrored on the Schema page (`app_settings` known keys). |
 | 2026-10-15 | Reference List Reorder (deleting from the lists); `DELETE` notes of areas, trades, budget lines, budget categories, vendors, budget sources, subsidy programs, household item categories; EPIC-21 contract 10 | #2215 spec review (E1). Every `*_IN_USE` error is raised with `suppressDetails = true` (`server/src/errors/AppError.ts`, #315 hardening), so `errorHandler` never sends `details`; the route tests assert it is undefined. The page showed `details` JSON for six of them, `details.workItemCount` / `details.householdItemCount` for two more, and the #2215 note (commit 0429a8a) and contract 10 told dialogs to read counts from `details`. | Code is right; the #315 hardening stays (owner decision E1 on #2215). Each note now says `details` is not sent and names the logged counts; the #2215 category dialog shows a fixed blocked sentence per list with no counts; contract 10 takes area numbers from `counts.subtree`. |
+| 2026-10-18 | EPIC-21 contract 9; `GET /api/paperless/status` | #2217 design. (1) Contract 9 was planned as `GET /api/integrations/status` with a `probe` parameter and `reachable` fields, and listed a `diary.draftRetentionDays` card that the UX spec does not have. (2) Drift: `GET /api/paperless/status` returns `paperlessUrl` and `filterTag`, which the section never listed, and its probe had no time limit. | (1) Decision change (owner decisions 1 to 4 on #2217): contract 9 is `GET /api/settings/integrations`, config only, admin only, typed `IntegrationsStatusResponse` with per-card `env` lists; reachability stays on `GET /api/paperless/status`. (2) The two fields are documented and the probe is capped at 5 s (implemented by #2217). Also recorded: the effective photo upload limit is `min(PHOTO_MAX_FILE_SIZE_MB, 50)` MiB. |
