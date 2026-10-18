@@ -11628,7 +11628,7 @@ interface BackupSchedulerStatusResponse {
 | 6   | `GET /api/search` (command search) — implemented (#2210)         | new endpoint      | 1.4               | yes |
 | 7   | `PATCH /api/photos/tags` (bulk area/orientation tags)            | new endpoint      | 2.7               | yes |
 | 8   | Companies list fields on `GET /api/vendors` (1.7 part specified, #2213) | additive fields | 1.7, 4.12 | yes |
-| 9   | `GET /api/settings/integrations` (admin) — specified (#2217)     | new endpoint      | 1.10              | yes |
+| 9   | `GET /api/settings/integrations` (admin) — implemented (#2217)    | new endpoint      | 1.10              | yes |
 | 10  | Area counts and `GET /api/areas/:id/summary`                     | additive + new    | 1.11, 5.7         | yes |
 | 11  | Status Undo by snapshot (`undo` token, `POST /api/undo/:token`) — implemented (#2209) | additive + new | 1.3 | yes |
 | 12  | `GET /api/diary-entries/related` (derived Site diary)            | new endpoint      | 4.12, 5.4, 5.5    | yes |
@@ -12118,7 +12118,7 @@ computed by the same `computeOpenAmounts` call, until the client stops reading i
 
 ---
 
-### 9. `GET /api/settings/integrations` — Specified (#2217, story 1.10) 🔒
+### 9. `GET /api/settings/integrations` — Implemented (#2217, story 1.10) 🔒
 
 Read-only configuration status for **Settings › Integrations** (`/settings/integrations`), the only screen
 that shows environment-variable names. **Config only:** the handler reads `fastify.config` and the
