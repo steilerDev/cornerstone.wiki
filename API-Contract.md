@@ -7285,7 +7285,7 @@ Every response also carries two fields the examples above omit:
 
 | Field | Type | Meaning |
 | --- | --- | --- |
-| `paperlessUrl` | string \| null | The browser-facing base URL for document links: `PAPERLESS_EXTERNAL_URL`, else `PAPERLESS_URL`; `null` when not configured |
+| `paperlessUrl` | string \| null | The browser-facing base URL for document links: `PAPERLESS_EXTERNAL_URL`, else `PAPERLESS_URL`, passed through `publicUrlWithoutCredentials` (user info, query and hash removed, path kept; #2217); `null` when not configured |
 | `filterTag` | string \| null | `PAPERLESS_FILTER_TAG` when it resolves to an existing tag; `null` when unset, not found, or unreachable |
 
 **Notes:**
@@ -11383,7 +11383,7 @@ opts in. Token creation is limited (below).
 
 | Method   | Path                        | Response |
 | -------- | --------------------------- | -------- |
-| `GET`    | `/api/users/me/dav/token`   | `200` `{ "hasToken": boolean, "createdAt"?: string }` |
+| `GET`    | `/api/users/me/dav/token`   | `200` `{ "hasToken": boolean, "createdAt"?: string, "davUrl": string }`. `davUrl` (#2217) is the server address for manual setup, `buildDavUrl(EXTERNAL_URL, request origin)` (API Contract › EPIC-21 contract 9, secret and URL rules): the same value Settings › Integrations shows, never with credentials. The token itself is never returned here |
 | `POST`   | `/api/users/me/dav/token`   | `200` `{ "token": string }` (64 hex chars); creates or replaces the token, so the old one stops working. Rate limit **10 per hour** (`429 RATE_LIMIT_EXCEEDED`) |
 | `DELETE` | `/api/users/me/dav/token`   | `204`; revokes the token |
 | `GET`    | `/api/users/me/dav/profile` | `200` `application/x-apple-aspen-config` with `Content-Disposition: attachment; filename="Cornerstone.mobileconfig"`: an Apple configuration profile with CalDAV and CardDAV accounts (host, port and TLS from `EXTERNAL_URL`, else from the request; principal `/dav/principals/default/`; the token as password). `404` (`NOT_FOUND`) when the user has no token |
@@ -12157,11 +12157,11 @@ export interface IntegrationsStatusResponse {
     configured: boolean; // config.oidcEnabled: issuer, client id and client secret all set
     issuerHost: string | null; // host of OIDC_ISSUER
     jitProvisioning: boolean; // OIDC_JIT_PROVISIONING (inert while not configured)
-    redirectUri: string; // buildOidcRedirectUri(EXTERNAL_URL, request origin): the exact value sent to the provider
+    redirectUri: string; // buildOidcRedirectUri(publicUrlWithoutCredentials(EXTERNAL_URL), request origin): the value sent to the provider, without embedded credentials
     env: IntegrationEnv;
   };
   calendarContacts: {
-    davUrl: string; // `${EXTERNAL_URL || request origin}/dav/`; always on (each user creates a token)
+    davUrl: string; // buildDavUrl(EXTERNAL_URL, request origin): `${EXTERNAL_URL without credentials || origin}/dav/`; always on
     env: IntegrationEnv; // both lists empty
   };
   backups: {
@@ -12240,8 +12240,17 @@ cannot drift):
 - **Hosts** are `new URL(value).host` (hostname plus a non-default port): no scheme, user info, path, query
   or hash. A value that does not parse yields `null` (config validation makes this unreachable today).
 - **`externalUrl`** is the public address by definition and is returned in full, minus user info, query
-  and hash. `redirectUri` and `davUrl` are built from it (else from the request origin, which honours
-  `TRUST_PROXY` exactly as the OIDC flow does), so the page shows the same callback the server sends.
+  and hash. `redirectUri` and `davUrl` are built from that reduced value (else from the request origin,
+  which honours `TRUST_PROXY` exactly as the OIDC flow does), so the page shows the callback the server
+  sends to the provider, **without embedded credentials**. A `user:pass@` in `EXTERNAL_URL` is not a
+  supported configuration (no provider accepts it in a registered redirect URI); it is stripped for
+  display and never reaches the browser.
+- **One helper for every URL shown to a browser** (`server/src/services/publicAddress.ts`, #2217):
+  `publicUrlWithoutCredentials(value)` parses the URL, removes user info, query and hash, keeps the path,
+  drops a trailing `/`, and returns `null` for an empty or unparseable value. `buildDavUrl(externalUrl,
+  origin)` returns `${publicUrlWithoutCredentials(externalUrl) ?? origin}/dav/`. The integrations
+  endpoint, `GET /api/users/me/dav/token` (`davUrl`) and `GET /api/paperless/status` (`paperlessUrl`) all
+  use them.
 - `filterTag`, `model`, `cadence` and `storagePath` are operator settings, not secrets; the page is
   admin-only. The security-engineer confirms `storagePath` in review (owner decision 3, #2217).
 - The response is built field by field from the typed config, never by spreading `fastify.config`, and
@@ -12804,3 +12813,4 @@ in place.
 | 2026-10-13 | Household Settings (`entriesLanguage` unset value) | #2215 owner decision after the first version of contract 20 (commit 0429a8a) fixed the unset value at `de` for every instance. | Decision change: the unset value is derived on read from the founder's (earliest-created user's) stored `locale` (`de`/`en`), else `en`; never written by a read; the first `PATCH` with `entriesLanguage` stores it. `DEFAULT_ENTRIES_LANGUAGE` replaced by `FALLBACK_ENTRIES_LANGUAGE = 'en'`. Mirrored on the Schema page (`app_settings` known keys). |
 | 2026-10-15 | Reference List Reorder (deleting from the lists); `DELETE` notes of areas, trades, budget lines, budget categories, vendors, budget sources, subsidy programs, household item categories; EPIC-21 contract 10 | #2215 spec review (E1). Every `*_IN_USE` error is raised with `suppressDetails = true` (`server/src/errors/AppError.ts`, #315 hardening), so `errorHandler` never sends `details`; the route tests assert it is undefined. The page showed `details` JSON for six of them, `details.workItemCount` / `details.householdItemCount` for two more, and the #2215 note (commit 0429a8a) and contract 10 told dialogs to read counts from `details`. | Code is right; the #315 hardening stays (owner decision E1 on #2215). Each note now says `details` is not sent and names the logged counts; the #2215 category dialog shows a fixed blocked sentence per list with no counts; contract 10 takes area numbers from `counts.subtree`. |
 | 2026-10-18 | EPIC-21 contract 9; `GET /api/paperless/status` | #2217 design. (1) Contract 9 was planned as `GET /api/integrations/status` with a `probe` parameter and `reachable` fields, and listed a `diary.draftRetentionDays` card that the UX spec does not have. (2) Drift: `GET /api/paperless/status` returns `paperlessUrl` and `filterTag`, which the section never listed, and its probe had no time limit. | (1) Decision change (owner decisions 1 to 4 on #2217): contract 9 is `GET /api/settings/integrations`, config only, admin only, typed `IntegrationsStatusResponse` with per-card `env` lists; reachability stays on `GET /api/paperless/status`. (2) The two fields are documented and the probe is capped at 5 s (implemented by #2217). Also recorded: the effective photo upload limit is `min(PHOTO_MAX_FILE_SIZE_MB, 50)` MiB. |
+| 2026-10-18 | EPIC-21 contract 9 (`redirectUri`, `davUrl`, URL rules); DAV token management (`GET /api/users/me/dav/token`); `GET /api/paperless/status` (`paperlessUrl`) | #2217 spec review (escalations D8 and DAV). Contract 9 called `redirectUri` "the exact value sent to the provider", which would carry any `user:pass@` from `EXTERNAL_URL`; `paperlessUrl` was returned to every member unreduced; and Account's calendar card, which every user sees, built the DAV address from the browser origin while the admin-only integrations endpoint built it on the server. | Decision: one helper (`publicUrlWithoutCredentials`, `buildDavUrl`) for every URL shown to a browser; `redirectUri` is the value sent to the provider without embedded credentials; `paperlessUrl` is stripped (in scope for #2217); `GET /api/users/me/dav/token` gains `davUrl` for all signed-in users, built by the same helper. |
