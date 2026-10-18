@@ -157,6 +157,10 @@ On first launch with an empty database, the application requires initial admin s
 
 1. **App initialization** calls `GET /api/auth/me` to determine the current state
 2. If `setupRequired: true` is returned (no users exist), the `AuthGuard` automatically redirects to `/setup`
+   (`SetupPage` reads the same `AuthContext` status: a spinner while `loading`, the form only for
+   `setupRequired`, a redirect to `/login` for `signedOut`/`authenticated`, and for `error` the same retry
+   panel as `AuthGuard`; `LoginPage` likewise redirects on `authenticated`/`setupRequired` and takes
+   `oidcEnabled` from the context, #2302)
 3. The user fills out the setup form (email, display name, password)
 4. On submission, the client calls `POST /api/auth/setup` with the account details
 5. After successful setup, the client calls `refreshAuth()` (so `AuthContext` no longer says
