@@ -123,7 +123,23 @@ See [ADR-010: Authentication Architecture](ADR-010-Authentication-Architecture) 
 **Frontend auth:**
 
 - `AuthContext` React context with `useAuth()` hook
-- App initialization: calls `GET /api/auth/me` to determine state (setup required / login / authenticated)
+- **One session check (#2302):** `AuthContext` is the only caller of `GET /api/auth/me`. It checks once on
+  mount and again on `refreshAuth()`; each check aborts the one before it (an `AbortController` per call,
+  passed as `getAuthMe({ signal })`), and the unmount aborts the last one. Pages and guards read its
+  result (`status`, `user`, `setupRequired`, `oidcEnabled`) and never fetch `/api/auth/me` themselves.
+- **`status`** is one of `loading`, `authenticated`, `signedOut`, `setupRequired`, `error`, `signingOut`.
+  `isLoading` and `setupRequired` are derived from it.
+- **What signs a user out.** `/api/auth/me` is public and answers `200 { user: null }` for a visitor; only
+  that, or a real `401` (`isSignedOutError`, `client/src/lib/authFailure.ts`), makes the status
+  `signedOut`. An aborted request, a network failure, a 5xx, a 429 or a parse error is transient: with no
+  known user the status is `error`; a failed **refresh** of a known session keeps the user and status
+  unchanged. A cancelled check is detected with `controller.signal.aborted` (the `apiClient` wraps
+  `AbortError` in `NetworkError`).
+- **`AuthGuard`** renders from `status` alone: a spinner for `loading`/`signingOut`, a redirect to
+  `/setup` for `setupRequired`, a redirect to `/login?next=…` for `signedOut`, the protected outlet only
+  for `authenticated` (fail-closed), and for `error` a retry panel on the same URL (h1, tab title,
+  "Try again", a `role="status"` line). After a successful retry focus moves to `main`.
+- `logout()` sets `signingOut`, then does a full page load of `/login`.
 - Components use `useAuth()` for user info, login/logout/setup actions
 - **Role-gated routes** (`RoleGuard`, `client/src/components/AuthGuard/RoleGuard.tsx`, #2200): the UI half of
   `requireRole`. A pathless layout route `<Route element={<RoleGuard allow={['admin']} fallback={<NoAccessPage />} />}>`
@@ -143,7 +159,8 @@ On first launch with an empty database, the application requires initial admin s
 2. If `setupRequired: true` is returned (no users exist), the `AuthGuard` automatically redirects to `/setup`
 3. The user fills out the setup form (email, display name, password)
 4. On submission, the client calls `POST /api/auth/setup` with the account details
-5. After successful setup, the user is redirected to `/login` to sign in with the new credentials
+5. After successful setup, the client calls `refreshAuth()` (so `AuthContext` no longer says
+   `setupRequired`) and then redirects to `/login` to sign in with the new credentials
 
 **Server-side protection:**
 
@@ -1131,8 +1148,10 @@ places ("Go to") through NavConfig and the glossary, client-side.
   `err.name`**: `apiClient` wraps every fetch rejection, `AbortError` included, in `NetworkError`. Below
   `SEARCH_QUERY_MIN_LENGTH` (2) nothing is sent and only destinations show.
 - **Session expiry**: `apiClient` has no global 401 handling. A `401` from `GET /api/search` calls
-  `useAuth().refreshAuth()`; the user becomes `null`, `AuthGuard` redirects to login with `next`, and the
-  shell (and the search with it) unmounts. The error state shows in the meantime.
+  `useAuth().refreshAuth()`. When the session is gone, `/api/auth/me` answers `user: null`, the status
+  becomes `signedOut`, `AuthGuard` redirects to login with `next`, and the shell (and the search with it)
+  unmounts; the search shows its error state in the meantime. If that check itself fails transiently, the
+  user is kept and the search stays on its error state (see Frontend auth, #2302).
 - **Focus**: initial focus is the input (`initialFocusRef`). On dismissal focus returns through
   `useFocusRestore`; when opened with `returnFocusRef`, `skipOpenerRef` starts `true`, so the list field
   wins over the row button that opened the search. On choosing a result the host nulls the return target,
@@ -1486,3 +1505,4 @@ in place.
 | 2026-10-11 | Frontend Conventions › Dialog routes, the New menu and ObjectForm; Areas & Trades | #2213 (P1.7). Companies were listed as an interim `?create=1` surface until 5.10b, and the New menu's Company row opened `/companies?create=1`; the section had no way to create an object from a picker outside an ObjectForm. | `companyNew` (`/companies/new`) joins `DIALOG_ROUTE_IDS` (parent `companies`); the Company row opens it as a dialog; `?create=1` on `/companies` is replaced by it. New `CompanyCreateProvider` bullet for picker create. Trade management paragraph added. |
 | 2026-10-11 | App shell and top bar › Bar stacking; Frontend Conventions › Grammar foundations (Dialog stacking) | #2213 dev-team-lead review. The bar-stacking note put portaled page menus at the sheet's level (`--z-overlay`) below modals, and the page had no rule for one dialog opened over another: stacked dialogs shared one layer, so which one painted on top depended on DOM position, and nothing said which open dialog handles Escape and Tab. | #2213 adds `dialogLayer.ts` (open-order levels: first dialog keeps its layer, level n at `calc(var(--z-modal) + 2n)`), a stacked `useFocusTrap` (topmost dialog only), and moves the `OverflowMenu` portal and `AnchoredPanel` to `calc(var(--z-modal) + 100)`. Note and new Dialog stacking bullet updated. Source of truth: `client/src/components/Modal/dialogLayer.ts`, `useFocusTrap.ts`, `OverflowMenu.module.css`, `AnchoredPanel.module.css`. |
 | 2026-10-16 | Internationalization › Form of address | #2298 introduced an owner rule (informal "du" in German UI text) that no architecture page recorded; the PR first stored it as an unvalidated `_meta.germanAddressForm` string. | Decision recorded: the rule is part of the glossary schema as `_meta.addressForm` (per locale, validated by `glossary.ts`), with the third-party formal exceptions. Source of truth: `client/src/i18n/glossary.json`, `client/src/i18n/glossary.ts`, CLAUDE.md › Internationalization & Translation. |
+| 2026-10-18 | Authentication › Frontend auth, Initial Setup Flow (step 5); Command search › Session expiry | PR #2302. The page said only that the app calls `GET /api/auth/me` on start. `AuthGuard` actually ran its own check and treated every failure, including an aborted request, as signed out, and `AuthContext` cleared the user when a refresh failed; the old guard also ignored the context, so the documented search-401 sign-out never happened. Setup step 5 omitted the context refresh the fix adds. | Code fixed by #2302; page now documents the single `AuthContext` check (abort on supersede and unmount), the `status` values, the rule that only `user: null` or a 401 signs out, the guard's retry panel, `signingOut`, and the refresh after setup. Session expiry now holds as written and notes the transient-failure case. Source: `client/src/contexts/AuthContext.tsx`, `client/src/components/AuthGuard/AuthGuard.tsx`, `client/src/lib/authFailure.ts`, `client/src/pages/SetupPage/SetupPage.tsx`. |
