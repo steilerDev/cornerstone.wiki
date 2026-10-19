@@ -361,7 +361,7 @@ The construction diary is a project-level documentation tool that combines manua
 - **Polymorphic source references**: Automatic entries link to their source entity via `source_entity_type` + `source_entity_id` (same pattern as `document_links` and `photos`). No FK constraint — diary entries intentionally survive source entity deletion.
 - **Fire-and-forget auto events**: The `diaryEventService` is called from existing services after state changes. It never throws or blocks the caller. This ensures diary logging never breaks core functionality.
 - **Signatures stored inline**: Base64 `data:image/(png|jpeg|webp)` URLs in the metadata JSON (max 512 KB each, at most 10 per entry; `signerName` at most 300 characters after trimming). Simple storage for small, write-once artifacts.
-- **Photo attachments via existing infrastructure**: Uses the `photos` table with `entity_type = 'diary_entry'`. No new photo endpoints.
+- **Photo attachments via existing infrastructure**: Uses the `photos` table with `entity_type = 'diary_entry'`. No diary-specific photo endpoints; the photo browser adds bulk tagging (`PATCH /api/photos/tags`, #2226).
 - **System events** (#2223, ADR-040): automatic rows carry their parameters in `metadata` (v1) and no
   English text; `client/src/lib/systemEventText.ts` renders them in the UI language, through the shared
   `FeedRow` component (`SystemEventFeedRow`). The display rules (hide delays after a reached milestone,
@@ -400,7 +400,42 @@ The construction diary is a project-level documentation tool that combines manua
   `DiaryOutcomeBadge` and `DiarySeverityBadge` are retired.
   The entry page's Areas chips link to the Areas index (`routeUrl('areas')`) as an interim, because
   route `area` (`/areas/:id`) is still planned (P5.7); the story that serves it switches them to
-  `routeUrl('area', { id })` (Route Map › `/areas/:id`).
+  `routeUrl('area', { id })` (Route Map › `/areas/:id`). The shared `AreaLink` (#2226) is the other
+  interim consumer and the one place that story changes for the Photos page and both photo viewers.
+- **Photos (spots, #2226)**: the Photos page (`/photos`) is the spot matrix (table from 768px, chips and
+  cards below). Photos without an area are a normal **'No area' group**, shown last: a band "No area", a
+  row header "‹n› photos" and a quiet "Select photos" button; there is no Unsorted mode, banner, warning
+  or Tidy-up row (§2.0 #24). Every cell of that row opens the group, not a spot.
+  - **Select mode** exists only in the 'No area' group: a `SpotSelectGrid` of `SpotThumbnail` tiles in
+    `select` mode (photos of signed entries are not selectable, `diaryEntry.isSigned`), a
+    `StickyActionBar` with "Set tags", and `PhotoBulkTagSheet` (Area and Orientation, each defaulting to
+    "Leave as is"), which sends one `PATCH /api/photos/tags` (API contract 7) and resolves with its result; the page
+    then shows the Undo toast.
+  - **The 'No area' group viewer (D-31)**: `/photos/spot/none/none` is the group, not a spot: every
+    saved-diary photo without an area, any orientation, read with
+    `GET /api/photos/spots/photos?areaId=__none__&orientationId=__any__` (`PHOTO_SPOT_ANY`). h1 and tab
+    title "No area", list heading "Photos with no area", "n of N" over the group (1 = newest).
+    `/photos/spot/none/<orientationId>` stays valid for old links (no-area photos of that orientation).
+  - **Spot viewer** (`SpotViewer`, `PhotoSpotViewerPage`): visible title row, "n of N", a toolbar below
+    the photo (Annotate, View original / View annotated when `annotatedAt` is set, and "Details" below
+    768px), and full screen on phones (`useImmersiveShell`, App shell and top bar).
+  - **`PhotoDetailsPanel`** (`components/photos/`) is the details of **both** photo viewers (spot viewer
+    and the entry page's `PhotoViewer`): diary date, area path (`AreaLink`), orientation, caption, and
+    **Edit tags** (Area, Orientation, Caption), which sends one `PATCH /api/photos/:id` with the changed
+    fields and shows Undo when a tag changed. It is a side column from 768px and a bottom `Sheet` opened
+    by "Details" below. Edit tags and Annotate are `aria-disabled` with a reason on signed entries. The
+    former `PhotoMetadataSidepanel` (chevron toggle, `#photo-metadata-sidepanel`) is retired.
+  - **`PhotoDialogsProvider`** (`client/src/photos/`, rendered once by `App.tsx` inside
+    `TagCreateProvider`): pages call `usePhotoDialogs().annotate({ photo, returnFocusRef })`
+    (`PhotoAnnotateDialog`) and `bulkTag(…)` (`PhotoBulkTagSheet`), each resolving with the result or
+    `null` on Cancel; the hook imports only the context.
+    As with `TagCreateProvider`, only `App.tsx` imports the provider, so the dialogs' primary buttons stay
+    out of the pages' import closures and the pattern baseline does not rise. The entry page's
+    `PhotoViewer` keeps its inline `PhotoAnnotator`.
+  - **`AreaLink`** (`components/AreaLink/`): the one link to an area (name or path), a `NavAnchor` that
+    passes `useOriginState()`. Until route `area` is served (P5.7) it targets the Areas index
+    (`routeUrl('areas')`, marker comment naming P5.7), and its accessible name is the visible name plus a
+    visually hidden ", open in Areas". Used by the Photos page area rows and both viewers' details.
 - **`FeedRow` `actions` slot** (#2224): an optional `actions?: ReactNode` rendered after the link row,
   reserved for P4.11's "Revert submission" (contract 14). Omitted, it renders nothing (no empty wrapper);
   no surface passes it yet.
@@ -846,6 +881,14 @@ no drawer, no floating menu button and no overlay.
   every width: `calc(100dvh - var(--topbar-height) - var(--shell-bottom-height))`. On desktop the second
   term is 0. Today these pages do this: Timeline, Auto-itemize, Paperless invoice review, `SpotViewer`
   and the photo-spot viewer page. A new viewport-sized page must do the same.
+- **Immersive pages** (#2226): a page that needs the whole phone screen calls
+  `useImmersiveShell(enabled)` (`client/src/hooks/`), which registers with `ImmersiveShellContext`
+  (provided by `AppShell`, `register(): () => void`). While any registration is active, the compact
+  layout **does not render** `TopBar` and `BottomBar` (unmounted, not hidden by CSS, so they leave the tab
+  order and the accessibility tree) and adds `.immersive` to `.appShell`, which sets
+  `--topbar-height: 0rem`; `BottomBar`'s unmount removes `html[data-shell-bar]`, so
+  `--shell-bottom-height` is 0 and toasts sit at the screen bottom. The page must then offer its own way
+  back. Only the photo-spot viewer opts in, and only below 768px (`useMediaQuery('(max-width: 767px)')`).
 - **The on-screen keyboard hides the bar**: `useOnScreenKeyboard` (`client/src/hooks/`) reports a
   keyboard while `visualViewport.height × scale` is below 75 % of `window.innerHeight` (so pinch-zoom
   does not count). The bar then gets `data-keyboard-open="true"` (slides out, `visibility: hidden`) and
@@ -1315,7 +1358,9 @@ UndoToast, ConfirmDialog):
   `409` when any snapshot row changed since, writes no events and does not reschedule. Delete snapshots
   (`issueRestoreToken`: area delete #2218, photo delete #2221) re-insert deleted rows through a callback;
   a photo snapshot also owns files in the photo trash, which an optional `discard` hook removes once the
-  token expires, is evicted or is refused, and which the server empties at startup.
+  token expires, is evicted or is refused, and which the server empties at startup. Photo tag changes
+  (`PATCH /api/photos/tags`, and `PATCH /api/photos/:id` when a tag changed, #2226) use the same restore
+  kind with a callback that puts each photo's previous area and orientation back.
 - **Status event ledger** (`server/src/services/statusEventLedger.ts`). An in-process map of the status
   events this process wrote, used by ADR-040 W3 because automatic rows carry no user or from/to until
   story 2.4; it is also the event collector that `runUndoable` reads. A restart clears it, and the next
@@ -1649,3 +1694,4 @@ in place.
 | 2026-10-19 | Construction Diary (History page, `FeedRow` `actions`); Command search › Destinations (`INTERIM_UNTIL`) | #2224 (story 2.5) serves `/history`. The page described the History API only as a consumer of the display rules, had no note on the History page, its object-filter data source or the reserved `FeedRow` actions slot, and still listed `History` → `history` as a live interim search extra. | Added the History page and `FeedRow` `actions` bullets (object filter: search API plus client-matched grants, no new endpoint); the `History` interim extra is recorded as deleted by #2224. |
 | 2026-10-19 | Construction Diary (new Site diary list bullet; History page bullet); Command search (⌘K, `/`, Search everywhere); Frontend Conventions › Grammar foundations (`AnchoredPanel` and SearchPicker) | #2225 (story 2.6). The page had no note on the Site diary list's grouping, row component, drafts or Filters; the Command search bullets named `DiaryFilterBar`, which #2225 retires; `AnchoredPanel` treated a press in a portaled SearchPicker dropdown as an outside press. | Site diary list bullet added (week groups, `FeedGroup`, `FeedRow variant="entry"` via `DiaryEntryFeedRow`, Unfinished row, Filters fed by `GET /api/diary-entries/filter-options`, the seven retired components); History bullet names `FeedGroup` / `DiaryEntryFeedRow`; `DiaryFilterBar` replaced by "the Site diary search field"; new `AnchoredPanel` bullet. Source of truth: `client/src/pages/DiaryPage/`, `client/src/components/FeedRow/`, `client/src/components/Modal/AnchoredPanel.tsx`. |
 | 2026-10-19 | Construction Diary (Site diary list bullet) | #2225 review: the entry page's Areas chips cannot link to `routeUrl('area', { id })` while route `area` is planned (P5.7); the bullet did not say where they go meanwhile. | Sentence added: the chips link to the Areas index (`routeUrl('areas')`) as an interim, switched when `/areas/:id` is served. |
+| 2026-10-19 | Construction Diary (Photo attachments, Site diary list bullet; new Photos bullet); Undo snapshots; Frontend Conventions › App shell and top bar (new Immersive pages bullet) | #2226 (story 2.7). The page had no section on the Photos page: the 'No area' group, its select mode and bulk tagging, the D-31 group URL, the shared photo details panel, the App-root photo dialogs and the interim `AreaLink` were undocumented, and the shell section had no way for a page to drop the phone bars. | Design change: added the Photos bullet and the Immersive pages bullet, named `AreaLink` beside the entry page's area chips as an interim consumer of route `area`, listed the tag-change Undo under Undo snapshots, and corrected "No new photo endpoints". `PhotoMetadataSidepanel` is retired. Source of truth: `client/src/components/photos/PhotoDetailsPanel.tsx`, `client/src/components/AreaLink/AreaLink.tsx`, `client/src/photos/PhotoDialogsProvider.tsx`, `client/src/hooks/useImmersiveShell.ts`, `client/src/components/AppShell/AppShell.tsx`. |

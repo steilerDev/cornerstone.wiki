@@ -10950,13 +10950,14 @@ Photos are attached to diary entries using the existing photo API (`/api/photos`
 | ---------------- | ----------------------------------------------------------------------------- | ----------------------------------------- |
 | Upload photo     | `POST /api/photos` (multipart, `entityType=diary_entry`, `entityId`)          | Existing photo upload endpoint            |
 | List photos      | `GET /api/photos?entityType=diary_entry&entityId=<id>`                        | Returns photos for a specific diary entry |
-| Update photo     | `PATCH /api/photos/:id` (`{ caption?, areaId?, orientationId?, sortOrder? }`) | Existing photo metadata endpoint          |
+| Update photo     | `PATCH /api/photos/:id` (`{ caption?, areaId?, orientationId?, sortOrder? }`) | Returns an `undo` token when the area or orientation changed (#2226) |
 | Delete photo     | `DELETE /api/photos/:id`                                                      | Returns an `undo` token (#2221)           |
+| Set tags (bulk)  | `PATCH /api/photos/tags` (`{ photoIds, areaId?, orientationId? }`)              | One value for the selection; returns an `undo` token (#2226, contract 7) |
 | Reorder photos   | `PATCH /api/photos/reorder` (`{ entityType, entityId, photoIds }`)            | Existing reorder endpoint                 |
 | Annotate photo   | `PUT /api/photos/:id/annotation`                                              | See below                                 |
 | Clear annotation | `DELETE /api/photos/:id/annotation`                                           | See below                                 |
 
-No new endpoints are needed for diary photo management. Cross-entry browsing by spot (area × orientation) is served by `GET /api/photos/spots` and `GET /api/photos/spots/photos` (see [Photo Spots](#photo-spots-story-2162)).
+Bulk tagging uses `PATCH /api/photos/tags` (EPIC-21 contract 7, #2226). Cross-entry browsing by spot (area × orientation) is served by `GET /api/photos/spots` and `GET /api/photos/spots/photos` (see [Photo Spots](#photo-spots-story-2162)).
 
 **Signature lock on photos (#2124, #2125):** every photo mutation above (upload, `PATCH /:id`, delete, reorder, annotation `PUT`/`DELETE`) returns `403 IMMUTABLE_ENTRY` when the photo's entity is a diary entry that is **saved with at least one signature**. Photos on a signed **draft** can still be uploaded, deleted, annotated, re-captioned and reordered. Photos on unsigned entries and non-diary entities are unaffected. `GET` endpoints are never blocked, and deleting the whole diary entry still removes its photos.
 
@@ -11184,7 +11185,27 @@ interface UpdatePhotoRequest {
 }
 ```
 
-**Success:** `200 OK` with `{ "photo": Photo }`.
+**Success:** `200 OK` with `UpdatePhotoResponse` (`@cornerstone/shared`, #2226):
+
+```typescript
+interface UpdatePhotoResponse {
+  photo: Photo;
+  undo?: UndoToken; // only when the stored areaId or orientationId changed
+}
+```
+
+`undo` is present when the stored `area_id` or `orientation_id` differs after the call (the viewer's
+"Edit tags", shown as "Photo moved … Undo"), and **absent** (never `null`) otherwise: a caption-only or
+`sortOrder`-only edit, or sending the current tags again. Undo restores only the two tags; a caption
+changed in the same request stays (API contract 11 › Photo tag snapshots). For several photos at once use
+`PATCH /api/photos/tags` (EPIC-21 contract 7).
+
+```json
+{
+  "photo": { "id": "photo-a", "areaId": "area-1", "orientationId": null, "...": "the rest of Photo" },
+  "undo": { "token": "u_0a1b2c3d4e5f60718293a4b5c6d7e8f9", "expiresAt": "2026-10-19T09:00:30.000Z" }
+}
+```
 
 **Errors:**
 
@@ -11322,7 +11343,7 @@ A **spot** is an (area × orientation) combination. Spot endpoints cover **only 
 
 **Canonical ordering (newest first)** used by both endpoints: `diary_entries.entry_date DESC, diary_entries.created_at DESC, photos.sort_order ASC, photos.created_at ASC, photos.id ASC`. It is total, so `latestPhotoId` in the aggregate always equals `photos[0].id` of the spot listing.
 
-**Sentinel**: `__none__` (exported from `@cornerstone/shared` as `PHOTO_SPOT_NONE`) selects photos with a `NULL` area or orientation, matching the `areaId=__none__` convention used by list filters.
+**Sentinels**: `__none__` (exported from `@cornerstone/shared` as `PHOTO_SPOT_NONE`) selects photos with a `NULL` area or orientation, matching the `areaId=__none__` convention used by list filters. `__any__` (`PHOTO_SPOT_ANY`, #2226) is accepted for `orientationId` only and means no orientation filter: the Photos page's 'No area' group lists every photo without an area with `areaId=__none__&orientationId=__any__` (D-31).
 
 #### `GET /api/photos/spots`
 
@@ -11359,7 +11380,7 @@ When no diary photos exist, `spots` is `[]` (areas/orientations are still return
 
 #### `GET /api/photos/spots/photos`
 
-Lists every diary photo of exactly one spot (no descendant-area expansion), newest first.
+Lists every diary photo of exactly one spot (no descendant-area expansion), newest first. With `orientationId=__any__` it lists every diary photo of the area (or of no area) across all orientations, in the same order.
 
 **Auth:** any authenticated user.
 
@@ -11367,15 +11388,15 @@ Lists every diary photo of exactly one spot (no descendant-area expansion), newe
 
 | Parameter       | Type   | Required | Description                                                                  |
 | --------------- | ------ | -------- | ---------------------------------------------------------------------------- |
-| `areaId`        | string | Yes      | Area id, or `__none__` for photos without an area (1–36 chars)               |
-| `orientationId` | string | Yes      | Orientation id, or `__none__` for photos without an orientation (1–36 chars) |
+| `areaId`        | string | Yes      | Area id, or `__none__` for photos without an area (1–36 chars); `__any__` is rejected with 400 |
+| `orientationId` | string | Yes      | Orientation id, `__none__` for photos without an orientation, or `__any__` for no orientation filter (#2226) (1–36 chars) |
 
 **Success:** `200 OK`
 
 ```typescript
 interface PhotoSpotPhotosResponse {
   area: AreaSummary | null; // null when areaId=__none__; ancestors root-first (for the area path)
-  orientation: OrientationSummary | null; // null when orientationId=__none__
+  orientation: OrientationSummary | null; // null when orientationId=__none__ or __any__
   photos: PhotoSpotPhoto[]; // canonical order, newest first; [] if the spot exists but has no photos
 }
 
@@ -11386,22 +11407,31 @@ interface PhotoSpotPhoto {
   height: number | null;
   fileUrl: string; // `/api/photos/:id/file?v=<annotatedAt ?? updatedAt>`
   thumbnailUrl: string; // `/api/photos/:id/thumbnail?v=<annotatedAt ?? updatedAt>`
-  diaryEntry: {
-    id: string;
-    entryType: DiaryEntryType;
-    title: string | null;
-    entryDate: string; // YYYY-MM-DD
-  };
+  areaId: string | null; // #2226
+  orientationId: string | null; // #2226
+  orientation: OrientationSummary | null; // #2226, this photo's orientation (the list may span orientations)
+  annotatedAt: string | null; // #2226, ISO timestamp; set when an annotated variant exists (View original toggle)
+  diaryEntry: PhotoSpotDiaryEntry;
+}
+
+interface PhotoSpotDiaryEntry {
+  id: string;
+  entryType: DiaryEntryType;
+  title: string | null;
+  entryDate: string; // YYYY-MM-DD
+  isSigned: boolean; // #2226, the entry is saved with signatures: its photos' tags and annotation are locked
 }
 ```
+
+The #2226 fields are additive and always sent. Spot photos come only from saved entries, so `isSigned` equals the signature lock: clients show Edit tags and Annotate as unavailable and make such photos unselectable for bulk tagging (`PATCH /api/photos/tags` would answer `403`). Unparseable entry metadata fails open (`isSigned: false`), like the lock check of the mutating routes. Unknown query parameters are ignored.
 
 **Errors:**
 
 | Status | Code               | When                                                                                                                                                                                         |
 | ------ | ------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 400    | `VALIDATION_ERROR` | `areaId` or `orientationId` missing, empty, or longer than 36 chars                                                                                                                          |
+| 400    | `VALIDATION_ERROR` | `areaId` or `orientationId` missing, empty, or longer than 36 chars; `areaId` is `__any__` ("areaId cannot be __any__": an unfiltered all-photos list is not offered)                     |
 | 401    | `UNAUTHORIZED`     | No active session                                                                                                                                                                            |
-| 404    | `NOT_FOUND`        | `areaId` is not `__none__` and no such area exists ("Area not found"), or `orientationId` is not `__none__` and no such orientation exists ("Orientation not found"). Area is checked first. |
+| 404    | `NOT_FOUND`        | `areaId` is not `__none__` and no such area exists ("Area not found"), or `orientationId` is neither `__none__` nor `__any__` and no such orientation exists ("Orientation not found"). Area is checked first. |
 
 `GET /api/photos` (requires `entityType` + `entityId`) is unchanged.
 
@@ -11902,7 +11932,7 @@ interface BackupSchedulerStatusResponse {
 
 ## EPIC-21 (UX restructure): Planned contracts
 
-> **Status: Planned — EPIC-21 (UX restructure, [#2190](https://github.com/steilerDev/cornerstone/issues/2190)). Only the entries marked "Implemented" (4, 5, 6, 9, 11, 17, 19, 20, 21, 22, 23 and the list-count part of 10) exist; entries marked "Specified" are designed for a story in progress; the rest do not exist yet.** Each entry
+> **Status: Planned — EPIC-21 (UX restructure, [#2190](https://github.com/steilerDev/cornerstone/issues/2190)). Only the entries marked "Implemented" (4, 5, 6, 7, 9, 11, 17, 19, 20, 21, 22, 23 and the list-count part of 10) exist; entries marked "Specified" are designed for a story in progress; the rest do not exist yet.** Each entry
 > is replaced by its final, implemented specification in the story that ships it (and the "Planned" marker
 > removed). Story ids are the plan's ids (`plan/restructure`); the matching GitHub issue numbers are on
 > the EPIC-21 epic. Design records: [ADR-038](ADR-038-Information-Architecture-v2) (routes, navigation),
@@ -11926,11 +11956,11 @@ interface BackupSchedulerStatusResponse {
 | 4   | Timeline and work-item lists: `isLate`, planned vs projected dates | additive fields + engine semantics | 0.8 | yes |
 | 5   | Diary entry rules — implemented (#2220), see [Diary Endpoints](#diary-endpoints) | changed validation + new lookup | 2.1 | yes |
 | 6   | `GET /api/search` (command search) — implemented (#2210)         | new endpoint      | 1.4               | yes |
-| 7   | `PATCH /api/photos/tags` (bulk area/orientation tags)            | new endpoint      | 2.7               | yes |
+| 7   | `PATCH /api/photos/tags` (bulk area/orientation tags) — implemented (#2226) | new endpoint | 2.7 | yes |
 | 8   | Companies list fields on `GET /api/vendors` (1.7 part specified, #2213) | additive fields | 1.7, 4.12 | yes |
 | 9   | `GET /api/settings/integrations` (admin) — implemented (#2217)    | new endpoint      | 1.10              | yes |
 | 10  | Area counts (1.11 part implemented, #2218) and `GET /api/areas/:id/summary` | additive + new | 1.11, 5.7 | yes |
-| 11  | Status Undo by snapshot (`undo` token, `POST /api/undo/:token`) — implemented (#2209); area delete Undo implemented (#2218); photo delete Undo implemented (#2221) | additive + new | 1.3, 1.11 | yes |
+| 11  | Status Undo by snapshot (`undo` token, `POST /api/undo/:token`) — implemented (#2209); area delete Undo implemented (#2218); photo delete Undo implemented (#2221); photo tag Undo implemented (#2226) | additive + new | 1.3, 1.11 | yes |
 | 12  | `GET /api/diary-entries/related` (derived Site diary)            | new endpoint      | 4.12, 5.4, 5.5    | yes |
 | 13  | `GET /api/vendors/:id/relations`                                 | new endpoint      | 4.12              | yes |
 | 14  | `POST /api/source-reports/batches/:batchId/revert`               | new endpoint      | 4.11              | yes |
@@ -12372,33 +12402,77 @@ browser, never exposes the token, and never returns the upstream error text.
 
 ---
 
-### 7. `PATCH /api/photos/tags` (bulk tags) — Planned (story 2.7) 🔒
+### 7. `PATCH /api/photos/tags` (bulk tags) — Implemented (#2226, story 2.7) 🔒
 
-**Decision: the bulk endpoint is still needed.** §2.0 #24 drops the "Unsorted" mode, the banner and the
-Tidy-up row, but keeps **in-place area tagging**: photos without an area show as a neutral "No area"
-group, and the user can multi-select photos there (or in any spot) and set an area or orientation in one
-step. One request is needed because (a) the signature lock (`403 IMMUTABLE_ENTRY` on photos of a saved,
-signed entry) must be checked for the whole selection **before** anything changes, so a selection is
-never left half-tagged, and (b) the action needs a single Undo, which restores each photo's previous
-tags — values that differ per photo, so the request takes per-photo values.
+Sets the area and/or orientation of a selection of photos in one step, with one Undo. The Photos page
+uses it inside the 'No area' group (Select photos › Set tags; JRN-051). §2.0 #24 drops the "Unsorted"
+mode, the banner and the Tidy-up row but keeps in-place tagging. One request is needed because the
+signature lock must be checked for the whole selection **before** anything changes, so a selection is
+never left half-tagged. The single-photo "Edit tags" keeps
+[`PATCH /api/photos/:id`](#patch-apiphotosid), which gains an Undo token of its own (contract 11 ›
+Photo tag snapshots).
 
-**Request:**
+**Auth:** member or admin. The route is registered before `PATCH /api/photos/:id`, so `/tags` never
+reaches the parametric route.
+
+**Request** (`UpdatePhotoTagsRequest`, `@cornerstone/shared`): one value for the whole selection.
 
 ```json
-{ "items": [{ "photoId": "p-1", "areaId": "ar-2" }, { "photoId": "p-2", "areaId": "ar-2", "orientationId": null }] }
+{ "photoIds": ["photo-a", "photo-b", "photo-c"], "areaId": "area-1" }
 ```
 
-| Field | Rule |
-| --- | --- |
-| `items` | 1–200 entries, unique `photoId`. |
-| `areaId`, `orientationId` | Each optional; at least one present per item. `null` clears the tag; an absent key leaves it unchanged. |
+```json
+{ "photoIds": ["photo-a"], "areaId": null, "orientationId": "orientation-2" }
+```
 
-**Response 200:** `{ "updated": 2, "previous": [{ "photoId": "p-1", "areaId": null, "orientationId": "or-1" }, ...] }` — `previous` is what the client sends back for Undo.
+| Field | Type | Rule |
+| --- | --- | --- |
+| `photoIds` | string[] | Required. 1–1000 entries, unique, each 1–36 chars. |
+| `areaId` | string \| null | Optional. 1–36 chars when a string. `null` clears the area; absent leaves it unchanged. |
+| `orientationId` | string \| null | Optional; same rules as `areaId`. |
 
-**Errors (all-or-nothing, one transaction):** `400 VALIDATION_ERROR` (shape; unknown `areaId` /
-`orientationId` → `details.unknownAreaIds`, `details.unknownOrientationIds`); `404 NOT_FOUND`
-(`details.missingPhotoIds`); `403 IMMUTABLE_ENTRY` (`details.lockedPhotoIds`). The single-photo
-`PATCH /api/photos/:id` stays for the viewer's "Edit tags".
+At least one of `areaId` and `orientationId` must be present (`null` counts as present). Unknown body
+properties are stripped, not rejected, as everywhere in this API.
+
+**Processing (all-or-nothing, one transaction):**
+
+1. A string `areaId` must name an existing area, then a string `orientationId` an existing orientation
+   (area checked first).
+2. Every `photoIds` entry must name an existing photo.
+3. No photo may belong to a diary entry saved with signatures (drafts are never locked; photos of other
+   entity types are not checked).
+4. One parameterised `UPDATE` sets only the keys present in the request, plus `updated_at` = now, on every
+   listed photo. `updated_at` feeds `thumbnailUrl`'s `?v=` cache key when the photo is not annotated.
+5. A restore token is issued **always**, even when no stored value differed (contract 11 › Photo tag
+   snapshots).
+
+**Response 200** (`UpdatePhotoTagsResponse`):
+
+```json
+{ "updated": 3, "undo": { "token": "u_0a1b2c3d4e5f60718293a4b5c6d7e8f9", "expiresAt": "2026-10-19T09:00:30.000Z" } }
+```
+
+| Field | Type | Description |
+| --- | --- | --- |
+| `updated` | number | `photoIds.length`, including photos whose tags already had the value |
+| `undo` | `UndoToken` | Always present |
+
+**Errors** (nothing is changed on any of them):
+
+| Status | Code | When |
+| --- | --- | --- |
+| 400 | `VALIDATION_ERROR` | Body shape: `photoIds` missing, empty, over 1000, duplicated, or an entry of the wrong length; neither `areaId` nor `orientationId` present; a wrong type. `areaId` names no area: "Area not found", `details: { "unknownAreaIds": ["<areaId>"] }`. `orientationId` names no orientation: "Orientation not found", `details: { "unknownOrientationIds": ["<orientationId>"] }` |
+| 401 | `UNAUTHORIZED` | No valid session |
+| 403 | `IMMUTABLE_ENTRY` | A photo belongs to a diary entry saved with signatures: "Signed diary entries cannot be modified", `details: { "lockedPhotoIds": [...] }` |
+| 404 | `NOT_FOUND` | A photo id does not exist: "Photo not found", `details: { "missingPhotoIds": [...] }` in request order |
+
+The checks run in the order of the processing steps: a request with both an unknown area and a missing
+photo answers `400`, one with a missing and a locked photo answers `404`.
+
+**Server shape.** `photoService.updatePhotoTags` (validation, lock check and update in one
+`db.transaction`, returning the per-photo snapshot) and `photoService.restorePhotoTags` (the restore
+callback). `isDiaryRowSignatureLocked` moved from the route into `photoService` and is exported.
+`ImmutableEntryError` takes an optional `details` argument (`lockedPhotoIds`).
 
 ---
 
@@ -12878,6 +12952,40 @@ the files and the discard step.
   generic `discard` hook. The 30 s token window is longer than the 6 s toast (`UNDO_TOAST_MS`), as for
   every other Undo.
 
+#### Photo tag snapshots (restore kind) — Implemented (#2226, story 2.7) 🔒
+
+Two routes issue a restore-kind token for a change of photo tags (subject type `photo`, in
+`UNDO_SUBJECT_TYPES` since #2221; no new member and no change to `undoService`):
+
+| Route | When a token is issued | 200 body |
+| --- | --- | --- |
+| `PATCH /api/photos/tags` (contract 7) | On every successful call | `{ "updated": n, "undo": UndoToken }` |
+| [`PATCH /api/photos/:id`](#patch-apiphotosid) | When the stored `area_id` or `orientation_id` differs after the call | `{ "photo": Photo, "undo": UndoToken }`; `undo` is **absent** (never `null`) otherwise |
+
+Store, token format, user binding, single use, `UNDO_WINDOW_MS`, pruning and the 500 cap are those
+above. No `discard` callback is passed (no files are involved).
+
+- **Snapshot**, built in the same transaction as the update: per photo
+  `{ photoId, before: { areaId, orientationId }, after: { areaId, orientationId } }`
+  (`PhotoTagSnapshotEntry` in `photoService`). The token's subject is `{ "type": "photo", "id": photoIds[0] }`
+  (for `PATCH /api/photos/:id`, the photo itself).
+- **`POST /api/undo/:token`**, after the lookup step above (the token is consumed by `200` and `409` alike):
+  1. **Conflict check.** `409 CONFLICT` with
+     `details: { "changed": [{ "type": "photo", "id": "<photo id>" }, ...] }` and nothing restored when any
+     snapshot photo no longer exists, its current `area_id` or `orientation_id` differs from `after`, or
+     (diary photos) its entry is gone or now saved with signatures. **`updated_at` is not compared**,
+     unlike the status snapshots: a caption edit or a reorder after the tag change does not block the Undo.
+  2. **Restore, in one transaction.** Each photo's `area_id` and `orientation_id` are set to `before`;
+     a `before` area or orientation deleted since becomes `NULL` (a dropped tag is not a conflict).
+     `updated_at` is set to the time of the Undo.
+  3. Respond `{ "restored": [{ "type": "photo", "id": "<photoIds[0]>" }], "retractedEventIds": [] }`.
+     A restore-kind token reports its one subject, so `restored` names only the first photo even when the
+     snapshot covers several. A tag change writes no events.
+- **Only tags are restored.** A `PATCH /api/photos/:id` that changed the caption together with a tag keeps
+  the caption after Undo, as for the status snapshots' tracked columns.
+- **Server shape.** `photoService.updatePhotoTags` returns the snapshot and `photoService.restorePhotoTags`
+  (typed on `UndoTransaction`) is the restore callback; both routes pass it to `issueRestoreToken`.
+
 #### Rules on the producing routes
 
 - **Allowed moves are a client rule.** The status menus offer only the moves in the shared maps of
@@ -13341,3 +13449,4 @@ in place.
 | 2026-10-19 | EPIC-21 contract 17 (Query, Errors) | #2224 QA: the contract's `additionalProperties: false` could be read as "unknown query keys → 400". The repo's AJV config (`removeAdditional: true`) strips unknown keys; `GET /api/history?bogus=1` returns 200 with the key ignored, as on every route. | Query and Errors now state that unknown keys are ignored (200), and that only an unknown `type` value returns `400 VALIDATION_ERROR`. |
 | 2026-10-19 | Diary Entry Response Shapes (`thumbnails`, `photoAreas`, `DiaryPhotoThumbnail`); `GET /api/diary-entries` (`areaId`, `vendorId`, unknown and empty parameters, default-status guidance, example); new `GET /api/diary-entries/filter-options`; EPIC-21 contracts 12 (note) and 23 (new), status sentence | #2225 (story 2.6, Site diary list on the feed row). List rows show thumbnails and photo areas and the page gains Filters (type, area, company, dates); the contract had no fields or sources for them. The default-status guidance said the diary timeline relies on the no-`status` default, which the new list no longer does. The list example used a real-looking first name. | Additive fields and filters plus one read-only endpoint; no schema change. Recorded as contract 23 (implemented). Unknown query keys documented as stripped (AJV `removeAdditional: true`, 200), empty `areaId`/`vendorId` as `400`. Example names replaced with synthetic ones. Source of truth: `shared/src/types/diary.ts`, `server/src/services/diaryService.ts`, `server/src/routes/diary.ts`. |
 | 2026-10-19 | `GET /api/diary-entries` (`vendorId` row) | PR #2318 architect review: the row said an unknown `vendorId` matches nothing. The implementation skips only the delivery (name) rule for an id missing from `vendors`; the daily-log rule still matches logs whose `metadata.vendorId` holds the id (a deleted company), covered by `diaryService.photos.test.ts`. | Wiki was wrong; row reworded to the implemented behaviour. Source of truth: `server/src/services/diaryService.ts` (`listDiaryEntries`). |
+| 2026-10-19 | EPIC-21 contracts (overview rows 7 and 11, Implemented list; contract 7 rewritten; contract 11 new "Photo tag snapshots" subsection); `PATCH /api/photos/:id` (200 body); Photo Attachments for Diary Entries (rows); Photo Spots (`__any__` sentinel, `PhotoSpotPhoto` and `PhotoSpotDiaryEntry` fields, error rows) | #2226 (story 2.7). Contract 7 was planned with per-photo values and a `previous` array that the client would send back for Undo; that breaks contract 11's rule that the client never sends values back, and the restore-kind token (`issueRestoreToken`) already lets the server restore each photo's own previous tags. The planned 200-item cap had no basis. `PATCH /api/photos/:id` had no Undo, though the viewer's Edit tags shows "Photo moved … Undo". The spot listing could not list all photos without an area across orientations (D-31's 'No area' group), and its rows lacked the per-photo tags, the annotation time and the lock state that Edit tags, Annotate and the select mode need. | Design change: contract 7 implemented as one value for the selection (`photoIds` 1–1000, `areaId?`/`orientationId?`, `null` clears) with an always-issued restore token; `PATCH /api/photos/:id` returns `UpdatePhotoResponse` with an additive `undo` when a tag changed. The tag-snapshot conflict rule compares the two tags, existence and the lock, not `updated_at`, and `restored` names one subject. `GET /api/photos/spots/photos` accepts `orientationId=__any__` (`PHOTO_SPOT_ANY`; `areaId=__any__` → 400) and sends `areaId`, `orientationId`, `orientation`, `annotatedAt` and `diaryEntry.isSigned`. Source of truth: `shared/src/types/photo.ts`, `server/src/routes/photos.ts`, `server/src/services/photoService.ts`, `server/src/services/photoSpotService.ts`. |
