@@ -40,6 +40,8 @@ This page documents all security findings for Cornerstone, maintained by the `se
 | [Cache-Control: public on private data feeds](#medium-cache-control-public-on-private-data-feeds)                                                                    | Medium        | Resolved | #783 #936         |
 | [Feed ETag stability guarantee is weak](#low-feed-etag-stability-guarantee-is-weak)                                                                                  | Low           | Resolved | #783 #936         |
 | [DAV 401 responses missing WWW-Authenticate header](#low-dav-401-responses-missing-www-authenticate-header)                                                          | Low           | Open     | #936              |
+| [Login lockout counter is not reset on lock expiry](#low-login-lockout-counter-is-not-reset-on-lock-expiry) | Low | Accepted | #2219 |
+| [users.dav_token stored in plaintext](#low-usersdav_token-stored-in-plaintext) | Low | Accepted | #936 #2219 |
 | [Invoice deposit date fields lack AJV pattern constraint](#informational-invoice-deposit-date-fields-lack-ajv-pattern-constraint)                                    | Informational | Open     | #1406             |
 | [Invoice deposit description lacks AJV maxLength](#informational-invoice-deposit-description-lacks-ajv-maxlength)                                                    | Informational | Open     | #1406             |
 | [GET deposits list endpoint has no response schema](#informational-get-deposits-list-endpoint-has-no-response-schema)                                                | Informational | Open     | #1406             |
@@ -1762,6 +1764,49 @@ Phishing aid: a trusted-domain SSO link that lands the user on an attacker site 
 
 ---
 
+### [LOW] Login Lockout Counter Is Not Reset on Lock Expiry
+
+**OWASP Category**: A07 - Identification and Authentication Failures
+**Severity**: Low
+**Status**: Accepted (intended progressive lockout)
+**Date Found**: 2026-10-19
+
+**Description**:
+`userService.recordFailedLogin` locks an account for 15 minutes at 10 failures (`MAX_FAILED_ATTEMPTS`). `failedLoginAttempts` is not cleared when the lock expires; only a successful login (`resetFailedLogins`) or an admin `unlockUser` clears it. After expiry one wrong password re-locks for another 15 minutes.
+
+**Decision rationale**:
+
+- Brute-force rate per account: current design allows 1 guess per 15 minutes (96 a day) after the first lock. Resetting on expiry would allow 10 guesses per 15 minutes (960 a day), a 10x increase, so a reset weakens the control. A growing lock window would only matter if the guess rate were a concern; at 96 a day against a scrypt-verified password it is not.
+- Usability: a legitimate user normally succeeds on the first attempt after expiry, which resets the counter. A single typo costs one more 15-minute wait; an admin can Unlock at any time. For 1-5 household users this is acceptable.
+- Admin Unlock visibility: in the expired window `lockedUntil` reads `null` and the account is not locked, so no Unlock is needed. The next wrong attempt sets `lockedUntil` again, and Unlock is offered. No gap.
+- Residual: an attacker with network reach can keep any known account locked with one request per 15 minutes (lockout DoS). It is inherent to per-account lockout, mitigated by admin Unlock and OIDC sign-in for linked accounts, and the same with or without a reset.
+
+**Affected Files**: `server/src/services/userService.ts` (`recordFailedLogin`, `getAccountLockStatus`), `server/src/routes/auth.ts`.
+
+---
+
+### [LOW] users.dav_token Stored in Plaintext
+
+**OWASP Category**: A02 - Cryptographic Failures
+**Severity**: Low
+**Status**: Accepted
+**Date Found**: 2026-10-19
+
+**Description**:
+`davTokenService.generateToken` stores a 256-bit random token in `users.dav_token`; `validateToken` looks it up by equality. A leaked database file or backup yields working DAV credentials until the user revokes the token (DAV tokens do not expire).
+
+**Decision rationale**:
+
+- The token is not shown only once. `GET /api/users/me/dav/profile` (`davTokens.ts`) reads `users.dav_token` and embeds it in the Apple `.mobileconfig` on every download. Hashing would remove that capability, so the profile endpoint would have to rotate the token on each download, breaking every device already configured. That is a real UX regression.
+- Consistency: `sessions.id` is the raw 256-bit session token, also plaintext. A leaked database already yields live session tokens that grant full API access (including admin), strictly more than the read/limited-write DAV scope. Hashing only the DAV token would not change the outcome of a database leak.
+- A database leak already discloses all calendar and contact data the DAV server serves, so the added confidentiality loss is the ability to keep reading live data after the leak.
+- A 256-bit random token is unguessable; the equality lookup on a unique index has no practical timing oracle.
+- Residual risk: stale backups hold a non-expiring credential. Mitigation is operational: protect `BACKUP_DIR`, and revoke or regenerate the DAV token after any suspected backup exposure. If sessions are ever hashed at rest (SHA-256 of the cookie value, lookup by hash), DAV tokens should be hashed in the same change, with the profile endpoint rotating the token.
+
+**Affected Files**: `server/src/services/davTokenService.ts`, `server/src/routes/davTokens.ts`, `server/src/routes/dav.ts`.
+
+---
+
 ## Design Review Phase
 
 _No separate design-phase findings; security was reviewed inline with each implementation PR._
@@ -1826,3 +1871,4 @@ _No separate design-phase findings; security was reviewed inline with each imple
 | 2026-10-10 | EPIC-21 Story #2204 — deep-link `next`, shared `safeAppPath`, OIDC error-redirect `next` (PR #2280) — APPROVED; backslash/control-char open redirect in `isSafeRedirect` fixed | security-engineer |
 | 2026-10-10 | EPIC-21 Story #2209 — `POST /api/undo/:token` (128-bit single-use user-bound in-memory token, 30 s, 500-entry cap) and `GET /api/delete-impact/:entityType/:id` (enum whitelist, parameterized counts) (PR #2285) — APPROVED, no findings | security-engineer |
 | 2026-10-11 | EPIC-21 Story #2210 — `GET /api/search` (bound parameters, constant-only `sql.raw`, drafts and automatic diary entries excluded, 3 s Paperless cap with code-only logging) and Paperless filter tag enforced on every read/upload path, failing closed (PR #2286) — APPROVED, no findings | security-engineer |
+| 2026-10-19 | Story #2219 decisions - login lockout counter (accepted, intended) and plaintext `users.dav_token` (accepted) | security-engineer |
