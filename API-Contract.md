@@ -1821,7 +1821,7 @@ Delete snapshots).
 
 #### `PATCH /api/areas/reorder`
 
-Saves the order of one sibling group (#2218). Specified under Reference List Reorder › Areas: one sibling
+Saves the order of one sibling group (implemented by #2218). Specified under Reference List Reorder › Areas: one sibling
 group. 🔒
 
 ---
@@ -11222,7 +11222,7 @@ Delete an orientation. Photos referencing it have their `orientation_id` set to 
 ## Reference List Reorder
 
 **Implemented by #2215 (EPIC-21 story 1.9, Settings › Project setup).** The area sibling group is
-specified for #2218 (story 1.11), see Areas: one sibling group below.
+implemented by #2218 (story 1.11), see Areas: one sibling group below.
 
 One request saves the whole order of a reference list, so a failure can never leave a half-saved order.
 The `ReferenceList` component (drag, keyboard reorder, row ⋯ Move up / Move down) sends it once per
@@ -11296,7 +11296,7 @@ static route first, so `PATCH /:id` is never reached with `id = "reorder"`. No l
 
 There is no Undo for these lists (Style Guide › Project setup); a wrong move is corrected by moving again.
 
-### Areas: one sibling group (#2218) 🔒
+### Areas: one sibling group — Implemented (#2218) 🔒
 
 `PATCH /api/areas/reorder` saves the order of **one sibling group** of the area tree: the children of one
 parent, or the top-level areas. Everything above applies (one transaction, set comparison, writes only
@@ -11686,8 +11686,8 @@ interface BackupSchedulerStatusResponse {
 | 7   | `PATCH /api/photos/tags` (bulk area/orientation tags)            | new endpoint      | 2.7               | yes |
 | 8   | Companies list fields on `GET /api/vendors` (1.7 part specified, #2213) | additive fields | 1.7, 4.12 | yes |
 | 9   | `GET /api/settings/integrations` (admin) — implemented (#2217)    | new endpoint      | 1.10              | yes |
-| 10  | Area counts (1.11 part specified, #2218) and `GET /api/areas/:id/summary` | additive + new | 1.11, 5.7 | yes |
-| 11  | Status Undo by snapshot (`undo` token, `POST /api/undo/:token`) — implemented (#2209); area delete Undo specified (#2218) | additive + new | 1.3, 1.11 | yes |
+| 10  | Area counts (1.11 part implemented, #2218) and `GET /api/areas/:id/summary` | additive + new | 1.11, 5.7 | yes |
+| 11  | Status Undo by snapshot (`undo` token, `POST /api/undo/:token`) — implemented (#2209); area delete Undo implemented (#2218) | additive + new | 1.3, 1.11 | yes |
 | 12  | `GET /api/diary-entries/related` (derived Site diary)            | new endpoint      | 4.12, 5.4, 5.5    | yes |
 | 13  | `GET /api/vendors/:id/relations`                                 | new endpoint      | 4.12              | yes |
 | 14  | `POST /api/source-reports/batches/:batchId/revert`               | new endpoint      | 4.11              | yes |
@@ -11697,7 +11697,7 @@ interface BackupSchedulerStatusResponse {
 | 18  | Preference keys: Home sections, "Not now", migrated column ids   | new keys + data migration | 3.3, 5.1 | yes |
 | 19  | `GET /api/delete-impact/:entityType/:id` (delete counts for ConfirmDialog) — implemented (#2209) | new endpoint | 1.3 | yes |
 | 20  | `entriesLanguage` on `GET`/`PATCH /api/settings` — implemented (#2215), see [Household Settings](#household-settings) | additive field | 1.9 | no |
-| 21  | `PATCH …/reorder` for budget categories, household item categories, orientations — implemented (#2215); areas specified (#2218), see [Reference List Reorder](#reference-list-reorder) | new endpoints | 1.9 | yes |
+| 21  | `PATCH …/reorder` for budget categories, household item categories, orientations — implemented (#2215); areas implemented (#2218), see [Reference List Reorder](#reference-list-reorder) | new endpoints | 1.9 | yes |
 
 Contract 2a is not in the plan's list of 18; it is the API half of §2.0 #15 ("a grant lists its eligible
 tasks and purchases", linked from the grant page) and is added here so story 4.10 has a contract.
@@ -12340,7 +12340,7 @@ never probed (a probe would cost money or need a user's sign-in).
 
 ---
 
-### 10. Area counts and area summary — Specified: list counts (#2218); summary Planned (5.7) 🔒
+### 10. Area counts and area summary — Implemented: list counts (#2218); summary Planned (5.7) 🔒
 
 **`GET /api/areas?include=counts`** (story 1.11, #2218). Each area gains its **direct** counts: items
 booked on the area itself, never on a descendant. The client adds up a subtree (roll-up rule 1 below), so
@@ -12540,7 +12540,7 @@ Processing:
 | 404 | `NOT_FOUND` | Unknown, used, expired, or another user's token. Message: "Undo is no longer available" |
 | 409 | `CONFLICT` | A snapshot row changed (or was deleted) after the operation; `details.changed: [{ "type": "work_item", "id": "wi-4" }]`. The token is consumed and nothing is restored |
 
-#### Delete snapshots (restore kind, #2218) 🔒
+#### Delete snapshots (restore kind) — Implemented (#2218) 🔒
 
 A second snapshot kind restores a **deleted** record instead of previous column values. Today one route
 issues it: `DELETE /api/areas/:id`, which answers `200 { "undo": UndoToken }` on every successful delete
