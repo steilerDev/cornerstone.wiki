@@ -2523,11 +2523,14 @@ See [ADR-020](ADR-020-Construction-Diary-Architecture) for the full architectura
     first auto-event release (2026-03-14 to 2026-03-16) carry a pre-v1 object
     `{ changeSummary, previousValue?, newValue? }`.
   - **v1 (written from #2223, and by the backfill):** one of
-    `{ v: 1, event: 'status_changed', from: string | null, to: string, subjectLabel: string | null, depositId?, batchId?, revertOf? }`
+    `{ v: 1, event: 'status_changed', from: string | null, to: string, subjectLabel: string | null, amount?, depositEntryType?, depositId?, batchId?, revertOf? }`
     (`from`/`to` are stored status values; `from` is `null` only for backfilled rows whose old text had
     none), `{ v: 1, event: 'milestone_delayed', targetDate, projectedDate, delayDays, subjectLabel }`,
-    `{ v: 1, event: 'invoice_created', subjectLabel, vendorId, vendorName }`, or
-    `{ v: 1, event: 'legacy' }` (text could not be parsed; the stored `title`/`body` is shown).
+    `{ v: 1, event: 'invoice_created', subjectLabel, vendorId, vendorName, amount?, invoiceStatus? }`, or
+    `{ v: 1, event: 'legacy', depositId? }` (text could not be parsed; the stored `title`/`body` is shown).
+    Keys are written in this order and an undefined optional key is omitted; the display rule R2
+    compares the JSON text (ADR-040 §2, §6). `amount` is in major units as stored; `depositEntryType`
+    is `deposit` or `refund`; `invoiceStatus` `quotation` marks an offer.
   - New v1 rows have `title = NULL` and `body = ''`; the client renders the text. `created_by` is the
     acting user (`NULL` for scheduler-originated `milestone_delay`).
   - **Backfill:** data-only migration `0047_system_event_backfill.sql` converts every automatic row with
@@ -3084,3 +3087,4 @@ ALTER TABLE photos ADD COLUMN annotated_at TEXT;
 | 2026-10-19 | `diary_entries` (`title`, `body` columns, metadata shapes, Immutability rules, Draft lifecycle) | #2220 (P2.1, contract 5). Decision change: `entry_type` changes while the entry is a draft (ADR-022 §7 superseded); a saved entry needs a title, text or a photo instead of a non-empty body; `site_visit` gains `workStart`/`workEnd`; titles are stored trimmed. The immutability bullet also omitted that `created_by` never changes and that any household member may edit a manual entry. | Rules rewritten; type-change key filtering documented. No DDL change, no migration. Source of truth after #2220: `server/src/services/diaryService.ts`. |
 | 2026-10-19 | Photo Annotations (new Photo storage layout subsection; `annotated.png` references) | #2221 design. Decision change: photo delete becomes undoable through a trash folder `<PHOTO_STORAGE_PATH>/.trash/<id>/`, and the page had no description of the photo storage layout at all. Drift: the section still named the annotated file `annotated.png`; the code has written and served `annotated.webp` since #2162 (API-Contract was corrected then, this page was not). | Added the storage layout and trash rules (no DDL change). Replaced `annotated.png` with `annotated.webp`, keeping a note that migration 0034's comment uses the old name. Source of truth: `server/src/services/photoService.ts`. |
 | 2026-10-19 | `diary_entries` (Metadata JSON shapes › Automatic entries, Source entity types) | #2223 design. The 2026-10-08 row above said the code had "never written" a metadata shape for automatic entries. That is wrong for the first auto-event release: from 2026-03-14 (#814) to 2026-03-16 (#895) `createAutomaticDiaryEntry` stored `{ changeSummary, previousValue?, newValue? }`. The v1 shapes and the backfill were only planned. | Corrected: pre-v1 rows documented; v1 shapes, `title = NULL`/`body = ''`, `created_by` and backfill `0047` specified for #2223 (ADR-040 §2, §5). No DDL change. |
+| 2026-10-19 | `diary_entries` (Metadata JSON shapes › Automatic entries) | #2223 implementation spec: the UX wording needs amounts and the offer/invoice distinction, and R2 compares metadata as JSON text, so key order matters. | Added the optional snapshot fields `amount`, `depositEntryType`, `invoiceStatus`, `legacy.depositId`, and the canonical key order. No DDL change. |

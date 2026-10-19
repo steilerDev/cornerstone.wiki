@@ -363,9 +363,10 @@ The construction diary is a project-level documentation tool that combines manua
 - **Signatures stored inline**: Base64 `data:image/(png|jpeg|webp)` URLs in the metadata JSON (max 512 KB each, at most 10 per entry; `signerName` at most 300 characters after trimming). Simple storage for small, write-once artifacts.
 - **Photo attachments via existing infrastructure**: Uses the `photos` table with `entity_type = 'diary_entry'`. No new photo endpoints.
 - **System events** (#2223, ADR-040): automatic rows carry their parameters in `metadata` (v1) and no
-  English text; `client/src/lib/systemEventText.ts` renders them in the UI language. The display rules
-  (hide delays after a reached milestone, collapse exact repeats) run on the server in
-  `server/src/services/systemEventDisplay.ts`, shared by the diary list and the History API.
+  English text; `client/src/lib/systemEventText.ts` renders them in the UI language, through the shared
+  `FeedRow` component (`SystemEventFeedRow`). The display rules (hide delays after a reached milestone,
+  collapse exact repeats) run on the server in `server/src/services/systemEventDisplay.ts`, shared by the
+  diary list and the History API; `showHidden=true` shows the hidden rows, and `hiddenCount` counts them.
 - **Immutability rules**: Manual entries are editable by any signed-in household member, and their author (`created_by`) never changes. The entry type can change until the entry is saved (#2220, ADR-022 §7 superseded). Automatic entries cannot be updated but can be deleted (#808). An entry with signatures locks only once saved (`isDiaryEntrySignatureLocked` in `@cornerstone/shared`, #2124): the update returns `403 IMMUTABLE_ENTRY` and its photo mutations also return `403 IMMUTABLE_ENTRY`. Drafts stay fully editable.
 - **PDF export**: Server-side PDF generation with embedded photos and signatures. Pure JavaScript library (no native dependencies).
 
@@ -1425,7 +1426,7 @@ Restore never renames the data directory, which is a `VOLUME` mount point in the
 | ---------------------------- | ------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `DIARY_DRAFT_RETENTION_DAYS` | `30`    | Number of days a draft diary entry can sit untouched before the daily orphan-cleanup job hard-deletes it (and its photos). Set to `0` to disable cleanup. |
 
-**`DIARY_AUTO_EVENTS` — removed by #2223 (specified).** The server still reads this variable until #2223 lands (default `true`; `false` suppresses all automatic diary entries). #2223 removes it from config and every service: system events are always written; a deployment that still sets it starts normally and logs one warning that the value has no effect (ADR-040 §8).
+**`DIARY_AUTO_EVENTS` — removed (#2223).** System events are always written. A deployment that still sets the variable (any value) starts normally and logs one warning that it has no effect (ADR-040 §8).
 
 The orphan cleanup job is a `node-cron` task that runs daily at `03:00` server time (in-process, sharing the scheduler pattern with `backupService`). It deletes diary entries where `status = 'draft' AND updated_at < datetime('now', '-N days')`. Photo cascade uses the existing `deletePhotosForEntity` path. See ADR-022 for the full draft model.
 
@@ -1601,3 +1602,4 @@ in place.
 | 2026-10-19 | Frontend Conventions › `CreateMenu`, Context pre-fill (Diary entry row, `carries` note), new Log now tiles bullet | #2222 (P2.3 entry points). The New sheet gains the Log now tiles and `?start=`; the Diary entry target now accepts `areaId`. The pre-fill table still listed only `date` for Diary entry, and the `carries` note still called `areaId` reserved for a planned capture screen (built in #2221). | Table row and note updated; Log now tiles bullet added. Source of truth: `client/src/navigation/createEntries.ts`, `createQuery.ts`, `components/CreateMenu/`. |
 | 2026-10-19 | Frontend Conventions › Openers (context-free openers) | PR #2314 round 2: the Site diary's "Log today" header and empty-state buttons link with `routeUrl('diaryEntryNew')` plus `originStateFor(location)` instead of `useCreateEntryLink`, so a page create context can never set the date. The openers rule allowed only the two hooks or a plain deep-link `href`. | Decision change: context-free openers documented as an allowed form for non-dialog targets, with the Site diary buttons as the only current use. |
 | 2026-10-19 | Construction Diary (system events bullet); Diary Drafts (`DIARY_AUTO_EVENTS`) | #2223 design (story 2.4). The page had no note on how system events are rendered or filtered, and the variable note left the startup behaviour after removal open. | Bullet added; variable note states the one-line startup warning (ADR-040 §8). |
+| 2026-10-19 | Construction Diary (system events bullet); Diary Drafts (`DIARY_AUTO_EVENTS`) | #2223 implementation spec: rendering goes through the shared `FeedRow`; the list gains `showHidden`/`hiddenCount`; the variable note still read as planned. | Bullet and note updated. |

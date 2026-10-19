@@ -4974,7 +4974,7 @@ The endpoint looks up an existing link with `entityType: 'invoice'`, this `invoi
 
 - The whole operation runs in one transaction. It re-reads the invoice and runs every check, including the document-link tier decision, before the first write. Only then does it write the invoice, the line amounts and the document link. If any step fails, **nothing** is changed; there is no half-converted invoice.
 - The status check runs inside the transaction, so a second concurrent conversion of the same invoice gets `409 INVOICE_NOT_QUOTATION`.
-- The `invoice_status` diary auto-event (`quotation` → the target status) is written **after** the transaction commits, as for `PATCH`. It honours `DIARY_AUTO_EVENTS` today; **Planned removal (#2223):** the variable is removed and the event is always written (ADR-040 §4). Diary write failures are swallowed and logged, so they can neither roll back the conversion nor fail the request.
+- The `invoice_status` diary auto-event (`quotation` → the target status) is written **after** the transaction commits, as for `PATCH`. From #2223 the event is always written (`DIARY_AUTO_EVENTS` is removed, ADR-040 §8) and carries the converting user in `created_by`. Diary write failures are swallowed and logged, so they can neither roll back the conversion nor fail the request.
 - The endpoint is not idempotent: once the invoice is converted, a repeat call returns `409 INVOICE_NOT_QUOTATION`.
 
 **Response** (200 OK): `{ "invoice": Invoice }`, the full invoice (see Invoice Response Shape) re-read after commit. `status`, `amount`, `date`, `dueDate`, `invoiceNumber`, `notes`, `budgetLines[].itemizedAmount`, `remainingAmount`, `deposits` and `finalPaymentAmount` reflect the conversion.
@@ -10470,6 +10470,13 @@ interface DiaryEntrySummary {
    * row (the newest of the run). Absent on manual rows and on rows that stand alone.
    */
   repeat?: { count: number; firstAt: string; lastAt: string };
+  /** Only with `showHidden=true`: display rule R1 would hide this row (#2223). */
+  hidden?: boolean;
+  /**
+   * #2223: true/false for `work_item`, `invoice`, `milestone` and `subsidy_program` subjects (false =
+   * deleted); absent for other subjects. `sourceEntityTitle` also resolves `subsidy_program` (grant name).
+   */
+  sourceEntityExists?: boolean;
 }
 
 // DiaryEntryDetail is identical to DiaryEntrySummary (reserved for future expansion)
@@ -10519,7 +10526,7 @@ Clients must never send an unfinished signature placeholder (#2088). Signatures 
 
 #### `GET /api/diary-entries`
 
-List diary entries with pagination, filtering, and search. Results ordered by `entry_date` DESC, `created_at` DESC.
+List diary entries with pagination, filtering, and search. Results ordered by `entry_date` DESC, `created_at` DESC, `id` DESC (the `id` tie-break is from #2223, so paging is total).
 
 **Auth required**: Yes
 
@@ -10533,13 +10540,17 @@ List diary entries with pagination, filtering, and search. Results ordered by `e
 | `dateFrom`  | string  | (none)  | ISO date — include entries on or after this date                                                                            |
 | `dateTo`    | string  | (none)  | ISO date — include entries on or before this date                                                                           |
 | `automatic` | boolean | (all)   | `true` = only automatic, `false` = only manual                                                                              |
+| `showHidden` | boolean | `false` | #2223: also return the system events display rule R1 hides (delay notes logged after the milestone was reached), each with `hidden: true`. Any signed-in user. R2 (collapse) still applies |
 | `status`    | string  | (all)   | `draft` or `saved`. When omitted, both are returned (timeline default — drafts appear with `status: 'draft'`). See ADR-022. |
 | `q`         | string  | (none)  | Full-text search on title and body (case-insensitive)                                                                       |
 
 **System events (#2223, ADR-040 §6):** automatic rows in the result pass the display rules. R1 hides
-`milestone_delay` rows created after their milestone's `completed_at`. R2 returns a run of exact repeats
-(same subject, identical `metadata` apart from `subjectLabel`) as its newest row with `repeat`.
-`pagination` counts the rows after R1/R2. Manual rows are never affected. The rules come from
+`milestone_delay` rows created after their milestone's `completed_at` (`julianday` comparison; a
+date-only `completed_at` is the start of that day) unless `showHidden=true`. R2 returns a run of exact
+repeats as its newest row with `repeat`; the subject key adds `metadata.depositId` and the R1 flag, and
+subject-less automatic rows group by `entry_type`. `pagination` counts the rows after R1/R2, and
+`hiddenCount` (always present) counts the R1 rows after collapse that match the filters. Manual rows are
+never affected. The rules come from
 `server/src/services/systemEventDisplay.ts`, which `GET /api/history` (contract 17) reuses.
 
 **Default-status guidance:** the diary timeline (`GET /api/diary-entries` with no `status` filter) returns drafts so the user can resume work-in-progress entries. Any caller that surfaces diary entries **outside** the timeline (dashboard "Recent diary" tile, future PDF export, any reporting query) MUST pass `status=saved` explicitly. See ADR-022 for the full read-path checklist.
@@ -10586,7 +10597,8 @@ List diary entries with pagination, filtering, and search. Results ordered by `e
     "pageSize": 50,
     "totalItems": 42,
     "totalPages": 1
-  }
+  },
+  "hiddenCount": 0
 }
 ```
 
@@ -10871,9 +10883,11 @@ diary passes `automatic=false`).
 **Row content (from #2223):** `metadata` holds the v1 parameters (Schema › `diary_entries` › Metadata
 JSON shapes; ADR-040 §2); `title` is `NULL` and `body` is `''`. The client renders the sentence from
 `metadata` in the UI language, with the live subject name (`sourceEntityTitle`) and
-`metadata.subjectLabel` as the fallback when the subject was deleted. `createdBy` is the acting user;
-milestone delays have none. A deposit event links to its invoice, `routeUrl('invoice', { id })` +
-`#payments`.
+`metadata.subjectLabel` as the fallback when the subject was deleted. `createdBy` is the acting user
+(status routes, bank report, conversion, deposit and invoice create); milestone delays have none. A
+deposit event links to the payment itself, `routeUrl('invoice', { id }, { payment: depositId })`; the
+invoice page scrolls to, focuses and highlights that payment and then removes `payment` (`replace`), or
+says "That progress payment no longer exists." Bank-report events carry `metadata.batchId` (W5).
 
 **Write rules** (ADR-040 §4): nothing for a no-op (`from === to`, W1); nothing for a completed or
 not-later milestone, or for the same projected date as the latest delay event (W2); `B → A` by the same
@@ -12449,7 +12463,7 @@ keep existing deployments running), and the photo routes use the same `min` for 
 **`diaryEvents` and #2223 (specified).** #2223 removes `DIARY_AUTO_EVENTS` (ADR-040 §8). In the same
 PR, `diaryEvents.enabled` becomes the constant `true` and `diaryEvents.env.optional` becomes `[]`, so the
 Settings › Integrations › History card always shows "On" with no variable. The field stays in the
-response for compatibility.
+response for compatibility; the client card no longer reads `enabled` and shows no docs link.
 
 **Errors:**
 
@@ -12836,8 +12850,8 @@ moved to `claimed` returns to the status it had before.
 writes its own events (`claimed → pending|paid`, `metadata.revertOf = batchId`).
 
 **Errors (all-or-nothing):** `404 NOT_FOUND` — no events carry this `batchId` (unknown batch, or a
-legacy batch submitted while `DIARY_AUTO_EVENTS=false`; Planned removal (#2223): after it, every batch
-carries events); `409 CONFLICT` — an item is no longer `claimed`, or the batch
+legacy batch submitted while `DIARY_AUTO_EVENTS=false`, or any batch submitted before #2223, which
+started writing `metadata.batchId`); `409 CONFLICT` — an item is no longer `claimed`, or the batch
 was already reverted (`details.items: [{ type, id, status }]`).
 
 ---
@@ -12890,7 +12904,8 @@ service (no N+1). Contract 4's date fields are added to the same summary.
 | `dateFrom`, `dateTo` | entry-date range |
 | `q` | folded search over subject labels |
 | `includeDiary` | `true` also returns people's saved diary entries as `kind: "diary"` rows (the old "All" mode) |
-| `includeHidden` | admin only: disable display rules R1/R2 (diagnostics) |
+| `showHidden` | any user: R1 off (rows carry `hidden: true`), R2 on; same meaning as on `GET /api/diary-entries` (#2223) |
+| `includeHidden` | admin only: raw rows, R1 and R2 off (diagnostics) |
 
 **Response 200:** paginated, newest first:
 
@@ -12918,7 +12933,8 @@ service (no N+1). Contract 4's date fields are added to the same summary.
 - `params` is the stored `metadata` (ADR-040 §2); the client renders the sentence from it in the UI
   language. `legacyText` (`{ title, body }`) is set only for `event: "legacy"` rows.
 - `subject.label` is the live name when the subject exists, else the snapshot.
-- `repeat` = `{ count, firstAt, lastAt }` when exact repeats were collapsed (R2); R1 hides delay events
+- `repeat` = `{ count, firstAt, lastAt }` when exact repeats were collapsed (R2); the member rows of a
+  run are not returned. The response also carries `hiddenCount` (as on the diary list). R1 hides delay events
   after a milestone was reached. Counts in `pagination` are after R1/R2.
 - `revertible` = true on the newest row of a bank-report batch that contract 14 can revert.
 
@@ -13124,3 +13140,4 @@ in place.
 | 2026-10-19 | `DELETE /api/photos/:id`; EPIC-21 contract 11 (new Photo delete snapshots, `UNDO_SUBJECT_TYPES`, overview row); Photo Attachments for Diary Entries | #2221 design (P2.2 capture screen, owner decision E2). JRN-047 promises an Undo toast when a photo is removed, but `DELETE /api/photos/:id` answered `204` and removed the files at once. | Decision change: the delete answers `200 { undo }` through the restore snapshot kind of #2218. Files move to `<PHOTO_STORAGE_PATH>/.trash/<id>/` and are removed by a new generic `discard` hook when the token expires, is evicted or is refused; the startup sweep empties the trash; backups exclude it. Restore re-inserts the row with its original values (dropped area/orientation become `NULL`) and answers `409` when the parent diary entry is gone, automatic or signature-locked. Entry deletion and the draft cleanup keep hard-deleting. `UNDO_SUBJECT_TYPES` gains `photo`. |
 | 2026-10-19 | EPIC-21 contract 11 › Photo delete snapshots (Discard, Crash safety) | PR #2308 security review: the discard step removed only `.trash/<id>/`, so a failed move into the trash, or a restore whose rename succeeded before its transaction rolled back, left the photo's files in the live tree with no row. | Decision change (security fix in #2308): `discard()` also removes the live `<id>/` folder, which is safe because it runs only for a photo that was not restored. Failed moves and failed removals are logged with the photo id. Source of truth: `purgeTrashedPhoto` in `server/src/services/photoService.ts`. |
 | 2026-10-19 | Automatic System Event Creation (rewritten); Diary Entry Response Shapes (`repeat`); `GET /api/diary-entries` (display rules); EPIC-21 contracts 9, 17 | #2223 design (story 2.4). The automatic-events table listed writers that do not exist (`budgetOverviewService`, `budget_breach`; `auto_reschedule`, a no-op) and omitted deposits and `invoice_created`; it named the milestone source as `milestoneService` (it is `autoReschedule`). Contract 9 left the History card's post-#2223 behaviour to "the story that removes the variable"; contract 17 said the diary list is unchanged by 2.4. | Section rewritten from the current writer and ADR-040 (v1 metadata, `title = NULL`, `body = ''`, write rules, always written). `GET /api/diary-entries` applies R1/R2 to automatic rows with an additive `repeat` field. Contract 9: `enabled` is always `true` and `env.optional` empty. Contract 17's 2.4 part restated. |
+| 2026-10-19 | Automatic System Event Creation; Diary Entry Response Shapes; `GET /api/diary-entries`; `POST /api/invoices/:invoiceId/convert-quotation` note; EPIC-21 contracts 9, 14, 17 | #2223 implementation spec. Same-day design (above) linked deposit events to `#payments`, had no user-facing way to see R1 rows or their count, did not split repeats by payment, gave no total list order, and left two "Planned removal (#2223)" notes. Contract 14's 404 note implied every pre-#2223 batch carries events; none carries a `batchId` before #2223. | `?payment=<depositId>`; `showHidden`, `hiddenCount`, `hidden`, `sourceEntityExists` (grants resolve their name); R2 key adds `depositId` and the R1 flag; `id DESC` tie-break; contract 17 gains `showHidden` and keeps admin `includeHidden` (raw); contract 9 notes the card ignores `enabled`; planned-removal notes replaced by the post-#2223 behaviour. |

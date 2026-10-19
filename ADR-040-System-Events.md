@@ -55,16 +55,27 @@ History tab, on the History page (`/history`) and, when actionable, as one atten
 // shared/src/types/systemEvent.ts (new)
 type SystemEventMetadataV1 =
   | { v: 1; event: 'status_changed'; from: string | null; to: string; subjectLabel: string | null;
-      depositId?: string; batchId?: string; revertOf?: string }
+      amount?: number; depositEntryType?: 'deposit' | 'refund'; depositId?: string;
+      batchId?: string; revertOf?: string }
       // from: null only on backfilled rows whose old text had none; subjectLabel: null for an
       // invoice without a number
   | { v: 1; event: 'milestone_delayed'; targetDate: string; projectedDate: string;
       delayDays: number; subjectLabel: string }
   | { v: 1; event: 'invoice_created'; subjectLabel: string | null; vendorId: string | null;
-      vendorName: string | null }
-  | { v: 1; event: 'legacy' };          // backfill could not parse the stored text
+      vendorName: string | null; amount?: number; invoiceStatus?: string }
+  | { v: 1; event: 'legacy'; depositId?: string };   // backfill could not parse the stored text
 ```
 
+- **Snapshot fields (#2223, all optional):** `amount` (invoice and deposit status events, and
+  `invoice_created`; major units as stored), `depositEntryType` (`deposit` | `refund`, deposit events) and
+  `invoiceStatus` (`invoice_created`; `quotation` marks an offer). Backfilled rows carry none of them, and
+  the wording then omits them. A `legacy` row of a deposit keeps `depositId`.
+- **Canonical key order** (writer and backfill must agree, because R2 compares the JSON text):
+  `status_changed` → `v, event, from, to, subjectLabel, amount, depositEntryType, depositId, batchId,
+  revertOf`; `milestone_delayed` → `v, event, targetDate, projectedDate, delayDays, subjectLabel`;
+  `invoice_created` → `v, event, subjectLabel, vendorId, vendorName, amount, invoiceStatus`. A key whose
+  value is undefined is omitted, never written as `null` (except `from` and `subjectLabel`, which are
+  always present).
 - `from` / `to` are **stored values** (`in_progress`, `claimed`), never labels; the client renders labels
   through the status key sets in `I18N_UNION_KEYS` (CLAUDE.md › Union-derived keys).
 - `subjectLabel` is a snapshot of the object's name at write time (task title, invoice number, grant
@@ -77,8 +88,9 @@ type SystemEventMetadataV1 =
   rows render their stored `title`/`body`. Nothing on the server reads an automatic row's text (search
   and the company diary counts exclude `is_automatic = 1`; the diary PDF export was removed), so keeping
   an English copy would only create a second rendering that can drift.
-- `created_by` is the acting user when there is one (status routes pass `request.user.id`);
-  scheduler-originated events (`milestone_delay`) keep `NULL`.
+- `created_by` is the acting user for every user-initiated event: the status routes, the bank
+  report, quotation conversion, deposit create and invoice create. Scheduler-originated events
+  (`milestone_delay`) keep `NULL`. Taking part in W3 is a separate flag (§4).
 - **Client rendering** (`client/src/lib/systemEventText.ts`): one function maps `metadata` to the
   sentence, using the status key sets of `I18N_UNION_KEYS` for `from`/`to`, `formatDate` for dates and
   the live subject name (`sourceEntityTitle`) with `subjectLabel` as the fallback. Every place that shows
@@ -88,14 +100,20 @@ type SystemEventMetadataV1 =
 
 Deposit (progress payment) status events are written with `source_entity_type = 'invoice'`,
 `source_entity_id = <invoice id>` and `metadata.depositId = <deposit id>`. The source-entity union stays
-as documented. The row links to `routeUrl('invoice', { id })` with the hash `#payments`; the invoice
-page gives its deposits section `id="payments"` and focuses it through `useSectionHashFocus`. A deposit
-event whose invoice is gone (legacy rows only, §5) shows its snapshot text and no link.
+as documented. The row links to the payment itself: `routeUrl('invoice', { id }, { payment: depositId })`
+(the invoice route carries `tab` and `payment`). The invoice page scrolls that payment row into view,
+focuses it and highlights it, then removes `payment` with a `replace` navigation. When the payment no
+longer exists, the page says politely "That progress payment no longer exists." and stays on the
+invoice. A deposit event whose invoice is gone (legacy rows only, §5) shows its snapshot text and no link.
 
 ### 4. De-duplication at write time
 
-The single writer (`systemEventService`, replacing the `on*` functions of `diaryAutoEventService.ts`)
-applies, in order:
+The single writer stays in `server/src/services/diaryAutoEventService.ts` (its `on*` functions lose
+the `enabled` parameter; a rename would churn every caller for no behaviour). Every function takes an
+**event context** `{ userId, undoable }`: `userId` goes to `created_by`, and only `undoable` callers (the
+PATCH status routes) record a retractable ledger entry or retract one. The bank report, quotation
+conversion, deposit create and invoice create pass a `userId` but are not undoable. The writer applies,
+in order:
 
 | Rule | Condition                                                                                                                                                                                         | Effect                                                                 |
 | ---- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------- |
@@ -111,6 +129,16 @@ applies, in order:
   window that the same user's undone action created. Legacy rows are never deleted (Q20).
 - Fire-and-forget stays (ADR-020 §3): the de-dup reads, the retraction and the insert run inside the
   writer's own `try`; a failure is logged and never fails the primary write.
+- **W3 metadata check (#2223):** before retracting, the writer also requires that the row's stored
+  `metadata.from`/`to` equal the ledger entry's; otherwise it drops the ledger entry and writes normally.
+  For deposits the ledger key stays `invoice_status|invoice_deposit|<depositId>` (in memory only), while
+  the row is written with the invoice as subject and `metadata.depositId`.
+- **W5 is written from #2223:** `markInvoicesClaimed` creates one `batchId` (UUID) per call and every
+  event of that call carries it, so batches submitted after #2223 can be reverted (contract 14, story
+  4.11, which also returns `batchId` in the response).
+- **Dead writers removed (#2223):** `onBudgetCategoryOverspend` (no caller) and
+  `onAutoRescheduleCompleted` (a no-op) are deleted; `budget_breach` and `auto_reschedule` stay valid
+  types for legacy rows.
 - **W3 retracts, it does not defer** (confirmed for #2223): the `B → A` move deletes the earlier
   `A → B` row found in the in-process ledger (Deviation Log, 2026-10-10) and writes nothing. Delaying
   every write by 30 s was rejected: it needs a durable buffer (a schema change) or loses events on
@@ -146,7 +174,8 @@ to run again: every `UPDATE` is guarded, so a second run changes nothing.
   | `invoice_created` | `[Invoice] ‹number› created for ‹vendor›`; `‹number› created for ‹vendor›` | `invoice_created`; `vendorId` from the live invoice when it still exists, else `null` |
   | `budget_breach`, `auto_reschedule` | `Budget: Category …` / `Category … has exceeded planned amount`; `[Schedule] Auto-reschedule completed …` | `legacy` (no current writer, §Context f) |
 
-- **Matching without regular expressions:** a CTE lists every status value ever stored by the writers
+- **Matching without regular expressions:** a `TEMP` table (`se_status`, created and dropped by the
+  migration; a CTE is scoped to one statement and several statements need it) lists every status value ever stored by the writers
   (work items `not_started`, `in_progress`, `completed`; invoices `pending`, `paid`, `claimed`,
   `quotation`; deposits `pending`, `paid`, `claimed`; grants `eligible`, `applied`, `approved`,
   `received`, `rejected`), each with **both** spellings: its English label (the writer's `STATUS_LABELS`,
@@ -173,8 +202,13 @@ to run again: every `UPDATE` is guarded, so a second run changes nothing.
 | Rule | Behaviour |
 | ---- | --------- |
 | R1 | `milestone_delay` events created after the milestone's `completed_at` are hidden (they describe nothing real). |
-| R2 | **Exact repeats collapse:** consecutive events of the same subject (`entry_type`, `source_entity_type`, `source_entity_id`; no other event of that subject between them) with identical parameters (every `metadata` key except `subjectLabel`) are returned as one row: the newest, with `repeat: { count, firstAt, lastAt }`. `legacy` rows collapse on identical `title` and `body`. |
-| R3 | Nothing is deleted to achieve R1 or R2. `includeHidden=true` (admins only, diagnostics) returns the raw rows. |
+| R2 | **Exact repeats collapse:** consecutive events of the same subject with identical parameters are returned as one row: the newest, with `repeat: { count, firstAt, lastAt }`. The subject key is `entry_type`, `source_entity_type`, `source_entity_id`, `metadata.depositId` (two payments of one invoice never merge) and the R1 flag (a hidden row never merges with a visible one); automatic rows without a subject group by `entry_type`. Parameters are compared as `json_remove(metadata, '$.subjectLabel')` text, hence the canonical key order (§2). `legacy` rows collapse on identical `title` and `body`. |
+| R3 | Nothing is deleted to achieve R1 or R2. `showHidden=true` (any signed-in user) turns R1 off and returns those rows with `hidden: true`; R2 still applies. `includeHidden=true` on the History API (admins only, diagnostics) returns the raw rows, R1 and R2 off. |
+
+R1 compares `julianday(created_at) > julianday(completed_at)`; a date-only `completed_at` (entered by a
+user) counts as the start of that day. The list response carries `hiddenCount`, the number of R1 rows
+after collapse that match the filters, so the client never counts. List order gains an `id DESC`
+tie-break (`entry_date DESC, created_at DESC, id DESC`) so paging is total.
 
 **Where (decided for #2223):** server-side, in one module (`server/src/services/systemEventDisplay.ts`)
 that builds the R1 predicate and the R2 collapse as SQL (`LAG`/`LEAD` window functions per subject,
@@ -242,3 +276,4 @@ No migration changes the schema. [Schema › `diary_entries`](Schema#diary_entri
 | 2026-10-09 | §4 Write rules | The ADR kept `DIARY_AUTO_EVENTS=false` meaning "nothing is written" and called the Undo window "initially" 30 s. | Owner decisions at EPIC-21 approval: system events are always written and the variable is removed in #2223 (a stale value has no effect); the Undo window is 30 s. Code still reads the variable until #2223 lands. |
 | 2026-10-10 | §4 Write rules (W1, W3, W4) | #2209 (story 1.3) implements W1, W3 and W4 before story 2.4 replaces the writer. W3 as written reads "the latest event of the same subject … by the same user", but automatic rows have `created_by = NULL` and `metadata = NULL` until story 2.4, so neither the user nor `from`/`to` can be read from the row, and no schema change is allowed (Q3). | **W3 uses an in-process ledger**, not a read of the latest row: the writer records each status event it writes (`subject → { eventId, from, to, userId, at }`, subject = `entry_type`, `source_entity_type`, `source_entity_id`) and retracts only an event found there, by the same user, younger than `UNDO_WINDOW_MS`, and only with `is_automatic = 1`. A restart clears the ledger; the next reverse move then writes its event normally. Callers without a user (bank report, quotation conversion, invoice create) never retract. **W1** (`from === to` writes nothing) is now applied by the writer itself. **Deposits:** every deposit status change, including `→ pending`, now passes through the writer so W3 can retract a `pending → paid` event on `paid → pending`; a row is still written only for `→ paid` and `→ claimed`. W3 equally retracts `paid → claimed` on `claimed → paid` by the same user. **W4:** the Undo snapshot (API contract 11) collects the ids of every event written during the undoable call and the rows W3 retracted during it; Undo deletes the former (`is_automatic = 1`) and re-inserts the latter. When `DIARY_AUTO_EVENTS=false` (until #2223) nothing is written and nothing is recorded. |
 | 2026-10-19 | §2 Parameters, §3 Deposit link, §4 W3, §5 Backfill, §6 Display rules, new §8 | Design pass for #2223 (story 2.4). (1) §2 kept writing the English `title`/`body` for new events, which AC1 replaces with client rendering. (2) §5 guarded the backfill on `metadata IS NULL`, but the first auto-event release (2026-03-14 to 2026-03-16, before #895) stored a pre-v1 `{ changeSummary, previousValue, newValue }` object, so those rows would never be converted; the template list was not written down. (3) §6 placed the display rules in the History API only (story 2.5), but #2223's AC5 needs them on today's surfaces. (4) The removal of `DIARY_AUTO_EVENTS` had no startup behaviour and no Integrations change defined. | Decision change: (1) v1 events write `title = NULL`, `body = ''`; one client renderer. (2) Guard `metadata IS NULL OR json_extract(metadata,'$.v') IS NULL`; full template table and the label-pair CTE method; SQL migration `0047`. (3) One server module, applied to `GET /api/diary-entries` now and to contract 17 later. (4) §8: a set variable logs one startup warning and has no effect; contract 9's `diaryEvents.enabled` is always `true`. W3 confirmed as retract-not-defer. |
+| 2026-10-19 | §2, §3, §4, §5 Matching, §6 | #2223 implementation spec (dev-team-lead) and orchestrator decisions. (1) AC3 links to the payment record itself, not the Payments section. (2) The UX wording needs amounts and the offer/invoice distinction, which v1 did not carry; R2 compares JSON text, so key order was unstated. (3) `created_by` and W3 participation were one notion, but the bank report, conversion, deposit create and invoice create have a user and must not retract; the writer was to be renamed. (4) A CTE cannot serve several migration statements. (5) The display rules had no user-facing "show hidden" switch, no hidden count, no deposit split in the collapse key and no total list order. | (1) `?payment=<depositId>` (invoice route carries `tab`, `payment`); `#payments` dropped. (2) Optional snapshot fields `amount`, `depositEntryType`, `invoiceStatus`; canonical key order; `legacy` keeps `depositId`. (3) Event context `{ userId, undoable }`; writer keeps its file name; W3 also checks the row's metadata; W5 `batchId` written from #2223; dead writers deleted. (4) `TEMP` table `se_status`. (5) `showHidden`, `hiddenCount`, `hidden`; R2 key adds `depositId` and the R1 flag; `julianday` comparison; `id DESC` tie-break. |
