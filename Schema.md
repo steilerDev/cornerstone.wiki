@@ -2518,7 +2518,21 @@ See [ADR-020](ADR-020-Construction-Diary-Architecture) for the full architectura
 - **issue**: `{ severity?, resolutionStatus?, signatures? }`
 - **general_note**: No required fields (any JSON object accepted on create and update). A draft whose type changes **to** `general_note` ends with `metadata = NULL` (#2220).
 - **Type change (#2220):** while `status = 'draft'`, a change of `entry_type` keeps only the metadata keys the new type knows (the lists above; `vendorName` is never a stored key), then validates them. A result with no keys is stored as SQL `NULL`.
-- **Automatic entries**: today always `NULL` — `createAutomaticDiaryEntry` writes only the English `title`/`body` (and `created_by` is always `NULL`). **Planned — EPIC-21 (UX restructure), story 2.4:** the versioned event parameters of [ADR-040](ADR-040-System-Events) §2 (`{ v: 1, event, from?, to?, subjectLabel, … }`), written for new events and backfilled for legacy rows by a **data-only** migration (no column change); `created_by` then records the acting user.
+- **Automatic entries** (`is_automatic = 1`; [ADR-040](ADR-040-System-Events) §2, specified for #2223):
+  - **Until #2223:** `metadata` is `NULL` and only the English `title`/`body` is written. Rows from the
+    first auto-event release (2026-03-14 to 2026-03-16) carry a pre-v1 object
+    `{ changeSummary, previousValue?, newValue? }`.
+  - **v1 (written from #2223, and by the backfill):** one of
+    `{ v: 1, event: 'status_changed', from: string | null, to: string, subjectLabel: string | null, depositId?, batchId?, revertOf? }`
+    (`from`/`to` are stored status values; `from` is `null` only for backfilled rows whose old text had
+    none), `{ v: 1, event: 'milestone_delayed', targetDate, projectedDate, delayDays, subjectLabel }`,
+    `{ v: 1, event: 'invoice_created', subjectLabel, vendorId, vendorName }`, or
+    `{ v: 1, event: 'legacy' }` (text could not be parsed; the stored `title`/`body` is shown).
+  - New v1 rows have `title = NULL` and `body = ''`; the client renders the text. `created_by` is the
+    acting user (`NULL` for scheduler-originated `milestone_delay`).
+  - **Backfill:** data-only migration `0047_system_event_backfill.sql` converts every automatic row with
+    `metadata IS NULL` or without a `v` key, re-links deposit rows (below), deletes nothing, and changes
+    nothing on a second run (ADR-040 §5).
 
 **Source entity types** (for automatic entries):
 
@@ -2530,7 +2544,7 @@ See [ADR-020](ADR-020-Construction-Diary-Architecture) for the full architectura
 | `budget_source`   | `budget_sources`   |
 | `subsidy_program` | `subsidy_programs` |
 
-Deposit status events are currently written with `source_entity_type = 'invoice_deposit'` (the deposit id), a value outside `DIARY_SOURCE_ENTITY_TYPES` (defect D-16). Planned — EPIC-21 story 2.4 (ADR-040 §3): written as `invoice` + `metadata.depositId`, legacy rows re-linked by the backfill.
+Deposit status events are currently written with `source_entity_type = 'invoice_deposit'` (the deposit id), a value outside `DIARY_SOURCE_ENTITY_TYPES` (defect D-16). From #2223 (ADR-040 §3): written as `invoice` + `metadata.depositId`; the backfill re-links legacy rows to the deposit's invoice, or sets both columns to `NULL` when the deposit is gone.
 
 **Indexes:**
 
@@ -3069,3 +3083,4 @@ ALTER TABLE photos ADD COLUMN annotated_at TEXT;
 | 2026-10-19 | `users` (columns, indexes, design rationale) | #2219 design (P1.12 Users: unlock). The `users` table omitted three columns that `server/src/db/schema.ts` and the migrations define: `failed_login_attempts` and `locked_until` (migration 0022, login lockout) and `dav_token` (migration 0026, with the partial unique index `idx_users_dav_token`). | Page was outdated; code is the source of truth. Added the three columns, the index and a lockout rationale bullet (the counter survives an expired lock). |
 | 2026-10-19 | `diary_entries` (`title`, `body` columns, metadata shapes, Immutability rules, Draft lifecycle) | #2220 (P2.1, contract 5). Decision change: `entry_type` changes while the entry is a draft (ADR-022 §7 superseded); a saved entry needs a title, text or a photo instead of a non-empty body; `site_visit` gains `workStart`/`workEnd`; titles are stored trimmed. The immutability bullet also omitted that `created_by` never changes and that any household member may edit a manual entry. | Rules rewritten; type-change key filtering documented. No DDL change, no migration. Source of truth after #2220: `server/src/services/diaryService.ts`. |
 | 2026-10-19 | Photo Annotations (new Photo storage layout subsection; `annotated.png` references) | #2221 design. Decision change: photo delete becomes undoable through a trash folder `<PHOTO_STORAGE_PATH>/.trash/<id>/`, and the page had no description of the photo storage layout at all. Drift: the section still named the annotated file `annotated.png`; the code has written and served `annotated.webp` since #2162 (API-Contract was corrected then, this page was not). | Added the storage layout and trash rules (no DDL change). Replaced `annotated.png` with `annotated.webp`, keeping a note that migration 0034's comment uses the old name. Source of truth: `server/src/services/photoService.ts`. |
+| 2026-10-19 | `diary_entries` (Metadata JSON shapes › Automatic entries, Source entity types) | #2223 design. The 2026-10-08 row above said the code had "never written" a metadata shape for automatic entries. That is wrong for the first auto-event release: from 2026-03-14 (#814) to 2026-03-16 (#895) `createAutomaticDiaryEntry` stored `{ changeSummary, previousValue?, newValue? }`. The v1 shapes and the backfill were only planned. | Corrected: pre-v1 rows documented; v1 shapes, `title = NULL`/`body = ''`, `created_by` and backfill `0047` specified for #2223 (ADR-040 §2, §5). No DDL change. |

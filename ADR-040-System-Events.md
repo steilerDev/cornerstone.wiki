@@ -7,6 +7,11 @@ Accepted (2026-10-08), **planned — EPIC-21 (UX restructure, [#2190](https://gi
 History page) implement it. Contract 17 of
 [API Contract › EPIC-21](API-Contract#epic-21-ux-restructure-planned-contracts) is its read API.
 
+Story 2.4 design finalised for #2223 (2026-10-19): v1 events write no English text (§2), the backfill
+is a guarded SQL migration that also converts the first release's pre-v1 metadata (§5), the display
+rules run server-side in one module (§6), and `DIARY_AUTO_EVENTS` is removed with a one-line startup
+warning when still set (§8).
+
 Story 0.8 part (W2 for milestone delays) implemented in #2199: completed and not-later milestones write
 nothing; the same projected date as the latest event writes nothing (read from the legacy body until #2223
 writes `metadata`).
@@ -49,11 +54,13 @@ History tab, on the History page (`/history`) and, when actionable, as one atten
 ```ts
 // shared/src/types/systemEvent.ts (new)
 type SystemEventMetadataV1 =
-  | { v: 1; event: 'status_changed'; from: string; to: string; subjectLabel: string;
+  | { v: 1; event: 'status_changed'; from: string | null; to: string; subjectLabel: string | null;
       depositId?: string; batchId?: string; revertOf?: string }
+      // from: null only on backfilled rows whose old text had none; subjectLabel: null for an
+      // invoice without a number
   | { v: 1; event: 'milestone_delayed'; targetDate: string; projectedDate: string;
       delayDays: number; subjectLabel: string }
-  | { v: 1; event: 'invoice_created'; subjectLabel: string; vendorId: string | null;
+  | { v: 1; event: 'invoice_created'; subjectLabel: string | null; vendorId: string | null;
       vendorName: string | null }
   | { v: 1; event: 'legacy' };          // backfill could not parse the stored text
 ```
@@ -65,14 +72,25 @@ type SystemEventMetadataV1 =
   snapshot when it was deleted (ADR-020: events survive their subject).
 - `entry_type` keeps its current values (`work_item_status`, `invoice_status`, `subsidy_status`,
   `milestone_delay`, `invoice_created`); `event` is the render template, `entry_type` the filter.
-- The English `title` and `body` are **still written** (the `body` column is `NOT NULL`, and exports and
-  older clients read them) but are never the primary rendering.
+- **v1 events write no English text:** `title` is `NULL` and `body` is `''` (the column is `NOT NULL`).
+  The client renders every v1 event from `metadata` in the UI language with locale dates; only `legacy`
+  rows render their stored `title`/`body`. Nothing on the server reads an automatic row's text (search
+  and the company diary counts exclude `is_automatic = 1`; the diary PDF export was removed), so keeping
+  an English copy would only create a second rendering that can drift.
+- `created_by` is the acting user when there is one (status routes pass `request.user.id`);
+  scheduler-originated events (`milestone_delay`) keep `NULL`.
+- **Client rendering** (`client/src/lib/systemEventText.ts`): one function maps `metadata` to the
+  sentence, using the status key sets of `I18N_UNION_KEYS` for `from`/`to`, `formatDate` for dates and
+  the live subject name (`sourceEntityTitle`) with `subjectLabel` as the fallback. Every place that shows
+  an automatic row uses it.
 
 ### 3. Deposit events link to their invoice (D-16)
 
 Deposit (progress payment) status events are written with `source_entity_type = 'invoice'`,
 `source_entity_id = <invoice id>` and `metadata.depositId = <deposit id>`. The source-entity union stays
-as documented; the History row opens the invoice page on its Payments tab.
+as documented. The row links to `routeUrl('invoice', { id })` with the hash `#payments`; the invoice
+page gives its deposits section `id="payments"` and focuses it through `useSectionHashFocus`. A deposit
+event whose invoice is gone (legacy rows only, §5) shows its snapshot text and no link.
 
 ### 4. De-duplication at write time
 
@@ -93,45 +111,97 @@ applies, in order:
   window that the same user's undone action created. Legacy rows are never deleted (Q20).
 - Fire-and-forget stays (ADR-020 §3): the de-dup reads, the retraction and the insert run inside the
   writer's own `try`; a failure is logged and never fails the primary write.
+- **W3 retracts, it does not defer** (confirmed for #2223): the `B → A` move deletes the earlier
+  `A → B` row found in the in-process ledger (Deviation Log, 2026-10-10) and writes nothing. Delaying
+  every write by 30 s was rejected: it needs a durable buffer (a schema change) or loses events on
+  restart. From #2223 the ledger also matches on the stored `from`/`to` in `metadata`, so a ledger entry
+  and its row can no longer disagree.
 - **System events are always written** (owner decision, EPIC-21 approval). The `DIARY_AUTO_EVENTS`
-  environment variable is removed in #2223 (story 2.4); after that, a stale value left in a deployment
+  environment variable is removed in #2223 (story 2.4; §8); after that, a stale value left in a deployment
   has no effect. Every bank-report batch therefore carries events and can be reverted through History.
   A batch submitted before #2223 while the variable was `false` has no events and stays unrevertable
   (`404` on contract 14).
 
-### 5. Backfill of legacy rows (data-only migration)
+### 5. Backfill of legacy rows (data-only SQL migration `0047`)
 
-A SQL migration (the runner, `server/src/db/migrate.ts`, applies `.sql` files only) fills `metadata` for
-every row with `is_automatic = 1 AND metadata IS NULL`:
+One SQL migration, `server/src/db/migrations/0047_system_event_backfill.sql`. The runner
+(`server/src/db/migrate.ts`) applies `.sql` files only, records each in `_migrations` and runs each in a
+transaction, so the file runs once per database. The statements themselves are also written to be safe
+to run again: every `UPDATE` is guarded, so a second run changes nothing.
 
-- **Parsing:** the legacy texts are generated from a small, closed set of templates (current and former
-  versions of `diaryAutoEventService.ts` in git history). The migration extracts the parameters with
-  SQLite string functions (`instr`, `substr`) and maps English labels back to stored values with `CASE`
-  expressions built from the writer's `STATUS_LABELS` table, then writes the JSON with `json_object`.
-- **Deposits:** rows with `source_entity_type = 'invoice_deposit'` are rewritten per §3 when the
-  deposit still exists (`invoice_deposits.invoice_id`); when it does not, `source_entity_type` and
-  `source_entity_id` become `NULL` and `metadata.depositId` keeps the old id.
-- **Unparseable rows** get `{"v":1,"event":"legacy"}` and render their stored English text.
-- **Idempotent** (the `metadata IS NULL` guard), **non-destructive** (no `DELETE`; `title`/`body` are
-  untouched), and run inside the runner's transaction.
-- Tested with synthetic rows covering every known template. Checking the result against a real backup is
-  done locally and never committed (Q18).
+- **Rows in scope:** `is_automatic = 1 AND (metadata IS NULL OR json_extract(metadata, '$.v') IS NULL)`.
+  The second arm matters: the first auto-event release (2026-03-14 to 2026-03-16) stored a pre-v1 object
+  `{ changeSummary, previousValue?, newValue? }` in `metadata` (removed in #895). Those rows are converted
+  too; `previousValue`/`newValue` are stored values and are used directly.
+- **Templates to cover** (every version of `diaryAutoEventService.ts` in git history; `‹A›`/`‹B›` are
+  labels, except in the first release, which wrote raw stored values):
 
-### 6. Display rules (read time, applied by the History API)
+  | `entry_type` | Body templates (oldest first) | Parsed into |
+  | --- | --- | --- |
+  | `work_item_status` | `[Work Item] "‹title›" status changed from ‹A› to ‹B›`; `"‹title›" status changed from ‹A› to ‹B›` | `status_changed`, `subjectLabel` = title without quotes |
+  | `invoice_status` | `[Invoice] ‹number› status changed from ‹A› to ‹B›`; `‹number› status changed from ‹A› to ‹B›` (`N/A` when no number) | `status_changed`, `subjectLabel` = number (`N/A` → `null`) |
+  | `invoice_status` (deposits, `source_entity_type = 'invoice_deposit'`) | `Deposit for invoice ‹number› changed from ‹A› to ‹B›` | `status_changed` + `depositId`, re-linked per §3 |
+  | `subsidy_status` | `Subsidy: ‹name› application status changed to ‹B›` (no `from`); `Subsidy: ‹name› application status changed from ‹A› to ‹B›`; `‹name› application status changed from ‹A› to ‹B›` | `status_changed` (`from` from `previousValue` when present, else `null`) |
+  | `milestone_delay` | `Milestone: ‹name› is delayed beyond target date` (no dates); `[Milestone: ]‹name› is delayed by ‹n› days (Target date ‹YYYY-MM-DD›, new projected date ‹YYYY-MM-DD›)` | `milestone_delayed` with both dates and `delayDays`; the dateless form → `legacy` |
+  | `invoice_created` | `[Invoice] ‹number› created for ‹vendor›`; `‹number› created for ‹vendor›` | `invoice_created`; `vendorId` from the live invoice when it still exists, else `null` |
+  | `budget_breach`, `auto_reschedule` | `Budget: Category …` / `Category … has exceeded planned amount`; `[Schedule] Auto-reschedule completed …` | `legacy` (no current writer, §Context f) |
 
-| Rule | Behaviour                                                                                                                                                                                                                            |
-| ---- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| R1   | `milestone_delay` events dated after the milestone's `completed_at` are hidden (they describe nothing real).                                                                                                                        |
-| R2   | **Exact repeats collapse:** consecutive events of the same subject (no other event of that subject between them) with identical parameters (all `metadata` keys except `subjectLabel`) are returned as one row with `repeat: { count, firstAt, lastAt }`. |
-| R3   | Nothing is deleted to achieve R1 or R2; `includeHidden=true` (admin diagnostics) returns the raw rows.                                                                                                                                |
+- **Matching without regular expressions:** a CTE lists every status value ever stored by the writers
+  (work items `not_started`, `in_progress`, `completed`; invoices `pending`, `paid`, `claimed`,
+  `quotation`; deposits `pending`, `paid`, `claimed`; grants `eligible`, `applied`, `approved`,
+  `received`, `rejected`), each with **both** spellings: its English label (the writer's `STATUS_LABELS`,
+  or its title-cased fallback such as `Eligible`) and the raw value. A row matches a pair `(A, B)` when
+  its body ends with `' changed from ' || A || ' to ' || B` (`substr(body, -length(suffix)) = suffix`).
+  The subject is the text before that suffix, with the template's fixed prefix (`[Work Item] `,
+  `[Invoice] `, `Subsidy: `, `Deposit for invoice `) and the ` status` / ` application status` words
+  removed. Dates are read from fixed offsets after `Target date ` and `new projected date `, and must pass
+  `date(x) = x` to count. The `JSON` is built with `json_object`.
+- **Deposits (§3):** rows with `source_entity_type = 'invoice_deposit'` become
+  `source_entity_type = 'invoice'`, `source_entity_id = invoice_deposits.invoice_id` when the deposit
+  still exists; when it does not, both become `NULL`, and `metadata.depositId` keeps the old id either way.
+- **Anything else** (an unknown label, a changed template, an empty body) gets `{"v":1,"event":"legacy"}`
+  and keeps rendering its stored English `title`/`body`.
+- **Non-destructive:** no `DELETE`; `title`, `body`, `entry_date` and `created_at` are never touched.
+  `created_by` stays `NULL` on legacy rows (the actor is not recoverable).
+- **Tests** (`0047` migration test): synthetic rows for every template row above, both label spellings,
+  the pre-v1 metadata shape, a deposit with and without its deposit, `N/A`, an unparseable body; a second
+  run of the statements changes nothing. Checking the result against a real backup is done locally and
+  never committed (Q18).
 
-R1 and R2 run in SQL (window functions, `LAG` over `created_at` per subject) so paging counts are correct.
+### 6. Display rules (read time, on the server)
+
+| Rule | Behaviour |
+| ---- | --------- |
+| R1 | `milestone_delay` events created after the milestone's `completed_at` are hidden (they describe nothing real). |
+| R2 | **Exact repeats collapse:** consecutive events of the same subject (`entry_type`, `source_entity_type`, `source_entity_id`; no other event of that subject between them) with identical parameters (every `metadata` key except `subjectLabel`) are returned as one row: the newest, with `repeat: { count, firstAt, lastAt }`. `legacy` rows collapse on identical `title` and `body`. |
+| R3 | Nothing is deleted to achieve R1 or R2. `includeHidden=true` (admins only, diagnostics) returns the raw rows. |
+
+**Where (decided for #2223):** server-side, in one module (`server/src/services/systemEventDisplay.ts`)
+that builds the R1 predicate and the R2 collapse as SQL (`LAG`/`LEAD` window functions per subject,
+ordered by `created_at, id`), so `pagination.totalItems` counts what is shown. Story 2.4 applies it in
+`GET /api/diary-entries` to automatic rows (today's surfaces for system events). Story 2.5's
+`GET /api/history` (contract 17) reuses the same module. Doing it on the client would break paging and
+counts, and would let two surfaces disagree.
 
 ### 7. Schema documentation impact
 
 No migration changes the schema. [Schema › `diary_entries`](Schema#diary_entries) documents the
-`metadata` v1 shapes for automatic rows and the data-only backfill (migration number assigned when story
-2.4 lands; the next free number at the time of writing is `0047`).
+`metadata` v1 shapes for automatic rows and the data-only backfill `0047`.
+
+### 8. Configuration: `DIARY_AUTO_EVENTS` removed (#2223)
+
+- The variable is removed from `server/src/plugins/config.ts`, from `AppConfig` (`diaryAutoEvents`) and
+  from every service and route that passed it on (the `enabled` parameter of the writer goes away).
+- **A stale value is accepted and logged once.** If the variable is set (any value, including `false`)
+  the config loader logs one `warn` line at startup, `DIARY_AUTO_EVENTS is no longer used and has no
+  effect; system events are always recorded. Remove it from your environment.`, and startup continues.
+  Silent ignoring was rejected: an operator who set `false` on purpose should learn that it no longer
+  does anything. Startup never fails on it.
+- **Settings › Integrations › History** (contract 9): `diaryEvents.enabled` is always `true` and
+  `diaryEvents.env.optional` is empty, in the same PR. The card shows "On" with no variable to set. The
+  field stays in the response for compatibility.
+- Documentation: the variable leaves the CLAUDE.md environment table, `docs/src/getting-started/
+  configuration.md` and the planned-removal notes on the wiki (Architecture, API Contract).
 
 ## Consequences
 
@@ -158,9 +228,12 @@ No migration changes the schema. [Schema › `diary_entries`](Schema#diary_entri
 - **Delete exact repeats:** irreversible; rejected by the owner (Q20).
 - **Defer event writes until the Undo window closes:** needs a durable pending buffer (schema) or loses
   events on restart.
-- **Backfill in a TypeScript data migration:** the runner is SQL-only; adding a second migration kind for
-  one backfill is not worth the mechanism. If the template set proves too irregular for SQL during
-  story 2.4, raise it with the architect before adding a TS runner.
+- **Backfill in a TypeScript data migration or a startup task:** the runner is SQL-only; a second
+  migration kind, or a task that runs on every start, is not worth the mechanism for one closed set of
+  templates. The label-pair CTE (§5) makes the parsing exact without regular expressions.
+- **Keep writing English `title`/`body` for v1 events:** rejected (§2); it would be a second rendering
+  that drifts, and nothing reads it.
+- **Collapse repeats on the client:** rejected (§6); paging counts would be wrong.
 
 ## Deviation Log
 
@@ -168,3 +241,4 @@ No migration changes the schema. [Schema › `diary_entries`](Schema#diary_entri
 | ---- | ------- | --------- | ---------- |
 | 2026-10-09 | §4 Write rules | The ADR kept `DIARY_AUTO_EVENTS=false` meaning "nothing is written" and called the Undo window "initially" 30 s. | Owner decisions at EPIC-21 approval: system events are always written and the variable is removed in #2223 (a stale value has no effect); the Undo window is 30 s. Code still reads the variable until #2223 lands. |
 | 2026-10-10 | §4 Write rules (W1, W3, W4) | #2209 (story 1.3) implements W1, W3 and W4 before story 2.4 replaces the writer. W3 as written reads "the latest event of the same subject … by the same user", but automatic rows have `created_by = NULL` and `metadata = NULL` until story 2.4, so neither the user nor `from`/`to` can be read from the row, and no schema change is allowed (Q3). | **W3 uses an in-process ledger**, not a read of the latest row: the writer records each status event it writes (`subject → { eventId, from, to, userId, at }`, subject = `entry_type`, `source_entity_type`, `source_entity_id`) and retracts only an event found there, by the same user, younger than `UNDO_WINDOW_MS`, and only with `is_automatic = 1`. A restart clears the ledger; the next reverse move then writes its event normally. Callers without a user (bank report, quotation conversion, invoice create) never retract. **W1** (`from === to` writes nothing) is now applied by the writer itself. **Deposits:** every deposit status change, including `→ pending`, now passes through the writer so W3 can retract a `pending → paid` event on `paid → pending`; a row is still written only for `→ paid` and `→ claimed`. W3 equally retracts `paid → claimed` on `claimed → paid` by the same user. **W4:** the Undo snapshot (API contract 11) collects the ids of every event written during the undoable call and the rows W3 retracted during it; Undo deletes the former (`is_automatic = 1`) and re-inserts the latter. When `DIARY_AUTO_EVENTS=false` (until #2223) nothing is written and nothing is recorded. |
+| 2026-10-19 | §2 Parameters, §3 Deposit link, §4 W3, §5 Backfill, §6 Display rules, new §8 | Design pass for #2223 (story 2.4). (1) §2 kept writing the English `title`/`body` for new events, which AC1 replaces with client rendering. (2) §5 guarded the backfill on `metadata IS NULL`, but the first auto-event release (2026-03-14 to 2026-03-16, before #895) stored a pre-v1 `{ changeSummary, previousValue, newValue }` object, so those rows would never be converted; the template list was not written down. (3) §6 placed the display rules in the History API only (story 2.5), but #2223's AC5 needs them on today's surfaces. (4) The removal of `DIARY_AUTO_EVENTS` had no startup behaviour and no Integrations change defined. | Decision change: (1) v1 events write `title = NULL`, `body = ''`; one client renderer. (2) Guard `metadata IS NULL OR json_extract(metadata,'$.v') IS NULL`; full template table and the label-pair CTE method; SQL migration `0047`. (3) One server module, applied to `GET /api/diary-entries` now and to contract 17 later. (4) §8: a set variable logs one startup warning and has no effect; contract 9's `diaryEvents.enabled` is always `true`. W3 confirmed as retract-not-defer. |
