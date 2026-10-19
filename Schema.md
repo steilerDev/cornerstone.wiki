@@ -2996,17 +2996,29 @@ DELETE FROM household_item_categories WHERE id = 'hic-storage'
 
 ## Photo Annotations
 
-Photos may carry a baked-in markup overlay (rectangles, arrows, callouts, etc.). The overlay is rendered client-side and persisted as a separate file (`annotated.png`) alongside the original; the database carries a single timestamp column indicating whether an annotated variant exists.
+Photos may carry a baked-in markup overlay (rectangles, arrows, callouts, etc.). The overlay is rendered client-side and persisted as a separate file (`annotated.webp`) alongside the original; the database carries a single timestamp column indicating whether an annotated variant exists.
+
+### Photo storage layout
+
+Files live outside the database under `PHOTO_STORAGE_PATH` (default `{DB_DIR}/photos`), one directory per
+photo: `<id>/original.<ext>`, `<id>/thumbnail.webp` and, while `annotated_at` is set, `<id>/annotated.webp`.
+
+**Photo trash (#2221).** `DELETE /api/photos/:id` deletes the row and moves the directory to
+`<PHOTO_STORAGE_PATH>/.trash/<id>/` for the Undo window (API contract 11 › Photo delete snapshots). A
+successful Undo moves it back and re-inserts the row; otherwise it is removed when the token expires, is
+evicted or is refused. The server empties `.trash/` at startup (pending tokens do not survive a restart),
+and backup archives exclude it. No column or table is added: the snapshot of the row is held in process
+memory with the token.
 
 ### Changes to `photos`
 
 | Column         | Type | Constraints | Description                                                                                                                                                                        |
 | -------------- | ---- | ----------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `annotated_at` | TEXT | NULL        | ISO timestamp of the last successful annotation save (`PUT /api/photos/:id/annotation`). `NULL` means no `annotated.png` exists on disk and clients should serve `original.<ext>`. |
+| `annotated_at` | TEXT | NULL        | ISO timestamp of the last successful annotation save (`PUT /api/photos/:id/annotation`). `NULL` means no `annotated.webp` exists on disk and clients should serve `original.<ext>`. |
 
 **Semantics:**
 
-- `annotated_at` is set when `PUT /api/photos/:id/annotation` succeeds and the annotated PNG is written.
+- `annotated_at` is set when `PUT /api/photos/:id/annotation` succeeds and the annotated WebP is written.
 - `annotated_at` is reset to `NULL` when `DELETE /api/photos/:id/annotation` clears the overlay.
 - `annotated_at` is the source of truth: the file system is treated as a cache. If the file is missing but the column is set, the API treats the photo as if no annotated variant exists (returns the original). The reverse case (file present, column NULL) is treated as if no annotated variant exists and the file may be cleaned up.
 - The thumbnail (`thumbnail.webp`) is regenerated from the annotated image whenever `annotated_at` is set, and from `original.<ext>` whenever it is cleared. The thumbnail file path is unchanged; clients use cache-busting query params (e.g. `?v=<annotatedAt-millis>`) when the annotation state changes.
@@ -3026,7 +3038,7 @@ ALTER TABLE photos ADD COLUMN annotated_at TEXT;
 
 - Purely additive: the column is `NULL`able with no default, so existing rows are left unmodified and the migration runs in O(1) at the table-metadata level.
 - No index is added. The column is only ever read by primary-key photo lookups; there is no query that filters by `annotated_at` across the table.
-- No rollback is required for forward compatibility — `annotated.png` files are ignored by application code when `annotated_at IS NULL`. If a true rollback is needed, drop the column via a table rebuild and delete any `annotated.png` files in `PHOTO_STORAGE_PATH/<photo-id>/`.
+- No rollback is required for forward compatibility — `annotated.webp` files (named `annotated.png` when this migration was written) are ignored by application code when `annotated_at IS NULL`. If a true rollback is needed, drop the column via a table rebuild and delete any `annotated.png` files in `PHOTO_STORAGE_PATH/<photo-id>/`.
 
 ---
 
@@ -3056,3 +3068,4 @@ ALTER TABLE photos ADD COLUMN annotated_at TEXT;
 | 2026-10-13 | `app_settings` (known keys) | #2215. The known-keys table (commit 0429a8a) gave `entries_language` a fixed unset value of `de`; the owner then decided it follows the language of the person who set up the house. | Decision change: unset value derived on read from the earliest-created user's stored `locale` (`de`/`en`), else `en`; never written by a read. No schema change. Mirrored on the API Contract page. |
 | 2026-10-19 | `users` (columns, indexes, design rationale) | #2219 design (P1.12 Users: unlock). The `users` table omitted three columns that `server/src/db/schema.ts` and the migrations define: `failed_login_attempts` and `locked_until` (migration 0022, login lockout) and `dav_token` (migration 0026, with the partial unique index `idx_users_dav_token`). | Page was outdated; code is the source of truth. Added the three columns, the index and a lockout rationale bullet (the counter survives an expired lock). |
 | 2026-10-19 | `diary_entries` (`title`, `body` columns, metadata shapes, Immutability rules, Draft lifecycle) | #2220 (P2.1, contract 5). Decision change: `entry_type` changes while the entry is a draft (ADR-022 §7 superseded); a saved entry needs a title, text or a photo instead of a non-empty body; `site_visit` gains `workStart`/`workEnd`; titles are stored trimmed. The immutability bullet also omitted that `created_by` never changes and that any household member may edit a manual entry. | Rules rewritten; type-change key filtering documented. No DDL change, no migration. Source of truth after #2220: `server/src/services/diaryService.ts`. |
+| 2026-10-19 | Photo Annotations (new Photo storage layout subsection; `annotated.png` references) | #2221 design. Decision change: photo delete becomes undoable through a trash folder `<PHOTO_STORAGE_PATH>/.trash/<id>/`, and the page had no description of the photo storage layout at all. Drift: the section still named the annotated file `annotated.png`; the code has written and served `annotated.webp` since #2162 (API-Contract was corrected then, this page was not). | Added the storage layout and trash rules (no DDL change). Replaced `annotated.png` with `annotated.webp`, keeping a note that migration 0034's comment uses the old name. Source of truth: `server/src/services/photoService.ts`. |

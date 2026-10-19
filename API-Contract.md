@@ -10822,7 +10822,7 @@ Photos are attached to diary entries using the existing photo API (`/api/photos`
 | Upload photo     | `POST /api/photos` (multipart, `entityType=diary_entry`, `entityId`)          | Existing photo upload endpoint            |
 | List photos      | `GET /api/photos?entityType=diary_entry&entityId=<id>`                        | Returns photos for a specific diary entry |
 | Update photo     | `PATCH /api/photos/:id` (`{ caption?, areaId?, orientationId?, sortOrder? }`) | Existing photo metadata endpoint          |
-| Delete photo     | `DELETE /api/photos/:id`                                                      | Existing photo delete endpoint            |
+| Delete photo     | `DELETE /api/photos/:id`                                                      | Returns an `undo` token (#2221)           |
 | Reorder photos   | `PATCH /api/photos/reorder` (`{ entityType, entityId, photoIds }`)            | Existing reorder endpoint                 |
 | Annotate photo   | `PUT /api/photos/:id/annotation`                                              | See below                                 |
 | Clear annotation | `DELETE /api/photos/:id/annotation`                                           | See below                                 |
@@ -11074,11 +11074,19 @@ In one transaction, each photo in `photoIds` gets `sortOrder` = its array index 
 
 ### `DELETE /api/photos/:id`
 
-Delete a photo record and its storage directory (original, annotated variant, thumbnail).
+Delete a photo record. Its storage directory (original, annotated variant, thumbnail) moves to the photo
+trash and is removed when the Undo window ends, unless the delete is undone (#2221, see
+[contract 11 › Photo delete snapshots](#photo-delete-snapshots-restore-kind--specified-2221-story-22-)).
 
 **Auth:** any authenticated user.
 
-**Success:** `204 No Content`.
+**Success:** `200 OK` with `DeletePhotoResponse` `{ "undo": UndoToken }` (#2221; `204 No Content` before).
+The token is always present and restores the photo with its id, caption, tags, annotation, sort order and
+entity link through `POST /api/undo/:token`.
+
+```json
+{ "undo": { "token": "u_6f1c0d9e2a7b4c5d8e9f0a1b2c3d4e5f", "expiresAt": "2026-10-19T09:00:30.000Z" } }
+```
 
 **Errors:**
 
@@ -11771,7 +11779,7 @@ interface BackupSchedulerStatusResponse {
 | 8   | Companies list fields on `GET /api/vendors` (1.7 part specified, #2213) | additive fields | 1.7, 4.12 | yes |
 | 9   | `GET /api/settings/integrations` (admin) — implemented (#2217)    | new endpoint      | 1.10              | yes |
 | 10  | Area counts (1.11 part implemented, #2218) and `GET /api/areas/:id/summary` | additive + new | 1.11, 5.7 | yes |
-| 11  | Status Undo by snapshot (`undo` token, `POST /api/undo/:token`) — implemented (#2209); area delete Undo implemented (#2218) | additive + new | 1.3, 1.11 | yes |
+| 11  | Status Undo by snapshot (`undo` token, `POST /api/undo/:token`) — implemented (#2209); area delete Undo implemented (#2218); photo delete Undo specified (#2221) | additive + new | 1.3, 1.11 | yes |
 | 12  | `GET /api/diary-entries/related` (derived Site diary)            | new endpoint      | 4.12, 5.4, 5.5    | yes |
 | 13  | `GET /api/vendors/:id/relations`                                 | new endpoint      | 4.12              | yes |
 | 14  | `POST /api/source-reports/batches/:batchId/revert`               | new endpoint      | 4.11              | yes |
@@ -12502,7 +12510,7 @@ only, and the server restores what it recorded.
 
 Shared types (`shared/src/types/undo.ts`, exported from `@cornerstone/shared`): `UNDO_WINDOW_MS`
 (`30_000`), `UNDO_SUBJECT_TYPES` (`work_item`, `household_item`, `milestone`, `invoice`, `invoice_deposit`,
-`subsidy_program`, `diary_entry`, `budget_source`, and from #2218 `area`, appended last), `UndoSubjectType`, `UndoToken`, `UndoRow`, `UndoResponse`, `WithUndo`.
+`subsidy_program`, `diary_entry`, `budget_source`, from #2218 `area` and from #2221 `photo`, appended in that order), `UndoSubjectType`, `UndoToken`, `UndoRow`, `UndoResponse`, `WithUndo`.
 
 #### Producing a token
 
@@ -12631,8 +12639,8 @@ Processing:
 
 #### Delete snapshots (restore kind) — Implemented (#2218) 🔒
 
-A second snapshot kind restores a **deleted** record instead of previous column values. Today one route
-issues it: `DELETE /api/areas/:id`, which answers `200 { "undo": UndoToken }` on every successful delete
+A second snapshot kind restores a **deleted** record instead of previous column values. Two routes issue
+it: `DELETE /api/photos/:id` (below, #2221) and `DELETE /api/areas/:id`, which answers `200 { "undo": UndoToken }` on every successful delete
 (subject type `area`). Store, token format, user binding, single use, `UNDO_WINDOW_MS`, pruning and the
 500 cap are those above; the status-route rules do not apply.
 
@@ -12655,6 +12663,61 @@ issues it: `DELETE /api/areas/:id`, which answers `200 { "undo": UndoToken }` on
   above) and `kind: 'restore'` (`{ subject: UndoRow; restore(tx) }`), issued by `issueRestoreToken`. The
   area-specific code (`deleteArea` returning the snapshot, `restoreDeletedAreas`) lives in `areaService`.
 - `AREA_IN_USE` is unchanged (`409`, no `details`): a blocked delete issues no token.
+
+#### Photo delete snapshots (restore kind) — Specified (#2221, story 2.2) 🔒
+
+`DELETE /api/photos/:id` issues a restore token too (subject type `photo`, appended to
+`UNDO_SUBJECT_TYPES` after `area`). The capture screen's photo sheet removes a photo without a confirmation
+and shows an Undo toast (JRN-047). Every rule of the delete snapshots above applies; the differences are
+the files and the discard step.
+
+- **Snapshot**, read in the same transaction as the delete: the full `photos` row (`id`, `entity_type`,
+  `entity_id`, `filename`, `original_filename`, `mime_type`, `file_size`, `width`, `height`, `taken_at`,
+  `caption`, `area_id`, `orientation_id`, `sort_order`, `created_by`, `created_at`, `updated_at`,
+  `annotated_at`). No other table references `photos`, so nothing else is captured.
+- **Files: a trash folder, not deferred deletion.** After the row is deleted and committed, the photo's
+  directory `<PHOTO_STORAGE_PATH>/<id>/` (original, `annotated.webp`, `thumbnail.webp`) is moved with one
+  `rename` to `<PHOTO_STORAGE_PATH>/.trash/<id>/`. The rename is atomic (same file system), so the live
+  directory and the file endpoints never see a half-deleted photo, and nothing in the live tree has to be
+  marked or filtered. If the directory is already missing the delete still succeeds. Any other rename
+  failure is logged and the directory stays in place; the restore below accepts it there.
+- **Discard.** `issueRestoreToken` takes an optional `discard()` callback, run **exactly once** when the
+  snapshot leaves the store without a successful restore: when its window ends (a timer set at issue for
+  `UNDO_WINDOW_MS`, `unref`'d so it never holds the process open), on lazy expiry pruning, on eviction by
+  the 500-entry cap, and after a refused (`409`) or failed restore. For a photo, `discard()` removes
+  `.trash/<id>/` (`rm -r`, errors logged, never thrown). A successful restore does not call it. Areas pass
+  no `discard`.
+- **Crash safety.** The store is in memory, so a restart makes every pending token unusable. On startup,
+  before routes are registered, the server removes the whole `<PHOTO_STORAGE_PATH>/.trash/` directory.
+  The order of the delete (row first, then the move) means a crash between the two steps leaves at most an
+  orphan directory in the live tree, the same leak the hard delete already risks, and never a row whose
+  files sit in the trash.
+- **Backups.** The archive filter excludes `.trash/` under the photo storage directory when it lies inside
+  the data directory (the default `{DB_DIR}/photos`), so a backup never carries trashed files. A backup
+  taken inside the window has neither the row nor the files, which is consistent. Restoring a backup exits
+  the process, so the startup sweep then runs.
+- **`POST /api/undo/:token`**, after the lookup step above (the token is consumed by `200` and `409` alike):
+  1. **Conflict check** for `entity_type = 'diary_entry'`: `409 CONFLICT` with
+     `details: { "changed": [{ "type": "photo", "id": "<photo id>" }] }` when the parent entry no longer
+     exists, is automatic, or is saved with signatures (the upload target rule of `POST /api/photos`).
+     Other entity types are not checked.
+  2. **Files.** If `.trash/<id>/` exists it is moved back to `<id>/` (`renameSync`, inside the
+     transaction callback, after the insert). If it does not but `<id>/` exists (the move had failed), the
+     files are used in place. If neither exists, the restore fails with `404 NOT_FOUND` "Undo is no longer
+     available" and nothing is inserted.
+  3. **Row.** Re-insert the snapshot row with its original `id`, `entity_type`/`entity_id`, `caption`,
+     `annotated_at`, `sort_order`, `created_at` and `updated_at` (so `thumbnailUrl`'s `?v=` cache key is
+     unchanged). `area_id` and `orientation_id` are kept only while that area or orientation still exists,
+     otherwise `NULL`; `created_by` likewise. A dropped tag is not a conflict.
+  4. Respond `{ "restored": [{ "type": "photo", "id": "<photo id>" }], "retractedEventIds": [] }`.
+- **Other photo deletes are unchanged.** `deletePhotosForEntity` (deleting a diary entry, and the orphan
+  draft cleanup that calls it) still hard-deletes rows and directories and issues no token. A trashed
+  photo has no row, so those paths never see it; if its parent entry is deleted inside the window, the
+  photo's Undo answers `409` and the discard removes the files.
+- **Server shape.** The photo-specific code (`trashPhoto` returning the snapshot, `restoreTrashedPhoto`,
+  `purgeTrashedPhoto`, `purgePhotoTrash` at startup) lives in `photoService`; `undoService` only gains the
+  generic `discard` hook. The 30 s token window is longer than the 6 s toast (`UNDO_TOAST_MS`), as for
+  every other Undo.
 
 #### Rules on the producing routes
 
@@ -13025,3 +13088,4 @@ in place.
 | 2026-10-19 | Area Endpoints (`GET`, `POST`, `PATCH /:id`, new `PATCH /reorder`, `DELETE`); EPIC-21 contracts 6, 10, 11, 19, 21; Reference List Reorder; Error Codes (`REORDER_SET_MISMATCH`) | #2218 design (P1.11 Areas index). (1) Contract 10 specified `counts` with a server `subtree` block; the UX needs per-area direct counts with open/total and a latest photo date, rolled up client-side. (2) `POST` defaulted `sortOrder` to 0, so a new area landed first among equal siblings; a `PATCH` that only changed `parentId` kept the old `sort_order` and skipped the sibling-name check. (3) `DELETE` returned `204` with no Undo. (4) Contract 6's `area` target still named Settings › Manage. (5) Contracts 20 and 21 still read "specified" after #2215 merged. | (1) Decision change: direct counts only (`AreaCounts`), `include` enum `counts`, photos in the Photos page scope; blocked counts from the client roll-up; contract 19 unchanged (A5). (2) Decision change: create and move append (`MAX(sort_order) + 1` among the target siblings); the sibling-name check runs on a move too (bug fix in #2218). New `PATCH /api/areas/reorder` scoped to one sibling group. (3) `DELETE` answers `200 { undo }`; `UNDO_SUBJECT_TYPES` gains `area`; new restore snapshot kind with its 409 cases. (4) Now `routeUrl('areas')` until route `area` exists. (5) Marked implemented. |
 | 2026-10-19 | `GET /api/users`, User Response Shape, `POST /api/users/:id/unlock`, EPIC-21 contracts table | #2219 (P1.12) shows locked accounts on Settings › Users, but no endpoint exposed lock state. The `GET /api/users` example also omitted `updatedAt`, which `toUserResponse` emits on every user object. | Contract change (additive, role-dependent): `lockedUntil` for admin callers only (`UserListItem`); members get no key; `UserResponse` unchanged. Contract 22 added. Unlock note: the counter survives an expired lock. Example gained `updatedAt`. |
 | 2026-10-19 | EPIC-21 contract 5 (rewritten, specified); contracts overview (intro list, row 5); Diary Metadata Validation; `POST`, `PATCH /:id`, `PATCH /:id/promote` and new `GET /api/diary-entries/lookup`; `POST /api/photos`; Photo Attachments for Diary Entries; Error Codes (`IMMUTABLE_ENTRY`) | #2220 design (P2.1). (1) Contract 5's errors line said `409 ALREADY_SAVED`; `AlreadySavedError` is 400, as the promote section and the Error Codes table already said (a drafting error in contract 5). (2) Decision change: a draft's type can change (ADR-022 §7 superseded); a saved entry needs a title, text or a photo instead of a body; `entryDate` is validated on every write; titles are stored trimmed; `site_visit` gains `workStart`/`workEnd`; a type change issues no Undo token. (3) New lookup endpoint with `excludeId`. (4) `POST /api/photos` accepted uploads to a missing or automatic diary entry (orphan photo rows and files; automatic entries are otherwise immutable). (5) The overview intro still listed only 4, 6, 11 and 19 as implemented. | (1) Corrected to `400 ALREADY_SAVED`. (2)–(3) Contract 5 and the endpoint sections rewritten. (4) Upload now requires an existing manual entry for `diary_entry` (`404 NOT_FOUND` / `403 IMMUTABLE_ENTRY`); other entity types stay unchecked. (5) Intro list updated. |
+| 2026-10-19 | `DELETE /api/photos/:id`; EPIC-21 contract 11 (new Photo delete snapshots, `UNDO_SUBJECT_TYPES`, overview row); Photo Attachments for Diary Entries | #2221 design (P2.2 capture screen, owner decision E2). JRN-047 promises an Undo toast when a photo is removed, but `DELETE /api/photos/:id` answered `204` and removed the files at once. | Decision change: the delete answers `200 { undo }` through the restore snapshot kind of #2218. Files move to `<PHOTO_STORAGE_PATH>/.trash/<id>/` and are removed by a new generic `discard` hook when the token expires, is evicted or is refused; the startup sweep empties the trash; backups exclude it. Restore re-inserts the row with its original values (dropped area/orientation become `NULL`) and answers `409` when the parent diary entry is gone, automatic or signature-locked. Entry deletion and the draft cleanup keep hard-deleting. `UNDO_SUBJECT_TYPES` gains `photo`. |
