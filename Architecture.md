@@ -976,7 +976,8 @@ links, reloads, the legacy redirects and the E2E entry points keep working.
   the step.
 - **`CreateMenu`** (`client/src/components/CreateMenu/`): the New menu. From 1024 px the top bar's
   "New ▾" (`CreateMenu`, an `OverflowMenu` with link rows); below 1024 px the ＋ slot opens `CreateSheet`
-  (a `Sheet`, rows are `NavAnchor`s). Entries come from `navigation/createEntries.ts`:
+  (a `Sheet`, rows are `NavAnchor`s; from #2222 a "Log now" group sits above the rows, see **Log now
+  tiles** below). Entries come from `navigation/createEntries.ts`:
   `CREATE_MENU_ENTRY_IDS` (Diary entry · Task · Purchase · Invoice · Offer · Company · Milestone ·
   Funding source · Grant) and `CREATE_TARGETS`, an object keyed by entry id (never an array of
   `to`/`href` + label objects, which the baseline and `noTabRows` would count) giving each entry's
@@ -991,12 +992,23 @@ links, reloads, the legacy redirects and the E2E entry points keep working.
   the dialog in deep-link mode over the list instead of over the current page. Both hooks work outside a
   `CreateMenuProvider` (pre-fill is then empty). A plain `href` to a create URL (e.g. `CalendarView`'s
   empty state) is allowed and opens in deep-link mode.
+- **Log now tiles** (#2222): the New sheet (below 1024 px only) starts with a "Log now" group of three
+  `NavAnchor` tiles, Photo · Note · Delivery (`QUICK_LOG_MODES` in `navigation/createQuery.ts`; labels
+  through `I18N_UNION_KEYS.quickLogMode`). The last tile chosen moves first and is marked "last used"; it
+  is stored per device in `localStorage` (`cornerstone.newSheet.lastQuickLog`, read in `try/catch`, a
+  convenience only). A tile links to `quickLogHref(mode, context)` (`/diary/new?start=<mode>` plus the
+  page's `areaId`, never its `date`: "now" is today) through `useQuickLogLink(mode)`, with the origin
+  state. The capture screen reads `?start=` once on a new entry: `photo` opens the live camera (else
+  focuses "Take photos"), `note` and `delivery` pre-select that type and focus the title. It then removes
+  `start` from the URL with a `replace` that keeps the other query keys, the hash and the state, so a
+  reload does not reapply it. A new `start` arriving while `/diary/new` is open remounts the screen.
+  Nothing is written until the first character or photo, as for every capture.
 - **Context pre-fill**: pages call `useCreateContext({ areaId?, companyId?, date? })`; `createHref(id,
   context)` appends only the keys the target accepts (`CREATE_PREFILL_KEYS`, `navigation/createQuery.ts`):
 
   | Entry | Route | Fixed query | Pre-fill → field |
   | --- | --- | --- | --- |
-  | Diary entry | `diaryEntryNew` | — | `date` → entry date |
+  | Diary entry | `diaryEntryNew` | — | `areaId` → Area chip, `date` → entry date |
   | Task | `workItemNew` (dialog) | — | `areaId` → area |
   | Purchase | `householdItemNew` (dialog) | — | `areaId` → area, `companyId` → vendor |
   | Invoice | `invoices` | `create=1` | `companyId` → company |
@@ -1006,9 +1018,8 @@ links, reloads, the legacy redirects and the E2E entry points keep working.
   | Funding source (Money only) | `budgetSources` | `create=1` | — |
   | Grant (Money only) | `budgetSubsidies` | `create=1` | — |
 
-  Each route's `carries` in the route map lists the keys it reads, and may also hold keys reserved for
-  a planned surface of the same route (`diaryEntryNew` carries `areaId` for the P2.3 capture screen,
-  while today's page reads only `date`). **Validation**
+  Each route's `carries` in the route map lists the keys it reads (`diaryEntryNew` carries `areaId`,
+  `date` and `start`). **Validation**
   (`sanitizePrefill`, `prefillFromSearch`): `date` must match `^\d{4}-\d{2}-\d{2}$` and be a real
   calendar date; ids must be 1–64 characters of `[A-Za-z0-9_-]`; anything else is dropped silently. An id
   that is not among a field's loaded options is cleared in both the initial and the current values, so
@@ -1579,3 +1590,4 @@ in place.
 | 2026-10-19 | Construction Diary (Immutability rules) | #2220 (P2.1, API contract 5). Decision change: a draft's entry type can change until it is saved (ADR-022 §7 superseded). The bullet also never said that any household member may edit a manual entry or that its author never changes. | Bullet updated. Source of truth after #2220: `server/src/services/diaryService.ts`. |
 | 2026-10-19 | Undo snapshots and delete impact; Backup & Restore | #2221 design: photo delete becomes undoable (API contract 11 › Photo delete snapshots). Neither paragraph described delete snapshots or a photo trash. | Added the restore-kind snapshots, the `discard` hook and the startup sweep to the Undo bullet, and the `.trash/` exclusion to the backup archive rules. |
 | 2026-10-19 | Frontend Conventions › Dialog routes (new `TagCreateProvider` and capture upload engine bullets) | #2221 (P2.2 capture screen). The page documented no client-side persistence and no in-place tag creation; the capture screen adds an IndexedDB-backed upload engine with an app-wide provider and a second App-root create provider. | Bullets added. Source of truth: `client/src/capture/`, `client/src/objectForms/TagCreateProvider.tsx`. |
+| 2026-10-19 | Frontend Conventions › `CreateMenu`, Context pre-fill (Diary entry row, `carries` note), new Log now tiles bullet | #2222 (P2.3 entry points). The New sheet gains the Log now tiles and `?start=`; the Diary entry target now accepts `areaId`. The pre-fill table still listed only `date` for Diary entry, and the `carries` note still called `areaId` reserved for a planned capture screen (built in #2221). | Table row and note updated; Log now tiles bullet added. Source of truth: `client/src/navigation/createEntries.ts`, `createQuery.ts`, `components/CreateMenu/`. |
