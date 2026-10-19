@@ -736,7 +736,7 @@ too)
 The example is an **admin** caller's response. For a `member` caller the `lockedUntil` key is absent from
 every row.
 
-**Lock state (admin callers only, #2219)** 🔒: each row is a `UserListItem` (`shared/src/types/user.ts`),
+**Lock state (admin callers only) — Implemented (#2219)** 🔒: each row is a `UserListItem` (`shared/src/types/user.ts`),
 a `UserResponse` plus `lockedUntil?: string | null`.
 
 - `lockedUntil` is present **only when the caller's role is `admin`**. Its value is the ISO 8601 end of an
@@ -11729,7 +11729,7 @@ interface BackupSchedulerStatusResponse {
 | 19  | `GET /api/delete-impact/:entityType/:id` (delete counts for ConfirmDialog) — implemented (#2209) | new endpoint | 1.3 | yes |
 | 20  | `entriesLanguage` on `GET`/`PATCH /api/settings` — implemented (#2215), see [Household Settings](#household-settings) | additive field | 1.9 | no |
 | 21  | `PATCH …/reorder` for budget categories, household item categories, orientations — implemented (#2215); areas implemented (#2218), see [Reference List Reorder](#reference-list-reorder) | new endpoints | 1.9 | yes |
-| 22  | `lockedUntil` on `GET /api/users` (admin callers) — specified (#2219), see [GET /api/users](#get-apiusers) | additive field | 1.12 | yes |
+| 22  | `lockedUntil` on `GET /api/users` (admin callers) — implemented (#2219), see [GET /api/users](#get-apiusers) | additive field | 1.12 | yes |
 
 Contract 2a is not in the plan's list of 18; it is the API half of §2.0 #15 ("a grant lists its eligible
 tasks and purchases", linked from the grant page) and is added here so story 4.10 has a contract.
