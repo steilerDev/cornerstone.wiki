@@ -713,7 +713,9 @@ too)
       "authProvider": "local",
       "oidcLinked": false,
       "createdAt": "2026-02-08T10:00:00.000Z",
-      "deactivatedAt": null
+      "updatedAt": "2026-02-08T10:00:00.000Z",
+      "deactivatedAt": null,
+      "lockedUntil": null
     },
     {
       "id": "660e8400-e29b-41d4-a716-446655440001",
@@ -723,17 +725,38 @@ too)
       "authProvider": "oidc",
       "oidcLinked": true,
       "createdAt": "2026-02-08T11:00:00.000Z",
-      "deactivatedAt": null
+      "updatedAt": "2026-02-08T11:00:00.000Z",
+      "deactivatedAt": null,
+      "lockedUntil": "2026-02-09T08:15:00.000Z"
     }
   ]
 }
 ```
+
+The example is an **admin** caller's response. For a `member` caller the `lockedUntil` key is absent from
+every row.
+
+**Lock state (admin callers only, #2219)** 🔒: each row is a `UserListItem` (`shared/src/types/user.ts`),
+a `UserResponse` plus `lockedUntil?: string | null`.
+
+- `lockedUntil` is present **only when the caller's role is `admin`**. Its value is the ISO 8601 end of an
+  active login lockout (10 failed local password logins lock the account for 15 minutes, see
+  `POST /api/auth/login` `423 ACCOUNT_LOCKED`), or `null` when the account is not locked or the lock has
+  expired. It is derived on read with `userService.getAccountLockStatus`; the stored `locked_until` is not
+  cleared when it passes.
+- For `member` callers the key is **omitted**, not `null`: members use this endpoint for assignee
+  pickers and never learn another user's lock state.
+- It is independent of `deactivatedAt`; both may be set. The client shows "Deactivated" when both are set.
+- `failed_login_attempts` is never exposed. It is not reset when a lock expires, so the next wrong password
+  after an expired lock locks the account again; `POST /api/users/:id/unlock` resets it.
 
 **Notes:**
 
 - Returns both active and deactivated users (deactivated users have `deactivatedAt` set)
 - No pagination needed for <5 users; will be revisited if the user count model changes
 - The `password_hash` and `oidc_subject` fields are never exposed in API responses
+- `lockedUntil` is never part of `UserResponse`: `GET /api/users/me`, `PATCH /api/users/me`,
+  `PATCH /api/users/:id`, `POST /api/users` and the auth responses never carry it
 
 **Error responses:**
 
@@ -952,6 +975,10 @@ Deactivates a user account (soft delete). Sets `deactivated_at` and invalidates 
 Clears a login lockout. Local login locks an account for 15 minutes after 10 consecutive failed
 attempts (`423 ACCOUNT_LOCKED`, see the Error Codes table); this endpoint resets
 `failed_login_attempts` to `0` and `locked_until` to `NULL` immediately.
+
+Settings › Users shows the action as the row menu's Unlock item while the admin view of
+[`GET /api/users`](#get-apiusers) reports `lockedUntil` (#2219). The route itself accepts any existing
+user, locked or not, and always answers `204`.
 
 **Auth required**: Yes (admin role)
 
@@ -7233,6 +7260,10 @@ The server emits `oidcLinked`, `updatedAt` and `deactivatedAt` on every user obj
 type, not what any endpoint omits. `oidcLinked` is required in the shared type
 (`shared/src/types/user.ts`), so a client never needs to handle an absent value.
 
+The admin view of `GET /api/users` extends each row with `lockedUntil` (`UserListItem` in
+`shared/src/types/user.ts`); see [that endpoint](#get-apiusers). `toUserResponse`, used by `/me`, login,
+`PATCH` and `POST`, is unchanged (#2219).
+
 ---
 
 ## EPIC-08: Paperless-ngx Document Integration
@@ -11698,6 +11729,7 @@ interface BackupSchedulerStatusResponse {
 | 19  | `GET /api/delete-impact/:entityType/:id` (delete counts for ConfirmDialog) — implemented (#2209) | new endpoint | 1.3 | yes |
 | 20  | `entriesLanguage` on `GET`/`PATCH /api/settings` — implemented (#2215), see [Household Settings](#household-settings) | additive field | 1.9 | no |
 | 21  | `PATCH …/reorder` for budget categories, household item categories, orientations — implemented (#2215); areas implemented (#2218), see [Reference List Reorder](#reference-list-reorder) | new endpoints | 1.9 | yes |
+| 22  | `lockedUntil` on `GET /api/users` (admin callers) — specified (#2219), see [GET /api/users](#get-apiusers) | additive field | 1.12 | yes |
 
 Contract 2a is not in the plan's list of 18; it is the API half of §2.0 #15 ("a grant lists its eligible
 tasks and purchases", linked from the grant page) and is added here so story 4.10 has a contract.
@@ -11705,6 +11737,7 @@ Contracts 20 and 21 are not in the plan's list either; story 1.9 (#2215) added t
 your entries" and for saving a list order atomically (orchestrator decisions 2 and 7 on #2215).
 Contract 19 is not in the plan's list either; story 1.3 (#2209) added it because a DELETE response cannot
 inform a confirmation dialog before the user confirms, and the dialog's counts must match the server.
+Contract 22 is not in the plan's list either; story 1.12 (#2219) needs the lock state for the Users list.
 
 ---
 
@@ -12934,3 +12967,4 @@ in place.
 | 2026-10-18 | EPIC-21 contract 9; `GET /api/paperless/status` | #2217 design. (1) Contract 9 was planned as `GET /api/integrations/status` with a `probe` parameter and `reachable` fields, and listed a `diary.draftRetentionDays` card that the UX spec does not have. (2) Drift: `GET /api/paperless/status` returns `paperlessUrl` and `filterTag`, which the section never listed, and its probe had no time limit. | (1) Decision change (owner decisions 1 to 4 on #2217): contract 9 is `GET /api/settings/integrations`, config only, admin only, typed `IntegrationsStatusResponse` with per-card `env` lists; reachability stays on `GET /api/paperless/status`. (2) The two fields are documented and the probe is capped at 5 s (implemented by #2217). Also recorded: the effective photo upload limit is `min(PHOTO_MAX_FILE_SIZE_MB, 50)` MiB. |
 | 2026-10-18 | EPIC-21 contract 9 (`redirectUri`, `davUrl`, URL rules); DAV token management (`GET /api/users/me/dav/token`); `GET /api/paperless/status` (`paperlessUrl`) | #2217 spec review (escalations D8 and DAV). Contract 9 called `redirectUri` "the exact value sent to the provider", which would carry any `user:pass@` from `EXTERNAL_URL`; `paperlessUrl` was returned to every member unreduced; and Account's calendar card, which every user sees, built the DAV address from the browser origin while the admin-only integrations endpoint built it on the server. | Decision: one helper (`publicUrlWithoutCredentials`, `buildDavUrl`) for every URL shown to a browser; `redirectUri` is the value sent to the provider without embedded credentials; `paperlessUrl` is stripped (in scope for #2217); `GET /api/users/me/dav/token` gains `davUrl` for all signed-in users, built by the same helper. |
 | 2026-10-19 | Area Endpoints (`GET`, `POST`, `PATCH /:id`, new `PATCH /reorder`, `DELETE`); EPIC-21 contracts 6, 10, 11, 19, 21; Reference List Reorder; Error Codes (`REORDER_SET_MISMATCH`) | #2218 design (P1.11 Areas index). (1) Contract 10 specified `counts` with a server `subtree` block; the UX needs per-area direct counts with open/total and a latest photo date, rolled up client-side. (2) `POST` defaulted `sortOrder` to 0, so a new area landed first among equal siblings; a `PATCH` that only changed `parentId` kept the old `sort_order` and skipped the sibling-name check. (3) `DELETE` returned `204` with no Undo. (4) Contract 6's `area` target still named Settings › Manage. (5) Contracts 20 and 21 still read "specified" after #2215 merged. | (1) Decision change: direct counts only (`AreaCounts`), `include` enum `counts`, photos in the Photos page scope; blocked counts from the client roll-up; contract 19 unchanged (A5). (2) Decision change: create and move append (`MAX(sort_order) + 1` among the target siblings); the sibling-name check runs on a move too (bug fix in #2218). New `PATCH /api/areas/reorder` scoped to one sibling group. (3) `DELETE` answers `200 { undo }`; `UNDO_SUBJECT_TYPES` gains `area`; new restore snapshot kind with its 409 cases. (4) Now `routeUrl('areas')` until route `area` exists. (5) Marked implemented. |
+| 2026-10-19 | `GET /api/users`, User Response Shape, `POST /api/users/:id/unlock`, EPIC-21 contracts table | #2219 (P1.12) shows locked accounts on Settings › Users, but no endpoint exposed lock state. The `GET /api/users` example also omitted `updatedAt`, which `toUserResponse` emits on every user object. | Contract change (additive, role-dependent): `lockedUntil` for admin callers only (`UserListItem`); members get no key; `UserResponse` unchanged. Contract 22 added. Unlock note: the counter survives an expired lock. Example gained `updatedAt`. |
