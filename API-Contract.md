@@ -7097,7 +7097,7 @@ All error codes are defined as an `ErrorCode` string literal union type in `@cor
 | `INVOICE_NOT_QUOTATION`             | 409         | Invoice is not a quotation        | `POST /api/invoices/:invoiceId/convert-quotation` on an invoice whose status is not `quotation` (Story #2107)                                                                                                                                       |
 | `INVALID_METADATA`                  | 400         | Invalid diary metadata            | Diary entry `metadata` fails the per-entry-type shape rules (e.g. `daily_log` weather, signatures)                                                                                                                                                  |
 | `INVALID_ENTRY_TYPE`                | 400         | Invalid diary entry type          | Creating a diary entry with a non-manual (automatic-only) entry type                                                                                                                                                                                |
-| `IMMUTABLE_ENTRY`                   | 403         | Diary entry is immutable          | Updating an automatic entry or a saved diary entry with signatures, mutating a photo (upload, update, delete, reorder, annotation save/clear) on a saved diary entry with signatures (drafts stay editable, #2124), or promoting an automatic entry |
+| `IMMUTABLE_ENTRY`                   | 403         | Diary entry is immutable          | Updating an automatic entry or a saved diary entry with signatures, mutating a photo (upload, update, delete, reorder, annotation save/clear) on a saved diary entry with signatures (drafts stay editable, #2124), uploading a photo to an automatic diary entry (#2220), or promoting an automatic entry |
 | `ALREADY_SAVED`                     | 400         | Diary entry already saved         | Promoting a diary entry whose status is already `saved`                                                                                                                                                                                             |
 | `PAYLOAD_TOO_LARGE`                 | 413         | Payload too large                 | Photo upload exceeds `PHOTO_MAX_FILE_SIZE_MB`, or Fastify body/multipart limits are exceeded                                                                                                                                                        |
 | `BACKUP_IN_PROGRESS`                | 409         | Backup/restore running            | Another backup or restore is already in progress                                                                                                                                                                                                    |
@@ -10489,6 +10489,10 @@ type DiaryEntryType =
 
 `POST`, `PATCH` and `PATCH /promote` validate `metadata` per entry type, for drafts and saved entries alike. Every failure returns `400 INVALID_METADATA`. The per-type shapes are documented on the Schema page (`diary_entries.metadata` JSON shapes).
 
+**Work times** (`workStart` / `workEnd` on `daily_log` and, from #2220, `site_visit`): each an `HH:mm` string or `null`; when both are set, `workEnd` must be strictly after `workStart`. Messages name the type (`site_visit workEnd must be strictly after workStart`).
+
+**Type change** (#2220): when a draft's `entryType` changes, metadata keys the new type does not know are dropped before validation (key lists in [contract 5](#5-diary-entry-rules--specified-2220-story-21-)).
+
 **Signatures** (`metadata.signatures` on `daily_log`, `site_visit` and `issue`) — `DiarySignatureEntry[] | null`, each `{ signerName, signerType, signatureDataUrl, signedAt? }`:
 
 | Rule               | Constraint                                                                                                                                                                                                                                                |
@@ -10610,23 +10614,62 @@ Create a new manual diary entry, either as a fully-validated saved entry or as a
 
 | Field       | Type   | Required                | Description                                                                                                                                    |
 | ----------- | ------ | ----------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
-| `entryType` | string | Yes                     | Must be a manual type: `daily_log`, `site_visit`, `delivery`, `issue`, `general_note`. Immutable after creation.                               |
+| `entryType` | string | Yes                     | Must be a manual type: `daily_log`, `site_visit`, `delivery`, `issue`, `general_note`. Changeable while the entry is a draft (`PATCH`, #2220). |
 | `status`    | string | No (default: `'saved'`) | `'draft'` for an in-progress entry with relaxed validation. `'saved'` (or omitted) for full validation.                                        |
-| `entryDate` | string | Yes when `status=saved` | ISO 8601 date (YYYY-MM-DD). Optional for drafts; the server defaults to today.                                                                 |
-| `title`     | string | No                      | Optional short title.                                                                                                                          |
-| `body`      | string | Yes when `status=saved` | Free-text content. Optional/empty for drafts.                                                                                                  |
+| `entryDate` | string | Yes when `status=saved` | ISO 8601 date (YYYY-MM-DD), a real calendar date wherever supplied (drafts too, #2220). Optional for drafts; the server defaults to today. |
+| `title`     | string | No                      | Optional short title, stored trimmed; blank is stored as `null`.                                                                               |
+| `body`      | string | No                      | Free-text content, stored trimmed; omitted is `''`. A saved entry needs a title, text or a photo; a new entry has no photos, so title or text (#2220). |
 | `metadata`  | object | No                      | Type-specific structured fields. Shape validation (enum values, types) is always enforced; required-field presence is not enforced for drafts. |
 
-**Response** (201 Created): `DiaryEntryDetail` — note that `status` echoes back as `'draft'` or `'saved'`.
+**Response** (201 Created): `DiaryEntryDetail` — note that `status` echoes back as `'draft'` or `'saved'`. `createdBy` is always the signed-in user; a `createdBy` in the request is stripped.
 
 **Error responses:**
 
 | Status | Code                 | When                                                                                  |
 | ------ | -------------------- | ------------------------------------------------------------------------------------- |
 | 400    | `VALIDATION_ERROR`   | Missing required fields (saved only), invalid field values, or invalid `status`       |
+| 400    | `VALIDATION_ERROR`   | Saved entry with no non-blank title and no non-blank body; `details.fields = ["title", "body", "photos"]` (#2220) |
+| 400    | `VALIDATION_ERROR`   | `entryDate` not a real calendar date `YYYY-MM-DD`; `details.field = "entryDate"` (#2220) |
 | 400    | `INVALID_METADATA`   | Metadata shape does not match schema for the entry type (applies to drafts and saved) |
 | 400    | `INVALID_ENTRY_TYPE` | Entry type is an automatic type (not manual)                                          |
 | 413    | `PAYLOAD_TOO_LARGE`  | Request body exceeds 1 MiB (see Diary Metadata Validation)                            |
+
+---
+
+#### `GET /api/diary-entries/lookup`
+
+Finds manual entries that already use a date and title (#2220, [contract 5](#5-diary-entry-rules--specified-2220-story-21-)). The capture screen calls it once date and title are set and offers "Add to that entry instead". Registered before `/:id`.
+
+**Auth required**: Yes (any signed-in user; drafts of every household member are included, as in the timeline, ADR-022 §5)
+
+**Query parameters:**
+
+| Parameter   | Type   | Required | Description |
+| ----------- | ------ | -------- | ----------- |
+| `entryDate` | string | Yes      | A real calendar date `YYYY-MM-DD` |
+| `title`     | string | Yes      | At most 1000 characters; must not be blank after trimming or fold to an empty string |
+| `excludeId` | string | No       | An entry id left out of the result (the capture screen's own draft) |
+
+**Matching:** manual entries only (`is_automatic = 0`), drafts and saved, with `entry_date` equal to `entryDate` and a non-null title whose `fold(trim(title))` equals the fold of the trimmed `title` parameter. `fold` is the contract 6 fold (case, accents, `ß`/`ss` and the German letter pairs `ae`/`oe`/`ue` ignored); the comparison is equality, never substring, with bound parameters. Ordered `created_at DESC, id DESC`, at most 5.
+
+**Response** (200 OK): `DiaryEntryLookupResponse` (`shared/src/types/diary.ts`); an empty list when nothing matches.
+
+```json
+{
+  "matches": [
+    { "id": "de-7f3a", "entryType": "daily_log", "title": "Formwork check", "status": "draft", "photoCount": 2 }
+  ]
+}
+```
+
+**Error responses:**
+
+| Status | Code               | When |
+| ------ | ------------------ | ---- |
+| 400    | `VALIDATION_ERROR` | `entryDate` missing or not a real calendar date (`details.field = "entryDate"`) |
+| 400    | `VALIDATION_ERROR` | `title` missing, blank after trimming, folding to an empty string, or longer than 1000 characters (`details.field = "title"`, or the schema error) |
+
+Unknown query parameters are stripped, not rejected.
 
 ---
 
@@ -10648,14 +10691,16 @@ Get a single diary entry by ID.
 
 #### `PATCH /api/diary-entries/:id`
 
-Update a manual diary entry. Automatic entries cannot be updated. The `entryType` and `status` are immutable on this endpoint — use `PATCH /api/diary-entries/:id/promote` to transition a draft to saved.
+Update a manual diary entry. Automatic entries cannot be updated. `status` is immutable on this endpoint — use `PATCH /api/diary-entries/:id/promote` to transition a draft to saved. `entryType` can change while the entry is a draft (#2220). `createdBy` never changes. Any signed-in household member may update any manual entry.
 
 **Auth required**: Yes
 
 **Validation behaviour:**
 
 - If the entry is currently `status === 'draft'`, validation is relaxed (same rules as `POST` with `status='draft'`).
-- If the entry is `status === 'saved'`, full validation applies (body must be non-empty if provided, type-specific metadata still validated).
+- If the entry is `status === 'saved'`, full validation applies: after the update the entry needs a non-blank title, a non-blank body or at least one photo (#2220), and type-specific metadata is still validated. `body: ''` is allowed when a title or photo remains.
+- `body: ''` is stored as `''` on drafts and saved entries alike (before #2220 an empty `body` was ignored on a draft). `title` is stored trimmed; blank is `null`.
+- `entryType` (drafts only): metadata keys unknown to the new type are dropped, then the result is validated for the new type; `general_note` ends with `metadata: null`.
 
 **Request body:**
 
@@ -10674,20 +10719,24 @@ Update a manual diary entry. Automatic entries cannot be updated. The `entryType
 
 | Field       | Type   | Required | Description                                          |
 | ----------- | ------ | -------- | ---------------------------------------------------- |
-| `entryDate` | string | No       | ISO 8601 date (YYYY-MM-DD)                           |
+| `entryType` | string | No       | A manual type; accepted only while the entry is a draft (#2220) |
+| `entryDate` | string | No       | ISO 8601 date (YYYY-MM-DD), a real calendar date     |
 | `title`     | string | No       | Short title (set to `null` to clear)                 |
 | `body`      | string | No       | Free-text content                                    |
 | `metadata`  | object | No       | Type-specific structured fields (validated per type) |
 
-**Response** (200 OK): `DiaryEntryDetail`. When the call changed an issue entry's `metadata.resolutionStatus`, the body also carries a top-level `undo` token ([contract 11](#11-status-undo-by-snapshot--implemented-2209-story-13-)).
+**Response** (200 OK): `DiaryEntryDetail`. When the call changed an issue entry's `metadata.resolutionStatus`, the body also carries a top-level `undo` token ([contract 11](#11-status-undo-by-snapshot--implemented-2209-story-13-)), never when the request carries `entryType` (#2220: a type change drops `resolutionStatus`, and the status snapshot cannot restore the type).
 
 **Error responses:**
 
 | Status | Code                | When                                                                                   |
 | ------ | ------------------- | -------------------------------------------------------------------------------------- |
-| 400    | `VALIDATION_ERROR`  | Invalid field values                                                                   |
-| 400    | `INVALID_METADATA`  | Metadata does not match schema for the entry type                                      |
-| 403    | `IMMUTABLE_ENTRY`   | Automatic entry, or saved entry with signatures (a signed draft stays editable, #2124) |
+| 400    | `VALIDATION_ERROR`  | Invalid field values (including an automatic `entryType`, schema enum)                 |
+| 400    | `VALIDATION_ERROR`  | `entryType` sent for a saved entry, even the stored type; `details.field = "entryType"` (#2220) |
+| 400    | `VALIDATION_ERROR`  | Saved entry left with no title, no text and no photo; `details.fields = ["title", "body", "photos"]` (#2220) |
+| 400    | `VALIDATION_ERROR`  | `entryDate` not a real calendar date; `details.field = "entryDate"` (#2220)             |
+| 400    | `INVALID_METADATA`  | Metadata does not match schema for the (new) entry type                                |
+| 403    | `IMMUTABLE_ENTRY`   | Automatic entry, or saved entry with signatures (a signed draft stays editable, #2124); checked before the 400s |
 | 404    | `NOT_FOUND`         | Diary entry does not exist                                                             |
 | 413    | `PAYLOAD_TOO_LARGE` | Request body exceeds 1 MiB (see Diary Metadata Validation)                             |
 
@@ -10720,7 +10769,7 @@ Promote a draft to a saved entry. Optionally accepts final field overrides that 
 | ----------- | ------ | -------- | ----------------------------------------------------------------------------------- |
 | `entryDate` | string | No       | Final value to set before promotion; falls back to the draft's current `entryDate`. |
 | `title`     | string | No       | Final value (or `null` to clear).                                                   |
-| `body`      | string | No       | Final value; required to be non-empty after merge (else `VALIDATION_ERROR`).        |
+| `body`      | string | No       | Final value. After merge the entry needs a non-blank title, text or a photo (#2220). |
 | `metadata`  | object | No       | Final value; type-specific required fields must be present after merge.             |
 
 **Response** (200 OK): `DiaryEntryDetail` with `status: 'saved'`.
@@ -10729,7 +10778,7 @@ Promote a draft to a saved entry. Optionally accepts final field overrides that 
 
 | Status | Code                | When                                                                                                                            |
 | ------ | ------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
-| 400    | `VALIDATION_ERROR`  | Saved-entry validation fails (empty body, missing entryDate, missing type-specific required fields). The entry remains a draft. |
+| 400    | `VALIDATION_ERROR`  | Saved-entry validation fails: no title, text or photo (`details.fields = ["title", "body", "photos"]`), missing or invalid entryDate (`details.field = "entryDate"`), missing type-specific required fields. The entry remains a draft. |
 | 400    | `INVALID_METADATA`  | Metadata shape does not match schema. The entry remains a draft.                                                                |
 | 400    | `ALREADY_SAVED`     | The entry is already `status: 'saved'` — promote is a no-op.                                                                    |
 | 403    | `IMMUTABLE_ENTRY`   | Cannot promote an automatic entry.                                                                                              |
@@ -10782,9 +10831,12 @@ No new endpoints are needed for diary photo management. Cross-entry browsing by 
 
 **Signature lock on photos (#2124, #2125):** every photo mutation above (upload, `PATCH /:id`, delete, reorder, annotation `PUT`/`DELETE`) returns `403 IMMUTABLE_ENTRY` when the photo's entity is a diary entry that is **saved with at least one signature**. Photos on a signed **draft** can still be uploaded, deleted, annotated, re-captioned and reordered. Photos on unsigned entries and non-diary entities are unaffected. `GET` endpoints are never blocked, and deleting the whole diary entry still removes its photos.
 
+**Upload target (#2220):** an upload also requires an existing manual entry: `404 NOT_FOUND` for a missing entry, `403 IMMUTABLE_ENTRY` for an automatic one. The other photo mutations are unchanged, so photos that already sit on a missing or automatic entry stay manageable and deletable.
+
 | Status | Code              | When                                                                           |
 | ------ | ----------------- | ------------------------------------------------------------------------------ |
-| 403    | `IMMUTABLE_ENTRY` | Photo mutation on a diary entry that is saved with signatures (drafts allowed) |
+| 403    | `IMMUTABLE_ENTRY` | Photo mutation on a diary entry that is saved with signatures (drafts allowed); upload to an automatic entry (#2220) |
+| 404    | `NOT_FOUND`       | Upload to a diary entry id that does not exist (#2220)                         |
 
 ### Automatic System Event Creation (Internal)
 
@@ -10861,7 +10913,7 @@ Upload a photo and attach it to an entity. The server auto-rotates the image fro
 | `orientationId` | string | No       | Orientation id                                                                                  |
 | `file`          | blob   | Yes      | The image. MIME type one of `image/jpeg`, `image/png`, `image/webp`, `image/heic`, `image/heif` |
 
-By design the server does not check that `entityType`/`entityId` name an existing entity; only their lengths are validated. New photos get `sortOrder: 0`, and `takenAt` is always `null` (EXIF capture dates are not extracted).
+For `entityType = 'diary_entry'` the target must be an existing **manual** diary entry that is not signature-locked (#2220): a missing entry returns `404 NOT_FOUND`, an automatic entry `403 IMMUTABLE_ENTRY`. Other entity types are free-form and not checked (no table backs them); only their lengths are validated. New photos get `sortOrder: 0`, and `takenAt` is always `null` (EXIF capture dates are not extracted).
 
 **Success:** `201 Created`
 
@@ -10875,7 +10927,8 @@ By design the server does not check that `entityType`/`entityId` name an existin
 | ------ | ------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | 401    | `UNAUTHORIZED`      | No active session                                                                                                                                                    |
 | 400    | `VALIDATION_ERROR`  | No `file` part; `entityType`/`entityId` missing or empty; or `entityType` longer than 50 chars or `entityId` longer than 36 chars ("Invalid entityType or entityId") |
-| 403    | `IMMUTABLE_ENTRY`   | `entityType` is `diary_entry` and the entry is saved with signatures (drafts allowed)                                                                                |
+| 404    | `NOT_FOUND`         | `entityType` is `diary_entry` and no diary entry has `entityId` (#2220)                                                                                              |
+| 403    | `IMMUTABLE_ENTRY`   | `entityType` is `diary_entry` and the entry is automatic (#2220, "Automatic diary entries cannot be modified"), or saved with signatures (drafts allowed)        |
 | 413    | `PAYLOAD_TOO_LARGE` | The file exceeds `PHOTO_MAX_FILE_SIZE_MB` (the multipart parser hard-caps at 50 MB)                                                                                  |
 | 400    | `VALIDATION_ERROR`  | MIME type not allowed, then `areaId` names no area ("Area not found"), then `orientationId` names no orientation ("Orientation not found")                           |
 
@@ -11690,7 +11743,7 @@ interface BackupSchedulerStatusResponse {
 
 ## EPIC-21 (UX restructure): Planned contracts
 
-> **Status: Planned — EPIC-21 (UX restructure, [#2190](https://github.com/steilerDev/cornerstone/issues/2190)). Only the entries marked "Implemented" (4, 6, 11, 19) exist; the rest do not exist yet.** Each entry
+> **Status: Planned — EPIC-21 (UX restructure, [#2190](https://github.com/steilerDev/cornerstone/issues/2190)). Only the entries marked "Implemented" (4, 6, 9, 11, 19, 20, 21, 22 and the list-count part of 10) exist; entries marked "Specified" are designed for a story in progress; the rest do not exist yet.** Each entry
 > is replaced by its final, implemented specification in the story that ships it (and the "Planned" marker
 > removed). Story ids are the plan's ids (`plan/restructure`); the matching GitHub issue numbers are on
 > the EPIC-21 epic. Design records: [ADR-038](ADR-038-Information-Architecture-v2) (routes, navigation),
@@ -11712,7 +11765,7 @@ interface BackupSchedulerStatusResponse {
 | 2a  | `PUT /api/subsidy-programs/:id/items` (grant-side linking)       | new endpoint      | 4.10              | yes |
 | 3   | `POST /api/schedule` with `overrides`                            | additive request  | 5.3               | yes |
 | 4   | Timeline and work-item lists: `isLate`, planned vs projected dates | additive fields + engine semantics | 0.8 | yes |
-| 5   | Diary entry rules                                                | changed validation + new lookup | 2.1 | yes |
+| 5   | Diary entry rules — specified (#2220), see [Diary Endpoints](#diary-endpoints) | changed validation + new lookup | 2.1 | yes |
 | 6   | `GET /api/search` (command search) — implemented (#2210)         | new endpoint      | 1.4               | yes |
 | 7   | `PATCH /api/photos/tags` (bulk area/orientation tags)            | new endpoint      | 2.7               | yes |
 | 8   | Companies list fields on `GET /api/vendors` (1.7 part specified, #2213) | additive fields | 1.7, 4.12 | yes |
@@ -11978,22 +12031,25 @@ they were included through the today date that the reschedule stored.
 
 ---
 
-### 5. Diary entry rules — Planned (story 2.1) 🔒
+### 5. Diary entry rules — Specified (#2220, story 2.1) 🔒
 
 Changes to `POST /api/diary-entries`, `PATCH /api/diary-entries/:id` and
-`PATCH /api/diary-entries/:id/promote` (ADR-020, ADR-022):
+`PATCH /api/diary-entries/:id/promote`, plus the new `GET /api/diary-entries/lookup` (ADR-020, ADR-022;
+ADR-022 §7 is superseded, see its Deviation Log). No schema change, no migration. The endpoint sections
+under [Diary Endpoints](#diary-endpoints) carry the field-level detail.
 
-| Rule | Contract change |
+| Rule | Contract |
 | --- | --- |
-| **Type changeable until saved** | `PATCH /api/diary-entries/:id` accepts `entryType` (a manual type) while `status = 'draft'`. On a saved entry it returns `400 VALIDATION_ERROR` (`details.field = "entryType"`). Type-specific metadata keys that the new type does not know are dropped on change. |
-| **An entry saves with a title alone (§2.0 #21)** | A saved entry (create with `status: 'saved'`, or promote) needs **at least one of** a non-blank `title`, a non-blank `body`, or one photo. `body` may be omitted or empty (stored as `''`, the column is `NOT NULL`). Supersedes the plan's narrower "text optional with photos". Type-specific required metadata is unchanged. |
-| **Draft on first content** | Unchanged API (`status: 'draft'`); the capture screen creates the draft on the first photo or character (client rule). |
-| **Same-date-and-title lookup** | New `GET /api/diary-entries/lookup?entryDate=YYYY-MM-DD&title=<text>` → `200 { "matches": [{ "id", "entryType", "title", "status", "photoCount" }] }` (manual entries only, drafts included, title compared case- and umlaut-folded as in contract 6, max 5). Powers "Add to that entry instead". `400 VALIDATION_ERROR` for a missing/invalid parameter. |
-| **Editable entry date** | Unchanged: `entryDate` is accepted on update for manual entries, including saved ones that are not signature-locked. |
-| **Site visit Start and End (§2.0 #10)** | `site_visit` metadata accepts `workStart` / `workEnd` (`HH:MM`, as `daily_log` today); the duration is derived, never stored. |
+| **Type changeable until saved** | `PATCH /api/diary-entries/:id` accepts `entryType` (manual types only; an automatic type fails the schema enum, `400 VALIDATION_ERROR`) while `status = 'draft'`. On a saved entry, any `entryType`, even the stored one, returns `400 VALIDATION_ERROR` with `details.field = "entryType"`. The `403 IMMUTABLE_ENTRY` locks (automatic entry, saved signed entry) are checked first. On a type change, metadata keys that the new type does not know are dropped, and the result is validated for the new type (`400 INVALID_METADATA`). Known keys: `daily_log` `weather`, `temperatureCelsius`, `workersOnSite`, `vendorId`, `workStart`, `workEnd`, `signatures`; `site_visit` `inspectorName`, `outcome`, `workStart`, `workEnd`, `signatures`; `delivery` `vendor`, `materials`, `deliveryConfirmed`; `issue` `severity`, `resolutionStatus`, `signatures`; `general_note` none, so the result is `metadata: null`. An empty result is stored as SQL `NULL`. A PATCH that carries `entryType` never returns an `undo` token. `created_by` is unchanged. |
+| **An entry saves with a title, text or a photo (§2.0 #21)** | A saved entry (create with `status` `saved` or omitted, PATCH of a saved entry, promote) needs **at least one of** a non-blank `title`, a non-blank `body`, or one photo, else `400 VALIDATION_ERROR` with `details.fields = ["title", "body", "photos"]`. A new entry has no photos, so create needs a title or text. Checked on entry writes only: deleting a photo is never blocked by it. `body` may be omitted or `''` (stored as `''`; the column is `NOT NULL`). `title` is stored trimmed, and a blank title is stored as `NULL`. Type-specific required metadata on promote is unchanged. |
+| **Draft on first content** | Unchanged API (`status: 'draft'`). The capture screen creates the draft on the first character or photo (client rule, #2221). The server keeps accepting content-free drafts: the photo-first path needs the entry id before the upload. |
+| **Same-date-and-title lookup** | New [`GET /api/diary-entries/lookup`](#get-apidiary-entrieslookup): manual entries (drafts and saved) on the same `entryDate` whose folded, trimmed title equals the folded, trimmed `title` parameter (the `fold` of contract 6; equality, not substring), optionally leaving out `excludeId`, newest first, at most 5. Powers "Add to that entry instead". |
+| **Editable entry date** | `entryDate` is accepted on update for manual entries, including saved ones that are not signature-locked. Wherever it is supplied (POST draft or saved, PATCH, promote) it must be a real calendar date `YYYY-MM-DD`, else `400 VALIDATION_ERROR` with `details.field = "entryDate"`. Photo dates follow the entry: the spot endpoints date every diary photo by `diary_entries.entry_date`, and no per-photo date is stored (`photos.taken_at` is always `NULL`). |
+| **Site visit Start and End (§2.0 #10)** | `site_visit` metadata accepts `workStart` / `workEnd` with the `daily_log` rules (`HH:mm` string or `null`, end strictly after start, `400 INVALID_METADATA`). The duration is derived, never stored. |
+| **Authorisation** | Session required on every diary endpoint (`401`). `createdBy` is always the signed-in user at creation (a client-sent `createdBy` is stripped by the schema) and is never changed by PATCH, a type change or promote. Any signed-in household member (admin or member) may edit any manual entry: the household-shared model of ADR-022 §5 is kept. Automatic entries and saved signed entries stay locked (`403 IMMUTABLE_ENTRY`). Photo uploads to a diary entry require an existing manual entry (`404 NOT_FOUND` / `403 IMMUTABLE_ENTRY`, see [`POST /api/photos`](#post-apiphotos)). |
 
-**Errors:** existing (`403 IMMUTABLE_ENTRY` for locked or automatic entries, `409 ALREADY_SAVED`), plus
-the `400` cases above.
+**Errors:** existing (`403 IMMUTABLE_ENTRY` for locked or automatic entries, `400 ALREADY_SAVED` on promoting
+a saved entry), plus the `400` cases above. No new error code.
 
 ---
 
@@ -12968,3 +13024,4 @@ in place.
 | 2026-10-18 | EPIC-21 contract 9 (`redirectUri`, `davUrl`, URL rules); DAV token management (`GET /api/users/me/dav/token`); `GET /api/paperless/status` (`paperlessUrl`) | #2217 spec review (escalations D8 and DAV). Contract 9 called `redirectUri` "the exact value sent to the provider", which would carry any `user:pass@` from `EXTERNAL_URL`; `paperlessUrl` was returned to every member unreduced; and Account's calendar card, which every user sees, built the DAV address from the browser origin while the admin-only integrations endpoint built it on the server. | Decision: one helper (`publicUrlWithoutCredentials`, `buildDavUrl`) for every URL shown to a browser; `redirectUri` is the value sent to the provider without embedded credentials; `paperlessUrl` is stripped (in scope for #2217); `GET /api/users/me/dav/token` gains `davUrl` for all signed-in users, built by the same helper. |
 | 2026-10-19 | Area Endpoints (`GET`, `POST`, `PATCH /:id`, new `PATCH /reorder`, `DELETE`); EPIC-21 contracts 6, 10, 11, 19, 21; Reference List Reorder; Error Codes (`REORDER_SET_MISMATCH`) | #2218 design (P1.11 Areas index). (1) Contract 10 specified `counts` with a server `subtree` block; the UX needs per-area direct counts with open/total and a latest photo date, rolled up client-side. (2) `POST` defaulted `sortOrder` to 0, so a new area landed first among equal siblings; a `PATCH` that only changed `parentId` kept the old `sort_order` and skipped the sibling-name check. (3) `DELETE` returned `204` with no Undo. (4) Contract 6's `area` target still named Settings › Manage. (5) Contracts 20 and 21 still read "specified" after #2215 merged. | (1) Decision change: direct counts only (`AreaCounts`), `include` enum `counts`, photos in the Photos page scope; blocked counts from the client roll-up; contract 19 unchanged (A5). (2) Decision change: create and move append (`MAX(sort_order) + 1` among the target siblings); the sibling-name check runs on a move too (bug fix in #2218). New `PATCH /api/areas/reorder` scoped to one sibling group. (3) `DELETE` answers `200 { undo }`; `UNDO_SUBJECT_TYPES` gains `area`; new restore snapshot kind with its 409 cases. (4) Now `routeUrl('areas')` until route `area` exists. (5) Marked implemented. |
 | 2026-10-19 | `GET /api/users`, User Response Shape, `POST /api/users/:id/unlock`, EPIC-21 contracts table | #2219 (P1.12) shows locked accounts on Settings › Users, but no endpoint exposed lock state. The `GET /api/users` example also omitted `updatedAt`, which `toUserResponse` emits on every user object. | Contract change (additive, role-dependent): `lockedUntil` for admin callers only (`UserListItem`); members get no key; `UserResponse` unchanged. Contract 22 added. Unlock note: the counter survives an expired lock. Example gained `updatedAt`. |
+| 2026-10-19 | EPIC-21 contract 5 (rewritten, specified); contracts overview (intro list, row 5); Diary Metadata Validation; `POST`, `PATCH /:id`, `PATCH /:id/promote` and new `GET /api/diary-entries/lookup`; `POST /api/photos`; Photo Attachments for Diary Entries; Error Codes (`IMMUTABLE_ENTRY`) | #2220 design (P2.1). (1) Contract 5's errors line said `409 ALREADY_SAVED`; `AlreadySavedError` is 400, as the promote section and the Error Codes table already said (a drafting error in contract 5). (2) Decision change: a draft's type can change (ADR-022 §7 superseded); a saved entry needs a title, text or a photo instead of a body; `entryDate` is validated on every write; titles are stored trimmed; `site_visit` gains `workStart`/`workEnd`; a type change issues no Undo token. (3) New lookup endpoint with `excludeId`. (4) `POST /api/photos` accepted uploads to a missing or automatic diary entry (orphan photo rows and files; automatic entries are otherwise immutable). (5) The overview intro still listed only 4, 6, 11 and 19 as implemented. | (1) Corrected to `400 ALREADY_SAVED`. (2)–(3) Contract 5 and the endpoint sections rewritten. (4) Upload now requires an existing manual entry for `diary_entry` (`404 NOT_FOUND` / `403 IMMUTABLE_ENTRY`); other entity types stay unchecked. (5) Intro list updated. |
