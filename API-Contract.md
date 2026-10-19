@@ -10491,7 +10491,7 @@ type DiaryEntryType =
 
 **Work times** (`workStart` / `workEnd` on `daily_log` and, from #2220, `site_visit`): each an `HH:mm` string or `null`; when both are set, `workEnd` must be strictly after `workStart`. Messages name the type (`site_visit workEnd must be strictly after workStart`).
 
-**Type change** (#2220): when a draft's `entryType` changes, metadata keys the new type does not know are dropped before validation (key lists in [contract 5](#5-diary-entry-rules--specified-2220-story-21-)).
+**Type change** (#2220): when a draft's `entryType` changes, metadata keys the new type does not know are dropped before validation (key lists in [contract 5](#5-diary-entry-rules--implemented-2220-story-21-)).
 
 **Signatures** (`metadata.signatures` on `daily_log`, `site_visit` and `issue`) — `DiarySignatureEntry[] | null`, each `{ signerName, signerType, signatureDataUrl, signedAt? }`:
 
@@ -10638,7 +10638,7 @@ Create a new manual diary entry, either as a fully-validated saved entry or as a
 
 #### `GET /api/diary-entries/lookup`
 
-Finds manual entries that already use a date and title (#2220, [contract 5](#5-diary-entry-rules--specified-2220-story-21-)). The capture screen calls it once date and title are set and offers "Add to that entry instead". Registered before `/:id`.
+Finds manual entries that already use a date and title (#2220, [contract 5](#5-diary-entry-rules--implemented-2220-story-21-)). The capture screen calls it once date and title are set and offers "Add to that entry instead". Registered before `/:id`.
 
 **Auth required**: Yes (any signed-in user; drafts of every household member are included, as in the timeline, ADR-022 §5)
 
@@ -11743,7 +11743,7 @@ interface BackupSchedulerStatusResponse {
 
 ## EPIC-21 (UX restructure): Planned contracts
 
-> **Status: Planned — EPIC-21 (UX restructure, [#2190](https://github.com/steilerDev/cornerstone/issues/2190)). Only the entries marked "Implemented" (4, 6, 9, 11, 19, 20, 21, 22 and the list-count part of 10) exist; entries marked "Specified" are designed for a story in progress; the rest do not exist yet.** Each entry
+> **Status: Planned — EPIC-21 (UX restructure, [#2190](https://github.com/steilerDev/cornerstone/issues/2190)). Only the entries marked "Implemented" (4, 5, 6, 9, 11, 19, 20, 21, 22 and the list-count part of 10) exist; entries marked "Specified" are designed for a story in progress; the rest do not exist yet.** Each entry
 > is replaced by its final, implemented specification in the story that ships it (and the "Planned" marker
 > removed). Story ids are the plan's ids (`plan/restructure`); the matching GitHub issue numbers are on
 > the EPIC-21 epic. Design records: [ADR-038](ADR-038-Information-Architecture-v2) (routes, navigation),
@@ -11765,7 +11765,7 @@ interface BackupSchedulerStatusResponse {
 | 2a  | `PUT /api/subsidy-programs/:id/items` (grant-side linking)       | new endpoint      | 4.10              | yes |
 | 3   | `POST /api/schedule` with `overrides`                            | additive request  | 5.3               | yes |
 | 4   | Timeline and work-item lists: `isLate`, planned vs projected dates | additive fields + engine semantics | 0.8 | yes |
-| 5   | Diary entry rules — specified (#2220), see [Diary Endpoints](#diary-endpoints) | changed validation + new lookup | 2.1 | yes |
+| 5   | Diary entry rules — implemented (#2220), see [Diary Endpoints](#diary-endpoints) | changed validation + new lookup | 2.1 | yes |
 | 6   | `GET /api/search` (command search) — implemented (#2210)         | new endpoint      | 1.4               | yes |
 | 7   | `PATCH /api/photos/tags` (bulk area/orientation tags)            | new endpoint      | 2.7               | yes |
 | 8   | Companies list fields on `GET /api/vendors` (1.7 part specified, #2213) | additive fields | 1.7, 4.12 | yes |
@@ -12031,7 +12031,7 @@ they were included through the today date that the reschedule stored.
 
 ---
 
-### 5. Diary entry rules — Specified (#2220, story 2.1) 🔒
+### 5. Diary entry rules — Implemented (#2220, story 2.1) 🔒
 
 Changes to `POST /api/diary-entries`, `PATCH /api/diary-entries/:id` and
 `PATCH /api/diary-entries/:id/promote`, plus the new `GET /api/diary-entries/lookup` (ADR-020, ADR-022;
