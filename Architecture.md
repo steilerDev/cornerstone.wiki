@@ -1192,10 +1192,10 @@ links, reloads, the legacy redirects and the E2E entry points keep working.
     uploaded items, plain text, not a live region). A low-resolution hint (`RapidCamera/resolution.ts`,
     `FULL_RESOLUTION_MIN_PIXELS` = 3264 × 2448, 8 MP) suggests the native camera app. It checks the
     track's `getSettings()` size while live when `window.ImageCapture` is missing (ImageCapture takes
-    full-sensor stills whatever the stream size), and the first stored shot of each camera mount via
-    `createImageBitmap`; an unknown size shows no hint. It shows at most once per mount, never blocks the
-    shutter, and "Not now" sets `cornerstone.capture.lowResDismissed` in sessionStorage for the rest of
-    the browser session.
+    full-sensor stills whatever the stream size), and the first shot of each camera mount via
+    `createImageBitmap` once it is encoded (independent of its store write); an unknown size shows no
+    hint. It shows at most once per mount, never blocks the shutter, and "Not now" sets
+    `cornerstone.capture.lowResDismissed` in sessionStorage for the rest of the browser session.
   - **Server side** is unchanged: uploads go through `POST /api/photos` (Part F target check, #2220), and
     removing an uploaded photo uses the undoable `DELETE /api/photos/:id` (API contract 11).
 - **Shortcuts**:
