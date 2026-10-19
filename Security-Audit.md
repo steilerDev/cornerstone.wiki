@@ -42,6 +42,7 @@ This page documents all security findings for Cornerstone, maintained by the `se
 | [DAV 401 responses missing WWW-Authenticate header](#low-dav-401-responses-missing-www-authenticate-header)                                                          | Low           | Open     | #936              |
 | [Login lockout counter is not reset on lock expiry](#low-login-lockout-counter-is-not-reset-on-lock-expiry) | Low | Accepted | #2219 |
 | [users.dav_token stored in plaintext](#low-usersdav_token-stored-in-plaintext) | Low | Accepted | #936 #2219 |
+| [Capture store keeps unsent photos on the device after sign-out](#low-capture-store-keeps-unsent-photos-on-the-device-after-sign-out) | Low | Accepted | #2221 |
 | [Invoice deposit date fields lack AJV pattern constraint](#informational-invoice-deposit-date-fields-lack-ajv-pattern-constraint)                                    | Informational | Open     | #1406             |
 | [Invoice deposit description lacks AJV maxLength](#informational-invoice-deposit-description-lacks-ajv-maxlength)                                                    | Informational | Open     | #1406             |
 | [GET deposits list endpoint has no response schema](#informational-get-deposits-list-endpoint-has-no-response-schema)                                                | Informational | Open     | #1406             |
@@ -1807,6 +1808,27 @@ Phishing aid: a trusted-domain SSO link that lands the user on an attacker site 
 
 ---
 
+### [LOW] Capture Store Keeps Unsent Photos on the Device After Sign-Out
+
+**OWASP Category**: A04 - Insecure Design (client-side data retention)
+**Severity**: Low
+**Status**: Accepted (by design)
+**Date Found**: 2026-10-19 (PR #2308, story #2221)
+
+**Description**:
+The Capture screen writes every photo to IndexedDB (`cornerstone-capture`, store `shots`) before any network call and uploads in the background. Unsent shots are not deleted on sign-out; they stay on the device until the same user signs in again and they upload (or the user removes or discards them, or their draft entry no longer exists).
+
+**Decision rationale**:
+
+- By design: photos taken on site must not be lost when a session ends, the network drops or the tab closes.
+- Records are scoped to the account (`userId` index, read with `list(userId)`); the provider rebuilds the engine on a user change, so another user signing in on the same device neither sees nor uploads them.
+- Records hold only the blob, filename, MIME type, size, tags and ids (`userId`, `sessionId`, `draftId`). No session token, cookie or credential is stored. Recent-tag ids sit in localStorage per user, draft chip state in sessionStorage; neither is sensitive.
+- Residual: anyone with access to the browser profile of a shared device can read unsent photos from IndexedDB. That is the same trust boundary as the browser cache. A stricter shared-device policy (purge on explicit sign-out) is a product decision, not a vulnerability.
+
+**Affected Files**: `client/src/capture/captureStore.ts`, `client/src/capture/CaptureUploadProvider.tsx`, `client/src/capture/captureEngine.ts`.
+
+---
+
 ## Design Review Phase
 
 _No separate design-phase findings; security was reviewed inline with each implementation PR._
@@ -1872,3 +1894,4 @@ _No separate design-phase findings; security was reviewed inline with each imple
 | 2026-10-10 | EPIC-21 Story #2209 — `POST /api/undo/:token` (128-bit single-use user-bound in-memory token, 30 s, 500-entry cap) and `GET /api/delete-impact/:entityType/:id` (enum whitelist, parameterized counts) (PR #2285) — APPROVED, no findings | security-engineer |
 | 2026-10-11 | EPIC-21 Story #2210 — `GET /api/search` (bound parameters, constant-only `sql.raw`, drafts and automatic diary entries excluded, 3 s Paperless cap with code-only logging) and Paperless filter tag enforced on every read/upload path, failing closed (PR #2286) — APPROVED, no findings | security-engineer |
 | 2026-10-19 | Story #2219 decisions - login lockout counter (accepted, intended) and plaintext `users.dav_token` (accepted) | security-engineer |
+| 2026-10-19 | EPIC-21 Story #2221 - Capture screen (PR #2308): undoable photo delete with `.trash`, IndexedDB capture store (accepted residual), RapidCamera, move-to-entry; one low finding (trash-move failure leaves files) sent for fix | security-engineer |
