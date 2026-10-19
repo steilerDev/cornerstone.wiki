@@ -1038,6 +1038,36 @@ links, reloads, the legacy redirects and the E2E entry points keep working.
   Save or `null` on Cancel; it never navigates. One request at a time (a second resolves `null` at
   once), and a host `Modal` passes `dismissible={!isCreating}` so dialogs never stack under it. It is
   not a screen and adds no route. Without the provider (unit tests) pickers show no create row.
+- **Create a tag from a chip (`TagCreateProvider`, #2221)**: the capture screen's Area and Orientation
+  chips (`TagChips`) open "New area" / "New orientation" in place. `TagCreateProvider` (rendered once by
+  `App.tsx`, beside `CompanyCreateProvider`) exposes `RequestTagCreate(kind, returnFocus) → Promise<{ id,
+  name } | null>` through `TagCreateContext`; pages reach it with `useTagCreate()`, a hook that imports only
+  the context. The provider renders the area or orientation `ObjectForm` with no URL change and never
+  navigates; one request at a time, and a request whose page is left resolves `null`. Because only
+  `App.tsx` imports the provider, `ObjectForm` stays out of the capture page's import closure, so the
+  pattern baseline counts no extra primary button there.
+- **Capture upload engine (`client/src/capture/`, #2221)**: every photo the capture screen takes in
+  (camera, library, native camera app, drop) is written to the browser's IndexedDB **before** any network
+  call, shown at once, and uploaded in the background, so uploads survive leaving the screen, a reload
+  and a crash.
+  - **Store** (`captureStore.ts`): database `cornerstone-capture`, version 1, object store `shots`
+    (`keyPath: 'id'`, index `byUser` on `userId`). Each record holds the blob, its tags and caption,
+    `draftId`, `sessionId`, state and attempts. A store that cannot open (no IndexedDB, private mode,
+    blocked) falls back to an in-memory store with the same interface; a `put` that fails (quota) keeps
+    that item in memory, shown as "Not saved on this device". Records are read per user and records of
+    other users are never touched.
+  - **Engine and queue** (`captureEngine.ts`, `uploadQueue.ts`): at most 3 uploads at once, automatic
+    retries after 2 s, 5 s and 15 s for network and 5xx failures, resumed on the browser's `online`
+    event; a `403` marks the item blocked (signed entry). A record is deleted only after its upload
+    succeeded. Items taken before the draft exists wait with `draftId: null` until the draft is created
+    (`assignDraft`); items from a crashed session are offered back as orphans (adopt into a draft, or
+    discard).
+  - **Provider** (`CaptureUploadProvider`): one instance for the signed-in user, rendered by `App.tsx`
+    around the routes, so uploads continue across pages; pages use `useCaptureUploads()`. It is rebuilt
+    when the user changes, and without a user it exposes an inert API. In-app navigation is never blocked;
+    the capture screen adds a `beforeunload` warning only while memory-only items are pending.
+  - **Server side** is unchanged: uploads go through `POST /api/photos` (Part F target check, #2220), and
+    removing an uploaded photo uses the undoable `DELETE /api/photos/:id` (API contract 11).
 - **Shortcuts**:
   - **Fallback owners**: `useKeyboardShortcuts(shortcuts, { fallback: true })` registers a fallback
     (`ShortcutRegistry.register(id, shortcuts, { fallback })`). Its handler does nothing when a
@@ -1548,3 +1578,4 @@ in place.
 | 2026-10-19 | Frontend Conventions › interim page content; Areas & Trades | #2218 (P1.11). The interim-content paragraph named Project setup's Areas card as the current example; nothing said where areas are managed after EPIC-21. | Paragraph updated (no interim page content left; the card is deleted by #2218). New "Area management" paragraph: Areas index, direct counts with client roll-up, sibling-group reorder, append on create/move, delete Undo. |
 | 2026-10-19 | Construction Diary (Immutability rules) | #2220 (P2.1, API contract 5). Decision change: a draft's entry type can change until it is saved (ADR-022 §7 superseded). The bullet also never said that any household member may edit a manual entry or that its author never changes. | Bullet updated. Source of truth after #2220: `server/src/services/diaryService.ts`. |
 | 2026-10-19 | Undo snapshots and delete impact; Backup & Restore | #2221 design: photo delete becomes undoable (API contract 11 › Photo delete snapshots). Neither paragraph described delete snapshots or a photo trash. | Added the restore-kind snapshots, the `discard` hook and the startup sweep to the Undo bullet, and the `.trash/` exclusion to the backup archive rules. |
+| 2026-10-19 | Frontend Conventions › Dialog routes (new `TagCreateProvider` and capture upload engine bullets) | #2221 (P2.2 capture screen). The page documented no client-side persistence and no in-place tag creation; the capture screen adds an IndexedDB-backed upload engine with an app-wide provider and a second App-root create provider. | Bullets added. Source of truth: `client/src/capture/`, `client/src/objectForms/TagCreateProvider.tsx`. |

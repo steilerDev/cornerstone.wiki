@@ -11076,7 +11076,7 @@ In one transaction, each photo in `photoIds` gets `sortOrder` = its array index 
 
 Delete a photo record. Its storage directory (original, annotated variant, thumbnail) moves to the photo
 trash and is removed when the Undo window ends, unless the delete is undone (#2221, see
-[contract 11 › Photo delete snapshots](#photo-delete-snapshots-restore-kind--specified-2221-story-22-)).
+[contract 11 › Photo delete snapshots](#photo-delete-snapshots-restore-kind--implemented-2221-story-22-)).
 
 **Auth:** any authenticated user.
 
@@ -11779,7 +11779,7 @@ interface BackupSchedulerStatusResponse {
 | 8   | Companies list fields on `GET /api/vendors` (1.7 part specified, #2213) | additive fields | 1.7, 4.12 | yes |
 | 9   | `GET /api/settings/integrations` (admin) — implemented (#2217)    | new endpoint      | 1.10              | yes |
 | 10  | Area counts (1.11 part implemented, #2218) and `GET /api/areas/:id/summary` | additive + new | 1.11, 5.7 | yes |
-| 11  | Status Undo by snapshot (`undo` token, `POST /api/undo/:token`) — implemented (#2209); area delete Undo implemented (#2218); photo delete Undo specified (#2221) | additive + new | 1.3, 1.11 | yes |
+| 11  | Status Undo by snapshot (`undo` token, `POST /api/undo/:token`) — implemented (#2209); area delete Undo implemented (#2218); photo delete Undo implemented (#2221) | additive + new | 1.3, 1.11 | yes |
 | 12  | `GET /api/diary-entries/related` (derived Site diary)            | new endpoint      | 4.12, 5.4, 5.5    | yes |
 | 13  | `GET /api/vendors/:id/relations`                                 | new endpoint      | 4.12              | yes |
 | 14  | `POST /api/source-reports/batches/:batchId/revert`               | new endpoint      | 4.11              | yes |
@@ -12664,7 +12664,7 @@ it: `DELETE /api/photos/:id` (below, #2221) and `DELETE /api/areas/:id`, which a
   area-specific code (`deleteArea` returning the snapshot, `restoreDeletedAreas`) lives in `areaService`.
 - `AREA_IN_USE` is unchanged (`409`, no `details`): a blocked delete issues no token.
 
-#### Photo delete snapshots (restore kind) — Specified (#2221, story 2.2) 🔒
+#### Photo delete snapshots (restore kind) — Implemented (#2221, story 2.2) 🔒
 
 `DELETE /api/photos/:id` issues a restore token too (subject type `photo`, appended to
 `UNDO_SUBJECT_TYPES` after `area`). The capture screen's photo sheet removes a photo without a confirmation
