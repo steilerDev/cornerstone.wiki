@@ -1389,6 +1389,38 @@ From 1024px the shell top bar (#2206) hosts this row and the page does not rende
 
 **Baseline.** `sharedComponents` +1 (`FeedRow/FeedRow`); no count rises.
 
+### Site diary rows (#2225): FeedRow entry variant and FeedGroup
+
+**Status**: implemented in #2225 (full spec: comments on issue #2225; deviations in the Deviation Log). No new token and no new `sharedComponents` entry: `FeedGroup` (`components/FeedRow/FeedGroup.tsx`) and the adapter `DiaryEntryFeedRow` (`components/FeedRow/DiaryEntryFeedRow.tsx`) sit beside `FeedRow`. Retired: `DiaryDateGroup`, `DiaryEntryCard`, `DiaryEntryTypeBadge`, `DiaryFilterBar`, `DiaryMetadataSummary`, and the outcome and severity badge components.
+
+**`FeedRow variant="entry"`.** A second branch of the same component (`variant` defaults to `'event'`; the event markup is unchanged). A person's diary entry, photo first. The row (`.entryRow`) is an `<li>` (`as="div"` elsewhere): `--color-bg-secondary` fill, `--radius-md`, `--spacing-3` padding, `border-left: 3px solid var(--color-border)` (neutral; the coloured left border stays with system events), hover `--color-bg-hover` (transition `--transition-fast`, only under `prefers-reduced-motion: no-preference`). Anatomy, top to bottom in the body column:
+
+1. Meta line: coloured type `Badge` (variant map `diaryType`), optional extra badges (Draft), the date at the end (`--font-size-xs`, muted, `formatDayMonth`).
+2. Title: the row's one link (`NavAnchor`, `--font-size-base`, semibold, `--color-text-primary`, two-line clamp). Its `::after` is stretched over the whole row (`inset: 0`), so the row is one click target and nothing interactive is nested in it. Accessible name: title plus date (`diary:row.linkName`).
+3. One line of text (`--font-size-sm`, `--color-text-secondary`, single line with ellipsis).
+4. Facts (`--font-size-xs`, `--color-text-muted`): company, worker count, then the signed mark (check glyph plus "Signed"), joined with " · ".
+5. Area chips: text only (`AreaBreadcrumb variant="path"`), `--radius-full`, `--color-bg-tertiary`, `--font-size-xs`; a capped number, then a "+n" chip. Chips are not links (the row is the link).
+6. Visually hidden photo count (`diary:row.photos`).
+
+Thumbnail strip (decorative: `aria-hidden`, empty `alt`): up to 5 photos (`DIARY_LIST_THUMBNAIL_LIMIT`) plus a "+n" tile (`photoCount - thumbnails.length`; `--font-size-sm`, semibold, `--color-bg-tertiary`), `--radius-sm`, 1px `--color-border` outline. Below 768px the strip sits above the body as a 6-column grid (tiles at most 4rem); from 768px the row is a two-column grid (`auto 1fr`, gap `--spacing-4`) with the strip first as a row of 3.5rem tiles. Without photos (`data-has-strip` absent) the row is a single column at every width.
+
+States: hover as above; focus is the row ring, `box-shadow: var(--shadow-focus)` on `.entryRow:has(.titleLink:focus-visible)` (the link's own outline is off; engines without `:has()` get the ring on the link's `::after`). Rows stay `<li>` in a plain `<ul>` with no `role="article"` (see the Deviation Log). Dark mode: semantic tokens only, nothing to override.
+
+**`FeedGroup`.** A dated group of feed rows: `<section aria-labelledby>`, an `<h2>` and a `<ul>` of `<li>` rows (the host passes the rows; `testId` is required, `date-group-<key>`). Heading: `--font-size-lg` (`--font-size-base` below 768px), semibold, `--color-text-primary`, `border-bottom: 2px solid var(--color-border-strong)`, `--spacing-4` below (`--spacing-3` on phones). Optional muted detail after the heading (`--font-size-sm`, normal weight, `--color-text-muted`) and an optional visually hidden suffix (", 4 entries"), so the heading's accessible name carries the range and the count. Rows are `--spacing-3` apart (`--spacing-2` on phones); groups `--spacing-8` (`--spacing-6` on phones). Site diary groups are ISO weeks ("This week", "Last week", "Week of ‹day month›", detail = `formatDayRange`); History groups are days.
+
+**Diary Badge variant maps.** Colour comes only from `useStatusBadgeVariants()` (`components/Badge/statusBadgeVariants.tsx`), never from a local map:
+
+| Key | Values | Classes (`Badge.module.css`) | Tokens |
+| --- | --- | --- | --- |
+| `diaryType` | `daily_log`, `site_visit`, `delivery`, `issue`, `general_note` | `.diaryDailyLog`, `.diarySiteVisit`, `.diaryDelivery`, `.diaryIssue`, `.diaryGeneralNote` | `--color-diary-<type>-bg` / `-text`; no border |
+| `diaryType` (automatic types) | `work_item_status`, `invoice_status`, `invoice_created`, `milestone_delay`, `budget_breach`, `auto_reschedule`, `subsidy_status` | `.diaryAutomatic` | `--color-diary-automatic-bg` / `-text`, `1px solid var(--color-diary-automatic-border)` |
+| `diaryOutcome` | `pass`, `fail`, `conditional` | `.pass`, `.fail`, `.conditional` | existing outcome pairs |
+| `diarySeverity` | `low`, `medium`, `high`, `critical` | `.low`, `.medium`, `.high`, `.critical` | existing severity pairs |
+
+Labels come from the union key sets (manual types the canonical type words, automatic types the diary words via `diaryEntryTypeLabelKey`); no emoji, and the type is always text, never colour alone.
+
+**Photo viewer: Annotate and stacking.** The Annotate control in the info bar is a text button (`.textButton`: pencil plus the word "Annotate", `min-height: var(--touch-target-min)`, dark-surface tokens `--color-photo-bar-bg` / `--color-photo-text`, hover `--color-photo-active-bg`, focus `0 0 0 2px var(--color-photo-focus-ring)`). When unavailable it is `aria-disabled="true"` (never `disabled`, so it stays focusable), opacity 0.5, a click does nothing, and the reason is visible text under it (`.annotateReason`, `--color-photo-text-muted`, `--font-size-xs`) tied by `aria-describedby`. Stacking rule: `.mainViewer` is its own stacking context (`isolation: isolate`); the prev/next arrows are `z-index: var(--z-raised)` and the details panel `z-index: var(--z-dropdown)`, so an arrow can never paint over the panel. On phones the info bar reserves room for the fixed details toggle with `padding-inline-end: calc(var(--touch-target-min) + var(--spacing-4) + var(--spacing-2))`. Guarded by E2E bounding-box tests at 1280, 768 and 390px.
+
 ---
 
 ---
@@ -1825,5 +1857,18 @@ Where the implementation differs from the visual spec (three comments on issue #
 
 ---
 
-_Last updated: System events (#2223)
+### Deviation Log: Site diary rows (#2225)
+
+Dated 2026-10-19. Where the implementation differs from the visual spec (comments on issue #2225), all accepted:
+
+- (D1) The week detail uses `formatDayRange` ("October 12 – 18, 2026"), not a hand-built "12–18 Oct": the existing formatter is locale-correct.
+- (D2) Rows carry no `role="article"`: an `<li>` with a non-listitem role inside a `<ul>` fails axe's `list` rule. They stay `<li>` in the `role="feed"` container.
+- (D3) A filter change shows the first-batch skeleton instead of keeping the old list at reduced opacity: `useInfiniteScroll` clears its items on every `resetKey` change, and changing the hook is out of scope.
+- (D4) The viewer button reads "Annotate" (key `photoViewer:annotateLabel`; "Annotate photo" stays for `PhotoCard`), and its disabled reasons reuse the existing `annotateDisabledSigned` / `annotateDisabledMissingDimensions` words instead of new copy.
+- (D5) The manual diary type badges have no border: the spec named `--color-diary-*-border` tokens, but only `-bg` and `-text` exist (the automatic type keeps `--color-diary-automatic-border`).
+- (D6) `FeedGroup` and `DiaryEntryFeedRow` are not `allowedAdditions` entries: the baseline counts only `X/X.tsx` files.
+
+---
+
+_Last updated: Site diary rows (#2225)
 _Managed by the `ux-designer` agent_
