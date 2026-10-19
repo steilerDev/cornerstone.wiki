@@ -3019,7 +3019,7 @@ Deletes a budget line. Fails with 409 Conflict if the budget line has invoices l
 
 #### `GET /api/work-items/:workItemId/subsidy-payback`
 
-Calculates the expected subsidy payback range for a specific work item. Returns the total min/max payback amounts and a per-subsidy breakdown. Only non-rejected subsidies linked to the work item are included.
+Returns the work item's share of every non-rejected grant linked to it, and the totals of the counted grants. Computed by the money engine (ADR-039, since #2228), so the figures equal the item's grant share on the budget overview and breakdown.
 
 **Auth required**: Yes
 
@@ -3034,24 +3034,29 @@ Calculates the expected subsidy payback range for a specific work item. Returns 
 ```json
 {
   "workItemId": "a1b2c3d4-e5f6-7890-abcd-ef1234567890",
-  "minTotalPayback": 8500.0,
-  "maxTotalPayback": 12500.0,
+  "minTotalPayback": 5400.0,
+  "maxTotalPayback": 6600.0,
+  "expectedTotalPayback": 6000.0,
   "subsidies": [
     {
       "subsidyProgramId": "sp-001",
-      "name": "Energy Efficiency Grant",
+      "name": "Grant A",
       "reductionType": "percentage",
       "reductionValue": 15,
-      "minPayback": 6000.0,
-      "maxPayback": 10000.0
+      "minPayback": 5400.0,
+      "maxPayback": 6600.0,
+      "expectedPayback": 6000.0,
+      "counted": true
     },
     {
       "subsidyProgramId": "sp-002",
-      "name": "Regional Housing Support",
-      "reductionType": "fixed",
-      "reductionValue": 2500,
-      "minPayback": 2500.0,
-      "maxPayback": 2500.0
+      "name": "Grant B",
+      "reductionType": "percentage",
+      "reductionValue": 10,
+      "minPayback": 3600.0,
+      "maxPayback": 4400.0,
+      "expectedPayback": 4000.0,
+      "counted": false
     }
   ]
 }
@@ -3062,23 +3067,30 @@ Calculates the expected subsidy payback range for a specific work item. Returns 
 ```typescript
 interface WorkItemSubsidyPaybackResponse {
   workItemId: string;
-  /** Minimum total payback across all non-rejected linked subsidies. */
+  /** Σ minPayback of the counted (approved / received) grants: best scenario. */
   minTotalPayback: number;
-  /** Maximum total payback across all non-rejected linked subsidies. */
+  /** Σ maxPayback of the counted grants: worst scenario. */
   maxTotalPayback: number;
-  /** Per-subsidy breakdown. Empty array when no subsidies are linked. */
+  /** Σ expectedPayback of the counted grants: expected scenario. */
+  expectedTotalPayback: number;
+  /** One entry per non-rejected linked grant, ordered by name, id. Empty when none is linked. */
   subsidies: WorkItemSubsidyPaybackEntry[];
 }
 
+/** = SubsidyPaybackEntry (shared/src/types/budget.ts) */
 interface WorkItemSubsidyPaybackEntry {
   subsidyProgramId: string;
   name: string;
   reductionType: 'percentage' | 'fixed';
   reductionValue: number;
-  /** Minimum expected payback (lower bound based on confidence margins). */
+  /** The item's share in the best scenario. */
   minPayback: number;
-  /** Maximum expected payback (upper bound based on confidence margins). */
+  /** The item's share in the worst scenario. */
   maxPayback: number;
+  /** The item's share in the expected scenario. */
+  expectedPayback: number;
+  /** true for approved / received grants; the totals count only these. */
+  counted: boolean;
 }
 ```
 
@@ -3089,14 +3101,14 @@ interface WorkItemSubsidyPaybackEntry {
 | 401         | `UNAUTHORIZED` | No valid session         |
 | 404         | `NOT_FOUND`    | Work item does not exist |
 
-**Notes:**
+**Notes** (rules: ADR-039 §2–§3, [EPIC-21 contract 2](#2-money-service-fields--implemented-2228-story-31-)):
 
-- For **percentage** subsidies, the payback for each matching budget line is computed as: `lineAmount * (reductionValue / 100)`. The min/max range reflects confidence margins on non-invoiced budget lines. For invoiced lines, the actual cost is used (minPayback === maxPayback for that line).
-- `lineAmount` for a non-invoiced line is the VAT-effective planned amount: a net line (`includesVat: false`) is grossed up by `1 + VAT_RATE` (server config `vatRate`, default `0.19`, exposed by `GET /api/config`) and rounded to cents before the confidence margin and the subsidy percentage apply; a gross line is used as stored. This matches `GET /api/budget/overview` (`subsidySummary`) and `GET /api/budget/breakdown` (`subsidyPayback`), so the same line yields the same payback on every endpoint.
-- For **fixed** subsidies, the payback is the fixed amount regardless of budget line values: `minPayback === maxPayback === reductionValue`.
-- A subsidy matches a budget line if: (a) the subsidy is linked to the work item, (b) the subsidy is not rejected, and (c) the subsidy's applicable categories include the budget line's category (or the subsidy has no category restrictions, making it universal).
-- When no subsidies are linked to the work item, all totals are 0 and `subsidies` is an empty array.
-- The confidence margin ranges are: own_estimate (plus/minus 20%), professional_estimate (plus/minus 10%), quote (plus/minus 5%), invoice (plus/minus 0%).
+- Every non-`rejected` grant linked to the item is listed. Only `approved` and `received` grants (`counted: true`) add to the totals; `eligible` and `applied` grants are listed with `counted: false` as possible grants.
+- Each entry is the item's **pro-rata share** of the grant's project-wide payout: the grant is computed over all its linked items' eligible lines (category filter as before), **capped** at `maximum_amount`, then spread over those lines by cost (largest remainder in cents). The share therefore depends on the other items linked to the same grant.
+- Line cost: a line linked to an invoice or offer (any status) costs its itemized amounts at face value in every scenario; an unlinked line costs its VAT-effective planned amount (net lines × `1 + VAT_RATE`), at the low (best) or high (worst) end of its confidence margin (own estimate ±20%, professional estimate ±10%, quote ±5%, invoice 0%).
+- `minPayback` / `maxPayback` name the **best / worst scenarios**, not an order. For a capped grant the best-scenario share can be larger than the worst-scenario one, so `minPayback > maxPayback` (and `minTotalPayback > maxTotalPayback`) is possible.
+- Legacy **fixed** grants pay `reductionValue × linked items`, capped at `maximum_amount`, split equally over the linked items, so an uncapped fixed grant still gives each item `reductionValue`.
+- When no grant is linked to the item, all totals are 0 and `subsidies` is an empty array.
 
 ---
 
@@ -5678,7 +5690,7 @@ Deletes a subsidy program, its category links, its purchase links (`household_it
 
 ### Budget Overview Response Shape
 
-The budget overview provides aggregated project-level budget data for the dashboard. All fields are **computed** (not stored in the database).
+The budget overview provides aggregated project-level budget data. All fields are **computed** (not stored in the database). The response is `{ overview: BudgetOverview; money: MoneySummary }`; `money` is the money service's figure set (ADR-039, [EPIC-21 contract 2](#2-money-service-fields--implemented-2228-story-31-)) and is what new UI reads. `overview` holds the legacy fields, kept until their last consumer moves.
 
 ```typescript
 type ConfidenceLevel = 'own_estimate' | 'professional_estimate' | 'quote' | 'invoice';
@@ -5686,15 +5698,17 @@ type ConfidenceLevel = 'own_estimate' | 'professional_estimate' | 'quote' | 'inv
 // Margin factors: own_estimate=0.20, professional_estimate=0.10, quote=0.05, invoice=0.00
 const CONFIDENCE_MARGINS: Record<ConfidenceLevel, number>;
 
+interface BudgetOverviewResponse {
+  overview: BudgetOverview;
+  money: MoneySummary; // EPIC-21 contract 2 (#2228)
+}
+
 interface BudgetOverview {
   availableFunds: number; // SUM(total_amount) of active budget sources
   sourceCount: number; // Count of active budget sources
 
-  minPlanned: number; // Total min with confidence margins and subsidy reductions
-  maxPlanned: number; // Total max with confidence margins and subsidy reductions
-
-  projectedMin: number; // Blended: invoiced lines use actualCost (quotation lines use actualCost × 0.95); non-invoiced use minPlanned
-  projectedMax: number; // Blended: invoiced lines use actualCost (quotation lines use actualCost × 1.05); non-invoiced use maxPlanned
+  minPlanned: number; // legacy cost figure (unchanged by #2228)
+  maxPlanned: number; // legacy cost figure (unchanged by #2228)
 
   actualCost: number; // Sum of itemized amounts from all linked invoices (any status, INCLUDING quotations)
   actualCostPaid: number; // Paid/claimed invoices only (excludes quotations)
@@ -5702,8 +5716,6 @@ interface BudgetOverview {
 
   remainingVsMinPlanned: number; // availableFunds - minPlanned
   remainingVsMaxPlanned: number; // availableFunds - maxPlanned
-  remainingVsProjectedMin: number; // availableFunds - projectedMin
-  remainingVsProjectedMax: number; // availableFunds - projectedMax
   remainingVsActualCost: number; // availableFunds - actualCost
   remainingVsActualPaid: number; // availableFunds - actualCostPaid
   remainingVsActualClaimed: number; // availableFunds - actualCostClaimed
@@ -5711,50 +5723,42 @@ interface BudgetOverview {
   remainingVsMinPlannedWithPayback: number; // availableFunds + minTotalPayback - minPlanned
   remainingVsMaxPlannedWithPayback: number; // availableFunds + maxTotalPayback - maxPlanned
 
-  areaSummaries: AreaBudgetSummary[];
-
-  unassignedSummary: { planned: number; actual: number; variance: number } | null;
-
   subsidySummary: {
-    totalReductions: number; // Total subsidy reductions across all budget lines
+    totalReductions: number; // money.expectedGrants.expected
     activeSubsidyCount: number; // Count of non-rejected subsidy programs
-    minTotalPayback: number; // Sum of min expected payback across all work items with linked subsidies
-    maxTotalPayback: number; // Sum of max expected payback across all work items with linked subsidies
+    minTotalPayback: number; // money.expectedGrants.best (best scenario)
+    maxTotalPayback: number; // money.expectedGrants.worst (worst scenario)
+    oversubscribedSubsidies: OversubscribedSubsidy[]; // grants with capped = true
   };
 }
-```
 
-**Notes on `AreaBudgetSummary`:**
-
-```typescript
-interface AreaBudgetSummary {
-  areaId: string;
+interface OversubscribedSubsidy {
+  subsidyProgramId: string;
   name: string;
-  parentId: string | null;
-  planned: number; // Raw sum of work_item_budgets.planned_amount for all work items in this area's subtree (no confidence-margin transformation)
-  actual: number; // Sum of non-quotation invoice amounts linked to those work items' budget lines
-  variance: number; // planned - actual
+  maximumAmount: number;
+  maxPayout: number; // payout in the worst scenario
+  uncappedMinPayback: number; // uncapped payout, best scenario
+  uncappedMaxPayback: number; // uncapped payout, worst scenario
+  minExcess: number; // max(0, uncappedMinPayback - payout in the best scenario)
+  maxExcess: number; // uncappedMaxPayback - maxPayout
 }
 ```
 
-**Notes on projected (blended) fields:**
+**Notes on the legacy cost fields:**
 
-- The `projectedMin` and `projectedMax` fields provide a blended cost view that combines actuals and estimates. For each budget line:
-  - If the line has any linked invoices, the invoice total is used (actual cost is known).
-  - If the line has no invoices, the planned range (minPlanned/maxPlanned with confidence margins and subsidy reductions) is used.
-- Planned amounts of net lines (`includesVat: false`) are grossed up by `1 + VAT_RATE` (server config `vatRate`, default `0.19`, exposed by `GET /api/config`) before margins and subsidies apply. Gross lines are used as stored. `GET /api/budget/breakdown` and the budget-source `projectedAmount` use the same rule.
-- This gives a more accurate picture as the project progresses and estimates are replaced by actual invoices.
+- `minPlanned`, `maxPlanned`, `actualCost*` and the `remainingVs*` fields without payback are the pre-EPIC-21 figures. #2228 leaves them unchanged; they are removed when their last consumer moves (plan stories 3.3 and 4.5). They are **not** the money service's Expected cost.
+- Planned amounts of net lines (`includesVat: false`) are grossed up by `1 + VAT_RATE` (server config `vatRate`, default `0.19`, exposed by `GET /api/config`) before margins apply. Gross lines are used as stored.
 
-**Notes on subsidy reductions:**
+**Notes on subsidy (grant) figures** (derived from the money service since #2228, ADR-039 §3):
 
-- A subsidy applies to a budget line only if: (a) the subsidy is linked to the budget line's work item, (b) the subsidy's status is not `rejected`, and (c) the subsidy's applicable categories include the budget line's category (or the subsidy has no category restrictions, making it universal).
-- Percentage subsidies reduce each matching line's planned amount by the percentage.
-- Fixed subsidies are divided equally across all matching budget lines for that (work item, subsidy) pair.
+- A grant counts only when its status is `approved` or `received`. `eligible` and `applied` grants are **possible**, not counted (`money.possibleGrants`); `rejected` grants are ignored everywhere. `activeSubsidyCount` still counts every non-rejected grant.
+- A grant applies to the lines of the work items **and household items** linked to it, narrowed by its categories (none = every line; otherwise the line's category is in the set, or the line has no category and the grant `includes_no_category_items`). A grant with no linked items pays 0.
+- Percentage grants pay `rate × min(eligible cost, maximum_amount)`; legacy fixed grants pay `reduction_value × linked items`, capped at `maximum_amount`.
+- `minTotalPayback` / `maxTotalPayback` are the **best / worst scenarios** (unlinked lines at the low / high end of their margin; linked lines at face value), not a min and a max of separate computations. `totalReductions` is the expected scenario. A grant is listed in `oversubscribedSubsidies` when its uncapped payout exceeds its payout in the worst scenario.
 
 **Notes on payback-adjusted remaining perspectives:**
 
-- `remainingVsMinPlannedWithPayback` and `remainingVsMaxPlannedWithPayback` account for expected subsidy payback amounts. Formula: `availableFunds + totalPayback - totalPlanned`. This answers the question "how much remains if we receive the expected subsidy reimbursements?"
-- `subsidySummary.minTotalPayback` and `subsidySummary.maxTotalPayback` aggregate payback calculations across all work items that have linked, non-rejected subsidies. The min/max range reflects confidence margins on non-invoiced budget lines (same rules as the per-work-item `GET /api/work-items/:workItemId/subsidy-payback` endpoint, including the gross-up of net lines by `1 + VAT_RATE` before the subsidy percentage applies).
+- `remainingVsMinPlannedWithPayback = availableFunds + minTotalPayback − minPlanned`, and the same for max. The formula is unchanged; the payback inputs now come from the money service. New UI uses `money.leftToSpend` instead.
 
 ---
 
@@ -5762,7 +5766,7 @@ interface AreaBudgetSummary {
 
 #### `GET /api/budget/overview`
 
-Returns aggregated project-level budget data for the dashboard. This endpoint computes all values on-the-fly from the underlying tables (budget sources, budget lines, invoices, subsidy programs).
+Returns aggregated project-level budget data for the dashboard. This endpoint computes all values on-the-fly from the underlying tables (budget sources, budget lines, invoices, subsidy programs). The money service runs **once** per request and feeds both `money` and the grant-derived `overview` fields.
 
 **Auth required**: Yes
 
@@ -5789,9 +5793,11 @@ Returns aggregated project-level budget data for the dashboard. This endpoint co
       "totalReductions": 15000.0,
       "activeSubsidyCount": 2,
       "minTotalPayback": 15000.0,
-      "maxTotalPayback": 17500.0
+      "maxTotalPayback": 17500.0,
+      "oversubscribedSubsidies": []
     }
-  }
+  },
+  "money": { "...": "MoneySummary, see EPIC-21 contract 2" }
 }
 ```
 
@@ -5805,6 +5811,7 @@ Returns aggregated project-level budget data for the dashboard. This endpoint co
 
 - Returns zero-valued fields when there is no budget data (no sources, no budget lines, no invoices). The response shape is always the same regardless of whether data exists.
 - The overview endpoint has no query parameters -- it always returns the full project-level summary.
+- `money` (since #2228) is the `MoneySummary` of [EPIC-21 contract 2](#2-money-service-fields--implemented-2228-story-31-); the full example is there. With no data it holds zeros, empty arrays and `leftToSpend.verdict: null`.
 
 ---
 
@@ -5813,10 +5820,11 @@ Returns aggregated project-level budget data for the dashboard. This endpoint co
 The budget breakdown provides an itemized cost breakdown grouped by hierarchical areas, with individual budget lines per item. Used by the expandable cost breakdown table on the budget dashboard.
 
 ```typescript
-type CostDisplay = 'actual' | 'projected' | 'mixed';
+type CostDisplay = 'actual' | 'projected' | 'mixed' | 'quoted';
 // - 'actual': all budget lines have invoices (display actualCost only)
 // - 'projected': no budget lines have invoices (display projectedMin–projectedMax range)
 // - 'mixed': some lines invoiced, some not (display both actual and projected)
+// - 'quoted': the item has quotation-linked lines (display projectedMin–projectedMax separately)
 
 interface BreakdownBudgetLine {
   id: string;
@@ -5824,6 +5832,8 @@ interface BreakdownBudgetLine {
   plannedAmount: number;
   confidence: ConfidenceLevel; // 'own_estimate' | 'professional_estimate' | 'quote' | 'invoice'
   actualCost: number;
+  actualCostPaid: number; // deposit-aware paid + claimed portion of actualCost; 0 for non-invoiced lines
+  actualCostPending: number; // actualCost - actualCostPaid; 0 for non-invoiced lines
   hasInvoice: boolean;
   isQuotation: boolean;
   budgetSourceId: string | null;
@@ -5833,13 +5843,32 @@ interface BreakdownBudgetLine {
 interface BreakdownWorkItem {
   workItemId: string;
   title: string;
-  projectedMin: number;
-  projectedMax: number;
+  projectedMin: number; // legacy cost figure, minus subsidyPayback
+  projectedMax: number; // legacy cost figure, minus subsidyPayback
+  actualCost: number;
+  actualCostPaid: number;
+  actualCostPending: number;
+  subsidyPayback: number; // counted grant share, worst scenario (money engine, filtered run)
   rawProjectedMin: number; // gross projected min (no subsidy deduction)
   rawProjectedMax: number; // gross projected max (no subsidy deduction)
+  minSubsidyPayback: number; // counted grant share, best scenario (money engine, filtered run)
+  costDisplay: CostDisplay;
+  budgetLines: BreakdownBudgetLine[];
+}
+
+interface BreakdownHouseholdItem {
+  householdItemId: string;
+  name: string;
+  // same money fields as BreakdownWorkItem
+  projectedMin: number;
+  projectedMax: number;
   actualCost: number;
+  actualCostPaid: number;
+  actualCostPending: number;
   subsidyPayback: number;
-  minSubsidyPayback: number; // min expected payback (using confidence margin lows)
+  rawProjectedMin: number;
+  rawProjectedMax: number;
+  minSubsidyPayback: number;
   costDisplay: CostDisplay;
   budgetLines: BreakdownBudgetLine[];
 }
@@ -5852,6 +5881,8 @@ interface BreakdownArea<TItem> {
   projectedMin: number; // rolled-up across subtree
   projectedMax: number;
   actualCost: number;
+  actualCostPaid: number;
+  actualCostPending: number;
   subsidyPayback: number;
   rawProjectedMin: number;
   rawProjectedMax: number;
@@ -5860,28 +5891,39 @@ interface BreakdownArea<TItem> {
   children: BreakdownArea<TItem>[]; // pre-pruned child nodes
 }
 
-interface BreakdownHouseholdItem {
-  householdItemId: string;
-  name: string;
-  projectedMin: number;
-  projectedMax: number;
-  rawProjectedMin: number;
-  rawProjectedMax: number;
-  actualCost: number;
-  subsidyPayback: number;
-  minSubsidyPayback: number;
-  costDisplay: CostDisplay;
-  budgetLines: BreakdownBudgetLine[];
-}
-
 interface BreakdownTotals {
   projectedMin: number;
   projectedMax: number;
+  actualCost: number;
+  actualCostPaid: number;
+  actualCostPending: number;
+  subsidyPayback: number;
   rawProjectedMin: number;
   rawProjectedMax: number;
-  actualCost: number;
-  subsidyPayback: number;
   minSubsidyPayback: number;
+}
+
+/** A capped grant of the filtered run (uncapped payout above its worst-scenario payout). */
+interface SubsidyAdjustment {
+  subsidyProgramId: string;
+  name: string;
+  maximumAmount: number;
+  maxPayout: number; // payout, worst scenario
+  minExcess: number; // max(0, uncapped best - payout best)
+  maxExcess: number; // uncapped worst - payout worst
+}
+
+interface BudgetSourceSummaryBreakdown {
+  id: string; // source id, or 'unassigned' for lines without a source
+  name: string;
+  totalAmount: number; // 0 for 'unassigned'
+  projectedMin: number; // UNFILTERED
+  projectedMax: number; // UNFILTERED
+  actualCost: number; // UNFILTERED
+  actualCostPaid: number; // UNFILTERED
+  actualCostPending: number; // UNFILTERED
+  subsidyPaybackMin: number; // Σ best-scenario counted line shares of the filtered run; 0 when deselected
+  subsidyPaybackMax: number; // Σ worst-scenario counted line shares of the filtered run; 0 when deselected
 }
 
 interface BudgetBreakdown {
@@ -5893,18 +5935,29 @@ interface BudgetBreakdown {
     areas: BreakdownArea<BreakdownHouseholdItem>[];
     totals: BreakdownTotals;
   };
+  subsidyAdjustments: SubsidyAdjustment[];
+  budgetSources: BudgetSourceSummaryBreakdown[];
+  money: BreakdownMoney; // EPIC-21 contract 2 (#2228): unfiltered, keyed by item id
 }
 ```
 
 **Notes on `costDisplay`:**
 
-- Determined per item based on its budget lines. If all lines have invoices, the cost is fully `'actual'`. If none have invoices, it is `'projected'`. If a mix exists, it is `'mixed'`.
+- Determined per item based on its budget lines. If all lines have invoices, the cost is fully `'actual'`. If none have invoices, it is `'projected'`. If a mix exists, it is `'mixed'`; quotation-linked lines give `'quoted'`.
 - The frontend uses this field to decide which cost columns to render in the breakdown table.
 
-**Notes on `subsidyPayback`:**
+**Notes on grant fields** (`subsidyPayback`, `minSubsidyPayback`, `subsidyAdjustments`, `subsidyPaybackMin/Max`; from the money engine since #2228, rules as in [Budget Overview Response Shape](#budget-overview-response-shape)):
 
-- Reflects the expected subsidy reimbursement for each item/category/total.
-- Uses the same blended calculation as the budget overview: invoiced lines use actual cost, non-invoiced lines use confidence-adjusted planned amounts, with net lines grossed up by `1 + VAT_RATE`.
+- `subsidyPayback` is an item's share of the **counted** (`approved` / `received`) grants in the **worst** scenario, `minSubsidyPayback` in the **best** scenario. The names are legacy: they name scenarios, not an order. For an item under a capped grant the best-scenario share can be **larger** than the worst-scenario one (in the worst scenario the other items' costs grow too, so the capped payout is spread thinner), so `minSubsidyPayback > subsidyPayback` is possible.
+- Shares are pro rata over the grant's eligible lines (largest remainder in cents), so the item shares add up to the grant's payout.
+- `projectedMin` and `projectedMax` both subtract `subsidyPayback` (floored at 0), as before.
+- Area and total figures sum their items.
+- **Source filter.** `?deselectedSources=` (comma-separated source ids and/or `unassigned`) applies **before** aggregation and the grant engine: the engine runs again over the lines that survive the filter, so grants are recomputed, capped and spread on those lines. The grant fields above come from that filtered run. A deselected source's `subsidyPaybackMin/Max` is 0.
+- The legacy item rows list only lines of existing items; orphan work-item lines (ADR-030) appear only in `money.orphanLines`.
+
+**Notes on `money`** (`BreakdownMoney`, EPIC-21 contract 2):
+
+- `money` is always the **unfiltered** project run, identical to `money` on `GET /api/budget/overview`: `workItems` and `householdItems` map item ids to `{ expectedCost, expectedGrants, afterGrants }` (each a `MoneyRange`), plus `orphanLines` and `notYetSplit`. It does not change with `deselectedSources`, and it does not change any existing row type.
 
 ---
 
@@ -6087,7 +6140,8 @@ Returns an itemized cost breakdown of all work items and household items, groupe
 - Empty-subtree areas (containing no items in the subtree) are pruned from the response.
 - Areas are sorted by `sortOrder ASC` then `name ASC` at each level.
 - Returns empty area arrays and zero totals when no budget data exists.
-- The breakdown endpoint has no query parameters -- it always returns the full itemized breakdown (client-side filtering only).
+- Query parameter `deselectedSources` (optional): comma-separated budget source ids and/or `unassigned`. The listed sources' lines are left out **before** aggregation and the grant engine (see Notes on grant fields above); `budgetSources[]` cost figures and `money` stay unfiltered. Missing or empty = no filter.
+- The example above predates `actualCostPaid` / `actualCostPending`, `subsidyAdjustments` and `money` (#2228); the response always carries them (see the shape above).
 - Each `BreakdownBudgetLine` includes a `budgetSourceId` (string or null) indicating its assigned budget source, an `origin` field ('manual' | 'auto') indicating how the line was created, and an `isQuotation` boolean flag. Lines with `budgetSourceId === null` are not assigned to any source.
 - The `budgetSources` array contains all budget sources that have at least one budget line assigned to them. Aggregate figures (`projectedMin` and `projectedMax`) represent the perspective-dependent cost range across all lines assigned to that source. The frontend computes `allocatedCost` at the active perspective and derives `remaining = totalAmount - allocatedCost`.
 
@@ -7957,7 +8011,7 @@ interface HouseholdItemSummary {
   budgetLineCount: number;
   /** Sum of the VAT-effective plannedAmount across all budget lines (net lines grossed up by 1 + VAT_RATE, rounded to cents per line). */
   totalPlannedAmount: number;
-  /** Budget aggregates (planned, actual, subsidy, net). `totalPlanned` equals `totalPlannedAmount` (VAT-effective); a percentage subsidy's reduction is computed from it, and `netCost = totalPlanned - subsidyReduction`. */
+  /** Budget aggregates (planned, actual, subsidy, net). `totalPlanned` equals `totalPlannedAmount` (VAT-effective). `subsidyReduction` is the item's share of the **counted** (approved / received) grants in the expected scenario, capped and pro rata, from the money service (ADR-039, #2228; equal to `expectedTotalPayback` of `GET /api/household-items/:id/subsidy-payback`); `netCost = totalPlanned - subsidyReduction`. */
   budgetSummary: HouseholdItemBudgetAggregate;
 }
 
@@ -8948,7 +9002,7 @@ Removes a subsidy program link from a household item.
 
 #### `GET /api/household-items/:householdItemId/subsidy-payback`
 
-Calculates the expected subsidy payback range for a household item. Returns the total min/max payback amounts and a per-subsidy breakdown. Only non-rejected subsidies linked to the household item are included. Same calculation logic as the work item subsidy payback endpoint.
+Returns the household item's share of every non-rejected grant linked to it, and the totals of the counted grants. Same rules and same response fields as [`GET /api/work-items/:workItemId/subsidy-payback`](#get-apiwork-itemsworkitemidsubsidy-payback) (money engine, ADR-039, since #2228); household lines use their invoice and offer links too.
 
 **Auth required**: Yes
 
@@ -8965,14 +9019,17 @@ Calculates the expected subsidy payback range for a household item. Returns the 
   "householdItemId": "hi-001",
   "minTotalPayback": 375.0,
   "maxTotalPayback": 525.0,
+  "expectedTotalPayback": 450.0,
   "subsidies": [
     {
       "subsidyProgramId": "sp-001",
-      "name": "Energy Efficiency Grant",
+      "name": "Grant A",
       "reductionType": "percentage",
       "reductionValue": 15,
       "minPayback": 375.0,
-      "maxPayback": 525.0
+      "maxPayback": 525.0,
+      "expectedPayback": 450.0,
+      "counted": true
     }
   ]
 }
@@ -8983,24 +9040,27 @@ Calculates the expected subsidy payback range for a household item. Returns the 
 ```typescript
 interface HouseholdItemSubsidyPaybackResponse {
   householdItemId: string;
-  /** Minimum total payback across all non-rejected linked subsidies. */
+  /** Σ minPayback of the counted (approved / received) grants: best scenario. */
   minTotalPayback: number;
-  /** Maximum total payback across all non-rejected linked subsidies. */
+  /** Σ maxPayback of the counted grants: worst scenario. */
   maxTotalPayback: number;
-  /** Per-subsidy breakdown. Empty array when no subsidies are linked. */
+  /** Σ expectedPayback of the counted grants: expected scenario. */
+  expectedTotalPayback: number;
+  /** One entry per non-rejected linked grant, ordered by name, id. Empty when none is linked. */
   subsidies: SubsidyPaybackEntry[];
 }
 
-/** Reuses the same SubsidyPaybackEntry shape as work item subsidy payback. */
+/** The same SubsidyPaybackEntry shape as the work item endpoint (min / max / expected = best /
+ *  worst / expected scenario share; counted = approved or received). */
 interface SubsidyPaybackEntry {
   subsidyProgramId: string;
   name: string;
   reductionType: 'percentage' | 'fixed';
   reductionValue: number;
-  /** Minimum expected payback (lower bound based on confidence margins). */
   minPayback: number;
-  /** Maximum expected payback (upper bound based on confidence margins). */
   maxPayback: number;
+  expectedPayback: number;
+  counted: boolean;
 }
 ```
 
@@ -9013,11 +9073,10 @@ interface SubsidyPaybackEntry {
 
 **Notes:**
 
-- Same payback calculation rules as `GET /api/work-items/:workItemId/subsidy-payback`:
-  - **Percentage** subsidies: `lineAmount * (reductionValue / 100)` with confidence margins on non-invoiced budget lines; a net line's planned amount is grossed up by `1 + VAT_RATE` (server config `vatRate`, default `0.19`, exposed by `GET /api/config`) first.
-  - **Fixed** subsidies: `minPayback === maxPayback === reductionValue`.
-  - Confidence margin ranges: own_estimate (+-20%), professional_estimate (+-10%), quote (+-5%), invoice (+-0%).
-- When no subsidies are linked, all totals are 0 and `subsidies` is an empty array.
+- Same rules as `GET /api/work-items/:workItemId/subsidy-payback`: counted grants only in the totals, the item's capped pro-rata share of each grant, `min*` / `max*` = best / worst scenario (a capped grant can give min > max), legacy fixed grants split equally over their linked items.
+- A household line linked to an invoice or offer costs its itemized amounts at face value (before #2228 household lines ignored their invoice links here).
+- The same share is the item's `budgetSummary.subsidyReduction` on `GET /api/household-items` when the grant is counted (expected scenario).
+- When no grants are linked, all totals are 0 and `subsidies` is an empty array.
 
 ---
 
@@ -9246,7 +9305,7 @@ The existing `GET /api/budget/overview` endpoint (EPIC-05) must be updated to in
 - `totalPlanned` includes household item budget lines in addition to work item budget lines.
 - `byCategory` breakdowns include household item budget line contributions per category.
 - `bySource` breakdowns include household item budget line contributions per source.
-- `subsidySummary` includes household items that have linked, non-rejected subsidies.
+- `subsidySummary` includes household items that have linked, non-rejected subsidies. (Since #2228 only `approved` / `received` grants count; see Budget Overview Response Shape.)
 - The response shape does not change; the backend aggregates across both `work_item_budgets` and `household_item_budgets` via UNION queries.
 
 ---
@@ -10418,6 +10477,8 @@ The `GET /api/budget/overview` and `GET /api/budget/breakdown` endpoints update 
 The response shapes do not change -- only the underlying aggregation queries are updated.
 
 ### Subsidy Recalculation (EPIC-15)
+
+> **Superseded by ADR-039 (#2228).** Grants are now computed by the money engine: only `approved` / `received` grants count, a percentage grant is capped at `maximum_amount` of eligible cost and spread pro rata, and legacy fixed grants pay `reductionValue × linked items` (capped). See [EPIC-21 contract 2](#2-money-service-fields--implemented-2228-story-31-). The text below is the EPIC-15 history.
 
 The subsidy calculation engine is updated to use itemized amounts as the cost basis when available:
 
@@ -11932,7 +11993,7 @@ interface BackupSchedulerStatusResponse {
 
 ## EPIC-21 (UX restructure): Planned contracts
 
-> **Status: Planned — EPIC-21 (UX restructure, [#2190](https://github.com/steilerDev/cornerstone/issues/2190)). Only the entries marked "Implemented" (4, 5, 6, 7, 9, 11, 17, 19, 20, 21, 22, 23 and the list-count part of 10) exist; entries marked "Specified" are designed for a story in progress; the rest do not exist yet.** Each entry
+> **Status: Planned — EPIC-21 (UX restructure, [#2190](https://github.com/steilerDev/cornerstone/issues/2190)). Only the entries marked "Implemented" (2, 4, 5, 6, 7, 9, 11, 17, 19, 20, 21, 22, 23 and the list-count part of 10) exist; entries marked "Specified" are designed for a story in progress; the rest do not exist yet.** Each entry
 > is replaced by its final, implemented specification in the story that ships it (and the "Planned" marker
 > removed). Story ids are the plan's ids (`plan/restructure`); the matching GitHub issue numbers are on
 > the EPIC-21 epic. Design records: [ADR-038](ADR-038-Information-Architecture-v2) (routes, navigation),
@@ -11950,7 +12011,7 @@ interface BackupSchedulerStatusResponse {
 | #   | Contract                                                         | Kind              | Plan story        | 🔒  |
 | --- | ---------------------------------------------------------------- | ----------------- | ----------------- | --- |
 | 1   | `GET /api/attention`                                             | new endpoint      | 3.2               | yes |
-| 2   | Money-service fields on `GET /api/budget/overview` and `/breakdown` | additive fields | 3.1               | yes |
+| 2   | Money-service fields on `GET /api/budget/overview` and `/breakdown` — implemented (#2228) | additive fields | 3.1 | yes |
 | 2a  | `PUT /api/subsidy-programs/:id/items` (grant-side linking)       | new endpoint      | 4.10              | yes |
 | 3   | `POST /api/schedule` with `overrides`                            | additive request  | 5.3               | yes |
 | 4   | Timeline and work-item lists: `isLate`, planned vs projected dates | additive fields + engine semantics | 0.8 | yes |
@@ -12062,64 +12123,237 @@ projected dates of contract 4, so Home equals the page it links to.
 
 ---
 
-### 2. Money-service fields — Planned (story 3.1) 🔒
+### 2. Money-service fields — Implemented (#2228, story 3.1) 🔒
 
-`GET /api/budget/overview` gains an additive `money` object; existing `overview` fields stay (derived
-from the money service) until their last consumer moves. Definitions: ADR-039.
+The money service (ADR-039, `server/src/services/moneyService.ts` over the pure engine
+`server/src/services/shared/moneyEngine.ts`) computes every money figure once per request. Its HTTP
+surface is additive:
+
+- `GET /api/budget/overview` returns `{ overview, money }`: `money` is a `MoneySummary` (below). The
+  existing `overview` fields stay; their **grant-derived** fields now come from the money service (see
+  [Budget Overview Response Shape](#budget-overview-response-shape)).
+- `GET /api/budget/breakdown` returns `breakdown.money`, a `BreakdownMoney` (below), always unfiltered
+  (see [Budget Breakdown Response Shape](#budget-breakdown-response-shape)).
+- `GET /api/work-items/:workItemId/subsidy-payback` and `GET /api/household-items/:householdItemId/subsidy-payback`
+  gain `counted`, `expectedPayback` and `expectedTotalPayback` and are computed by the engine.
+- `GET /api/household-items` (list and detail) `budgetSummary.subsidyReduction` is the item's counted
+  expected-scenario grant share.
+
+No new route, query parameter, error code or schema change. Types live in `shared/src/types/money.ts`.
+
+```typescript
+/** Item types of a cost line. Runtime source of truth for the union. */
+export const MONEY_ITEM_TYPES = ['work_items', 'household_items'] as const;
+export type MoneyItemType = (typeof MONEY_ITEM_TYPES)[number];
+
+/** A money figure in the three scenarios (ADR-039 §2). Fields name scenarios, not an order. */
+interface MoneyRange {
+  expected: number;
+  best: number;
+  worst: number;
+}
+
+interface LeftToSpend extends MoneyRange {
+  /** Strict rule: over_budget iff expected < 0; null without an active funding source or a cost. */
+  verdict: BudgetVerdict | null; // BUDGET_VERDICTS = ['on_budget', 'over_budget']
+}
+
+interface NotYetSplit {
+  amount: number;
+  recordCount: number;
+}
+
+interface ReadyToSubmit {
+  count: number;
+  amount: number;
+}
+
+interface MoneyRecordTotals {
+  count: number;
+  amount: number;
+  paid: number;
+  stillToPay: number;
+}
+
+interface MoneyOfferTotals extends MoneyRecordTotals {
+  remainingOnOffer: number;
+}
+
+interface MoneyCostFigures {
+  expectedCost: MoneyRange;
+  expectedGrants: MoneyRange;
+  afterGrants: MoneyRange;
+}
+
+interface MoneyAreaFigures extends MoneyCostFigures {
+  /** null = items without an area and orphan lines */
+  areaId: string | null;
+}
+
+interface MoneySourceFigures {
+  id: string;
+  name: string;
+  sourceType: BudgetSourceType;
+  status: BudgetSourceStatus;
+  isDiscretionary: boolean;
+  amount: number;
+  allocated: number;
+  unallocated: number;
+  overAllocated: number;
+  paid: number;
+  submitted: number;
+  readyToSubmit: ReadyToSubmit;
+}
+
+interface MoneyGrantFigures {
+  id: string;
+  name: string;
+  /** never 'rejected' */
+  status: SubsidyApplicationStatus;
+  reductionType: SubsidyReductionType;
+  /** reduction_value: percent for 'percentage', amount per linked item for legacy 'fixed' */
+  rate: number;
+  /** maximum_amount: eligible-costs cap (percentage) / payout cap (fixed) */
+  eligibleCostCap: number | null;
+  eligibleItemCount: number;
+  eligibleCost: MoneyRange;
+  uncappedPayout: MoneyRange;
+  expected: MoneyRange;
+  capped: boolean;
+  /** true for approved / received */
+  counted: boolean;
+}
+
+interface MoneySummary {
+  leftToSpend: LeftToSpend;
+  fundingTotal: number;
+  activeSourceCount: number;
+  expectedCost: MoneyRange;
+  expectedGrants: MoneyRange;
+  possibleGrants: MoneyRange;
+  afterGrants: MoneyRange;
+  paid: number;
+  stillToPay: number;
+  notYetPaid: MoneyRange;
+  notYetSplit: NotYetSplit;
+  readyToSubmit: ReadyToSubmit;
+  records: { offers: MoneyOfferTotals; invoices: MoneyRecordTotals };
+  sources: MoneySourceFigures[];
+  grants: MoneyGrantFigures[];
+  byType: Record<MoneyItemType, MoneyCostFigures>;
+  byArea: MoneyAreaFigures[];
+}
+
+/** Unfiltered per-item money of the breakdown (same run as MoneySummary). */
+interface BreakdownMoney {
+  /** keyed by work item id; every work item with at least one line */
+  workItems: Record<string, MoneyCostFigures>;
+  /** keyed by household item id; every household item with at least one line */
+  householdItems: Record<string, MoneyCostFigures>;
+  /** work-item lines without a work item (ADR-030) */
+  orphanLines: MoneyCostFigures;
+  notYetSplit: NotYetSplit;
+}
+```
+
+**Example** (`GET /api/budget/overview`; synthetic amounts; `sources`, `grants` and `byArea` are
+shortened, so they do not add up to the totals):
 
 ```json
 {
-  "overview": { "...existing fields...": "unchanged" },
+  "overview": { "...legacy fields...": "see Budget Overview Response Shape" },
   "money": {
     "leftToSpend": { "expected": -1200, "best": 9000, "worst": -11000, "verdict": "over_budget" },
     "fundingTotal": 500000,
-    "expectedCost": { "expected": 520000, "best": 508000, "worst": 532000 },
-    "expectedGrants": { "expected": 40000, "best": 39500, "worst": 40000 },
-    "possibleGrants": [{ "id": "sp-3", "name": "Grant C", "status": "applied", "expected": 5000 }],
+    "activeSourceCount": 2,
+    "expectedCost": { "expected": 541200, "best": 530500, "worst": 551900 },
+    "expectedGrants": { "expected": 40000, "best": 39500, "worst": 40900 },
+    "possibleGrants": { "expected": 5000, "best": 4800, "worst": 5200 },
+    "afterGrants": { "expected": 501200, "best": 491000, "worst": 511000 },
     "paid": 180000,
     "stillToPay": 20000,
-    "notYetPaid": { "expected": 340000, "low": 328000, "high": 352000 },
+    "notYetPaid": { "expected": 361200, "best": 350500, "worst": 371900 },
     "notYetSplit": { "amount": 900, "recordCount": 2 },
     "readyToSubmit": { "count": 1, "amount": 12000 },
+    "records": {
+      "offers": { "count": 3, "amount": 90000, "paid": 15000, "stillToPay": 0, "remainingOnOffer": 75000 },
+      "invoices": { "count": 12, "amount": 185000, "paid": 165000, "stillToPay": 20000 }
+    },
     "sources": [
-      { "id": "bs-1", "name": "Loan A", "sourceType": "bank_loan", "status": "active", "amount": 200000,
-        "allocated": 250000, "unallocated": 0, "overAllocated": 50000,
-        "paid": 140000, "submitted": 130000, "readyToSubmit": { "count": 1, "amount": 12000 } }
+      { "id": "bs-1", "name": "Loan A", "sourceType": "bank_loan", "status": "active",
+        "isDiscretionary": false, "amount": 200000, "allocated": 250000, "unallocated": 0,
+        "overAllocated": 50000, "paid": 140000, "submitted": 130000,
+        "readyToSubmit": { "count": 1, "amount": 12000 } }
     ],
     "grants": [
-      { "id": "sp-1", "name": "Grant A", "status": "approved", "rate": 20, "eligibleCostCap": 60000,
-        "eligibleCost": 70000, "expected": { "expected": 12000, "best": 12000, "worst": 12000 },
-        "counted": true, "eligibleItemCount": 4, "reductionType": "percentage" }
+      { "id": "sp-1", "name": "Grant A", "status": "approved", "reductionType": "percentage", "rate": 20,
+        "eligibleCostCap": 60000, "eligibleItemCount": 4,
+        "eligibleCost": { "expected": 70000, "best": 63000, "worst": 77000 },
+        "uncappedPayout": { "expected": 14000, "best": 12600, "worst": 15400 },
+        "expected": { "expected": 12000, "best": 12000, "worst": 12000 },
+        "capped": true, "counted": true },
+      { "id": "sp-3", "name": "Grant C", "status": "applied", "reductionType": "percentage", "rate": 10,
+        "eligibleCostCap": null, "eligibleItemCount": 2,
+        "eligibleCost": { "expected": 50000, "best": 48000, "worst": 52000 },
+        "uncappedPayout": { "expected": 5000, "best": 4800, "worst": 5200 },
+        "expected": { "expected": 5000, "best": 4800, "worst": 5200 },
+        "capped": false, "counted": false }
     ],
     "byType": {
-      "work_items": { "expectedCost": 470000, "expectedGrants": 38000, "afterGrants": 432000 },
-      "household_items": { "expectedCost": 50000, "expectedGrants": 2000, "afterGrants": 48000 }
+      "work_items": {
+        "expectedCost": { "expected": 490300, "best": 480000, "worst": 500600 },
+        "expectedGrants": { "expected": 38000, "best": 37600, "worst": 38800 },
+        "afterGrants": { "expected": 452300, "best": 442400, "worst": 461800 }
+      },
+      "household_items": {
+        "expectedCost": { "expected": 50000, "best": 49600, "worst": 50400 },
+        "expectedGrants": { "expected": 2000, "best": 1900, "worst": 2100 },
+        "afterGrants": { "expected": 48000, "best": 47700, "worst": 48300 }
+      }
     },
     "byArea": [
-      { "areaId": "ar-1", "expectedCost": 120000, "expectedGrants": 13000, "afterGrants": 107000, "paid": 29000 }
+      { "areaId": "ar-1",
+        "expectedCost": { "expected": 120000, "best": 114000, "worst": 126000 },
+        "expectedGrants": { "expected": 13000, "best": 12800, "worst": 13300 },
+        "afterGrants": { "expected": 107000, "best": 101200, "worst": 112700 } },
+      { "areaId": null,
+        "expectedCost": { "expected": 4000, "best": 3600, "worst": 4400 },
+        "expectedGrants": { "expected": 0, "best": 0, "worst": 0 },
+        "afterGrants": { "expected": 4000, "best": 3600, "worst": 4400 } }
     ]
   }
 }
 ```
 
-(The amounts are synthetic and illustrate shape only; they are not internally consistent.)
+**Rules** (ADR-039 is normative; this table condenses it; # = the formula number of the #2228 spec):
 
-| Field | Rule |
-| --- | --- |
-| `leftToSpend.verdict` | **Strict (§2.0 #23):** `over_budget` when `expected < 0`; `on_budget` otherwise; `null` when there is no active funding source or the expected cost is 0. **No `tight` value exists.** Never contradicts the sign of `expected`. |
-| `best` / `worst` | Unlinked lines at the low / high end of their basis margin (own ±20%, professional ±10%, offer ±5%, invoice 0%); linked lines at face value; grants recomputed per scenario. |
-| `expectedGrants` | `approved` and `received` grants only, percentage of the expected cost of their **linked** items (category filter optional), capped at `eligibleCostCap × rate`. `possibleGrants` lists `eligible` / `applied` grants, never added. |
-| `grants[].eligibleCostCap` | `subsidy_programs.maximum_amount` (the eligible-cost cap). `reductionType` is returned so the UI can show legacy `fixed` grants read-only; the UI never offers `fixed`. |
-| `sources[]` | Per-source figures keep the Rail A / Rail B aggregation and ADR-036 scoping. `overAllocated > 0` is the standing condition S1. |
-| `byArea` | Every area that has cost in its subtree; roll-up rule: an area counts its own items and all descendants'. Grants pro rata over eligible lines. |
-| `readyToSubmit` | Items `pending` or `paid`, not `claimed`, funded by `bank_loan` / `credit_line`: the same set the bank report's draw-down step lists (one shared predicate). |
+| # | Figure | Rule |
+| --- | --- | --- |
+| 1 | Units | The engine computes in integer cents (`toCents()`, `Math.round` per margin and rate, integer sums) and returns `cents / 100`. |
+| 1 | Lines | Every `work_item_budgets` row (orphans included, ADR-030) and every `household_item_budgets` row. **Linked** = at least one `invoice_budget_lines` row, any status. Unlinked line cost = `effectivePlannedAmount` (net lines × `1 + VAT_RATE`; NULL `includes_vat` = gross). Linked line cost = `Σ itemized_amount`, face value. |
+| 1 | `best` / `worst` | Scenarios, not an order: every **unlinked** line at `gross × (1 ∓ margin)` (own ±20%, professional ±10%, quote ±5%, invoice 0%; unknown confidence = own estimate). Linked lines are face value in all three. Grants are recomputed per scenario, so a grant figure's `best` is usually below its `worst`, and a per-item share of a capped grant can have `best` above `worst`. |
+| 2 | `notYetSplit` | Per record of all four statuses: `amount − Σ itemized_amount`, counted when ≥ 1.00; over-itemized = 0; refunds never touch cost. `recordCount` = counted records. Same in all scenarios. |
+| 3 | `expectedCost` | `Σ line cost + notYetSplit.amount`, per scenario. |
+| 4 | Grants | Every non-`rejected` grant is computed. Eligible lines = the lines of its linked work items and household items (`work_item_subsidies`, `household_item_subsidies`) that pass its category filter (no categories = every line; else category in the set, or no category and `includes_no_category_items`). No linked items = 0. **Percentage**: `round(min(eligibleCost, cap) × rate / 100)` (cap only when `maximum_amount` is set). **Legacy fixed**: `min(reduction_value × eligibleItemCount, maximum_amount)`. `capped` = `uncappedPayout.worst > expected.worst`. `counted` = `approved` or `received`. |
+| 4 | `grants[]` | Every non-rejected grant, ordered by name, id. |
+| 4 | `expectedGrants` / `possibleGrants` | Σ payouts of counted / not-counted grants, per scenario. Possible grants are never added to any other figure. |
+| 5 | Pro rata | A payout is split over its eligible lines by cost, largest remainder in cents (ties by line id), so shares add up exactly; zero eligible cost = equal split. Fixed grants: equal split over linked items (ties by `kind:id`), then pro rata over each item's lines. Item, area and type shares sum line shares of **counted** grants. `afterGrants = expectedCost − expectedGrants` at every level. |
+| 6 | `fundingTotal`, `activeSourceCount` | Σ `total_amount` and count of `status = 'active'` sources, own funds included. |
+| 7 | `leftToSpend` | `fundingTotal + expectedGrants − expectedCost` per scenario. **Strict verdict (§2.0 #23):** `null` when `activeSourceCount = 0` or `expectedCost.expected = 0`; else `over_budget` when `expected < 0` (in cents), else `on_budget`. **No `tight` value.** Invariant `best ≥ expected ≥ worst`. |
+| 8 | `paid`, `stillToPay`, `notYetPaid` | Over all invoices with their progress payments: `paid` = paid + claimed of `aggregateInvoiceStatusBreakdown` (residual of paid/claimed records; paid/claimed progress payments on any record, offers included; received refunds negative). `stillToPay` = `computeOpenAmounts(…).openPayable` (the Invoices summary / company balance helper; `claimed` never counts). `notYetPaid = expectedCost − paid` per scenario. |
+| 8 | `records` | `offers` = records with status `quotation`, `invoices` = `pending`/`paid`/`claimed`: count, Σ amount, and the same two helpers on that subset. `offers.remainingOnOffer` = Σ `max(0, amount − Σ non-refund progress payments)`. Invariant: offers + invoices = project `paid` and `stillToPay`. These are the "by record type" figures. |
+| 9 | `sources[]` | Every source, any status, ordered by name, id. `allocated` = Σ expected line cost with that `budget_source_id` (equals the funding source's `usedAmount`); `unallocated = max(0, amount − allocated)`; `overAllocated = max(0, allocated − amount)` (standing condition S1). `paid` / `submitted` = today's Rail A / Rail B claimed + unclaimed / claimed (discretionary rails for own funds). `readyToSubmit` only for `bank_loan` / `credit_line`: exactly the bank report's draw-down set (`getDrawDownSet`, statuses `pending`/`paid`, per-invoice rounding, zero rows dropped); `count` = invoice rows. Every other type is `{ count: 0, amount: 0 }`. |
+| 9 | `readyToSubmit` (project) | `count` = distinct invoices across the loan / credit-line sets; `amount` = Σ source amounts. |
+| 10 | `byType` | The "by item type" figures: `work_items` (orphan lines included) and `household_items`. Invariant: Σ `byType.expectedCost` + `notYetSplit.amount` = `expectedCost`. |
+| 10 | `byArea` | One entry per area with at least one line in its subtree (an area counts its own items' lines and all descendants'), depth-first tree order by `sort_order`, `name`, `id`; then an `areaId: null` entry (items without an area, orphan lines) when it has lines. Σ root areas + null entry = Σ `byType`. **No `paid` per area.** |
+| 11 | Breakdown filter | `breakdown.money` is always the unfiltered project run (identical to the overview's `money`). The legacy breakdown grant fields come from a second run over the lines that survive `deselectedSources`. |
 
-`GET /api/budget/breakdown` gains, per item row, `expectedCost`, `expectedGrant` (pro rata) and
-`afterGrants`, computed by the same service, so the rows sum to `money.expectedCost` and
-`money.expectedGrants`.
+`BreakdownMoney` maps are keyed by item id; their values, plus `orphanLines` and `notYetSplit`, add up
+to `money.byType` and `money.expectedCost`.
 
-**Errors:** `500 INTERNAL_ERROR`. **Security:** read-only aggregate of all money data; same audience as
-today's overview (member or admin).
+**Errors:** `500 INTERNAL_ERROR` only (plus the session `401`). **Security:** read-only aggregate of data
+every member and admin already reads; same audience as before; all queries are bound; one fixed set of
+queries per request (plus a constant number per funding source).
 
 ---
 
@@ -13452,3 +13686,4 @@ in place.
 | 2026-10-19 | `GET /api/diary-entries` (`vendorId` row) | PR #2318 architect review: the row said an unknown `vendorId` matches nothing. The implementation skips only the delivery (name) rule for an id missing from `vendors`; the daily-log rule still matches logs whose `metadata.vendorId` holds the id (a deleted company), covered by `diaryService.photos.test.ts`. | Wiki was wrong; row reworded to the implemented behaviour. Source of truth: `server/src/services/diaryService.ts` (`listDiaryEntries`). |
 | 2026-10-19 | EPIC-21 contracts (overview rows 7 and 11, Implemented list; contract 7 rewritten; contract 11 new "Photo tag snapshots" subsection); `PATCH /api/photos/:id` (200 body); Photo Attachments for Diary Entries (rows); Photo Spots (`__any__` sentinel, `PhotoSpotPhoto` and `PhotoSpotDiaryEntry` fields, error rows) | #2226 (story 2.7). Contract 7 was planned with per-photo values and a `previous` array that the client would send back for Undo; that breaks contract 11's rule that the client never sends values back, and the restore-kind token (`issueRestoreToken`) already lets the server restore each photo's own previous tags. The planned 200-item cap had no basis. `PATCH /api/photos/:id` had no Undo, though the viewer's Edit tags shows "Photo moved … Undo". The spot listing could not list all photos without an area across orientations (D-31's 'No area' group), and its rows lacked the per-photo tags, the annotation time and the lock state that Edit tags, Annotate and the select mode need. | Design change: contract 7 implemented as one value for the selection (`photoIds` 1–1000, `areaId?`/`orientationId?`, `null` clears) with an always-issued restore token; `PATCH /api/photos/:id` returns `UpdatePhotoResponse` with an additive `undo` when a tag changed. The tag-snapshot conflict rule compares the two tags, existence and the lock, not `updated_at`, and `restored` names one subject. `GET /api/photos/spots/photos` accepts `orientationId=__any__` (`PHOTO_SPOT_ANY`; `areaId=__any__` → 400) and sends `areaId`, `orientationId`, `orientation`, `annotatedAt` and `diaryEntry.isSigned`. Source of truth: `shared/src/types/photo.ts`, `server/src/routes/photos.ts`, `server/src/services/photoService.ts`, `server/src/services/photoSpotService.ts`. |
 | 2026-10-19 | EPIC-21 contract 7 (Auth line) | PR #2323 architect review: the contract said `PATCH /api/photos/tags` is registered before `PATCH /api/photos/:id`; `server/src/routes/photos.ts` registers it after. Routing is still correct because find-my-way gives static segments precedence over parametric ones regardless of order. | Wiki was wrong; the sentence now states the precedence rule and the actual order. Source of truth: `server/src/routes/photos.ts`, `server/src/routes/photos.tags.test.ts`. |
+| 2026-10-19 | EPIC-21 contract 2 (rewritten, row 2, Implemented list); Budget Overview Response Shape and Endpoint; Budget Breakdown Response Shape and Endpoint notes; `GET /api/work-items/:workItemId/subsidy-payback`; `GET /api/household-items/:householdItemId/subsidy-payback`; household item `budgetSummary` | #2228 (story 3.1, money service). Contract 2 was a planned sketch: `possibleGrants` as a list, `notYetPaid.low/high`, `byArea[].paid`, per-row `expectedCost` / `expectedGrant` / `afterGrants` on the breakdown, no `records`. The overview and breakdown shapes were stale (the overview listed `projectedMin/Max`, `remainingVsProjected*`, `areaSummaries`, `unassignedSummary`, which the code does not return, and lacked `oversubscribedSubsidies`; the breakdown lacked `actualCostPaid/Pending`, `quoted`, `subsidyAdjustments`, `budgetSources` fields and the `deselectedSources` parameter). The grant notes described the pre-#2228 rules (every non-rejected grant counted, uncapped per-item payback, fixed = flat amount). | Contract 2 now carries the implemented `MoneySummary` / `BreakdownMoney` types and the rules table, marked Implemented. `possibleGrants` is a `MoneyRange` and grants are listed in `grants[]` with `counted`; `notYetPaid` uses `best/worst` (one range type); `byArea[].paid` is dropped (Paid is a whole-record figure); the breakdown additions are one unfiltered `money` object keyed by item id, so no existing row type changes; "by type" is served both by item type (`byType`) and by record type (`records.offers/invoices`). Legacy min/max grant fields are mapped by scenario (min = best, max = worst), so a capped item can show min > max. All five former grant computations are replaced; legacy fixed grants are kept (`value × linked items`, capped, equal split). The overview and breakdown shapes were rewritten to match `shared/src/types/budgetOverview.ts` / `budgetBreakdown.ts`; the payback endpoints gained `counted`, `expectedPayback`, `expectedTotalPayback`. |

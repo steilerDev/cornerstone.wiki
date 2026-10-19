@@ -1400,6 +1400,44 @@ UndoToast, ConfirmDialog):
   DELETE changes its cascade behaviour, its delete-impact counts change in the same PR (the QA parity test
   per type fails otherwise).
 
+### Money service (ADR-039, #2228)
+
+Every money figure the UI shows comes from **one** server computation (ADR-039; HTTP surface:
+[API Contract › EPIC-21 contract 2](API-Contract#2-money-service-fields--implemented-2228-story-31-)).
+
+- **Two modules.** `server/src/services/shared/moneyEngine.ts` is the pure engine: no database access,
+  input in, figures out (`computeMoney`, `largestRemainderSplit`, `computePayments`).
+  `server/src/services/moneyService.ts` does the reads (`loadMoneyInput`: one query per table, never per
+  item, plus a constant number per funding source) and assembles the API shapes (`computeProjectMoney`,
+  `getBreakdownMoney`, `getItemGrantPayback`, `getExpectedGrantsByHouseholdItem`).
+- **One engine call per request.** A route that needs several shapes computes the project once and
+  derives them all from that result: `GET /api/budget/overview` passes the same result to the legacy
+  `overview` fields and to `money`. The breakdown runs the engine a second time only when a source filter
+  is set (`includeLine`); its `money` is always the unfiltered run.
+- **Integer cents.** The engine converts every stored amount with `toCents()`
+  (`services/shared/money.ts`), applies margins and rates with `Math.round` to whole cents, sums only
+  integers, and converts back (`cents / 100`) at the output. No floating-point sums of amounts.
+- **Largest remainder.** A grant's payout is split over its eligible lines with largest-remainder
+  allocation in cents (ties by key ascending), so line, item, area and type shares always add up to the
+  payout exactly; item, area and type figures are sums of line shares.
+- **Scenarios.** Range figures are `MoneyRange { expected, best, worst }`; the fields name scenarios, not
+  an order. Grant shares may have `best > worst` (ADR-039 §2), and legacy `min*` / `max*` grant fields map
+  to best / worst.
+- **Shared helpers, not copies.** Ready to submit is the bank report's draw-down set
+  (`sourceReportService.getDrawDownSet`, which shares `REPORT_TYPE_STATUSES`, the Rail A / Rail B query
+  fragment and `combineSourceContributions` with `getSourceReport`). Still to pay is
+  `computeOpenAmounts` (`services/shared/depositAggregateUtils.ts`), the helper behind the Invoices
+  summary and the company balance; Paid is `aggregateInvoiceStatusBreakdown`. Per-source Paid and
+  Submitted come from `budgetSourceService.getSourcePaidAndSubmitted` (the existing Rail A / Rail B
+  functions).
+- **Rule.** A new money figure is added to the money service (engine for the arithmetic, service for the
+  reads), **never** computed in a route or in another service. A consumer that needs a figure reads it
+  from the service's result. A server-side consistency test runs the service and every consumer on a
+  synthetic fixture and asserts equal values.
+- **Legacy fields.** The pre-EPIC-21 cost fields of the overview and breakdown are not re-derived; they
+  stay as they are until their last consumer moves (plan stories 3.3, 4.5) and are then removed. Their
+  grant-derived fields already come from the service.
+
 ### Areas & Trades (Structured Dimensions)
 
 See [ADR-028: Areas & Trades](ADR-028-Areas-Trades-Structured-Dimensions) for detailed rationale.
@@ -1646,7 +1684,7 @@ at the end. Its architecture:
 | Record | Decides |
 | --- | --- |
 | [ADR-038: Information Architecture v2](ADR-038-Information-Architecture-v2) | The sidebar is the navigation (no tab rows on Tasks, Money, Settings; views show under their section while inside; title menu on phones and tablets); a shared **route map** (`shared/src/routes/`) plus a client **NavConfig** as the single route source, used by the server's vCard/iCal writers too; **today's URLs are kept**, old URLs redirect in one hop, externally stored URLs are permanent; the reachability rule (≤ 2 clicks) and the click-counting rule |
-| [ADR-039: One Money Service](ADR-039-One-Money-Service) | One server module computes every money figure; "Left to spend" with range and the **strict verdict** (Over budget whenever the figure is below zero, no "Tight"); grants as a capped percentage of explicitly listed items; a closed money-label registry |
+| [ADR-039: One Money Service](ADR-039-One-Money-Service) | **Server implemented in #2228** (see Key Architectural Patterns › Money service). One server module computes every money figure; "Left to spend" with range and the **strict verdict** (Over budget whenever the figure is below zero, no "Tight"); grants as a capped percentage of explicitly listed items; a closed money-label registry |
 | [ADR-040: System Events](ADR-040-System-Events) | Events stay in `diary_entries` but carry versioned parameters in `metadata`, are de-duplicated at write time (incl. A→B→A inside the Undo window), render client-side in the UI language, leave the diary for History; a data-only backfill; exact repeats collapse on display; nothing is deleted |
 | [Route Map](Route-Map) | Every current URL and where it lands |
 | [API Contract › EPIC-21](API-Contract#epic-21-ux-restructure-planned-contracts) | The plan's 18 contracts plus 2a and 19 (delete impact, added by #2209), each marked with its plan story and security-review need |
@@ -1727,3 +1765,4 @@ in place.
 | 2026-10-19 | Construction Diary (Photo attachments, Site diary list bullet; new Photos bullet); Undo snapshots; Frontend Conventions › App shell and top bar (new Immersive pages bullet) | #2226 (story 2.7). The page had no section on the Photos page: the 'No area' group, its select mode and bulk tagging, the D-31 group URL, the shared photo details panel, the App-root photo dialogs and the interim `AreaLink` were undocumented, and the shell section had no way for a page to drop the phone bars. | Design change: added the Photos bullet and the Immersive pages bullet, named `AreaLink` beside the entry page's area chips as an interim consumer of route `area`, listed the tag-change Undo under Undo snapshots, and corrected "No new photo endpoints". `PhotoMetadataSidepanel` is retired. Source of truth: `client/src/components/photos/PhotoDetailsPanel.tsx`, `client/src/components/AreaLink/AreaLink.tsx`, `client/src/photos/PhotoDialogsProvider.tsx`, `client/src/hooks/useImmersiveShell.ts`, `client/src/components/AppShell/AppShell.tsx`. |
 | 2026-10-19 | Frontend Conventions › App shell and top bar (`useFocusTrap`) | #2226 review. An Escape that closed a dialog over a photo viewer also reached the viewer's own window keydown handler, which closed or left the viewer in the same keystroke; the bullet did not say how an outer handler can tell the trap already handled the key. | Design change: `useFocusTrap` calls `preventDefault()` on the Escape it handles, and outer key handlers (`PhotoViewer`, `SpotViewer`) skip events with `defaultPrevented`. Bullet updated. Source of truth: `client/src/components/Modal/useFocusTrap.ts`, `client/src/components/photos/PhotoViewer.tsx`, `client/src/components/photos/SpotViewer.tsx`. |
 | 2026-10-19 | Frontend Conventions › Dialog routes › Capture upload engine (new Leave rule and Camera extras bullets) | #2227 (story 2.8, rapid camera). The engine bullet said only that in-app navigation is never blocked and that `beforeunload` covers memory-only items. It did not record why no in-app blocker exists, the shutter's saving window, the camera's wait-on-exit, or that a draft created after the screen unmounted navigated the user back to the capture page (a latent bug). | Design change: `onShot(frame: Promise<File>)` with `savingCount`, Review (n)/Close waiting for stored shots with a 10 s cap, `beforeunload` extended to saving shots, the dropped in-app leave dialog and why (BrowserRouter has no `useBlocker`; the App-root queue keeps the write), `handleCreated` no longer navigating once unmounted, and the 8 MP low-resolution hint. Source of truth: `client/src/components/RapidCamera/RapidCamera.tsx`, `client/src/components/RapidCamera/resolution.ts`, `client/src/components/diary/CaptureScreen/useCapturePhotos.ts`, `client/src/components/diary/CaptureScreen/CaptureScreen.tsx`. |
+| 2026-10-19 | Key Architectural Patterns (new "Money service" subsection); UX Restructure (ADR-039 row) | #2228 (story 3.1). The page had no section on where money figures come from; ADR-039 was listed as planned only, and five grant computations lived in four services. | New subsection: engine/service split, one engine call per request, integer cents, largest-remainder pro rata, scenario naming, the shared helpers (Ready to submit = `getDrawDownSet`, Still to pay = `computeOpenAmounts`), and the rule that a new money figure is added to the money service, never computed in a route or another service. ADR-039 row marked server-implemented. |

@@ -2,9 +2,12 @@
 
 ## Status
 
-Accepted (2026-10-08), **planned — EPIC-21 (UX restructure, [#2190](https://github.com/steilerDev/cornerstone/issues/2190))**. Not implemented yet; plan story 3.1
-implements it, contract 2 of [API Contract › EPIC-21](API-Contract#epic-21-ux-restructure-planned-contracts)
-is its HTTP surface.
+Accepted (2026-10-08); **implemented** for the server in
+[#2228](https://github.com/steilerDev/cornerstone/issues/2228) (plan story 3.1, EPIC-21
+[#2190](https://github.com/steilerDev/cornerstone/issues/2190)); UI adoption in plan stories 3.3, 4.5, 4.6,
+4.10 and 4.12. Contract 2 of [API Contract › EPIC-21](API-Contract#epic-21-ux-restructure-planned-contracts)
+is its HTTP surface. The amendments made when it was implemented are in the sections below and in the
+Deviation Log.
 
 Owner decisions: Q4 with the **strict verdict** (§2.0 #23), grants as a percentage of explicitly
 eligible items (§2.0 #15, #22), Q3 (no schema change). Builds on
@@ -42,8 +45,36 @@ calls it instead of computing its own. The legacy grant paths in `budgetOverview
 `budgetBreakdownService.ts` are deleted when their last consumer moves (story 3.1 keeps the old response
 fields, now derived from the money service, so no client breaks mid-epic).
 
-The pure computation lives beside today's `server/src/services/shared/subsidyCalculationEngine.ts`
-(it reuses `applySubsidyCaps`); the database reads are one set of queries per request, not per item.
+The module is split in two (amended in #2228):
+
+- `server/src/services/shared/moneyEngine.ts`: the **pure** computation (no database access). It works
+  in **integer cents**: every stored amount is converted with `toCents()`, every margin and rate is
+  applied with `Math.round` to whole cents, and only integers are summed. It converts back to currency
+  units (`cents / 100`) only at the output.
+- `server/src/services/moneyService.ts`: the database reads, one fixed set of queries per request (one
+  per table, never per item, plus a constant number per funding source). It runs the engine once per
+  request and assembles the API shapes.
+
+`server/src/services/shared/subsidyCalculationEngine.ts` (`computeSubsidyEffects`, `applySubsidyCaps`)
+is **deleted**; the engine replaces both functions. This supersedes the earlier plan that the money
+service would reuse `applySubsidyCaps`.
+
+Before #2228 there were **five** grant computations, all replaced by the engine in that story:
+
+1. `budgetOverviewService` `perSubsidyReductionTotals` → `subsidySummary.totalReductions`;
+2. `budgetOverviewService` `computeSubsidyEffects` + `applySubsidyCaps` → `minTotalPayback` /
+   `maxTotalPayback`;
+3. `budgetBreakdownService` (`computeEntitySubsidyPayback`, a per-grant cap block and the per-source
+   payback weighting);
+4. `shared/subsidyPaybackServiceFactory` (the per-item `GET …/subsidy-payback` endpoints, uncapped);
+5. `householdItemService.getTotalSubsidyReduction` (the Purchases list `budgetSummary.subsidyReduction`,
+   uncapped, ignoring the grant's categories).
+
+The legacy **cost** fields of the overview and breakdown (`minPlanned`, `maxPlanned`, `actualCost*`,
+`remainingVs*` without payback, the breakdown's `projectedMin/Max`, `raw*`, `actualCost*`,
+`costDisplay`) are different, retired figures. They are **not** re-derived from the service; they stay
+as they are until their last consumer moves and are then removed. Only the **grant-derived** legacy
+fields come from the service (see API Contract › Budget Overview and Budget Breakdown).
 
 ### 2. Definitions
 
@@ -57,7 +88,25 @@ The pure computation lives beside today's `server/src/services/shared/subsidyCal
 | **Range**          | The same formula evaluated twice more, with every **unlinked** line at the low and the high end of its basis margin: own estimate ±20%, professional estimate ±10%, offer ±5%, invoice 0% (`CONFIDENCE_MARGINS`). **Linked lines stay at face value** in all three evaluations. Grants are recomputed per evaluation (a lower cost yields a lower percentage grant). |
 | **best / worst**   | `best` = all unlinked lines at their low end; `worst` = all at their high end. `expected` = the planned amounts as entered.                                                                                                                                                                    |
 
-All amounts are rounded to cents per line before summing, as today (ADR-018 rounding).
+All amounts are computed in integer cents (§1), so every sum is exact.
+
+**Precisions (amended in #2228):**
+
+- **Lines.** The line set is every `work_item_budgets` row, **orphans included** (`work_item_id IS NULL`,
+  ADR-030), plus every `household_item_budgets` row. A NULL `includes_vat` counts as gross.
+- **Linked** means at least one `invoice_budget_lines` row references the line, whatever the record's
+  status (offers included). A linked line costs `Σ itemized_amount` at face value in **all three**
+  scenarios; the former ±5% on offer-linked lines is gone. An unknown confidence falls back to the
+  own-estimate margin.
+- **Not yet split** is computed per record over all four invoice statuses (`quotation`, `pending`,
+  `paid`, `claimed`): `amount − Σ itemized_amount`, counted when ≥ 1.00; an over-itemized record counts
+  0. It is the same in all three scenarios.
+- **Scenarios, not an order.** `expected`, `best` and `worst` name **scenarios**, not a sort order. For a
+  cost figure `best ≤ expected ≤ worst`, and for Left to spend `best ≥ expected ≥ worst` (an invariant).
+  A grant is recomputed in each scenario, so a grant figure's `best` is usually *below* its `worst` (a
+  lower cost gives a lower percentage grant). A **per-item share** of a capped grant can even have
+  `best` *above* `worst`: in the worst scenario the other items' costs grow too, so the same capped payout
+  is spread over a larger total. Consumers must not assume `best ≤ worst` for grant shares.
 
 ### 3. Grants (§2.0 #15, #22)
 
@@ -74,11 +123,23 @@ All amounts are rounded to cents per line before summing, as today (ADR-018 roun
 - **The payout is not tracked.** `received` is a status (the end marker), not an amount; no received
   amount is stored or asked for.
 - **Fixed amounts are not offered.** `reduction_type` stays in the schema; the UI never offers `fixed`.
-  Existing `fixed` rows, if any, are still computed as today (amount per linked item, capped) and shown
-  read-only, so no stored data is silently ignored.
-- **Pro rata per item and area.** A grant's expected payout is spread over its eligible lines in
-  proportion to their eligible cost (after the cap scales it down). Per-item and per-area "Expected
-  grants" and "After grants" are sums of these shares, so they always add up to the project total.
+  Existing `fixed` rows, if any, are **kept and still computed** (legacy rule, #2228): the uncapped
+  payout is `reduction_value × number of linked items`, capped at `maximum_amount` when it is set (for a
+  fixed grant `maximum_amount` caps the payout, not the eligible cost). The payout is split **equally**
+  over the linked items (largest remainder, ties by item key `kind:id` ascending), then within each item
+  over its eligible lines pro rata. An item with no eligible line keeps its share at item level (per
+  source it counts as unassigned). Fixed grants are shown read-only, so no stored data is silently
+  ignored.
+- **Pro rata per line, item, area and type.** A grant's payout (after the cap) is spread over its
+  eligible lines in proportion to their cost in the same scenario, with **largest-remainder allocation
+  in cents**: each line gets `floor(payout × cost / eligibleCost)`, and the leftover cents go one each
+  to the largest fractional remainders, ties broken by line id ascending. The shares therefore add up to
+  the payout exactly. When every eligible line costs 0 the payout is split equally. Per-item, per-area
+  and per-type "Expected grants" and "After grants" are sums of the line shares of **counted** grants,
+  so they always add up to the project total.
+- **Capped.** A grant is capped when its uncapped payout exceeds its payout in the worst scenario. The
+  legacy `oversubscribedSubsidies` and breakdown `subsidyAdjustments` lists are derived from this.
+- **Rejected grants** are ignored everywhere (they are not listed, not counted and not possible).
 
 ### 4. The verdict (strict, §2.0 #23)
 
@@ -105,9 +166,9 @@ registry and the definition as its tooltip. A figure without a registry label is
 | Expected cost          | §2                                                                                                                                     |
 | Expected grants        | §2, §3                                                                                                                                 |
 | After grants           | Expected cost − expected grants (pro rata)                                                                                             |
-| Paid                   | Invoices `paid` or `claimed`, plus progress payments (deposits) `paid` or `claimed` on records not fully paid                          |
-| Still to pay           | Invoices `pending` minus their paid progress payments, plus progress payments `pending` (also on offers). `claimed` never counts       |
-| Not yet paid           | Expected cost − Paid, per line at the chosen estimate level                                                                            |
+| Paid                   | The residual of invoices `paid` or `claimed`, plus progress payments (deposits) `paid` or `claimed` on any record (offers included), minus received refunds (`aggregateInvoiceStatusBreakdown`, whole records) |
+| Still to pay           | Invoices `pending` minus their progress payments, plus progress payments `pending` (also on offers). `claimed` never counts (`computeOpenAmounts`, the helper behind the Invoices summary and the company balance) |
+| Not yet paid           | Expected cost − Paid, in each scenario                                                                                                 |
 | Ready to submit        | Items `pending` or `paid` (not `claimed`) funded by a source of type `bank_loan` or `credit_line`: exactly the set the bank report's draw-down request lists. Own funds never count |
 | Remaining on offer     | Offer amount − its progress payments                                                                                                   |
 | Not yet split          | Offer or invoice amount − itemized amount (≥ 1.00)                                                                                     |
@@ -122,7 +183,24 @@ registry and the definition as its tooltip. A figure without a registry label is
 
 Per-source figures (Allocated, Paid, Submitted, Ready to submit) keep today's tagged-deposit rules
 (Rail A / Rail B in `budgetSourceService.ts`) and the scope rules of ADR-036; the money service reuses
-that aggregation rather than re-deriving it.
+that aggregation rather than re-deriving it. **Ready to submit** is the bank report's draw-down set
+itself: `sourceReportService.getDrawDownSet` and `getSourceReport(…, 'claim', …)` share one status
+predicate (`REPORT_TYPE_STATUSES`), one Rail A / Rail B query fragment and one combiner
+(`combineSourceContributions`, per-invoice rounding, zero rows dropped). Only `bank_loan` and
+`credit_line` sources have one; every other source type, own funds included, reports zero.
+
+**"By type" has two readings (amended in #2228)**, and both are served:
+
+- **by item type** (`byType`): work items (orphan lines included) and household items, each with
+  Expected cost, Expected grants and After grants. With Not yet split they add up to the project's
+  Expected cost.
+- **by record type** (`records.offers`, `records.invoices`): count, amount, Paid and Still to pay per
+  record type (offers also Remaining on offer). The two record types add up to the project's Paid and
+  Still to pay.
+
+**Per area** the service returns Expected cost, Expected grants and After grants, but **no Paid**:
+Paid is computed per whole record and cannot be attributed to an area (an invoice can span several).
+Story 5.7's area summary defines an area Paid if it needs one.
 
 ### 6. No schema change (Q3)
 
@@ -134,6 +212,11 @@ several areas (O6). Their UI answers are in the plan §7.6.
 
 - A **synthetic** regression fixture (same shape and arithmetic as a real project, renamed entities,
   scaled amounts — never real data, Q18) pins every registry figure.
+- A server-side consistency test (#2228) runs the service and every server consumer on that fixture
+  and asserts equal values: the overview's grant-derived fields, the breakdown's grant fields, the
+  per-item payback endpoints, the Purchases `subsidyReduction`, each source's `allocated` against its
+  `usedAmount`, Ready to submit against the bank report, and Still to pay against the Invoices summary
+  and the company balances.
 - A consistency test (plan story 3.5) renders Home, Money, Financing, a company page and the Invoices
   footer and asserts equal figures for equal labels.
 
@@ -167,3 +250,13 @@ several areas (O6). Their UI answers are in the plan §7.6.
 
 | Date | Section | Deviation | Resolution |
 | ---- | ------- | --------- | ---------- |
+| 2026-10-19 | §1 | Five grant computations existed, not three: overview ×2 (`perSubsidyReductionTotals`; `computeSubsidyEffects` + `applySubsidyCaps`), breakdown, the per-item payback factory and the Purchases `budgetSummary.subsidyReduction`. | #2228 replaces all five with the money engine, so no two endpoints can disagree on a grant figure. |
+| 2026-10-19 | §1 | The ADR planned to reuse `applySubsidyCaps` beside `subsidyCalculationEngine.ts`. | Implemented as a pure integer-cent engine (`services/shared/moneyEngine.ts`) plus the reading service (`services/moneyService.ts`); `subsidyCalculationEngine.ts` is deleted. |
+| 2026-10-19 | §1 | "The old response fields are derived from the money service" read as all legacy fields. | Only the **grant-derived** legacy fields come from the service (`subsidySummary.*`, `remainingVs*WithPayback`, breakdown `subsidyPayback` / `minSubsidyPayback` / `subsidyAdjustments` / per-source `subsidyPaybackMin/Max`, the per-item payback endpoints, Purchases `subsidyReduction`). The legacy **cost** fields are different, retired figures; they stay unchanged until their last consumer moves and are then removed. |
+| 2026-10-19 | §2 (Precisions) | Legacy min/max fields assumed an ordering. They are now mapped **by scenario**: `minTotalPayback` / `minSubsidyPayback` / `minPayback` = best scenario, `maxTotalPayback` / `subsidyPayback` / `maxPayback` = worst scenario. | Documented: for a per-item share of a capped grant the best-scenario share can exceed the worst-scenario one, so a capped item can show min > max. Project totals keep min ≤ max. |
+| 2026-10-19 | §2 (Precisions) | Orphan lines, "linked" and Not yet split were not pinned down. | Orphan lines count; linked = any `invoice_budget_lines` row, any status; linked lines are face value in all scenarios; Not yet split over all four statuses, over-itemized counts 0. |
+| 2026-10-19 | §3 | The fixed-amount rule said only "computed as today". | Legacy fixed grants are **kept**: `reduction_value × linked items`, capped at `maximum_amount`, split equally over the items, then pro rata over each item's eligible lines. Pro rata uses largest-remainder allocation in cents at line level. |
+| 2026-10-19 | §3 | Code counted `eligible` and `applied` grants; the user docs already said only Approved and Received grants count. | The code now matches the docs; `eligible` / `applied` grants are returned as possible (`possibleGrants`, `grants[].counted: false`), per item with `counted: false`. |
+| 2026-10-19 | §5 | "By type" was ambiguous. | Read both ways: by **item type** (`byType`: work items incl. orphan lines, household items) and by **record type** (`records.offers` / `records.invoices`: count, amount, Paid, Still to pay; offers also Remaining on offer). |
+| 2026-10-19 | §5 | Contract 2 listed `paid` per area. | Dropped: Paid is a whole-record figure and cannot be attributed to an area. Story 5.7's area summary defines it if needed. |
+| 2026-10-19 | §5 (Paid, Not yet paid) | Paid said "on records not fully paid"; Not yet paid said "per line". | Paid = `aggregateInvoiceStatusBreakdown` paid + claimed (progress payments on any record, offers included; received refunds negative). Not yet paid = Expected cost − Paid per scenario. |
