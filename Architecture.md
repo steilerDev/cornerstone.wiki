@@ -992,6 +992,10 @@ links, reloads, the legacy redirects and the E2E entry points keep working.
   the dialog in deep-link mode over the list instead of over the current page. Both hooks work outside a
   `CreateMenuProvider` (pre-fill is then empty). A plain `href` to a create URL (e.g. `CalendarView`'s
   empty state) is allowed and opens in deep-link mode.
+  **Context-free openers** (#2222): an entry point that must ignore the page's create context links with
+  `routeUrl(<target>)` and `state = originStateFor(location)` (origin only, no pre-fill). Only
+  non-dialog targets may do this. Today that is the Site diary's "Log today" header button and its
+  empty-state button: "today" is fixed, so a date in the page's context must never back-date it.
 - **Log now tiles** (#2222): the New sheet (below 1024 px only) starts with a "Log now" group of three
   `NavAnchor` tiles, Photo · Note · Delivery (`QUICK_LOG_MODES` in `navigation/createQuery.ts`; labels
   through `I18N_UNION_KEYS.quickLogMode`). The last tile chosen moves first and is marked "last used"; it
@@ -1591,3 +1595,4 @@ in place.
 | 2026-10-19 | Undo snapshots and delete impact; Backup & Restore | #2221 design: photo delete becomes undoable (API contract 11 › Photo delete snapshots). Neither paragraph described delete snapshots or a photo trash. | Added the restore-kind snapshots, the `discard` hook and the startup sweep to the Undo bullet, and the `.trash/` exclusion to the backup archive rules. |
 | 2026-10-19 | Frontend Conventions › Dialog routes (new `TagCreateProvider` and capture upload engine bullets) | #2221 (P2.2 capture screen). The page documented no client-side persistence and no in-place tag creation; the capture screen adds an IndexedDB-backed upload engine with an app-wide provider and a second App-root create provider. | Bullets added. Source of truth: `client/src/capture/`, `client/src/objectForms/TagCreateProvider.tsx`. |
 | 2026-10-19 | Frontend Conventions › `CreateMenu`, Context pre-fill (Diary entry row, `carries` note), new Log now tiles bullet | #2222 (P2.3 entry points). The New sheet gains the Log now tiles and `?start=`; the Diary entry target now accepts `areaId`. The pre-fill table still listed only `date` for Diary entry, and the `carries` note still called `areaId` reserved for a planned capture screen (built in #2221). | Table row and note updated; Log now tiles bullet added. Source of truth: `client/src/navigation/createEntries.ts`, `createQuery.ts`, `components/CreateMenu/`. |
+| 2026-10-19 | Frontend Conventions › Openers (context-free openers) | PR #2314 round 2: the Site diary's "Log today" header and empty-state buttons link with `routeUrl('diaryEntryNew')` plus `originStateFor(location)` instead of `useCreateEntryLink`, so a page create context can never set the date. The openers rule allowed only the two hooks or a plain deep-link `href`. | Decision change: context-free openers documented as an allowed form for non-dialog targets, with the Site diary buttons as the only current use. |
