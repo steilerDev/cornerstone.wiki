@@ -10477,6 +10477,11 @@ interface DiaryEntrySummary {
    * deleted); absent for other subjects. `sourceEntityTitle` also resolves `subsidy_program` (grant name).
    */
   sourceEntityExists?: boolean;
+  /**
+   * `GET /api/history` only (#2224): set on a collapsed bank-report submission row
+   * (`SystemEventBatchSummary`, see EPIC-21 contract 17). Never set by the diary endpoints.
+   */
+  batch?: SystemEventBatchSummary;
 }
 
 // DiaryEntryDetail is identical to DiaryEntrySummary (reserved for future expansion)
@@ -10551,7 +10556,8 @@ repeats as its newest row with `repeat`; the subject key adds `metadata.depositI
 subject-less automatic rows group by `entry_type`. `pagination` counts the rows after R1/R2, and
 `hiddenCount` (always present) counts the R1 rows after collapse that match the filters. Manual rows are
 never affected. The rules come from
-`server/src/services/systemEventDisplay.ts`, which `GET /api/history` (contract 17) reuses.
+`server/src/services/systemEventDisplay.ts`, which `GET /api/history` (contract 17) reuses
+(there with batch collapse on top; `batch` below is History-only).
 
 **Default-status guidance:** the diary timeline (`GET /api/diary-entries` with no `status` filter) returns drafts so the user can resume work-in-progress entries. Any caller that surfaces diary entries **outside** the timeline (dashboard "Recent diary" tile, future PDF export, any reporting query) MUST pass `status=saved` explicitly. See ADR-022 for the full read-path checklist.
 
@@ -10887,7 +10893,11 @@ JSON shapes; ADR-040 §2); `title` is `NULL` and `body` is `''`. The client rend
 (status routes, bank report, conversion, deposit and invoice create); milestone delays have none. A
 deposit event links to the payment itself, `routeUrl('invoice', { id }, { payment: depositId })`; the
 invoice page scrolls to, focuses and highlights that payment and then removes `payment` (`replace`), or
-says "That progress payment no longer exists." Bank-report events carry `metadata.batchId` (W5).
+says "That progress payment no longer exists." Bank-report events carry `metadata.batchId` (W5) and,
+from #2224, `metadata.budgetSourceId` (the funding source the batch was submitted for; a snapshot, no
+FK), written by `markInvoicesClaimed` on every event of the batch. Canonical key order of
+`status_changed` metadata: `v, event, from, to, subjectLabel, amount, depositEntryType, depositId,
+batchId, budgetSourceId, revertOf` (R2 compares the JSON text).
 
 **Write rules** (ADR-040 §4): nothing for a no-op (`from === to`, W1); nothing for a completed or
 not-later milestone, or for the same projected date as the latest delay event (W2); `B → A` by the same
@@ -11792,7 +11802,7 @@ interface BackupSchedulerStatusResponse {
 
 ## EPIC-21 (UX restructure): Planned contracts
 
-> **Status: Planned — EPIC-21 (UX restructure, [#2190](https://github.com/steilerDev/cornerstone/issues/2190)). Only the entries marked "Implemented" (4, 5, 6, 9, 11, 19, 20, 21, 22 and the list-count part of 10) exist; entries marked "Specified" are designed for a story in progress; the rest do not exist yet.** Each entry
+> **Status: Planned — EPIC-21 (UX restructure, [#2190](https://github.com/steilerDev/cornerstone/issues/2190)). Only the entries marked "Implemented" (4, 5, 6, 9, 11, 17, 19, 20, 21, 22 and the list-count part of 10) exist; entries marked "Specified" are designed for a story in progress; the rest do not exist yet.** Each entry
 > is replaced by its final, implemented specification in the story that ships it (and the "Planned" marker
 > removed). Story ids are the plan's ids (`plan/restructure`); the matching GitHub issue numbers are on
 > the EPIC-21 epic. Design records: [ADR-038](ADR-038-Information-Architecture-v2) (routes, navigation),
@@ -11826,7 +11836,7 @@ interface BackupSchedulerStatusResponse {
 | 14  | `POST /api/source-reports/batches/:batchId/revert`               | new endpoint      | 4.11              | yes |
 | 15  | `GET /api/paperless/documents/:id/prefill`                       | new endpoint      | 4.9               | yes |
 | 16  | `expectedCost` on `GET /api/work-items`                          | additive field    | 5.1               | yes |
-| 17  | `GET /api/history` + event metadata + backfill migration (2.4 part implemented, #2223) | new endpoint + data migration | 2.4, 2.5 | yes |
+| 17  | `GET /api/history` + event metadata + backfill migration — implemented (#2223, #2224) | new endpoint + data migration | 2.4, 2.5 | yes |
 | 18  | Preference keys: Home sections, "Not now", migrated column ids   | new keys + data migration | 3.3, 5.1 | yes |
 | 19  | `GET /api/delete-impact/:entityType/:id` (delete counts for ConfirmDialog) — implemented (#2209) | new endpoint | 1.3 | yes |
 | 20  | `entriesLanguage` on `GET`/`PATCH /api/settings` — implemented (#2215), see [Household Settings](#household-settings) | additive field | 1.9 | no |
@@ -12891,60 +12901,133 @@ service (no N+1). Contract 4's date fields are added to the same summary.
 
 ---
 
-### 17. `GET /api/history` + event metadata — Planned (stories 2.4, 2.5) 🔒
+### 17. `GET /api/history` + event metadata — Implemented (#2223 story 2.4, #2224 story 2.5) 🔒
 
-**Query:**
+The History page's feed: every system event, newest first, with the display rules R1/R2 (ADR-040 §6),
+bank-report submissions collapsed into one row, and optionally people's saved site diary entries.
+Route `server/src/routes/history.ts`, service `server/src/services/historyService.ts` (`listHistory`).
+Shared types (`shared/src/types/history.ts`): `HISTORY_EVENT_TYPES`, `HistoryEventType`,
+`HISTORY_OBJECT_TYPES`, `HistoryObjectType`, `HistoryQuery`, `HistoryObjectRef`, `HistoryListResponse`;
+`SystemEventBatchSummary` in `shared/src/types/systemEvent.ts`.
 
-| Parameter | Meaning |
-| --- | --- |
-| `page`, `pageSize` | ADR-012 |
-| `type` | comma-separated automatic entry types (`work_item_status`, `invoice_status`, `subsidy_status`, `milestone_delay`, `invoice_created`) |
-| `entityType`, `entityId` | one object's history (the History tab); `entityType` from `DIARY_SOURCE_ENTITY_TYPES` |
-| `batchId` | one bank-report batch |
-| `dateFrom`, `dateTo` | entry-date range |
-| `q` | folded search over subject labels |
-| `includeDiary` | `true` also returns people's saved diary entries as `kind: "diary"` rows (the old "All" mode) |
-| `showHidden` | any user: R1 off (rows carry `hidden: true`), R2 on; same meaning as on `GET /api/diary-entries` (#2223) |
-| `includeHidden` | admin only: raw rows, R1 and R2 off (diagnostics) |
+**Auth required**: yes (member or admin); `includeHidden` is admin only.
 
-**Response 200:** paginated, newest first:
+**Query** (`additionalProperties: false`; unknown keys are stripped, not rejected):
+
+| Parameter | Type | Meaning |
+| --- | --- | --- |
+| `page`, `pageSize` | integer | ADR-012; `page` ≥ 1 (default 1), `pageSize` 1–100 (default 25) |
+| `type` | string (≤ 300 chars) | comma-separated `HISTORY_EVENT_TYPES`, in chip order: `work_item_status`, `invoice_status`, `payment`, `submission`, `subsidy_status`, `invoice_created`, `milestone_delay`, `budget_breach`, `auto_reschedule`. Values are trimmed, empty values dropped; several values are OR-ed. The seven stored types match `entry_type`. Two are **derived**: `payment` = an `invoice_status` event with `metadata.to = 'paid'` and no `metadata.batchId` (an invoice or a progress payment / refund marked Paid); `submission` = an `invoice_status` event with a `metadata.batchId` (a bank-report submission, W5). `invoice_status` still matches every invoice-status row, Payment and Submission rows included. Bank-report rows written before #2223 carry no `batchId` and stay plain `invoice_status` rows |
+| `entityType`, `entityId` | string | one object's history; **both or neither**. `entityType` is one of `HISTORY_OBJECT_TYPES` (`work_item`, `invoice`, `milestone`, `subsidy_program`); `entityId` 1–64 chars. Matches `source_entity_type` + `source_entity_id` |
+| `batchId` | string (1–64 chars) | the events of one bank-report batch (`metadata.batchId`) |
+| `dateFrom`, `dateTo` | `YYYY-MM-DD` | inclusive range on `entry_date` |
+| `q` | string (≤ 500 chars, `SEARCH_QUERY_RAW_MAX_LENGTH`) | folded contains match (`fold()`, as `GET /api/search`) over `title`, `body`, `metadata.subjectLabel` and `metadata.vendorName`; ignored when it folds to empty. v1 events store no English text, so the snapshot labels are what makes them findable |
+| `includeDiary` | boolean | also return people's **saved** site diary entries (drafts excluded, ADR-022). `type`, `entityType`/`entityId` and `batchId` filter system events only; `dateFrom`, `dateTo` and `q` apply to both |
+| `showHidden` | boolean | any user: R1 off (those rows carry `hidden: true`); R2 and batch collapse stay on. Same meaning as on `GET /api/diary-entries` |
+| `includeHidden` | boolean | admin only: raw rows for diagnostics — R1, R2 and batch collapse all off (R1 rows still carry `hidden: true`) |
+
+All JSON reads of `metadata` are guarded by `json_valid` (a malformed row never fails the query).
+
+**Response 200** (`HistoryListResponse`):
 
 ```json
 {
   "items": [
     {
-      "kind": "event",
-      "id": "de-77",
+      "id": "de-0007",
       "entryType": "invoice_status",
-      "date": "2026-09-30",
-      "createdAt": "2026-09-30T10:02:11Z",
-      "actor": { "id": "u-1", "displayName": "User A" },
-      "subject": { "type": "invoice", "id": "inv-1", "label": "Company A · 0042", "exists": true },
-      "params": { "v": 1, "event": "status_changed", "from": "paid", "to": "claimed", "batchId": "b-1" },
-      "legacyText": null,
-      "repeat": null,
-      "revertible": true
+      "status": "saved",
+      "entryDate": "2026-05-04",
+      "title": null,
+      "body": "",
+      "metadata": {
+        "v": 1,
+        "event": "status_changed",
+        "from": "paid",
+        "to": "claimed",
+        "subjectLabel": "Company A · 0042",
+        "batchId": "batch-1",
+        "budgetSourceId": "src-1"
+      },
+      "isAutomatic": true,
+      "isSigned": false,
+      "sourceEntityType": "invoice",
+      "sourceEntityId": "inv-1",
+      "sourceEntityArea": null,
+      "sourceEntityTitle": "0042",
+      "sourceEntityExists": true,
+      "photoCount": 0,
+      "createdBy": { "id": "u-1", "displayName": "User A" },
+      "createdAt": "2026-05-04T09:12:00.000Z",
+      "updatedAt": "2026-05-04T09:12:00.000Z",
+      "batch": {
+        "batchId": "batch-1",
+        "invoiceCount": 2,
+        "amount": 1250.5,
+        "invoiceLabels": ["0042", "0043"],
+        "budgetSourceId": "src-1",
+        "budgetSourceName": "Loan A",
+        "budgetSourceExists": true
+      }
     }
   ],
-  "pagination": { "page": 1, "pageSize": 25, "totalItems": 1, "totalPages": 1 }
+  "pagination": { "page": 1, "pageSize": 25, "totalItems": 1, "totalPages": 1 },
+  "hiddenCount": 0,
+  "object": null
 }
 ```
 
-- `params` is the stored `metadata` (ADR-040 §2); the client renders the sentence from it in the UI
-  language. `legacyText` (`{ title, body }`) is set only for `event: "legacy"` rows.
-- `subject.label` is the live name when the subject exists, else the snapshot.
-- `repeat` = `{ count, firstAt, lastAt }` when exact repeats were collapsed (R2); the member rows of a
-  run are not returned. The response also carries `hiddenCount` (as on the diary list). R1 hides delay events
-  after a milestone was reached. Counts in `pagination` are after R1/R2.
-- `revertible` = true on the newest row of a bank-report batch that contract 14 can revert.
+- **`items`** are `DiaryEntrySummary` objects, exactly as on `GET /api/diary-entries` (same `repeat`,
+  `hidden`, `sourceEntityExists` rules), plus the History-only `batch` on submission rows. The client
+  renders the sentence from `metadata` with `renderSystemEvent` (one place for event wording, ADR-040).
+- **`batch`** (`SystemEventBatchSummary`), only on a collapsed submission row, computed from **all**
+  events of the batch (not only those that passed the filters):
+  - `invoiceCount`: distinct invoices in the batch;
+  - `amount`: per invoice, the sum of its progress-payment events' `amount` when the batch has any
+    (`depositId` set; refunds, `depositEntryType = 'refund'`, count negative), else its invoice event's
+    `amount`; `null` when any needed `amount` is missing; rounded to cents;
+  - `invoiceLabels`: the first three invoices in batch order — the live invoice number when the invoice
+    exists, else the event's snapshot `subjectLabel`; `null` for neither;
+  - `budgetSourceId`: the first event's `metadata.budgetSourceId`, else `null`; `budgetSourceName` and
+    `budgetSourceExists` from `budget_sources` (`budgetSourceExists: false` with a `null` name when the
+    source was deleted; both `null` when the batch names no source, i.e. written before #2224).
+- **`hiddenCount`** (always present): the R1 rows after collapse that match the filters, as on the diary
+  list.
+- **`object`** (`HistoryObjectRef | null`): set when `entityType`/`entityId` were given —
+  `{ entityType, entityId, title, exists }`, `title` the live name (task or milestone title, invoice
+  number, grant name; `null` when gone or unnamed), so the client can name the filter after a reload
+  without a second request.
 
-**Story 2.4 part (implemented, #2223):** event metadata v1 and the writer (Automatic System Event
-Creation above), the data-only backfill `0047` (ADR-040 §5), and the display rules R1/R2, which #2223
-applies to automatic rows of `GET /api/diary-entries` (additive `repeat` field) and this endpoint reuses.
-No schema change. The site diary passes `automatic=false`, and its `?filterMode` URLs are mapped to
-`/history` (Route Map) by story 2.5.
+**Batch collapse ("one bank submission is one row", ADR-040 §6).** After R1 and R2, the rows of one
+`metadata.batchId` that pass the filters collapse into one representative: the batch's **first** event
+(`created_at ASC, id ASC`), which keeps its own place in the order and carries `batch`. Collapse is
+**off** when an object filter or `batchId` is set (an object's history shows its own event; a batch filter
+lists the members) and with `includeHidden`.
 
-**Errors:** `400 VALIDATION_ERROR`; `403 FORBIDDEN` (`includeHidden` by a member).
+**Order and counts:** `entry_date DESC, created_at DESC, id DESC` (total, so paging is stable).
+`pagination` counts the rows after R1, R2 and batch collapse.
+
+**Not returned (deviation from the planned shape, #2224):** the planned item shape (`kind`, `subject`,
+`params`, `actor`, `legacyText`) is dropped. Each field already has a home in `DiaryEntrySummary`
+(`kind` = `isAutomatic`, `subject` = `sourceEntityType`/`Id`/`Title`/`Exists`, `params` = `metadata`,
+`actor` = `createdBy`, `legacyText` = `title`/`body` of legacy rows), and a second shape would need a
+second renderer for the same events. `revertible` is not returned; contract 14 (story 4.11) adds it
+together with the revert action.
+
+**Story 2.4 part (#2223):** event metadata v1 and the writer (Automatic System Event Creation above), the
+data-only backfill `0047` (ADR-040 §5), and the display rules R1/R2 in
+`server/src/services/systemEventDisplay.ts`, applied to automatic rows of `GET /api/diary-entries`
+(additive `repeat` field) and reused here. No schema change. The site diary list passes
+`automatic=false` (#2224); its `?filterMode=automatic|all` URLs are page-served redirects to `/history`
+(Route Map › Page-served query maps).
+
+**Errors:**
+
+| HTTP Status | Error Code | When |
+| --- | --- | --- |
+| 400 | `VALIDATION_ERROR` | an unknown `type` value (`details.unknownTypes` lists them); only one of `entityType`/`entityId`; `entityType` not in `HISTORY_OBJECT_TYPES`; a `dateFrom`/`dateTo` not `YYYY-MM-DD`; a value out of range or too long |
+| 401 | `UNAUTHORIZED` | no valid session |
+| 403 | `FORBIDDEN` | `includeHidden=true` by a member |
 
 ---
 
@@ -13142,3 +13225,4 @@ in place.
 | 2026-10-19 | Automatic System Event Creation (rewritten); Diary Entry Response Shapes (`repeat`); `GET /api/diary-entries` (display rules); EPIC-21 contracts 9, 17 | #2223 design (story 2.4). The automatic-events table listed writers that do not exist (`budgetOverviewService`, `budget_breach`; `auto_reschedule`, a no-op) and omitted deposits and `invoice_created`; it named the milestone source as `milestoneService` (it is `autoReschedule`). Contract 9 left the History card's post-#2223 behaviour to "the story that removes the variable"; contract 17 said the diary list is unchanged by 2.4. | Section rewritten from the current writer and ADR-040 (v1 metadata, `title = NULL`, `body = ''`, write rules, always written). `GET /api/diary-entries` applies R1/R2 to automatic rows with an additive `repeat` field. Contract 9: `enabled` is always `true` and `env.optional` empty. Contract 17's 2.4 part restated. |
 | 2026-10-19 | Automatic System Event Creation; Diary Entry Response Shapes; `GET /api/diary-entries`; `POST /api/invoices/:invoiceId/convert-quotation` note; EPIC-21 contracts 9, 14, 17 | #2223 implementation spec. Same-day design (above) linked deposit events to `#payments`, had no user-facing way to see R1 rows or their count, did not split repeats by payment, gave no total list order, and left two "Planned removal (#2223)" notes. Contract 14's 404 note implied every pre-#2223 batch carries events; none carries a `batchId` before #2223. | `?payment=<depositId>`; `showHidden`, `hiddenCount`, `hidden`, `sourceEntityExists` (grants resolve their name); R2 key adds `depositId` and the R1 flag; `id DESC` tie-break; contract 17 gains `showHidden` and keeps admin `includeHidden` (raw); contract 9 notes the card ignores `enabled`; planned-removal notes replaced by the post-#2223 behaviour. |
 | 2026-10-19 | Automatic System Event Creation; `GET /api/diary-entries` (`q`); EPIC-21 contracts 9, 17 | PR #2315 (#2223) implements the story-2.4 part. The `q` row did not say that v1 system events carry no searchable text. | Marked implemented; `q` row states it matches manual entries and legacy event rows only (PO decision on #2223). |
+| 2026-10-19 | EPIC-21 contract 17 (rewritten, implemented); summary row 17 and status sentence; Automatic System Event Creation (`budgetSourceId`); `DiaryEntrySummary` (`batch`); `GET /api/diary-entries` display-rules note | #2224 (story 2.5) ships `GET /api/history`. Contract 17 planned a separate item shape (`kind`, `subject`, `params`, `actor`, `legacyText`, `revertible`), `type` values limited to five stored types, `entityType` from all of `DIARY_SOURCE_ENTITY_TYPES`, and did not say how a bank-report batch becomes one row or which funding source it names. | Items are `DiaryEntrySummary` (one renderer, ADR-040) plus a History-only `batch` (`SystemEventBatchSummary`); `revertible` moves to contract 14 (story 4.11). `type` takes the nine `HISTORY_EVENT_TYPES` incl. derived `payment`/`submission`; `entityType` takes the four `HISTORY_OBJECT_TYPES` (`budget_source` subjects are legacy `budget_breach` rows whose id is a cost category, nothing resolves them); batch collapse rule documented; new snapshot `metadata.budgetSourceId`; response echoes `object`. |

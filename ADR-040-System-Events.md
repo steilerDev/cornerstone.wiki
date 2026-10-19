@@ -2,7 +2,7 @@
 
 ## Status
 
-Accepted (2026-10-08), **planned — EPIC-21 (UX restructure, [#2190](https://github.com/steilerDev/cornerstone/issues/2190))**. Implemented except the History page: §4 W1, W3 and W4 shipped in #2209 (story 1.3), W2 for milestones in #2199, and §2–§6 and §8 in #2223 (story 2.4). Story 2.5 adds the History page and `GET /api/history` (contract 17), reusing the §6 module. Plan stories 0.8
+Accepted (2026-10-08), **planned — EPIC-21 (UX restructure, [#2190](https://github.com/steilerDev/cornerstone/issues/2190))**. **Implemented**: §4 W1, W3 and W4 shipped in #2209 (story 1.3), W2 for milestones in #2199, §2–§6 and §8 in #2223 (story 2.4), and the History page with `GET /api/history` (contract 17, reusing the §6 module), the §2 `budgetSourceId` snapshot and the §6 batch collapse in #2224 (story 2.5). The object pages' History tabs follow with the object-page stories. Plan stories 0.8
 (part 1: no repeat milestone-delay events), 1.3 (A→B→A with Undo), 2.4 (this ADR's core) and 2.5 (the
 History page) implement it. Contract 17 of
 [API Contract › EPIC-21](API-Contract#epic-21-ux-restructure-planned-contracts) is its read API.
@@ -46,7 +46,8 @@ The existing nullable `metadata` TEXT column carries the event's parameters as J
 reserved it for "type-specific structured fields"). `created_by` (existing column) records the acting
 user when there is one; scheduler-originated events keep `NULL`.
 
-The site diary list stops showing them (the client passes `automatic=false`); they appear on the object's
+The site diary list stops showing them (the client passes `automatic=false`; implemented in #2224 — the
+server's diary list still returns them when `automatic` is omitted, for the Home "Recent diary" card); they appear on the object's
 History tab, on the History page (`/history`) and, when actionable, as one attention row.
 
 ### 2. Event parameters (`metadata`, version 1)
@@ -56,7 +57,7 @@ History tab, on the History page (`/history`) and, when actionable, as one atten
 type SystemEventMetadataV1 =
   | { v: 1; event: 'status_changed'; from: string | null; to: string; subjectLabel: string | null;
       amount?: number; depositEntryType?: 'deposit' | 'refund'; depositId?: string;
-      batchId?: string; revertOf?: string }
+      batchId?: string; budgetSourceId?: string; revertOf?: string }
       // from: null only on backfilled rows whose old text had none; subjectLabel: null for an
       // invoice without a number
   | { v: 1; event: 'milestone_delayed'; targetDate: string; projectedDate: string;
@@ -70,9 +71,13 @@ type SystemEventMetadataV1 =
   `invoice_created`; major units as stored), `depositEntryType` (`deposit` | `refund`, deposit events) and
   `invoiceStatus` (`invoice_created`; `quotation` marks an offer). Backfilled rows carry none of them, and
   the wording then omits them. A `legacy` row of a deposit keeps `depositId`.
+- **Bank-report snapshots:** `batchId` (#2223, W5) and `budgetSourceId` (#2224, the funding source the
+  batch was submitted for; no FK, it survives the source) are written by `markInvoicesClaimed` on every
+  event of the batch, invoice and deposit events alike. Batches written before #2224 carry no
+  `budgetSourceId`.
 - **Canonical key order** (writer and backfill must agree, because R2 compares the JSON text):
   `status_changed` → `v, event, from, to, subjectLabel, amount, depositEntryType, depositId, batchId,
-  revertOf`; `milestone_delayed` → `v, event, targetDate, projectedDate, delayDays, subjectLabel`;
+  budgetSourceId, revertOf`; `milestone_delayed` → `v, event, targetDate, projectedDate, delayDays, subjectLabel`;
   `invoice_created` → `v, event, subjectLabel, vendorId, vendorName, amount, invoiceStatus`. A key whose
   value is undefined is omitted, never written as `null` (except `from` and `subjectLabel`, which are
   always present).
@@ -217,6 +222,24 @@ ordered by `created_at, id`), so `pagination.totalItems` counts what is shown. S
 `GET /api/history` (contract 17) reuses the same module. Doing it on the client would break paging and
 counts, and would let two surfaces disagree.
 
+**Batch collapse (History only, #2224).** One bank-report submission is one row. With the module's
+`collapseBatches` option (set by `GET /api/history`), after R1 and R2 the rows sharing
+`metadata.batchId` that pass the filters collapse into one representative: the batch's **first** event
+(`created_at, id`), which keeps its own place in the list order. The response computes a summary for that
+row from **all** events of the batch (`batch`: invoice count, submitted total, the first invoice numbers,
+the funding source from `budgetSourceId`), so a filter never shrinks the figures. Collapse is **off** when
+an object filter or a `batchId` filter is set (an object's history shows its own event; a batch filter
+lists the members) and in the admin raw mode (`includeHidden`, the module's `raw` option: R1, R2 and
+collapse off). `GET /api/diary-entries` never collapses batches.
+
+**Payment and Submission (History type filter, #2224).** Two filter values are derived from
+`invoice_status` events rather than stored as types: **Submission** = an event with a `metadata.batchId`;
+**Payment** = an event with `metadata.to = 'paid'` and no `batchId` (an invoice or a progress payment /
+refund marked Paid). This matches the `kind` the client renderer already derives (`paid` → payment,
+`claimed` → submission), so filter chip, badge and wording agree. `invoice_status` still matches every
+invoice-status row. Bank-report rows written before #2223 carry no `batchId` and stay plain invoice-status
+rows: nothing recorded which rows formed one submission.
+
 ### 7. Schema documentation impact
 
 No migration changes the schema. [Schema › `diary_entries`](Schema#diary_entries) documents the
@@ -277,3 +300,4 @@ No migration changes the schema. [Schema › `diary_entries`](Schema#diary_entri
 | 2026-10-10 | §4 Write rules (W1, W3, W4) | #2209 (story 1.3) implements W1, W3 and W4 before story 2.4 replaces the writer. W3 as written reads "the latest event of the same subject … by the same user", but automatic rows have `created_by = NULL` and `metadata = NULL` until story 2.4, so neither the user nor `from`/`to` can be read from the row, and no schema change is allowed (Q3). | **W3 uses an in-process ledger**, not a read of the latest row: the writer records each status event it writes (`subject → { eventId, from, to, userId, at }`, subject = `entry_type`, `source_entity_type`, `source_entity_id`) and retracts only an event found there, by the same user, younger than `UNDO_WINDOW_MS`, and only with `is_automatic = 1`. A restart clears the ledger; the next reverse move then writes its event normally. Callers without a user (bank report, quotation conversion, invoice create) never retract. **W1** (`from === to` writes nothing) is now applied by the writer itself. **Deposits:** every deposit status change, including `→ pending`, now passes through the writer so W3 can retract a `pending → paid` event on `paid → pending`; a row is still written only for `→ paid` and `→ claimed`. W3 equally retracts `paid → claimed` on `claimed → paid` by the same user. **W4:** the Undo snapshot (API contract 11) collects the ids of every event written during the undoable call and the rows W3 retracted during it; Undo deletes the former (`is_automatic = 1`) and re-inserts the latter. When `DIARY_AUTO_EVENTS=false` (until #2223) nothing is written and nothing is recorded. |
 | 2026-10-19 | §2 Parameters, §3 Deposit link, §4 W3, §5 Backfill, §6 Display rules, new §8 | Design pass for #2223 (story 2.4). (1) §2 kept writing the English `title`/`body` for new events, which AC1 replaces with client rendering. (2) §5 guarded the backfill on `metadata IS NULL`, but the first auto-event release (2026-03-14 to 2026-03-16, before #895) stored a pre-v1 `{ changeSummary, previousValue, newValue }` object, so those rows would never be converted; the template list was not written down. (3) §6 placed the display rules in the History API only (story 2.5), but #2223's AC5 needs them on today's surfaces. (4) The removal of `DIARY_AUTO_EVENTS` had no startup behaviour and no Integrations change defined. | Decision change: (1) v1 events write `title = NULL`, `body = ''`; one client renderer. (2) Guard `metadata IS NULL OR json_extract(metadata,'$.v') IS NULL`; full template table and the label-pair CTE method; SQL migration `0047`. (3) One server module, applied to `GET /api/diary-entries` now and to contract 17 later. (4) §8: a set variable logs one startup warning and has no effect; contract 9's `diaryEvents.enabled` is always `true`. W3 confirmed as retract-not-defer. |
 | 2026-10-19 | §2, §3, §4, §5 Matching, §6 | #2223 implementation spec (dev-team-lead) and orchestrator decisions. (1) AC3 links to the payment record itself, not the Payments section. (2) The UX wording needs amounts and the offer/invoice distinction, which v1 did not carry; R2 compares JSON text, so key order was unstated. (3) `created_by` and W3 participation were one notion, but the bank report, conversion, deposit create and invoice create have a user and must not retract; the writer was to be renamed. (4) A CTE cannot serve several migration statements. (5) The display rules had no user-facing "show hidden" switch, no hidden count, no deposit split in the collapse key and no total list order. | (1) `?payment=<depositId>` (invoice route carries `tab`, `payment`); `#payments` dropped. (2) Optional snapshot fields `amount`, `depositEntryType`, `invoiceStatus`; canonical key order; `legacy` keeps `depositId`. (3) Event context `{ userId, undoable }`; writer keeps its file name; W3 also checks the row's metadata; W5 `batchId` written from #2223; dead writers deleted. (4) `TEMP` table `se_status`. (5) `showHidden`, `hiddenCount`, `hidden`; R2 key adds `depositId` and the R1 flag; `julianday` comparison; `id DESC` tie-break. |
+| 2026-10-19 | Status, §1, §2, §6 | #2224 (story 2.5) implements the History page. (1) Contract 17 planned its own item shape (`kind`, `subject`, `params`, `actor`, `legacyText`, `revertible`). (2) The History page was to link a submission to the funding source's page, but no event stored the source id and the route `fundingSource` is still planned. (3) #2223 noted that the automatic entry page's breadcrumb would become History in story 2.5. (4) §6 did not say how a bank-report batch becomes one row, nor how Payment and Submission are told apart. | (1) Items are the diary list's `DiaryEntrySummary` plus a History-only `batch`: one shape, one renderer (`renderSystemEvent`); every planned field already had a home, and `revertible` moves to contract 14 (story 4.11). (2) New optional snapshot `budgetSourceId` (§2, no schema change, Q3 holds); submission rows link to the funding source's **bank report** (`routeUrl('bankReport', undefined, { sourceId })`), "No longer exists" for a deleted source, no link for batches written before #2224. (3) Superseded: the entry page's breadcrumb stays Site diary — History rows link to their object, not to the entry page, and a History crumb would need a route-map parent per entry kind. (4) §6 batch-collapse and Payment/Submission paragraphs added; §1 `automatic=false` marked implemented. |

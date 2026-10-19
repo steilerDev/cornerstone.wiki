@@ -38,4 +38,4 @@ Architectural Decision Records for the Cornerstone project. Each ADR documents a
 | [ADR-037](ADR-037-Backup-Archive-Format-And-In-Place-Restore) | Backup Archive Format v2 and In-Place Restore with Crash Recovery          | Accepted |
 | [ADR-038](ADR-038-Information-Architecture-v2)              | Information Architecture v2: Sidebar Navigation, Shared Route Map, Kept URLs | Accepted (planned — EPIC-21 UX restructure) |
 | [ADR-039](ADR-039-One-Money-Service)                        | One Money Service: Single "Left to Spend" with Strict Verdict              | Accepted (planned — EPIC-21 UX restructure) |
-| [ADR-040](ADR-040-System-Events)                            | System Events: Metadata Parameters, Write-Time De-duplication, Backfill    | Accepted (implemented: W1, W3, W4 in #2209, W2 milestones in #2199, §2–§6 and §8 in #2223; History page in story 2.5) |
+| [ADR-040](ADR-040-System-Events)                            | System Events: Metadata Parameters, Write-Time De-duplication, Backfill    | Accepted (implemented: W1, W3, W4 in #2209, W2 milestones in #2199, §2–§6 and §8 in #2223; History page in #2224) |

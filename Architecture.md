@@ -367,6 +367,22 @@ The construction diary is a project-level documentation tool that combines manua
   `FeedRow` component (`SystemEventFeedRow`). The display rules (hide delays after a reached milestone,
   collapse exact repeats) run on the server in `server/src/services/systemEventDisplay.ts`, shared by the
   diary list and the History API; `showHidden=true` shows the hidden rows, and `hiddenCount` counts them.
+- **History page** (#2224, `/history`, ADR-040 §6, API Contract › EPIC-21 contract 17): all system events,
+  newest first, from `GET /api/history`. Items are the diary list's `DiaryEntrySummary`, so the page
+  renders them with the same `SystemEventFeedRow` and `renderSystemEvent` (one place for event wording); a
+  bank-report submission arrives collapsed into one row with a `batch` summary, and its link row opens the
+  funding source's bank report. The client groups rows by day (system rows by the local day of
+  `createdAt`, people's entries by `entryDate`). Filters live in the URL (`type`, `object`, `dateFrom`,
+  `dateTo`, `q`, `include=diary`); "Show hidden" stays local state. The **object filter** searches
+  tasks, invoices and milestones through `GET /api/search` (`types=work_item,milestone,invoice`) and
+  matches grants on the client from `GET /api/subsidy-programs` (fetched once per picker session, folded
+  with `foldSearchText`): the search API has no grants group, and adding one would change the command
+  search; no new endpoint. The Site diary list requests `automatic=false` (people's entries only) and
+  links to History; its old `?filterMode=automatic|all` URLs are page-served redirects (Route Map ›
+  Page-served query maps). The automatic entry page keeps the Site diary breadcrumb.
+- **`FeedRow` `actions` slot** (#2224): an optional `actions?: ReactNode` rendered after the link row,
+  reserved for P4.11's "Revert submission" (contract 14). Omitted, it renders nothing (no empty wrapper);
+  no surface passes it yet.
 - **Immutability rules**: Manual entries are editable by any signed-in household member, and their author (`created_by`) never changes. The entry type can change until the entry is saved (#2220, ADR-022 §7 superseded). Automatic entries cannot be updated but can be deleted (#808). An entry with signatures locks only once saved (`isDiaryEntrySignatureLocked` in `@cornerstone/shared`, #2124): the update returns `403 IMMUTABLE_ENTRY` and its photo mutations also return `403 IMMUTABLE_ENTRY`. Drafts stay fully editable.
 - **PDF export**: Server-side PDF generation with embedded photos and signatures. Pure JavaScript library (no native dependencies).
 
@@ -1190,8 +1206,8 @@ places ("Go to") through NavConfig and the glossary, client-side.
   unserved, admin-only and Paperless-gated places never appear, and interim NavConfig views follow their
   `interimUntil`. Glossary terms without a NavConfig entry come from `TERM_EXTRAS` (a route plus an
   optional preset filter, e.g. Paid → Invoices with `status=paid`). Extras that stand in for a planned
-  page are listed in `INTERIM_UNTIL` with the route that replaces them (`History` →
-  `history`; `Area` → `areas` was deleted by #2218) and drop out once that route is served, so a term never appears twice; the story that serves
+  page are listed in `INTERIM_UNTIL` with the route that replaces them (`Area` →
+  `areas` was deleted by #2218, `History` → `history` by #2224) and drop out once that route is served, so a term never appears twice; the story that serves
   such a route deletes its extra and its `INTERIM_UNTIL` entry. A destination from NavConfig carries
   `labelKey` and is labelled `t(labelKey)`; any other uses the term's glossary form (`chip ?? singular`)
   in the UI language.
@@ -1603,3 +1619,4 @@ in place.
 | 2026-10-19 | Frontend Conventions › Openers (context-free openers) | PR #2314 round 2: the Site diary's "Log today" header and empty-state buttons link with `routeUrl('diaryEntryNew')` plus `originStateFor(location)` instead of `useCreateEntryLink`, so a page create context can never set the date. The openers rule allowed only the two hooks or a plain deep-link `href`. | Decision change: context-free openers documented as an allowed form for non-dialog targets, with the Site diary buttons as the only current use. |
 | 2026-10-19 | Construction Diary (system events bullet); Diary Drafts (`DIARY_AUTO_EVENTS`) | #2223 design (story 2.4). The page had no note on how system events are rendered or filtered, and the variable note left the startup behaviour after removal open. | Bullet added; variable note states the one-line startup warning (ADR-040 §8). |
 | 2026-10-19 | Construction Diary (system events bullet); Diary Drafts (`DIARY_AUTO_EVENTS`) | #2223 implementation spec: rendering goes through the shared `FeedRow`; the list gains `showHidden`/`hiddenCount`; the variable note still read as planned. | Bullet and note updated. |
+| 2026-10-19 | Construction Diary (History page, `FeedRow` `actions`); Command search › Destinations (`INTERIM_UNTIL`) | #2224 (story 2.5) serves `/history`. The page described the History API only as a consumer of the display rules, had no note on the History page, its object-filter data source or the reserved `FeedRow` actions slot, and still listed `History` → `history` as a live interim search extra. | Added the History page and `FeedRow` `actions` bullets (object filter: search API plus client-matched grants, no new endpoint); the `History` interim extra is recorded as deleted by #2224. |

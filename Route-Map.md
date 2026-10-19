@@ -38,7 +38,7 @@ Redirects are client-side, use `replace`, carry the query string, and never chai
 | Entries                                  | 90    |
 | Pages after the change                   | 43 (31 kept or moved incl. `/` and `*`, 12 new) |
 | Path redirects                           | 31    |
-| Query maps                               | 11 (1 live, 10 planned) |
+| Query maps                               | 11 (1 live, 8 page-served, 2 planned) |
 | Conditional redirects                    | 5     |
 | Permanent URLs                           | 5 (`/project/work-items/:id`, `/project/household-items/:id`, `/project/milestones/:id`, `/budget/vendors/:id`, `/companies/:id`) |
 
@@ -50,9 +50,9 @@ deletes `interim` in the same pull request.
 
 | Stage     | Count | Meaning                                                                                                  |
 | --------- | ----- | -------------------------------------------------------------------------------------------------------- |
-| `done`    | 61    | Served exactly as the tables below say                                                                   |
-| `interim` | 13    | Served today, not yet in final form: today's page still serves it, or a one-hop redirect to today's equivalent |
-| `planned` | 16    | Not served yet: 7 new pages, 2 repair redirects, 4 query maps, 3 conditional redirects                   |
+| `done`    | 62    | Served exactly as the tables below say                                                                   |
+| `interim` | 15    | Served today, not yet in final form: today's page still serves it, or a one-hop redirect to today's equivalent |
+| `planned` | 13    | Not served yet: 6 new pages, 2 repair redirects, 2 query maps, 3 conditional redirects                   |
 
 Planned query maps keep rendering today's page with the query intact until their story lands.
 A query map whose base path is a **page** is served by that page itself (`stage: 'interim'`,
@@ -89,6 +89,11 @@ redirects in one hop to `/settings/manage#cost-categories` (`interim` removed).
 and `/tags` redirects to it in one hop (`interim` removed). `/settings/manage?tab=areas` stays
 `interim: 'page'` (rule 4: Project setup is a page), and Project setup now always answers it with a
 `replace` navigation to `routeUrl('areas')`. The Area page (`area`, `/areas/:id`) stays `planned` (P5.7).
+
+`/history` (`history`) is `done` since P2.5 ([#2224](https://github.com/steilerDev/cornerstone/issues/2224)):
+the History page is served at its final URL, and NavConfig's existing History entry (secondary group)
+shows it once served. The two `/diary?filterMode=…` query maps are page-served (`interim: 'page'`, see
+[Page-served query maps](#page-served-query-maps)).
 
 `/settings` is `done` since P0.12 ([#2205](https://github.com/steilerDev/cornerstone/issues/2205)): it lands on Project setup
 (`/settings/manage`), the page the sidebar's Settings opens.
@@ -182,7 +187,7 @@ conditional redirects stay planned (see ADR-038 Deviation Log).
 | `/companies/:id` | `/companies/:id` | new | Companies | member | none | **yes** | `tab` | Company page, served since #2213 with today's content; the redesign (Overview, Work, Payments, Site diary, History) is 5.10b. **Permanent** (vCard URL). |
 | `/areas` | `/areas` | new | Areas | member | none | — | — | NEW Areas index (tree with counts; the one home for managing areas); sidebar secondary group. |
 | `/areas/:id` | `/areas/:id` | new | Areas | member | none | — | — | NEW Area page (sections Now & next here, Latest from the site, Companies here, Rooms, Cost; each links into its filtered home list). |
-| `/history` | `/history` | new | History | member | none | — | `q`, `type`, `object`, `dateFrom`, `dateTo`, `include` | NEW History: all system events (filters type, object, date; include diary entries); sidebar secondary group. |
+| `/history` | `/history` | new | History | member | none | — | `q`, `type`, `object`, `dateFrom`, `dateTo`, `include` | History page (#2224): all system events newest first, grouped by day, bank-report submissions as one row; filters type, object, date, search; 'Include site diary entries'; sidebar secondary group. |
 | `/documents` | `/documents` | new | Documents | member | paperless | — | `q`, `type`, `sort` | NEW Documents (Paperless library; only when Paperless is configured, else the conditional redirect above). |
 | `/settings/integrations` | `/settings/integrations` | new | Settings | admin | none | — | — | NEW Settings › Integrations (admin, read-only status of Paperless, AI, SSO, DAV, backups, currency/VAT, events, photo storage, proxy). The only place environment-variable names appear. |
 
@@ -226,7 +231,7 @@ conditional redirects stay planned (see ADR-038 Deviation Log).
 
 ### Query maps
 
-11 entries: 1 live (`done`, #2202), 6 page-served (`interim`, `interim: 'page'`, #2215), 4 planned.
+11 entries: 1 live (`done`, #2202), 8 page-served (`interim`, `interim: 'page'`, #2215, #2224), 2 planned.
 
 **Query maps consume the keys they match.** The matched pair is removed from the carried query: the
 target of `/schedule?view=calendar` is `/schedule/calendar`, not `/schedule/calendar?view=calendar`.
@@ -238,14 +243,13 @@ does not match falls through to that path redirect (`/schedule?view=gantt` → `
 (`client/src/navigation/`), which serves the routes in `LIVE_REDIRECT_ROUTES`; a page route never reads
 them. `build-routes` rule 4 (`npm run plan:check`) therefore rejects a `done` query map whose base path is
 served as a page. `liveQueryMaps()` (`shared/src/routes/redirects.ts`) is the only definition of a live
-query map, used by both the router and `resolveLocation`. The planned `/diary?filterMode=…` maps need
-`/diary` to become a redirect, or the router to apply query maps on pages, before they go live.
+query map, used by both the router and `resolveLocation`.
 
 | Current URL | After | Change | Section | Guard | Gate | Permanent | Query carried | Note |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | `/schedule?view=calendar` | `/schedule/calendar` | query-map | Tasks | member | none | — | all other query parameters | Live (#2202, D-11): the old Calendar view link lands on the Calendar view; `view` is consumed. |
-| `/diary?filterMode=automatic` | `/history` | query-map | History | member | none | — | `q`, `dateFrom`, `dateTo`, `types->type` | Query map: system events live on the History page; q, dateFrom, dateTo carried; types mapped to the History type filter. |
-| `/diary?filterMode=all` | `/history?include=diary` | query-map | History | member | none | — | `q`, `dateFrom`, `dateTo`, `types->type` | Query map: the old 'All' mode = History with diary entries included; same parameters carried. |
+| `/diary?filterMode=automatic` | `/history` | query-map | History | member | none | — | `q`, `dateFrom`, `dateTo`, `types->type` | Query map: system events live on the History page; q, dateFrom, dateTo carried; types mapped to the History type filter. Served by the Site diary page (interim: page, #2224): a replace navigation; `types` keeps its first History type. |
+| `/diary?filterMode=all` | `/history?include=diary` | query-map | History | member | none | — | `q`, `dateFrom`, `dateTo`, `types->type` | Query map: the old 'All' mode = History with diary entries included; same parameters carried. Served by the Site diary page (interim: page, #2224): a replace navigation; `types` keeps its first History type. |
 | `/budget/invoices?openOnly=true` | `/budget/invoices?status=pending` | query-map | Money | member | none | — | all query parameters | Query map: the old open-items view = the To pay status (the default), which also lists offers with a progress payment to pay. |
 | `/settings/manage?tab=areas` | `/areas` | query-map | Areas | member | none | — | all query parameters | Query map: areas leave Settings for the Areas index. |
 | `/settings/manage?tab=household` | `/settings/manage#house` | query-map | Settings | member | none | — | all query parameters | Query map to the section anchor (House = name, address, entry language). |
@@ -285,6 +289,19 @@ Project setup reads `?tab=`, replaces the URL in history (no new entry) with the
 | `/settings/manage?tab=trades` | `/settings/manage#trades` | `#trades` (the pointer row to Companies › Trades) |
 | `/settings/manage?tab=areas` | `/areas` | a `replace` navigation to `routeUrl('areas')` (since P1.11, [#2218](https://github.com/steilerDev/cornerstone/issues/2218); before it `#areas`, the interim Areas card) |
 
+Since P2.5 ([#2224](https://github.com/steilerDev/cornerstone/issues/2224)) the two `/diary?filterMode=…`
+entries are page-served the same way (`stage: 'interim'`, `interim: 'page'`; `to`, `carries` and `match`
+unchanged), because `/diary` is the Site diary page. The Site diary answers them at render time, before
+its list mounts (no diary request is made), with a `replace` navigation to History. It carries `q`,
+`dateFrom` and `dateTo`, maps `types` to `type` (the first value of `types` that is a
+`HISTORY_EVENT_TYPES` member; none → no `type`) and drops every other key. `filterMode=manual`, or any
+other value, is ignored: the Site diary opens and the URL is not rewritten.
+
+| Current URL | Final target | Served today by the Site diary |
+| --- | --- | --- |
+| `/diary?filterMode=automatic` | `/history` | a `replace` navigation to `routeUrl('history', undefined, { q, type, dateFrom, dateTo })` |
+| `/diary?filterMode=all` | `/history?include=diary` | the same, plus `include=diary` |
+
 ## Deviation Log
 
 | Date       | Section | Deviation | Resolution |
@@ -304,3 +321,4 @@ Project setup reads `?tab=`, replaces the URL in history (no new entry) with the
 | 2026-10-19 | Rollout stage, Interim targets, Page-served query maps | #2218 (P1.11). `areas` was `planned` and `/tags` `interim` (one hop to `/settings/manage`); `?tab=areas` was served by the interim Areas card. | `areas` and `/tags` `done` (`/tags` `interim` removed) in `shared/src/routes/routeMap.ts` (`routemap.json` has no stage); `?tab=areas` stays `interim: 'page'` and always navigates to `routeUrl('areas')`. Counts 61 done, 13 interim, 16 planned (7 new pages). |
 | 2026-10-19 | New pages (`/diary/new`) | #2222 (P2.3). `diaryEntryNew` gains the carried query key `start` (Log now tiles). | `routeMap.ts` and `routemap.json` carry `start`; row updated. |
 | 2026-10-19 | Pages kept (`/budget/invoices/:id`) | #2223: progress-payment events link to the payment record. | `invoice` carries `tab`, `payment` (`routeMap.ts` and `routemap.json` change in the #2223 PR). |
+| 2026-10-19 | Summary, Rollout stage, Interim targets, Query maps, Page-served query maps | #2224 (P2.5). `history` was `planned` and both `/diary?filterMode=…` maps `planned`; the Query maps section said they needed `/diary` to become a redirect, or the router to apply query maps on pages. The Summary's query-map count ("1 live, 10 planned") had not followed #2215's six page-served maps. | `history` `done`; the two maps `interim: 'page'`, served by the Site diary with a `replace` navigation (`types` keeps its first History type, other keys dropped, `filterMode=manual` ignored); the redirect-base sentence removed. Counts 62 done, 15 interim, 13 planned; query maps 1 live, 8 page-served, 2 planned. |

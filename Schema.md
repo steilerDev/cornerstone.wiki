@@ -2523,14 +2523,17 @@ See [ADR-020](ADR-020-Construction-Diary-Architecture) for the full architectura
     first auto-event release (2026-03-14 to 2026-03-16) carry a pre-v1 object
     `{ changeSummary, previousValue?, newValue? }`.
   - **v1 (written from #2223, and by the backfill):** one of
-    `{ v: 1, event: 'status_changed', from: string | null, to: string, subjectLabel: string | null, amount?, depositEntryType?, depositId?, batchId?, revertOf? }`
+    `{ v: 1, event: 'status_changed', from: string | null, to: string, subjectLabel: string | null, amount?, depositEntryType?, depositId?, batchId?, budgetSourceId?, revertOf? }`
     (`from`/`to` are stored status values; `from` is `null` only for backfilled rows whose old text had
     none), `{ v: 1, event: 'milestone_delayed', targetDate, projectedDate, delayDays, subjectLabel }`,
     `{ v: 1, event: 'invoice_created', subjectLabel, vendorId, vendorName, amount?, invoiceStatus? }`, or
     `{ v: 1, event: 'legacy', depositId? }` (text could not be parsed; the stored `title`/`body` is shown).
     Keys are written in this order and an undefined optional key is omitted; the display rule R2
     compares the JSON text (ADR-040 §2, §6). `amount` is in major units as stored; `depositEntryType`
-    is `deposit` or `refund`; `invoiceStatus` `quotation` marks an offer.
+    is `deposit` or `refund`; `invoiceStatus` `quotation` marks an offer. `batchId` (#2223) and
+    `budgetSourceId` (#2224) are set only on bank-report events (W5): the batch and the funding source
+    (`budget_sources.id`, a snapshot without FK) it was submitted for; batches written before #2224 have
+    no `budgetSourceId`. `GET /api/history` collapses a batch into one row by `batchId`.
   - New v1 rows have `title = NULL` and `body = ''`; the client renders the text. `created_by` is the
     acting user (`NULL` for scheduler-originated `milestone_delay`).
   - **Backfill:** data-only migration `0047_system_event_backfill.sql` converts every automatic row with
@@ -3088,3 +3091,4 @@ ALTER TABLE photos ADD COLUMN annotated_at TEXT;
 | 2026-10-19 | Photo Annotations (new Photo storage layout subsection; `annotated.png` references) | #2221 design. Decision change: photo delete becomes undoable through a trash folder `<PHOTO_STORAGE_PATH>/.trash/<id>/`, and the page had no description of the photo storage layout at all. Drift: the section still named the annotated file `annotated.png`; the code has written and served `annotated.webp` since #2162 (API-Contract was corrected then, this page was not). | Added the storage layout and trash rules (no DDL change). Replaced `annotated.png` with `annotated.webp`, keeping a note that migration 0034's comment uses the old name. Source of truth: `server/src/services/photoService.ts`. |
 | 2026-10-19 | `diary_entries` (Metadata JSON shapes › Automatic entries, Source entity types) | #2223 design. The 2026-10-08 row above said the code had "never written" a metadata shape for automatic entries. That is wrong for the first auto-event release: from 2026-03-14 (#814) to 2026-03-16 (#895) `createAutomaticDiaryEntry` stored `{ changeSummary, previousValue?, newValue? }`. The v1 shapes and the backfill were only planned. | Corrected: pre-v1 rows documented; v1 shapes, `title = NULL`/`body = ''`, `created_by` and backfill `0047` specified for #2223 (ADR-040 §2, §5). No DDL change. |
 | 2026-10-19 | `diary_entries` (Metadata JSON shapes › Automatic entries) | #2223 implementation spec: the UX wording needs amounts and the offer/invoice distinction, and R2 compares metadata as JSON text, so key order matters. | Added the optional snapshot fields `amount`, `depositEntryType`, `invoiceStatus`, `legacy.depositId`, and the canonical key order. No DDL change. |
+| 2026-10-19 | `diary_entries` (Metadata JSON shapes › Automatic entries) | #2224 (story 2.5): the History page links a bank-report submission to its funding source, but no event stored the source id. | Added the optional snapshot `status_changed.budgetSourceId` (bank-report events only, written by `markInvoicesClaimed`); canonical key order now `…, depositId, batchId, budgetSourceId, revertOf`. No DDL change, no migration. |
