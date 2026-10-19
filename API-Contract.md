@@ -12912,7 +12912,9 @@ Shared types (`shared/src/types/history.ts`): `HISTORY_EVENT_TYPES`, `HistoryEve
 
 **Auth required**: yes (member or admin); `includeHidden` is admin only.
 
-**Query** (`additionalProperties: false`; unknown keys are stripped, not rejected):
+**Query** (`additionalProperties: false`, but Fastify's AJV runs with `removeAdditional: true`, so an
+**unknown query key is ignored, never rejected**: `?bogus=1` returns `200` as if it were absent, as on
+every route):
 
 | Parameter | Type | Meaning |
 | --- | --- | --- |
@@ -13028,6 +13030,8 @@ data-only backfill `0047` (ADR-040 §5), and the display rules R1/R2 in
 | 400 | `VALIDATION_ERROR` | an unknown `type` value (`details.unknownTypes` lists them); only one of `entityType`/`entityId`; `entityType` not in `HISTORY_OBJECT_TYPES`; a `dateFrom`/`dateTo` not `YYYY-MM-DD`; a value out of range or too long |
 | 401 | `UNAUTHORIZED` | no valid session |
 | 403 | `FORBIDDEN` | `includeHidden=true` by a member |
+
+An unknown query **key** is not an error (stripped, see Query); only an unknown **value** of `type` is.
 
 ---
 
@@ -13226,3 +13230,4 @@ in place.
 | 2026-10-19 | Automatic System Event Creation; Diary Entry Response Shapes; `GET /api/diary-entries`; `POST /api/invoices/:invoiceId/convert-quotation` note; EPIC-21 contracts 9, 14, 17 | #2223 implementation spec. Same-day design (above) linked deposit events to `#payments`, had no user-facing way to see R1 rows or their count, did not split repeats by payment, gave no total list order, and left two "Planned removal (#2223)" notes. Contract 14's 404 note implied every pre-#2223 batch carries events; none carries a `batchId` before #2223. | `?payment=<depositId>`; `showHidden`, `hiddenCount`, `hidden`, `sourceEntityExists` (grants resolve their name); R2 key adds `depositId` and the R1 flag; `id DESC` tie-break; contract 17 gains `showHidden` and keeps admin `includeHidden` (raw); contract 9 notes the card ignores `enabled`; planned-removal notes replaced by the post-#2223 behaviour. |
 | 2026-10-19 | Automatic System Event Creation; `GET /api/diary-entries` (`q`); EPIC-21 contracts 9, 17 | PR #2315 (#2223) implements the story-2.4 part. The `q` row did not say that v1 system events carry no searchable text. | Marked implemented; `q` row states it matches manual entries and legacy event rows only (PO decision on #2223). |
 | 2026-10-19 | EPIC-21 contract 17 (rewritten, implemented); summary row 17 and status sentence; Automatic System Event Creation (`budgetSourceId`); `DiaryEntrySummary` (`batch`); `GET /api/diary-entries` display-rules note | #2224 (story 2.5) ships `GET /api/history`. Contract 17 planned a separate item shape (`kind`, `subject`, `params`, `actor`, `legacyText`, `revertible`), `type` values limited to five stored types, `entityType` from all of `DIARY_SOURCE_ENTITY_TYPES`, and did not say how a bank-report batch becomes one row or which funding source it names. | Items are `DiaryEntrySummary` (one renderer, ADR-040) plus a History-only `batch` (`SystemEventBatchSummary`); `revertible` moves to contract 14 (story 4.11). `type` takes the nine `HISTORY_EVENT_TYPES` incl. derived `payment`/`submission`; `entityType` takes the four `HISTORY_OBJECT_TYPES` (`budget_source` subjects are legacy `budget_breach` rows whose id is a cost category, nothing resolves them); batch collapse rule documented; new snapshot `metadata.budgetSourceId`; response echoes `object`. |
+| 2026-10-19 | EPIC-21 contract 17 (Query, Errors) | #2224 QA: the contract's `additionalProperties: false` could be read as "unknown query keys → 400". The repo's AJV config (`removeAdditional: true`) strips unknown keys; `GET /api/history?bogus=1` returns 200 with the key ignored, as on every route. | Query and Errors now state that unknown keys are ignored (200), and that only an unknown `type` value returns `400 VALIDATION_ERROR`. |
