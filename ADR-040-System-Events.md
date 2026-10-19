@@ -2,7 +2,7 @@
 
 ## Status
 
-Accepted (2026-10-08), **planned — EPIC-21 (UX restructure, [#2190](https://github.com/steilerDev/cornerstone/issues/2190))**. Partly implemented: §4 W1, W3 and W4 shipped in #2209 (story 1.3) on the existing `diaryAutoEventService.ts` writer (see the Deviation Log); the rest is not implemented yet. Plan stories 0.8
+Accepted (2026-10-08), **planned — EPIC-21 (UX restructure, [#2190](https://github.com/steilerDev/cornerstone/issues/2190))**. Implemented except the History page: §4 W1, W3 and W4 shipped in #2209 (story 1.3), W2 for milestones in #2199, and §2–§6 and §8 in #2223 (story 2.4). Story 2.5 adds the History page and `GET /api/history` (contract 17), reusing the §6 module. Plan stories 0.8
 (part 1: no repeat milestone-delay events), 1.3 (A→B→A with Undo), 2.4 (this ADR's core) and 2.5 (the
 History page) implement it. Contract 17 of
 [API Contract › EPIC-21](API-Contract#epic-21-ux-restructure-planned-contracts) is its read API.

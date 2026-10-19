@@ -2518,7 +2518,7 @@ See [ADR-020](ADR-020-Construction-Diary-Architecture) for the full architectura
 - **issue**: `{ severity?, resolutionStatus?, signatures? }`
 - **general_note**: No required fields (any JSON object accepted on create and update). A draft whose type changes **to** `general_note` ends with `metadata = NULL` (#2220).
 - **Type change (#2220):** while `status = 'draft'`, a change of `entry_type` keeps only the metadata keys the new type knows (the lists above; `vendorName` is never a stored key), then validates them. A result with no keys is stored as SQL `NULL`.
-- **Automatic entries** (`is_automatic = 1`; [ADR-040](ADR-040-System-Events) §2, specified for #2223):
+- **Automatic entries** (`is_automatic = 1`; [ADR-040](ADR-040-System-Events) §2, implemented by #2223):
   - **Until #2223:** `metadata` is `NULL` and only the English `title`/`body` is written. Rows from the
     first auto-event release (2026-03-14 to 2026-03-16) carry a pre-v1 object
     `{ changeSummary, previousValue?, newValue? }`.

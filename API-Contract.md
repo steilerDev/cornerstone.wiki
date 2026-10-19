@@ -10542,7 +10542,7 @@ List diary entries with pagination, filtering, and search. Results ordered by `e
 | `automatic` | boolean | (all)   | `true` = only automatic, `false` = only manual                                                                              |
 | `showHidden` | boolean | `false` | #2223: also return the system events display rule R1 hides (delay notes logged after the milestone was reached), each with `hidden: true`. Any signed-in user. R2 (collapse) still applies |
 | `status`    | string  | (all)   | `draft` or `saved`. When omitted, both are returned (timeline default — drafts appear with `status: 'draft'`). See ADR-022. |
-| `q`         | string  | (none)  | Full-text search on title and body (case-insensitive)                                                                       |
+| `q`         | string  | (none)  | Full-text search on title and body (case-insensitive). System events written from #2223 have no text (`title` NULL, `body` `''`), so `q` matches only manual entries and legacy event rows (accepted by the PO on #2223) |
 
 **System events (#2223, ADR-040 §6):** automatic rows in the result pass the display rules. R1 hides
 `milestone_delay` rows created after their milestone's `completed_at` (`julianday` comparison; a
@@ -10861,7 +10861,7 @@ No new endpoints are needed for diary photo management. Cross-entry browsing by 
 | 403    | `IMMUTABLE_ENTRY` | Photo mutation on a diary entry that is saved with signatures (drafts allowed); upload to an automatic entry (#2220) |
 | 404    | `NOT_FOUND`       | Upload to a diary entry id that does not exist (#2220)                         |
 
-### Automatic System Event Creation (Internal) — #2223 specified (story 2.4) 🔒
+### Automatic System Event Creation (Internal) — Implemented (#2223, story 2.4) 🔒
 
 System events (`is_automatic = 1`) are written inside the server by the event writer
 (`diaryAutoEventService.ts`, ADR-040). They have no create endpoint; the diary list returns them (the site
@@ -11826,7 +11826,7 @@ interface BackupSchedulerStatusResponse {
 | 14  | `POST /api/source-reports/batches/:batchId/revert`               | new endpoint      | 4.11              | yes |
 | 15  | `GET /api/paperless/documents/:id/prefill`                       | new endpoint      | 4.9               | yes |
 | 16  | `expectedCost` on `GET /api/work-items`                          | additive field    | 5.1               | yes |
-| 17  | `GET /api/history` + event metadata + backfill migration (2.4 part specified, #2223) | new endpoint + data migration | 2.4, 2.5 | yes |
+| 17  | `GET /api/history` + event metadata + backfill migration (2.4 part implemented, #2223) | new endpoint + data migration | 2.4, 2.5 | yes |
 | 18  | Preference keys: Home sections, "Not now", migrated column ids   | new keys + data migration | 3.3, 5.1 | yes |
 | 19  | `GET /api/delete-impact/:entityType/:id` (delete counts for ConfirmDialog) — implemented (#2209) | new endpoint | 1.3 | yes |
 | 20  | `entriesLanguage` on `GET`/`PATCH /api/settings` — implemented (#2215), see [Household Settings](#household-settings) | additive field | 1.9 | no |
@@ -12460,7 +12460,7 @@ cannot drift):
 loader logs a startup warning when `PHOTO_MAX_FILE_SIZE_MB` exceeds 50 (it does not fail startup, to
 keep existing deployments running), and the photo routes use the same `min` for their check and message.
 
-**`diaryEvents` and #2223 (specified).** #2223 removes `DIARY_AUTO_EVENTS` (ADR-040 §8). In the same
+**`diaryEvents` and #2223 (implemented).** #2223 removes `DIARY_AUTO_EVENTS` (ADR-040 §8). In the same
 PR, `diaryEvents.enabled` becomes the constant `true` and `diaryEvents.env.optional` becomes `[]`, so the
 Settings › Integrations › History card always shows "On" with no variable. The field stays in the
 response for compatibility; the client card no longer reads `enabled` and shows no docs link.
@@ -12938,7 +12938,7 @@ service (no N+1). Contract 4's date fields are added to the same summary.
   after a milestone was reached. Counts in `pagination` are after R1/R2.
 - `revertible` = true on the newest row of a bank-report batch that contract 14 can revert.
 
-**Story 2.4 part (#2223, specified):** event metadata v1 and the writer (Automatic System Event
+**Story 2.4 part (implemented, #2223):** event metadata v1 and the writer (Automatic System Event
 Creation above), the data-only backfill `0047` (ADR-040 §5), and the display rules R1/R2, which #2223
 applies to automatic rows of `GET /api/diary-entries` (additive `repeat` field) and this endpoint reuses.
 No schema change. The site diary passes `automatic=false`, and its `?filterMode` URLs are mapped to
@@ -13141,3 +13141,4 @@ in place.
 | 2026-10-19 | EPIC-21 contract 11 › Photo delete snapshots (Discard, Crash safety) | PR #2308 security review: the discard step removed only `.trash/<id>/`, so a failed move into the trash, or a restore whose rename succeeded before its transaction rolled back, left the photo's files in the live tree with no row. | Decision change (security fix in #2308): `discard()` also removes the live `<id>/` folder, which is safe because it runs only for a photo that was not restored. Failed moves and failed removals are logged with the photo id. Source of truth: `purgeTrashedPhoto` in `server/src/services/photoService.ts`. |
 | 2026-10-19 | Automatic System Event Creation (rewritten); Diary Entry Response Shapes (`repeat`); `GET /api/diary-entries` (display rules); EPIC-21 contracts 9, 17 | #2223 design (story 2.4). The automatic-events table listed writers that do not exist (`budgetOverviewService`, `budget_breach`; `auto_reschedule`, a no-op) and omitted deposits and `invoice_created`; it named the milestone source as `milestoneService` (it is `autoReschedule`). Contract 9 left the History card's post-#2223 behaviour to "the story that removes the variable"; contract 17 said the diary list is unchanged by 2.4. | Section rewritten from the current writer and ADR-040 (v1 metadata, `title = NULL`, `body = ''`, write rules, always written). `GET /api/diary-entries` applies R1/R2 to automatic rows with an additive `repeat` field. Contract 9: `enabled` is always `true` and `env.optional` empty. Contract 17's 2.4 part restated. |
 | 2026-10-19 | Automatic System Event Creation; Diary Entry Response Shapes; `GET /api/diary-entries`; `POST /api/invoices/:invoiceId/convert-quotation` note; EPIC-21 contracts 9, 14, 17 | #2223 implementation spec. Same-day design (above) linked deposit events to `#payments`, had no user-facing way to see R1 rows or their count, did not split repeats by payment, gave no total list order, and left two "Planned removal (#2223)" notes. Contract 14's 404 note implied every pre-#2223 batch carries events; none carries a `batchId` before #2223. | `?payment=<depositId>`; `showHidden`, `hiddenCount`, `hidden`, `sourceEntityExists` (grants resolve their name); R2 key adds `depositId` and the R1 flag; `id DESC` tie-break; contract 17 gains `showHidden` and keeps admin `includeHidden` (raw); contract 9 notes the card ignores `enabled`; planned-removal notes replaced by the post-#2223 behaviour. |
+| 2026-10-19 | Automatic System Event Creation; `GET /api/diary-entries` (`q`); EPIC-21 contracts 9, 17 | PR #2315 (#2223) implements the story-2.4 part. The `q` row did not say that v1 system events carry no searchable text. | Marked implemented; `q` row states it matches manual entries and legacy event rows only (PO decision on #2223). |
