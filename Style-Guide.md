@@ -1619,6 +1619,26 @@ The brand primary color is **blue-500 (`rgb(59,130,246)` / `#3b82f6`)**. This ap
 
 ---
 
+## RapidCamera (#2227)
+
+**Status**: implemented in #2227 (spec: comment on issue #2227; deviation in the Deviation Log). No new component and no new token: every colour is a `--color-photo-*` token. `RapidCamera` is a `Sheet` (`variant="fullScreen"`) below 768px and a `Modal` (`min(92vw, 40rem)`, 4:3 viewfinder) from 768px.
+
+**Permanently dark stage.** The viewfinder, bars and hint are the same in light and dark themes by design (they sit over a live video frame), so they use only `--color-photo-*` tokens, never theme colours. Secondary text (`--color-photo-text-secondary`, gray-300) on `--color-photo-bar-bg` stays at about 5.7:1 even over a white frame (AA).
+
+**Top bar (phone).** Exactly two items, never wrapping (`flex-wrap: nowrap`, down to 360px in German): left a text button "Use camera app" (may shrink), right the exit button (`margin-left: auto`, `white-space: nowrap`, `--color-photo-active-bg`). The exit button reads **"Review (n)"** once at least one shot of this camera session exists (n counts shots that are stored or still saving) and **"Close"** with none. There is no separate count pill, and "Done" is not used (a task status word). The visible text is the accessible name. "Use camera app" carries a visually hidden description (`aria-describedby`): photos from the camera app are full size and kept in the camera roll.
+
+**Waiting line.** Under the top bar, only while photos of the draft wait to upload: one static line "n photos waiting to upload" (`--font-size-sm`, `--color-photo-text-secondary`, `--spacing-1`/`--spacing-2` padding, `--color-photo-bar-bg`). Plain text, not a live region. Retry stays on the capture page.
+
+**Low-resolution hint.** A strip below the waiting line (`--color-photo-bar-bg`, `--spacing-3` padding, `--radius-md`, `--color-photo-text`, `--font-size-sm`) with the text, a "Use camera app" panel button and a "Not now" text button (both 44px). Shown when the live track (only without `ImageCapture`) or the first captured still is below 8 MP (`FULL_RESOLUTION_MIN_PIXELS` in `resolution.ts`). "Not now" remembers the dismissal for the browser session (`sessionStorage`) and moves focus to the shutter. It never blocks the shutter. No animation.
+
+**Controls.** Grid `1fr auto 1fr`: tray and a "Remove last photo" text button under it (left, only when a shot exists; wraps to two lines on narrow phones, still 44px high), shutter (centre), switch camera and flash (right). The chips strip (`TagChips tone="onPhoto"`) sits at the bottom of the viewfinder. The starting state adds the line "If your browser asks, choose Allow."
+
+**Focus and states.** Initial focus is the shutter. Tab order: Use camera app, exit button, hint buttons, chips, Remove last, shutter, switch, flash. The focus ring on this surface is `outline: 2px solid var(--color-photo-focus-ring)` with a 2px offset, **not** `--shadow-focus` (too little contrast on black). The shutter is `aria-disabled` until the video has its first frame (or a 1.5s fallback) and while closing. Under `prefers-reduced-motion` the shutter flash, haptic and button transitions are skipped.
+
+**Closing and saving.** The exit button, Escape and the backdrop all wait for shots still being encoded or written to IndexedDB (capped at 10s). While waiting, the exit button reads "Saving photos…" with `aria-busy`.
+
+**Announcements** (one `role="status"` region, no extra `aria-live`): "Photo n taken." (n counts this session's shots), the Remove-last message, flash and camera-switch messages, the low-res hint text once, and "Saving photos…" once per close, whichever path started it. The waiting line is not live.
+
 ---
 
 ## Photo Annotator Pattern
@@ -1910,7 +1930,14 @@ Dated 2026-10-19. Where the implementation differs from the visual spec (comment
 - (D6) The phone viewer hides the shell bars by not rendering them (`useImmersiveShell`), not with a `data-layout` value: a CSS-only switch would leave `html[data-shell-bar]` and the bar padding in place. The viewer's own chrome is hidden with `opacity` and `pointer-events` so focus can reveal it.
 - (D7) `AreaLink` links to the Areas index (`routeUrl('areas')`) until route `area` is served (P5.7), with a marker comment; the spec's `isRouteServed('area')` switch was dropped because the interim pattern elsewhere is the marker comment.
 
+### Deviation Log: RapidCamera (#2227)
+
+Dated 2026-10-19. Where the implementation differs from the visual spec (comment on issue #2227), accepted:
+
+- (R1) There is no in-app "Leave anyway?" `ConfirmDialog` and no `camera.leave.*` keys: the router cannot block navigation (`BrowserRouter` has no `useBlocker`, see C4), and the loss window is only the encode and IndexedDB write (milliseconds). Instead `beforeunload` also covers shots still saving, the exit button, Escape and the backdrop wait for pending writes (max 10s), and a shot stored after the screen was left still joins its draft without navigating the user back.
+- (R2) The low-resolution dismissal is remembered for the browser session, not only for the camera session.
+
 ---
 
-_Last updated: Photos spots and viewer (#2226)
+_Last updated: RapidCamera (#2227)
 _Managed by the `ux-designer` agent_
