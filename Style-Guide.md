@@ -1373,6 +1373,22 @@ From 1024px the shell top bar (#2206) hosts this row and the page does not rende
 
 **E2E sizes.** Tile 80px at 375px (4 across), 96px minimum from 768px; shutter 72px; chips, Retry, Remove, select, Done, Save and ⋯ at least 44px; sticky bar bottom equals the shell bottom bar top below 1024px; no `role="tablist"`; test ids `capture-screen`, `capture-take-photos`, `capture-choose-photos`, `capture-title-input`, `capture-save`, `capture-status`, `rapid-camera-shutter`.
 
+### System events (#2223)
+
+**Status**: implemented in #2223 (full spec: comments on issue #2223). New shared component `FeedRow` (`components/FeedRow/`, reserved in the pattern baseline's `allowedAdditions`) with the wrapper `SystemEventFeedRow`; wording lives only in `lib/systemEventText.ts` (`renderSystemEvent`, pure, `t` and formatters injected). New shared CSS `.bannerInfo` in `shared.module.css` (info banner: `--color-primary-bg`, `1px solid var(--color-border)`, `--radius-md`, `--spacing-3`; pair with `.bannerRow` and a text dismiss button).
+
+**Row.** `FeedRow` is not a link and not a card: a plain `<li>` (or `<div>` on the entry page and the Dashboard card) with `border-left: 3px solid var(--color-diary-automatic-border)`, `--color-bg-secondary` fill (not `--color-diary-automatic-bg`, whose muted-text contrast is lower), `--radius-md`, `--spacing-3`. Line 1 the type `Badge` (neutral), optional extra badges, the time at the end (`--font-size-xs`, muted, tabular numbers); line 2 the sentence (`--font-size-sm`, primary text; stored legacy English text is shown as written in `--color-text-secondary`); optional detail lines (`--font-size-xs`, secondary); then one link row (text link, `--color-primary`, medium weight, a trailing `›`, 44px hit area, `--shadow-focus`) or a muted "No longer exists". Only the link row is interactive, so there are no nested links. The Dashboard card uses the compact variant (no link row); the entry page omits the time.
+
+**Wording.** Plain words, glossary canon, status words only from the `statusVocabulary` key sets, dates with `formatDate`, amounts with `formatCurrency` (a detail line for "Invoice recorded", inside the sentence for payments). Templates: "‹name› went from ‹from› to ‹to›" (task, invoice, grant, with the object noun and number where there is one), "Progress payment of ‹amount› for invoice ‹number› went from ‹from› to ‹to›" (no ordinal: nothing stores it), "‹Milestone› is ‹n days late›. Projected ‹date›, target ‹date›.", "Invoice ‹number› recorded for ‹Company›". A missing name uses the existing "Untitled …" fallbacks; the name is the snapshot stored with the event. Type badge and History filter chip use the same words, from the glossary `historyEventType` group: Task status · Invoice status · Grant status · Invoice recorded · Milestone moved · Over budget (the Diary list's "Automatic" chip is now **History**).
+
+**Links.** "Open task / invoice / offer / milestone / grant / progress payment / refund"; the accessible name starts with the visible text and adds the subject ("Open progress payment of ‹amount› for invoice ‹number›, ‹date›", unique per payment). A progress payment has no page: its link opens the invoice with `?payment=‹id›`; the invoice page scrolls to the row (instant under `prefers-reduced-motion`), focuses it (`tabIndex=-1`), highlights it for 3 seconds (tint plus a 2px `--color-primary` ring), strips the param with `replace`, and shows a dismissible `.bannerInfo` in a `role="status"` region when the payment no longer exists. The shared hook is `useQueryTargetHighlight`.
+
+**Collapsed history.** Exact repeats are one row with a neutral "×N" badge (`aria-hidden`) and the visible line "N times, ‹date› to ‹date›" (or "N times on ‹date›"); there is no occurrence list, because the server returns only the count and the first and last time. Delay events logged after a milestone was reached are hidden by default; one line above the feed ("n later delay notes are hidden." with a "Show hidden" button) reveals them: `aria-pressed`, 44px, a polite `role="status"` announcing the result; revealed rows carry the "After reached" badge and "Logged after the milestone was reached.". The line is one per feed (the total can exceed what infinite scroll has loaded) and is absent on the Dashboard card.
+
+**Integrations > History card.** Always the "On" chip, the purpose "Records changes to your project automatically in History.", the hint "History is always on. It can't be turned off.", no variables ("No setup needed on the server.") and no docs link; the API object `diaryEvents` stays with `enabled` always true and the client ignores it.
+
+**Baseline.** `sharedComponents` +1 (`FeedRow/FeedRow`); no count rises.
+
 ---
 
 ---
@@ -1809,5 +1825,5 @@ Where the implementation differs from the visual spec (three comments on issue #
 
 ---
 
-_Last updated: Capture screen (#2221)
+_Last updated: System events (#2223)
 _Managed by the `ux-designer` agent_
