@@ -1166,8 +1166,36 @@ links, reloads, the legacy redirects and the E2E entry points keep working.
     discard).
   - **Provider** (`CaptureUploadProvider`): one instance for the signed-in user, rendered by `App.tsx`
     around the routes, so uploads continue across pages; pages use `useCaptureUploads()`. It is rebuilt
-    when the user changes, and without a user it exposes an inert API. In-app navigation is never blocked;
-    the capture screen adds a `beforeunload` warning only while memory-only items are pending.
+    when the user changes, and without a user it exposes an inert API.
+  - **Leave rule (#2227)**: in-app navigation is never blocked. The app uses `<BrowserRouter>`, and
+    `useBlocker` needs a data router, so an in-app leave dialog would be an architecture change; it is
+    also unnecessary, because the queue is App-root and keeps a write that is still running after the
+    capture screen unmounts. The UX spec's in-app leave `ConfirmDialog` (`camera.leave.*`) was dropped on
+    purpose. What does guard a shot:
+    - **Shutter contract**: `RapidCamera` calls `onShot(frame: Promise<File>)` synchronously at the
+      shutter press. The host (`useCapturePhotos`) counts the shot in `savingCount` from the press until
+      `api.add` resolves (after the store `put`), so encoding and the IndexedDB write are both covered;
+      the sticky chips are read at the press, not when the write lands. A frame that fails to encode
+      releases its count.
+    - **Camera exit**: the exit button reads "Review (n)" (n = stored + saving shots of the camera
+      session) or "Close" when n is 0. Review, Close and Escape wait for `savingCount === 0`, showing
+      "Saving photos…" with the shutter `aria-disabled`; a 10 s fallback (`CLOSE_WAIT_MAX_MS`) closes the
+      camera anyway so a hung IndexedDB never traps the user. The write keeps running in the queue.
+    - **`beforeunload`**: the capture screen warns while a shot is saving, while memory-only items are
+      pending, and while a saved entry's edit is dirty. Reload, tab close and tab discard are the only
+      ways a shot can still be lost.
+    - **Draft creation after leaving**: a shot stored after the screen unmounted still joins its draft
+      (`handleCreated` assigns the waiting `draftId: null` items), but `handleCreated` neither reports the
+      draft nor navigates once the screen is unmounted, so the user is never pulled back to the capture
+      page.
+  - **Camera extras (#2227)**: the viewfinder shows "n photos waiting to upload" (the draft's not-yet-
+    uploaded items, plain text, not a live region). A low-resolution hint (`RapidCamera/resolution.ts`,
+    `FULL_RESOLUTION_MIN_PIXELS` = 3264 × 2448, 8 MP) suggests the native camera app. It checks the
+    track's `getSettings()` size while live when `window.ImageCapture` is missing (ImageCapture takes
+    full-sensor stills whatever the stream size), and the first stored shot of each camera mount via
+    `createImageBitmap`; an unknown size shows no hint. It shows at most once per mount, never blocks the
+    shutter, and "Not now" sets `cornerstone.capture.lowResDismissed` in sessionStorage for the rest of
+    the browser session.
   - **Server side** is unchanged: uploads go through `POST /api/photos` (Part F target check, #2220), and
     removing an uploaded photo uses the undoable `DELETE /api/photos/:id` (API contract 11).
 - **Shortcuts**:
@@ -1698,3 +1726,4 @@ in place.
 | 2026-10-19 | Construction Diary (Site diary list bullet) | #2225 review: the entry page's Areas chips cannot link to `routeUrl('area', { id })` while route `area` is planned (P5.7); the bullet did not say where they go meanwhile. | Sentence added: the chips link to the Areas index (`routeUrl('areas')`) as an interim, switched when `/areas/:id` is served. |
 | 2026-10-19 | Construction Diary (Photo attachments, Site diary list bullet; new Photos bullet); Undo snapshots; Frontend Conventions › App shell and top bar (new Immersive pages bullet) | #2226 (story 2.7). The page had no section on the Photos page: the 'No area' group, its select mode and bulk tagging, the D-31 group URL, the shared photo details panel, the App-root photo dialogs and the interim `AreaLink` were undocumented, and the shell section had no way for a page to drop the phone bars. | Design change: added the Photos bullet and the Immersive pages bullet, named `AreaLink` beside the entry page's area chips as an interim consumer of route `area`, listed the tag-change Undo under Undo snapshots, and corrected "No new photo endpoints". `PhotoMetadataSidepanel` is retired. Source of truth: `client/src/components/photos/PhotoDetailsPanel.tsx`, `client/src/components/AreaLink/AreaLink.tsx`, `client/src/photos/PhotoDialogsProvider.tsx`, `client/src/hooks/useImmersiveShell.ts`, `client/src/components/AppShell/AppShell.tsx`. |
 | 2026-10-19 | Frontend Conventions › App shell and top bar (`useFocusTrap`) | #2226 review. An Escape that closed a dialog over a photo viewer also reached the viewer's own window keydown handler, which closed or left the viewer in the same keystroke; the bullet did not say how an outer handler can tell the trap already handled the key. | Design change: `useFocusTrap` calls `preventDefault()` on the Escape it handles, and outer key handlers (`PhotoViewer`, `SpotViewer`) skip events with `defaultPrevented`. Bullet updated. Source of truth: `client/src/components/Modal/useFocusTrap.ts`, `client/src/components/photos/PhotoViewer.tsx`, `client/src/components/photos/SpotViewer.tsx`. |
+| 2026-10-19 | Frontend Conventions › Dialog routes › Capture upload engine (new Leave rule and Camera extras bullets) | #2227 (story 2.8, rapid camera). The engine bullet said only that in-app navigation is never blocked and that `beforeunload` covers memory-only items. It did not record why no in-app blocker exists, the shutter's saving window, the camera's wait-on-exit, or that a draft created after the screen unmounted navigated the user back to the capture page (a latent bug). | Design change: `onShot(frame: Promise<File>)` with `savingCount`, Review (n)/Close waiting for stored shots with a 10 s cap, `beforeunload` extended to saving shots, the dropped in-app leave dialog and why (BrowserRouter has no `useBlocker`; the App-root queue keeps the write), `handleCreated` no longer navigating once unmounted, and the 8 MP low-resolution hint. Source of truth: `client/src/components/RapidCamera/RapidCamera.tsx`, `client/src/components/RapidCamera/resolution.ts`, `client/src/components/diary/CaptureScreen/useCapturePhotos.ts`, `client/src/components/diary/CaptureScreen/CaptureScreen.tsx`. |
