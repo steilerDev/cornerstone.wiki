@@ -1274,13 +1274,39 @@ From 1024px the shell top bar (#2206) hosts this row and the page does not rende
 **Delete.** Row ⋯ > Delete opens a danger `ConfirmDialog` "Delete ‹name›?" with `irreversible`. Photo orientations show the server-counted consequences (photos using the orientation). **Cost and purchase categories show no counts**: the server hides the in-use details of a category conflict (the #315 hardening), so when a category is still in use the same dialog switches to its blocked state with one fixed sentence per list and no Delete button: cost categories "‹name› is still used by cost lines or grants, so it can't be deleted."; purchase categories "‹name› is still used by purchases, so it can't be deleted." No number, no list of records, in either state. After a delete, focus goes to the next row's ⋯, else the previous row's, else the section h2.
 
 
-**Pointer rows.** One card "Managed on other pages" with a `<ul>` of full-row `NavAnchor`s (52px minimum, `1px solid var(--color-border)`, `--radius-md`, gap `--spacing-2`): name (`--font-size-sm`, medium) over a muted `--font-size-xs` line, and a decorative `›` on the right. Trades "Managed on Companies" opens the Trades sheet (`/companies?trades=1`); Areas "Managed on the Areas page" shows only while the route is served. Hover `--color-bg-secondary`, focus `box-shadow: var(--shadow-focus)`.
+**Pointer rows.** One card "Managed on other pages" with a `<ul>` of full-row `NavAnchor`s (52px minimum, `1px solid var(--color-border)`, `--radius-md`, gap `--spacing-2`): name (`--font-size-sm`, medium) over a muted `--font-size-xs` line, and a decorative `›` on the right. Trades "Managed on Companies" opens the Trades sheet (`/companies?trades=1`); Areas "Managed on the Areas page" is always shown (`routeUrl('areas')`, anchor `#areas`). Hover `--color-bg-secondary`, focus `box-shadow: var(--shadow-focus)`.
 
 **Page-level announcements.** One always-mounted, visually hidden `role="status"` announces added, saved, deleted and reorder positions (no `aria-live` beside the role).
 
 **Baseline.** `ManagePage` primary buttons go from 9 to 2 (House Save and the ReferenceList dialog Save; the interim Areas card went with #2218). `handRolledDialogs` stays 5. No other count rises.
 
 **E2E sizes.** Column 343 / 640 / 640px at 375 / 768 / 1280px; card padding 16 / 24 / 24px; card gap 24px; row at least 52px; handle and ⋯ 44 x 44px; dialog Sheet below 768px and a 448px Modal from 768px; no `role="tablist"`; no "#N" or "Sort order" in the three lists; no horizontal overflow down to 320px. Test ids: `project-setup-house`, `-cost-categories`, `-purchase-categories`, `-photo-orientations`, `-areas`, `-pointers`; per list `‹prefix›-new`, `-row-‹id›`, `-handle-‹id›`, `-menu-‹id›`, `-move-up-‹id›`, `-move-down-‹id›`, `-name`, `-no-color`, `-save`.
+
+### Areas index (#2218)
+
+**Status**: implemented in #2218 (full spec: comment on issue #2218; deviations in the Deviation Log). Route `areas` (NavConfig `areas`, `Areas › Areas (index) › tree`). New shared component `TreeTable` (`components/TreeTable/`, `TreeTableGroup.tsx`); the colour control is `components/ObjectForm/ColorField.tsx` (ObjectForm `kind: 'color'`, also used by the ReferenceList dialog). No new token, no new dialog primitive.
+
+**Page.** `PageLayout` default width, h1 "Areas", no breadcrumbs. Header action "New area" (`.btnSecondaryCompact`, 44px below 768px and on coarse pointers, `aria-disabled` while loading) is the only trigger of the form; the form's Save is the page's one primary button. Description under the h1 (`--font-size-sm`, `--color-text-muted`, 4px below the h1). Tab order: New area, filter, tree.
+
+**TreeTable.** A card (`--color-bg-primary`, `1px solid var(--color-border)`, `--radius-lg`, `overflow: hidden`, no shadow) holding nested `<ul aria-label>` lists; every row is a `<div>` inside its `<li>`, and a collapsed child list is `hidden`, not unmounted, so `aria-controls` resolves. Not a treegrid (every row has interactive cells). Rows come from props (`id`, `parentId`, `label`, `cells`, `quiet`, `muted`); all strings are props; `testIdPrefix` parameterized. Layout is chosen twice from one 768px breakpoint (CSS grid and `useMediaQuery`, which reads synchronously, so nothing flashes); the dev-team-lead accepted the JS switch because the handle and header are not rendered on phones.
+- From 768px: `44px handle | indent + toggle + dot + name | cells | 44px actions`; header row (`aria-hidden`, `--font-size-xs`, semibold, muted, `--color-bg-secondary`) uses the same template; cells are fixed-basis (`6.5rem`; `8rem` and Photos `9rem` from 1024px); each cell has a visually hidden label. Row `min-height` 52px, hover `--color-bg-secondary` under `(hover: hover)`.
+- Phone: line 1 `toggle | dot | name | ⋯`, line 2 the cells with visible labels ("Tasks 3 of 7 open"), `flex-wrap`, `--font-size-xs`, `--color-text-secondary`; no handle or header. Reorder is ⋯ > Move up / Move down.
+- Indent per level `--spacing-6` (`--spacing-4` on phone) on toggle, dot and name only, capped at depth 4 (phone 3) with `min(var(--depth), var(--tree-max-depth))`; `--depth` is set inline.
+- Toggle: `<button aria-expanded aria-controls aria-label="Sub-areas of ‹name›">`, 1.5rem visible box with a 44px hit area (`padding`/negative `margin`), chevron rotates 90deg with `--transition-fast`. Dot: 0.75rem, `--radius-circle`, `--color-border-strong` border, fill from the one inline `--tree-color`; empty when the area has no color. Count cells: tabular numbers, "None" muted when the total is 0, no red/green.
+- **Quiet rows** (items booked on the area itself and the area has children): first `<li>` of the group, no toggle, handle or ⋯, muted text, `min-height: 2.5rem`, never reorderable, hidden while filtering. Labels by depth: "Whole building (no floor)", "Whole floor (no room)", "‹name› itself (no sub-area)".
+- **Reorder** within one parent only, never across parents, by handle drag, keyboard (as ReferenceList) or the ⋯ menu; disabled with the hint "Clear the filter to reorder." while a filter is active. The drop slot is a 2px `--color-primary` line; the lifted row uses `--shadow-md` and `--color-bg-secondary`. The line must be drawn in a layer above the row (a pseudo-element), not as an `inset box-shadow` on the `<li>`, because the row's border and hover background paint over a shadow on the parent. Motion: only the chevron and the lift, both `--transition-fast`, both off under `prefers-reduced-motion: reduce`; expand and collapse are instant.
+
+**Filter.** `type="search"`, 44px tall, 16px font (no iOS zoom), visually hidden label "Filter areas", `data-page-search` (the one page field, so the shell `/` focuses it), `max-width: 24rem` from 768px. Composes `DataTable`'s `.searchInput`. It has its own 44px clear button, so the native `::-webkit-search-cancel-button` must be hidden or two × show. Matching folds case and umlauts (`searchHighlight`); a match shows `<mark>` as semibold with a 2px `--color-primary` underline, no fill; ancestors of a match stay visible and muted; every ancestor is force-expanded. One always-mounted `role="status"` (never also `aria-live`) says "n areas match" / "No areas match ‹query›." and carries the added, saved, restored and reorder messages. No match: text and a secondary "Clear filter" in the card, focus stays in the field.
+
+**Form.** Shared `ObjectForm` (Modal from 768px, full-screen Sheet below). Essentials Name (required) and Part of (`AreaPicker`, first option "Top level (no parent)", the area and its sub-areas excluded when editing, `AreaBreadcrumb variant="path"` under it); More details Color (`ColorField`: native `<input type="color">` 44px tall plus a "No color" checkbox, starting on no color) and Description. Duplicate sibling names are checked on Save with the same fold and again from the server 409; the message is under Name with focus there. Opened by page state, with no `/areas/new` route and no New-menu entry; row ⋯ "Add sub-area" pre-fills Part of.
+
+**Delete.** Row ⋯ > Delete opens the shared `ConfirmDialog`. Blocked (tasks or purchases in the area or a sub-area): no Delete button, one "Close", the counts, and 44px "Show these tasks" / "Show these purchases" links (`NavAnchor` + `routeUrl` with `areaId`, each only when its count is above 0; following one closes the dialog). Otherwise a danger confirm with the shared consequences list (sub-areas deleted with it, photos that lose their area). Every successful delete shows the Undo toast (shared `UNDO_TOAST_MS`; the server token lives 30 s). The toast is already a live region, so the page does not also announce the delete; Undo posts no toast, so the page announces "‹name› restored".
+
+**Focus.** After Save: the row's ⋯ (the parent is expanded and the row scrolled into view, instantly under reduced motion). After delete: next sibling's ⋯, else the previous sibling's, else the parent's, else New area. After Undo: the restored row's ⋯. A load error focuses the h1. Dialogs inherit trap, Escape (topmost only) and focus return from `Modal`/`Sheet`/`ConfirmDialog`.
+
+**Baseline.** `AreasPage`: primary buttons 1 (the form's Save), search fields 1, destinations 0 (`NavAnchor` is not counted). `ManagePage` primary buttons 4 to 2. `sharedComponents` +1 (`TreeTable/TreeTable`); `ColorField` is a file in the existing `ObjectForm` component folder.
+
+**E2E sizes.** Row at least 52px; handle, toggle, ⋯, filter clear and New area 44 x 44px; no horizontal overflow at 320px with long names (names ellipsize, counts wrap); no `role="treegrid"`.
 
 ### Settings > Integrations (#2217)
 
@@ -1695,6 +1721,14 @@ Where the implementation spec differs from the first visual spec (comment on iss
 - (P9) Browser Back is not intercepted by the dirty-close discard confirm (the dialog is not URL-backed and the router has no blocker). Cancel, Escape and the backdrop are.
 - (P10) Route-map stages: `/budget/categories` becomes `done`, and the six `/settings/manage?tab=` query maps become `interim` (the page now serves them).
 
+### Deviation Log: Areas index (#2218)
+
+- (A1) The colour control lives in `components/ObjectForm/ColorField.tsx` (not in `ObjectFormField.tsx`); `ReferenceListDialog` imports it. The spec's premise that the baseline counts only new file names was wrong; the recipe is unchanged.
+- (A2) The delete dialog uses the shared `ConfirmDialog` consequences list and the common delete title instead of the spec's sentences; the blocked texts and links stay area-specific.
+- (A3) The Undo toast follows the shared `UNDO_TOAST_MS` (6 s); the server token still lives 30 s.
+- (A4) `AreasPage` `destinations` is 0, not up to 3, because `NavAnchor` is not counted.
+- (A5) The spec asked the page status region to announce a delete; the Undo toast already is a live region, so the delete is announced once (by the toast). The restore is still announced by the page.
+
 ### Deviation Log: Settings > Integrations (#2217)
 
 Where the implementation spec differs from the first visual spec (comment on issue #2217), all accepted:
@@ -1712,5 +1746,5 @@ Where the implementation spec differs from the first visual spec (comment on iss
 
 ---
 
-_Last updated: Settings > Integrations (#2217)
+_Last updated: Areas index (#2218)
 _Managed by the `ux-designer` agent_
