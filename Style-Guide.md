@@ -1630,6 +1630,17 @@ Wrap all `transform` and `transition` rules in `@media (prefers-reduced-motion: 
 
 ---
 
+## Settings > Users: locked accounts (#2219)
+
+**Status**: implemented by #2219 (full spec: comment on issue #2219; implementation reviewed in PR #2306). No new component, class or token.
+
+- **Account chip.** The `userAccount` vocabulary in `useStatusBadgeVariants` (built by `buildUserAccountStatusVariants`, labels from the `userAccountStatus` key set in `common`): Active (`.userActive`), Locked (the existing `.warning` pair), Deactivated (`.userDeactivated`). Deactivated wins over Locked. The page has no local status colour map.
+- **Unlock time.** A second line under the chip, `--font-size-xs` / `--color-text-muted`: "Until 14:30" on the day the list loaded, else "Until 21 Oct, 14:30". Absolute, never relative (the list does not tick).
+- **Row menu.** The row ⋯ is the shared `OverflowMenu` (`usePortal`, trigger name "Actions for ‹name›"): Edit, Unlock (only while locked), Deactivate (destructive). Unlock has no confirmation (non-destructive); success is a toast, and focus returns to the row's trigger, or to the `data-page-search` field when the row leaves a Status filter that no longer matches it.
+- **Status filter.** Active, Locked, Deactivated; Active excludes locked accounts. The filter is multi-select (values arrive comma-joined).
+- **One primary button per page (Phase 1 exit check).** Demoted to `.btnSecondary`: "Add deposit" on Invoice detail (the primary is "+ Add Budget Line") and "Generate token" on Settings > Account (the primary is the display-name "Save"). `.btnSecondary` has a 1px border, so it is 2px taller than `.btnPrimary`; accepted.
+- **No access.** One `RoleGuard` layout route with `NoAccessPage` serves Users, Backups and Integrations; the member E2E covers every admin URL from the route map.
+
 ## Accepted UX Deviations
 
 ### Story #2161 (split reports by max file size)
@@ -1746,5 +1757,5 @@ Where the implementation spec differs from the first visual spec (comment on iss
 
 ---
 
-_Last updated: Areas index (#2218)
+_Last updated: Settings > Users locked accounts (#2219)
 _Managed by the `ux-designer` agent_
