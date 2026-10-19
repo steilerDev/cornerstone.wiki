@@ -372,7 +372,8 @@ The construction diary is a project-level documentation tool that combines manua
   renders them with the same `SystemEventFeedRow` and `renderSystemEvent` (one place for event wording); a
   bank-report submission arrives collapsed into one row with a `batch` summary, and its link row opens the
   funding source's bank report. The client groups rows by day (system rows by the local day of
-  `createdAt`, people's entries by `entryDate`). Filters live in the URL (`type`, `object`, `dateFrom`,
+  `createdAt`, people's entries by `entryDate`) in `FeedGroup`s, and renders people's entries with
+  `DiaryEntryFeedRow` (#2225). Filters live in the URL (`type`, `object`, `dateFrom`,
   `dateTo`, `q`, `include=diary`); "Show hidden" stays local state. The **object filter** searches
   tasks, invoices and milestones through `GET /api/search` (`types=work_item,milestone,invoice`) and
   matches grants on the client from `GET /api/subsidy-programs` (fetched once per picker session, folded
@@ -380,6 +381,23 @@ The construction diary is a project-level documentation tool that combines manua
   search; no new endpoint. The Site diary list requests `automatic=false` (people's entries only) and
   links to History; its old `?filterMode=automatic|all` URLs are page-served redirects (Route Map ›
   Page-served query maps). The automatic entry page keeps the Site diary breadcrumb.
+- **Site diary list** (#2225, `/diary`, API Contract › EPIC-21 contract 23): people's **saved** entries
+  (`automatic=false&status=saved`), grouped on the client by ISO week (Monday to Sunday, computed on the
+  `entryDate` string in UTC; `client/src/lib/feedWeeks.ts`). Rows keep the server order, so a week is a run
+  of consecutive rows and groups merge across infinite-scroll pages by their Monday key (never two headings
+  for one week). Headings "This week", "Last week", else "Week of ‹day›", with the `formatDayRange` range as
+  muted detail. Each group is a `FeedGroup` (`components/FeedRow/FeedGroup.tsx`, shared with History's day
+  groups); each row is `FeedRow variant="entry"` built by `components/FeedRow/DiaryEntryFeedRow.tsx` from
+  `thumbnails`, `photoAreas`, `metadata.vendorName` / `metadata.vendor` and `metadata.workersOnSite`.
+  Drafts are not in the feed: an "Unfinished" row above it (`status=draft&pageSize=3`, Continue · Discard)
+  and `?status=draft` ("Show all n") list them. Filters (type, area, company, dates) are one content
+  component in a bottom `Sheet` below 768px and an `AnchoredPanel` from 768px, fed by
+  `GET /api/diary-entries/filter-options`; they write the URL live (`replace`), and an invalid date range
+  keeps the last valid range in the URL, so no request is made with it. The page's URL calls the company
+  filter `companyId`; the API parameter is `vendorId`. Type, outcome and severity chips come from the
+  `diaryType` / `diaryOutcome` / `diarySeverity` maps of `useStatusBadgeVariants()`. The former
+  `DiaryEntryCard`, `DiaryDateGroup`, `DiaryFilterBar`, `DiaryMetadataSummary`, `DiaryEntryTypeBadge`,
+  `DiaryOutcomeBadge` and `DiarySeverityBadge` are retired.
 - **`FeedRow` `actions` slot** (#2224): an optional `actions?: ReactNode` rendered after the link row,
   reserved for P4.11's "Revert submission" (contract 14). Omitted, it renders nothing (no empty wrapper);
   no surface passes it yet.
@@ -1169,12 +1187,13 @@ places ("Go to") through NavConfig and the glossary, client-side.
   own ⌘K / Ctrl K (focus the address or search bar) never runs while the app has focus, even over
   another dialog. While open it closes the search; while closed, with no other modal, it opens it; with
   another modal open it does nothing else. It works while focus is in a text field. Capture on
-  `window` is required: a field that calls React `stopPropagation()` on keydown (`DiaryFilterBar`) stops
-  native propagation at the React root, so a bubbling `document` listener never sees the key.
+  `window` is required: a field that calls React `stopPropagation()` on keydown stops native propagation
+  at the React root, so a bubbling `document` listener never sees the key.
   `useKeyboardShortcuts` is not used for ⌘K because it ignores modified keys and editable targets.
 - **`/` and `data-page-search`**: the shell registers `/` once, as a **fallback** shortcut
   (`useKeyboardShortcuts(…, { fallback: true })`). It focuses and selects the page's own list field (the
-  visible element marked `data-page-search`: the `DataTable` toolbar field and `DiaryFilterBar`), and
+  visible element marked `data-page-search`: the `DataTable` toolbar field and the Site diary search
+  field), and
   opens the search when there is none. A page marks at most one field `data-page-search`, and pages no
   longer register `/` themselves. `WorkItemsPage` and `MilestonesPage` build their `?` help from
   `useShortcutRegistry()?.snapshot()`, so the shell's `/` and `n` rows stay listed.
@@ -1183,7 +1202,7 @@ places ("Go to") through NavConfig and the glossary, client-side.
   their own create surface and wins there.
 - **"Search everywhere" from a list field**: `SearchEverywhereRow` under a list's search input calls
   `open({ query, returnFocusRef: <the list field> })`. `DataTable` takes `searchEverywhere` (default
-  `true`; `UserManagementPage` passes `false`); `DiaryFilterBar` renders the row too. Picker modals
+  `true`; `UserManagementPage` passes `false`); the Site diary search field renders the row too. Picker modals
   (`DocumentBrowser` inside a picker) get no row, because the search never opens over a modal.
 - **Results and history** (refines Page identity › History rules):
   - item results are `NavAnchor`s whose `href` comes from `searchResultTarget()` (the route map's
@@ -1272,6 +1291,11 @@ UndoToast, ConfirmDialog):
   `calc(var(--z-modal) + 100)`, above every dialog, so a menu opened inside a stacked dialog is never
   covered. More than ~49 stacked dialogs would reach the popover layer; nothing comes close.
   ObjectForm flows still never stack (child step instead), per Dialog routes.
+- **`AnchoredPanel` and SearchPicker (#2225).** A `mousedown` inside a SearchPicker dropdown (portaled
+  to `body`, marked `data-search-picker-dropdown`) is not an outside press, so picking an option in a
+  picker inside the panel (the Site diary Filters' area and company fields) does not close the panel
+  before the selection lands. Escape inside an open picker already stops propagation in SearchPicker, so
+  it closes only the dropdown.
 - **A→B→A leaves no History.** A manual reverse move inside the Undo window, or an Undo, removes the
   forward move's system event instead of adding another (ADR-040 W1, W3, W4).
 
@@ -1620,3 +1644,4 @@ in place.
 | 2026-10-19 | Construction Diary (system events bullet); Diary Drafts (`DIARY_AUTO_EVENTS`) | #2223 design (story 2.4). The page had no note on how system events are rendered or filtered, and the variable note left the startup behaviour after removal open. | Bullet added; variable note states the one-line startup warning (ADR-040 §8). |
 | 2026-10-19 | Construction Diary (system events bullet); Diary Drafts (`DIARY_AUTO_EVENTS`) | #2223 implementation spec: rendering goes through the shared `FeedRow`; the list gains `showHidden`/`hiddenCount`; the variable note still read as planned. | Bullet and note updated. |
 | 2026-10-19 | Construction Diary (History page, `FeedRow` `actions`); Command search › Destinations (`INTERIM_UNTIL`) | #2224 (story 2.5) serves `/history`. The page described the History API only as a consumer of the display rules, had no note on the History page, its object-filter data source or the reserved `FeedRow` actions slot, and still listed `History` → `history` as a live interim search extra. | Added the History page and `FeedRow` `actions` bullets (object filter: search API plus client-matched grants, no new endpoint); the `History` interim extra is recorded as deleted by #2224. |
+| 2026-10-19 | Construction Diary (new Site diary list bullet; History page bullet); Command search (⌘K, `/`, Search everywhere); Frontend Conventions › Grammar foundations (`AnchoredPanel` and SearchPicker) | #2225 (story 2.6). The page had no note on the Site diary list's grouping, row component, drafts or Filters; the Command search bullets named `DiaryFilterBar`, which #2225 retires; `AnchoredPanel` treated a press in a portaled SearchPicker dropdown as an outside press. | Site diary list bullet added (week groups, `FeedGroup`, `FeedRow variant="entry"` via `DiaryEntryFeedRow`, Unfinished row, Filters fed by `GET /api/diary-entries/filter-options`, the seven retired components); History bullet names `FeedGroup` / `DiaryEntryFeedRow`; `DiaryFilterBar` replaced by "the Site diary search field"; new `AnchoredPanel` bullet. Source of truth: `client/src/pages/DiaryPage/`, `client/src/components/FeedRow/`, `client/src/components/Modal/AnchoredPanel.tsx`. |

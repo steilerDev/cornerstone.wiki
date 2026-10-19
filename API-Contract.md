@@ -10461,7 +10461,19 @@ interface DiaryEntrySummary {
   sourceEntityId: string | null;
   sourceEntityArea: AreaSummary | null; // non-null only when sourceEntityType === 'work_item'
   sourceEntityTitle: string | null;
-  photoCount: number;
+  photoCount: number; // all photos of the entry (thumbnails holds at most 5 of them)
+  /**
+   * #2225: the first DIARY_LIST_THUMBNAIL_LIMIT (5) photos in photo order
+   * (sort_order ASC, created_at ASC, id ASC). Always sent ([] without photos, also on automatic rows);
+   * optional in `shared/` only so older client fixtures compile. "+n" = photoCount - thumbnails.length.
+   */
+  thumbnails?: DiaryPhotoThumbnail[];
+  /**
+   * #2225: the distinct areas tagged on the entry's photos, each with its ancestors, sorted by path
+   * (ancestor names then the name, joined with ' › ', compared case-insensitively with localeCompare,
+   * sensitivity 'base'). Area ids no longer in the area table are skipped. Always sent ([] when none).
+   */
+  photoAreas?: AreaSummary[];
   createdBy: { id: string; displayName: string } | null;
   createdAt: string;
   updatedAt: string;
@@ -10484,8 +10496,19 @@ interface DiaryEntrySummary {
   batch?: SystemEventBatchSummary;
 }
 
+// thumbnails and photoAreas (#2225) come from one photos query per page (the list, GET /api/history)
+// or per entry (GET /:id, PATCH /:id, PATCH /:id/promote). POST returns [] for both (a new entry has
+// no photos yet).
+
 // DiaryEntryDetail is identical to DiaryEntrySummary (reserved for future expansion)
 type DiaryEntryDetail = DiaryEntrySummary;
+
+/** #2225: one photo thumbnail of a diary entry. `DIARY_LIST_THUMBNAIL_LIMIT = 5` (`@cornerstone/shared`). */
+interface DiaryPhotoThumbnail {
+  id: string;
+  /** Same value as `Photo.thumbnailUrl`: `/api/photos/:id/thumbnail?v=<annotatedAt ?? updatedAt>` (URI-encoded). */
+  thumbnailUrl: string;
+}
 
 type DiaryEntryType =
   | 'daily_log'
@@ -10548,6 +10571,8 @@ List diary entries with pagination, filtering, and search. Results ordered by `e
 | `showHidden` | boolean | `false` | #2223: also return the system events display rule R1 hides (delay notes logged after the milestone was reached), each with `hidden: true`. Any signed-in user. R2 (collapse) still applies |
 | `status`    | string  | (all)   | `draft` or `saved`. When omitted, both are returned (timeline default — drafts appear with `status: 'draft'`). See ADR-022. |
 | `q`         | string  | (none)  | Full-text search on title and body (case-insensitive). System events written from #2223 have no text (`title` NULL, `body` `''`), so `q` matches only manual entries and legacy event rows (accepted by the PO on #2223) |
+| `areaId`    | string  | (none)  | #2225: entries with at least one photo (`photos.entity_type = 'diary_entry'`) tagged with this area **or one of its descendants**. 1–64 characters. An unknown id matches nothing (empty list, 200; no 404) |
+| `vendorId`  | string  | (none)  | #2225: daily logs whose `metadata.vendorId` is this company, **or** deliveries whose free-text `metadata.vendor` equals the company's name after `fold()` (the contract 6 fold, on both sides; the company rule of contract 12). Every `json_extract` is guarded by `json_valid`. 1–64 characters. An unknown id matches nothing (empty list, 200; no 404). The Site diary page URL calls it `companyId` |
 
 **System events (#2223, ADR-040 §6):** automatic rows in the result pass the display rules. R1 hides
 `milestone_delay` rows created after their milestone's `completed_at` (`julianday` comparison; a
@@ -10559,7 +10584,9 @@ never affected. The rules come from
 `server/src/services/systemEventDisplay.ts`, which `GET /api/history` (contract 17) reuses
 (there with batch collapse on top; `batch` below is History-only).
 
-**Default-status guidance:** the diary timeline (`GET /api/diary-entries` with no `status` filter) returns drafts so the user can resume work-in-progress entries. Any caller that surfaces diary entries **outside** the timeline (dashboard "Recent diary" tile, future PDF export, any reporting query) MUST pass `status=saved` explicitly. See ADR-022 for the full read-path checklist.
+**Unknown or empty parameters:** unknown query keys are stripped by the AJV config (`removeAdditional: true`) and ignored (200), never rejected. An empty `areaId=` or `vendorId=` fails `minLength` and returns `400 VALIDATION_ERROR`. `areaId` and `vendorId` combine with every other filter (AND); the display rules R1/R2 and paging apply after them.
+
+**Default-status guidance:** with no `status` filter the endpoint returns drafts and saved entries (ADR-022). Since #2225 the Site diary list does **not** rely on that default: its feed requests `status=saved`, and drafts are fetched separately for the "Unfinished" row (`status=draft&pageSize=3`; `pagination.totalItems` is the count) or listed alone under the page's `?status=draft`. Any caller that surfaces diary entries **outside** the timeline (dashboard "Recent diary" tile, future PDF export, any reporting query) MUST pass `status=saved` explicitly. See ADR-022 for the full read-path checklist.
 
 **Response** (200 OK):
 
@@ -10579,7 +10606,7 @@ never affected. The rules come from
         "workersOnSite": 5,
         "signatures": [
           {
-            "signerName": "Frank",
+            "signerName": "Alex Example",
             "signerType": "self",
             "signatureDataUrl": "data:image/png;base64,iVBORw0KGgo...",
             "signedAt": "2026-03-15T17:25:00.000Z"
@@ -10592,8 +10619,23 @@ never affected. The rules come from
       "sourceEntityId": null,
       "sourceEntityArea": null,
       "sourceEntityTitle": null,
-      "photoCount": 3,
-      "createdBy": { "id": "user-1", "displayName": "Frank" },
+      "photoCount": 7,
+      "thumbnails": [
+        { "id": "ph-0001", "thumbnailUrl": "/api/photos/ph-0001/thumbnail?v=2026-03-15T16%3A02%3A11.000Z" },
+        { "id": "ph-0002", "thumbnailUrl": "/api/photos/ph-0002/thumbnail?v=2026-03-15T16%3A02%3A40.000Z" },
+        { "id": "ph-0003", "thumbnailUrl": "/api/photos/ph-0003/thumbnail?v=2026-03-15T16%3A03%3A05.000Z" },
+        { "id": "ph-0004", "thumbnailUrl": "/api/photos/ph-0004/thumbnail?v=2026-03-15T16%3A03%3A30.000Z" },
+        { "id": "ph-0005", "thumbnailUrl": "/api/photos/ph-0005/thumbnail?v=2026-03-15T16%3A04%3A12.000Z" }
+      ],
+      "photoAreas": [
+        {
+          "id": "area-south-wall",
+          "name": "South wall",
+          "color": null,
+          "ancestors": [{ "id": "area-ground", "name": "Ground floor", "color": "#4a7bd0" }]
+        }
+      ],
+      "createdBy": { "id": "user-1", "displayName": "Alex Example" },
       "createdAt": "2026-03-15T17:30:00.000Z",
       "updatedAt": "2026-03-15T17:30:00.000Z"
     }
@@ -10699,6 +10741,64 @@ Finds manual entries that already use a date and title (#2220, [contract 5](#5-d
 | 400    | `VALIDATION_ERROR` | `title` missing, blank after trimming, folding to an empty string, or longer than 1000 characters (`details.field = "title"`, or the schema error) |
 
 Unknown query parameters are stripped, not rejected.
+
+---
+
+#### `GET /api/diary-entries/filter-options`
+
+The Site diary Filters sheet's sources in one call (#2225, EPIC-21 contract 23): the manual types in use, the areas tagged on diary photos, and the companies used in entries. A household has few of each, so the sheet narrows them on the client. Registered **before** `/:id` (like `/lookup`), so `filter-options` is never read as an entry id.
+
+**Auth required**: Yes (any signed-in user)
+
+**Query parameters:** none. Unknown keys are stripped and ignored, never rejected.
+
+**Scope:** saved manual entries only (`is_automatic = 0 AND status = 'saved'`); drafts and system events never contribute.
+
+**Response** (200 OK): `DiaryFilterOptions` (`shared/src/types/diary.ts`)
+
+```typescript
+interface DiaryFilterCompany {
+  id: string;
+  name: string;
+}
+
+interface DiaryFilterOptions {
+  /** Manual types with at least one saved entry, in MANUAL_DIARY_ENTRY_TYPES order. */
+  types: ManualDiaryEntryType[];
+  /** Distinct areas tagged on photos of saved manual entries, with ancestors; sorted by path like `photoAreas`. */
+  areas: AreaSummary[];
+  /**
+   * Companies used in saved entries: vendors whose id is a daily log's `metadata.vendorId`, plus vendors
+   * whose fold(name) equals a delivery's fold(`metadata.vendor`) (both json_valid-guarded). Distinct by
+   * id, ordered `name COLLATE NOCASE, id`.
+   */
+  companies: DiaryFilterCompany[];
+}
+```
+
+```json
+{
+  "types": ["daily_log", "delivery", "general_note"],
+  "areas": [
+    { "id": "area-ground", "name": "Ground floor", "color": "#4a7bd0", "ancestors": [] },
+    {
+      "id": "area-south-wall",
+      "name": "South wall",
+      "color": null,
+      "ancestors": [{ "id": "area-ground", "name": "Ground floor", "color": "#4a7bd0" }]
+    }
+  ],
+  "companies": [{ "id": "vnd-0001", "name": "Example Concrete Co." }]
+}
+```
+
+Each list is `[]` when nothing qualifies. A company matched by both rules appears once. Picking a company sends `vendorId` to `GET /api/diary-entries`, which applies the same two rules; picking an area sends `areaId` (descendants included).
+
+**Error responses:**
+
+| Status | Code           | When |
+| ------ | -------------- | ---- |
+| 401    | `UNAUTHORIZED` | No valid session |
 
 ---
 
@@ -11802,7 +11902,7 @@ interface BackupSchedulerStatusResponse {
 
 ## EPIC-21 (UX restructure): Planned contracts
 
-> **Status: Planned — EPIC-21 (UX restructure, [#2190](https://github.com/steilerDev/cornerstone/issues/2190)). Only the entries marked "Implemented" (4, 5, 6, 9, 11, 17, 19, 20, 21, 22 and the list-count part of 10) exist; entries marked "Specified" are designed for a story in progress; the rest do not exist yet.** Each entry
+> **Status: Planned — EPIC-21 (UX restructure, [#2190](https://github.com/steilerDev/cornerstone/issues/2190)). Only the entries marked "Implemented" (4, 5, 6, 9, 11, 17, 19, 20, 21, 22, 23 and the list-count part of 10) exist; entries marked "Specified" are designed for a story in progress; the rest do not exist yet.** Each entry
 > is replaced by its final, implemented specification in the story that ships it (and the "Planned" marker
 > removed). Story ids are the plan's ids (`plan/restructure`); the matching GitHub issue numbers are on
 > the EPIC-21 epic. Design records: [ADR-038](ADR-038-Information-Architecture-v2) (routes, navigation),
@@ -11842,6 +11942,7 @@ interface BackupSchedulerStatusResponse {
 | 20  | `entriesLanguage` on `GET`/`PATCH /api/settings` — implemented (#2215), see [Household Settings](#household-settings) | additive field | 1.9 | no |
 | 21  | `PATCH …/reorder` for budget categories, household item categories, orientations — implemented (#2215); areas implemented (#2218), see [Reference List Reorder](#reference-list-reorder) | new endpoints | 1.9 | yes |
 | 22  | `lockedUntil` on `GET /api/users` (admin callers) — implemented (#2219), see [GET /api/users](#get-apiusers) | additive field | 1.12 | yes |
+| 23  | Site diary list fields and filters (`thumbnails`, `photoAreas`, `areaId`, `vendorId`, `GET /api/diary-entries/filter-options`) — implemented (#2225), see [Diary Endpoints](#diary-endpoints) | additive fields + new endpoint | 2.6 | yes |
 
 Contract 2a is not in the plan's list of 18; it is the API half of §2.0 #15 ("a grant lists its eligible
 tasks and purchases", linked from the grant page) and is added here so story 4.10 has a contract.
@@ -11850,6 +11951,9 @@ your entries" and for saving a list order atomically (orchestrator decisions 2 a
 Contract 19 is not in the plan's list either; story 1.3 (#2209) added it because a DELETE response cannot
 inform a confirmation dialog before the user confirms, and the dialog's counts must match the server.
 Contract 22 is not in the plan's list either; story 1.12 (#2219) needs the lock state for the Users list.
+Contract 23 is not in the plan's list either; story 2.6 (#2225) needs thumbnails and photo areas on the
+list rows and the Filters sheet's sources (types in use, areas on diary photos, companies used). No schema
+change (Q3): every field is derived from `photos`, `areas`, `vendors` and the entries' `metadata`.
 
 ---
 
@@ -12822,6 +12926,10 @@ manual **saved** entries only, newest first.
 `reasons` lets the UI label the tab "from company, photo tags and dates". **Errors:** `400
 VALIDATION_ERROR`; `404 NOT_FOUND` (subject).
 
+The `vendor` rule and the "photo tagged with the area or a descendant" test already exist as the
+`vendorId` and `areaId` filters of `GET /api/diary-entries` (#2225, contract 23); this endpoint reuses
+those conditions instead of a second copy.
+
 ---
 
 ### 13. `GET /api/vendors/:id/relations` — Planned (story 4.12) 🔒
@@ -13231,3 +13339,4 @@ in place.
 | 2026-10-19 | Automatic System Event Creation; `GET /api/diary-entries` (`q`); EPIC-21 contracts 9, 17 | PR #2315 (#2223) implements the story-2.4 part. The `q` row did not say that v1 system events carry no searchable text. | Marked implemented; `q` row states it matches manual entries and legacy event rows only (PO decision on #2223). |
 | 2026-10-19 | EPIC-21 contract 17 (rewritten, implemented); summary row 17 and status sentence; Automatic System Event Creation (`budgetSourceId`); `DiaryEntrySummary` (`batch`); `GET /api/diary-entries` display-rules note | #2224 (story 2.5) ships `GET /api/history`. Contract 17 planned a separate item shape (`kind`, `subject`, `params`, `actor`, `legacyText`, `revertible`), `type` values limited to five stored types, `entityType` from all of `DIARY_SOURCE_ENTITY_TYPES`, and did not say how a bank-report batch becomes one row or which funding source it names. | Items are `DiaryEntrySummary` (one renderer, ADR-040) plus a History-only `batch` (`SystemEventBatchSummary`); `revertible` moves to contract 14 (story 4.11). `type` takes the nine `HISTORY_EVENT_TYPES` incl. derived `payment`/`submission`; `entityType` takes the four `HISTORY_OBJECT_TYPES` (`budget_source` subjects are legacy `budget_breach` rows whose id is a cost category, nothing resolves them); batch collapse rule documented; new snapshot `metadata.budgetSourceId`; response echoes `object`. |
 | 2026-10-19 | EPIC-21 contract 17 (Query, Errors) | #2224 QA: the contract's `additionalProperties: false` could be read as "unknown query keys → 400". The repo's AJV config (`removeAdditional: true`) strips unknown keys; `GET /api/history?bogus=1` returns 200 with the key ignored, as on every route. | Query and Errors now state that unknown keys are ignored (200), and that only an unknown `type` value returns `400 VALIDATION_ERROR`. |
+| 2026-10-19 | Diary Entry Response Shapes (`thumbnails`, `photoAreas`, `DiaryPhotoThumbnail`); `GET /api/diary-entries` (`areaId`, `vendorId`, unknown and empty parameters, default-status guidance, example); new `GET /api/diary-entries/filter-options`; EPIC-21 contracts 12 (note) and 23 (new), status sentence | #2225 (story 2.6, Site diary list on the feed row). List rows show thumbnails and photo areas and the page gains Filters (type, area, company, dates); the contract had no fields or sources for them. The default-status guidance said the diary timeline relies on the no-`status` default, which the new list no longer does. The list example used a real-looking first name. | Additive fields and filters plus one read-only endpoint; no schema change. Recorded as contract 23 (implemented). Unknown query keys documented as stripped (AJV `removeAdditional: true`, 200), empty `areaId`/`vendorId` as `400`. Example names replaced with synthetic ones. Source of truth: `shared/src/types/diary.ts`, `server/src/services/diaryService.ts`, `server/src/routes/diary.ts`. |
