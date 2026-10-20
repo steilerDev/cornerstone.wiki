@@ -9330,13 +9330,19 @@ interface UserPreference {
 /** Well-known preference keys */
 type PreferenceKey =
   | 'dashboard.hiddenCards' // JSON array of card IDs to hide
-  | 'theme'; // 'light' | 'dark' | 'system'
+  | 'attention.snoozed' // JSON object { "<attention row key>": "YYYY-MM-DD" } (snoozed until, exclusive)
+  | 'theme' // 'light' | 'dark' | 'system'
+  | 'locale'; // ISO 639-1 language code (e.g., 'en', 'de')
+
+/** Value shape of `attention.snoozed` (JSON-encoded) */
+type AttentionSnoozedPreference = Record<string, string>;
 ```
 
 **Notes on preference keys:**
 
 - Keys use dot-notation namespacing (e.g., `dashboard.hiddenCards`)
 - Unknown keys are accepted and stored -- the API does not validate key names, allowing the client to evolve preference keys without backend changes
+- Exception: `attention.snoozed` is validated strictly on `PATCH` (EPIC-21 contract 18); other keys keep the free-form behaviour
 - Values are opaque strings from the API perspective; the client is responsible for encoding/decoding
 
 ---
@@ -9413,7 +9419,7 @@ Upsert a single preference. Creates the preference if it does not exist, or upda
 
 | HTTP Status | Error Code         | When                                |
 | ----------- | ------------------ | ----------------------------------- |
-| 400         | `VALIDATION_ERROR` | Missing or invalid `key` or `value` |
+| 400         | `VALIDATION_ERROR` | Missing or invalid `key` or `value`; an `attention.snoozed` value that breaks contract 18's rules |
 | 401         | `UNAUTHORIZED`     | No valid session                    |
 
 ---
@@ -11994,7 +12000,7 @@ interface BackupSchedulerStatusResponse {
 
 ## EPIC-21 (UX restructure): Planned contracts
 
-> **Status: Planned — EPIC-21 (UX restructure, [#2190](https://github.com/steilerDev/cornerstone/issues/2190)). Only the entries marked "Implemented" (2, 4, 5, 6, 7, 9, 11, 17, 19, 20, 21, 22, 23 and the list-count part of 10) exist; entries marked "Specified" are designed for a story in progress; the rest do not exist yet.** Each entry
+> **Status: Planned — EPIC-21 (UX restructure, [#2190](https://github.com/steilerDev/cornerstone/issues/2190)). Only the entries marked "Implemented" (1, 2, 4, 5, 6, 7, 9, 11, 17, 19, 20, 21, 22, 23, the list-count part of 10 and the `attention.snoozed` key of 18) exist; entries marked "Specified" are designed for a story in progress; the rest do not exist yet.** Each entry
 > is replaced by its final, implemented specification in the story that ships it (and the "Planned" marker
 > removed). Story ids are the plan's ids (`plan/restructure`); the matching GitHub issue numbers are on
 > the EPIC-21 epic. Design records: [ADR-038](ADR-038-Information-Architecture-v2) (routes, navigation),
@@ -12011,7 +12017,7 @@ interface BackupSchedulerStatusResponse {
 
 | #   | Contract                                                         | Kind              | Plan story        | 🔒  |
 | --- | ---------------------------------------------------------------- | ----------------- | ----------------- | --- |
-| 1   | `GET /api/attention`                                             | new endpoint      | 3.2               | yes |
+| 1   | `GET /api/attention` + Not-now endpoints — implemented (#2229)   | new endpoints     | 3.2               | yes |
 | 2   | Money-service fields on `GET /api/budget/overview` and `/breakdown` — implemented (#2228) | additive fields | 3.1 | yes |
 | 2a  | `PUT /api/subsidy-programs/:id/items` (grant-side linking)       | new endpoint      | 4.10              | yes |
 | 3   | `POST /api/schedule` with `overrides`                            | additive request  | 5.3               | yes |
@@ -12029,7 +12035,7 @@ interface BackupSchedulerStatusResponse {
 | 15  | `GET /api/paperless/documents/:id/prefill`                       | new endpoint      | 4.9               | yes |
 | 16  | `expectedCost` on `GET /api/work-items`                          | additive field    | 5.1               | yes |
 | 17  | `GET /api/history` + event metadata + backfill migration — implemented (#2223, #2224) | new endpoint + data migration | 2.4, 2.5 | yes |
-| 18  | Preference keys: Home sections, "Not now", migrated column ids   | new keys + data migration | 3.3, 5.1 | yes |
+| 18  | Preference keys: Home sections, "Not now" (`attention.snoozed` implemented, #2229), migrated column ids | new keys + data migration | 3.2, 3.3, 5.1 | yes |
 | 19  | `GET /api/delete-impact/:entityType/:id` (delete counts for ConfirmDialog) — implemented (#2209) | new endpoint | 1.3 | yes |
 | 20  | `entriesLanguage` on `GET`/`PATCH /api/settings` — implemented (#2215), see [Household Settings](#household-settings) | additive field | 1.9 | no |
 | 21  | `PATCH …/reorder` for budget categories, household item categories, orientations — implemented (#2215); areas implemented (#2218), see [Reference List Reorder](#reference-list-reorder) | new endpoints | 1.9 | yes |
@@ -12049,78 +12055,210 @@ change (Q3): every field is derived from `photos`, `areas`, `vendors` and the en
 
 ---
 
-### 1. `GET /api/attention` — Planned (story 3.2) 🔒
+### 1. `GET /api/attention` and "Not now" — Implemented (#2229, story 3.2) 🔒
 
-Computes the Home "Needs attention" and "Tidy up" rows, the This-week critical line and the attention
-count, in one place. Read-only; no schema change. Rows are **complete** (never sampled) and carry
-parameters, not sentences: the client renders the text in the UI language.
+Computes the Home "Needs attention" and "Tidy up" rows, the standing figures, the This-week critical line
+and the attention count, in one place (wiki Architecture › Attention service). Read-only apart from the
+caller's own "Not now" snoozes; no schema change, no migration. Rows are **complete** (never sampled, no
+limit) and carry **no UI words**: ids, stored values, dates, amounts and counts only. The client (story
+3.3) renders the sentence and the tier label in the UI language, as for system events (ADR-040).
 
-**Auth:** member or admin. All rows are household-wide (every user sees the same rows); only "Not now"
-snoozes are per user.
+**Auth:** session required (`401 UNAUTHORIZED`), member or admin alike. Rows are household-wide (every
+user sees the same rows); only "Not now" is per user.
 
-**Query:** `includeSnoozed` (boolean, default `false`) — also return snoozed rows, flagged.
+#### `GET /api/attention`
 
-**Response 200:**
+**Query:** `includeSnoozed` (boolean, default `false`) — also return the caller's snoozed rows, flagged
+with `snoozedUntil`. Unknown query keys are stripped (Fastify's AJV `removeAdditional`, repo-wide), not
+rejected. Before computing, the route runs `ensureDailyReschedule` (it writes the purchases' `is_late`
+flags that N10 reads).
+
+**Response 200 — `AttentionResponse`** (synthetic example):
 
 ```json
 {
-  "today": "2026-10-06",
-  "count": 7,
+  "today": "2026-03-10",
+  "count": 2,
+  "snoozedCount": 1,
   "rows": [
     {
       "key": "N1:work_item:wi-1",
       "rule": "N1",
       "tier": "late",
       "severity": "red",
-      "subject": { "type": "work_item", "id": "wi-1", "label": "Task A", "areaPath": ["Building", "Ground floor"] },
-      "date": "2026-10-05",
+      "subject": { "type": "work_item", "id": "wi-1", "label": "Task A",
+                   "area": { "id": "a-2", "name": "Ground floor", "color": null,
+                             "ancestors": [{ "id": "a-1", "name": "Building", "color": null }] } },
+      "date": "2026-03-05",
       "amount": null,
-      "holdsUp": { "count": 12, "startingWithin14Days": 3 },
-      "params": { "status": "in_progress", "daysLate": 1, "vendorName": "Company A" },
+      "holdsUp": { "count": 3, "startingWithin14Days": 2 },
+      "params": { "rule": "N1", "plannedEndDate": "2026-03-05", "projectedEndDate": "2026-03-10",
+                  "daysLate": 5, "companyName": "Company A" },
       "actions": ["mark_done", "reschedule"],
+      "link": { "route": "workItem", "params": { "id": "wi-1" }, "query": {} },
+      "snoozedUntil": null
+    },
+    {
+      "key": "N4:progress_payment:dep-3",
+      "rule": "N4",
+      "tier": "overdue",
+      "severity": "red",
+      "subject": { "type": "progress_payment", "id": "dep-3", "label": "INV-0042", "area": null },
+      "date": "2026-03-01",
+      "amount": 1200,
+      "holdsUp": null,
+      "params": { "rule": "N4", "recordKind": "invoice", "paymentKind": "progress", "invoiceId": "inv-4",
+                  "invoiceNumber": "INV-0042", "companyName": "Company B", "invoiceDate": "2026-02-01",
+                  "dueDate": "2026-03-01", "dueInDays": -9, "daysOpen": 37 },
+      "actions": ["mark_paid"],
+      "link": { "route": "invoice", "params": { "id": "inv-4" }, "query": { "payment": "dep-3" } },
       "snoozedUntil": null
     }
   ],
   "tidyUp": [
     { "key": "H2:invoice:inv-9", "rule": "H2", "tier": "tidy", "severity": "none",
-      "subject": { "type": "invoice", "id": "inv-9", "label": "Company B · 0042", "areaPath": null },
-      "date": null, "amount": 120.5, "holdsUp": null, "params": { "kind": "quotation" },
-      "actions": ["split"], "snoozedUntil": null }
+      "subject": { "type": "invoice", "id": "inv-9", "label": "Q-0007", "area": null },
+      "date": "2026-02-20", "amount": 120.5, "holdsUp": null,
+      "params": { "rule": "H2", "recordKind": "offer", "invoiceNumber": "Q-0007",
+                  "companyName": "Company C", "invoiceAmount": 800 },
+      "actions": ["split"],
+      "link": { "route": "invoice", "params": { "id": "inv-9" }, "query": {} },
+      "snoozedUntil": null }
   ],
-  "criticalLine": {
-    "workItemId": "wi-7", "label": "Task B", "areaPath": ["Building", "Ground floor"],
-    "mustEndBy": "2026-10-20", "daysLeft": 14, "criticalCount": 10
-  },
-  "catchUp": { "lateTaskCount": 4 }
+  "standing": [
+    { "key": "S1:budget_source:src-2", "rule": "S1",
+      "subject": { "type": "budget_source", "id": "src-2", "label": "Loan B", "area": null },
+      "amount": 4900, "params": { "rule": "S1", "allocated": 5000, "sourceAmount": 100 },
+      "link": { "route": "budgetSources", "params": {}, "query": {} } }
+  ],
+  "criticalLine": { "workItemId": "wi-7", "label": "Task B", "area": null, "mustEndBy": "2026-03-20",
+                    "daysLeft": 10, "level": "warning", "criticalCount": 4 },
+  "catchUp": null
 }
 ```
 
-| Field | Notes |
+| Field | Rule |
 | --- | --- |
-| `key` | Stable row key `<rule>:<subjectType>:<subjectId>` (N8 rows: `N8:budget_source:<id>`). Used by "Not now". |
-| `rule` | `N1`–`N6`, `N8`–`N12` (Needs attention), `H1`, `H2`, `H4` (Tidy up). Rules as in the plan §4.7, with these owner corrections: **no `H3`** (photos without an area are normal, §2.0 #24); `N7` does not exist. |
-| `tier` | `late` · `overdue` · `due` · `ready` · `follow_up` · `tidy` — the text tier label; never colour alone. |
-| `severity` | `red` · `amber` · `none`. `count` = rows with `red` or `amber`, after snoozes. The badge, the Home heading and the browser title use this number. |
-| `holdsUp` | N1/N2 only: successors (including milestone gates) that cannot start until the subject finishes, and how many of them start within 14 days. Same number as the task page and the Reschedule preview. |
-| `params` | Rule-specific render parameters (stored status values, day counts, names). |
-| `actions` | Up to two inline actions from `mark_done` · `start` · `reschedule` · `change_target` · `open` · `mark_paid` · `prepare_bank_report` · `convert` · `mark_delivered` · `continue` · `discard` · `split`. Each maps to an existing write endpoint; "Not now" is always available and is not listed. |
-| `criticalLine` | The first critical-path item not yet done, with its latest finish; `null` when no schedule exists. |
-| `catchUp` | Present when 3 or more rows are late tasks (opens the catch-up dialog). |
+| `today` | The server's UTC date for this computation — the same "today" the scheduling engine uses (`todayUtc()`, exported from `schedulingEngine.ts`). Every day count uses it. |
+| `count` | Entries of `rows` with `snoozedUntil === null`; a grouped N2 row counts 1. The badge, the Home heading and the browser title use it. |
+| `snoozedCount` | Rows (N and H) hidden by the caller's live snoozes, always computed (also with `includeSnoozed=false`). A snoozed N2 group counts 1. |
+| `rows` | Needs-attention rows (N1–N6, N8–N12), ordered (see Ordering). Snoozed rows are omitted unless `includeSnoozed=true`, then included with `snoozedUntil` set. |
+| `tidyUp` | Chores H1, H2, H4: same row shape, `tier: "tidy"`, `severity: "none"`, `holdsUp: null`. Never counted in `count`. |
+| `standing` | S1 only: funding sources with `overAllocated > 0` from the money service (`MoneySummary.sources[]`). Never counted, never snoozable, no actions; shown on Money only. |
+| `key` | `<rule>:<subjectType>:<subjectId>` (see Row keys); the "Not now" key. |
+| `rule` / `tier` / `severity` | From the shared tuples `ATTENTION_RULES`, `ATTENTION_TIERS` (`late` · `overdue` · `due` · `ready` · `follow_up` · `tidy`) and `ATTENTION_SEVERITIES` (`red` · `amber` · `none`). The tier is the text label; never colour alone. |
+| `subject` | `{ type, id, label, area }`: `type` from `ATTENTION_SUBJECT_TYPES`; `label` is the record's own name, title or number (`null` when it has none, and for a group); `area` is an `AreaSummary` (with ancestors) for tasks and purchases, else `null`. |
+| `date` / `amount` | Per rule (table below). Amounts are major units, gross, rounded to cents. |
+| `holdsUp` | N1, N2, a grouped N2 (the union of its members' sets) **and N3** (a milestone holds up the tasks that wait for it). `null` for every other rule. Defined once (`computeHoldsUp`, below). |
+| `params` | Discriminated by `params.rule` (`AttentionParams` in `shared/src/types/attention.ts`). Record facts only (see Facts, not blame). |
+| `actions` | 0–2 of `ATTENTION_ACTIONS`, fixed per rule (table below); each maps to an existing write endpoint. "Not now" is implicit for every `rows`/`tidyUp` entry and is not listed. |
+| `link` | `{ route, params, query }`: a route id from `ATTENTION_LINK_ROUTES` (declared `satisfies readonly ServedRouteId[]`, so only served routes compile) plus its params; the client builds the URL with `routeUrl(link.route, link.params, link.query)`. Never a path string. |
+| `snoozedUntil` | `null`, or the snooze end date for a snoozed row returned with `includeSnoozed=true`. |
+| `criticalLine` | See Critical line; `null` when no unfinished critical-path task has an end date, or the graph has a cycle. |
+| `catchUp` | `{ lateTaskCount }` when the not-snoozed late tasks (N1 rows plus N2 tasks, individual or inside a live group) number 3 or more; else `null`. |
 
-**Ordering:** `red` before `amber`; within a tier, larger `holdsUp.count` first, then by `date`, oldest
-first. Four or more N2 rows with the same date are returned grouped (`rule: "N2"`, `subject.type:
-"group"`, `params.items[]`).
+**Rules** (T = `today`; "task" = a `work_items` row; projection fields come from **one**
+`projectSchedule(loadScheduleGraph(db), T)` call; "late" for tasks is exactly contract 4's `isLate`):
 
-**Not now:** stored in the user's preference `attention.snoozed` (contract 18) as `{ "<key>":
-"YYYY-MM-DD" }` (snoozed until, today + 7 days). The service filters snoozed keys and ignores expired
-ones.
+| Rule | Tier · severity | Predicate | `date` | `amount` | Actions | Link |
+| --- | --- | --- | --- | --- | --- | --- |
+| **N1** Task late to finish | `late` · red | `status = 'in_progress'` and projection `isLate` (no actual end, planned end < T). | planned end | null | `mark_done`, `reschedule` | `workItem {id}` |
+| **N2** Task late to start | `late` · red | `status = 'not_started'`, projection `isLate` (planned start < T), and **not folded**: folded when an unfinished direct predecessor is late or held up (`isLate \|\| isHeldUp`). Direct predecessors = work-item predecessors plus, for each milestone the task waits for, that milestone's contributors. A folded task gets no row (it is inside its predecessor's `holdsUp`). **Grouping:** after folding and after removing snoozed N2 rows, 4 or more N2 rows with the same planned start become one row: key `N2:group:<date>`, `subject {type:'group', id:<date>, label:null, area:null}`, `params.items[]`, `holdsUp` = union, `actions: []`. With `includeSnoozed=true`, individually snoozed N2 rows stay individual (flagged) and are not grouped. | planned start | null | `start`, `reschedule` (group: none) | `workItem {id}`; group → `workItems` |
+| **N3** Late milestone | `late` · red | Not reached (`isCompleted` false and `completedAt` null) and (`targetDate < T` or projection milestone `isLate`). Milestones are read from the schedule graph (`graph.milestones`, the same `loadScheduleGraph` call); one row per milestone, never derived from `milestone_delay` events. | target date | null | `change_target`, `open` | `milestone {id}` |
+| **N4** Payment overdue | `overdue` · red | An open-payment item (below) with `dueDate < T`. | due date | item amount | `mark_paid` | final → `invoice {id}`; progress → `invoice {id: invoiceId}`, query `{ payment: depositId }` |
+| **N5** Payment due soon | `due` · amber | Open-payment item with `T <= dueDate <= T+7`. | due date | item amount | `mark_paid` | as N4 |
+| **N6** Long unpaid | `due` · amber | Open-payment item of kind `final` on a `pending` invoice, no due date, `invoiceDate <= T−30`. | invoice date | item amount | `mark_paid` | `invoice {id}` |
+| **N8** Ready to submit | `ready` · amber | Funding source of type `bank_loan` or `credit_line` with `readyToSubmit.count > 0` and `.amount > 0` (the money service's figure, the bank report's draw-down set). One row per source. | null | `readyToSubmit.amount` | `prepare_bank_report` | `bankReport`, query `{ sourceId }` |
+| **N9** Offer due | `follow_up` · amber | An offer — an `invoices` row with `status = 'quotation'` (not converted) — with a due date `<= T+7` (past dates included). | due date | offer amount | `open`, `convert` | `invoice {id}` |
+| **N10** Delivery due or late | late: `late` · red; else `due` · amber | Purchase not arrived and no actual delivery date, and `is_late = 1` (late) or target/earliest delivery `<= T+7` (due). | target ?? earliest delivery | null | `mark_delivered` | `householdItem {id}` |
+| **N11** Grant deadline | `follow_up` · amber | `application_status IN ('eligible','applied')` and `T <= application_deadline <= T+14` (a passed deadline is no row). | deadline | null | `open` | `budgetSubsidies` (interim while route `grant` is `planned`) |
+| **N12** Open defect | `follow_up` · amber | `entry_type = 'issue' AND status = 'saved' AND is_automatic = 0`, metadata `resolutionStatus` `open`, `in_progress` or missing (reported as `open`; read behind `json_valid`). | entry date | null | `open` | `diaryEntry {id}` |
+| **H1** Unfinished log | `tidy` · none | Draft entry, `is_automatic = 0`, `updated_at` more than 24 h before the instant `today` was taken from. | entry date | null | `continue`, `discard` | `diaryEntryEdit {id}` |
+| **H2** Not fully split | `tidy` · none | Invoice or offer (any status) whose unsplit remainder is at least 1.00 — the money engine's per-record "not yet split" (`MoneyResult.notYetSplitByInvoice`, cents). | invoice date | remainder | `split` | `invoice {id}` |
+| **H4** Ended, not marked done | `tidy` · none | `status = 'in_progress'` and `actual_end_date < T` (disjoint from N1). | actual end | null | `mark_done` | `workItem {id}` |
+| **S1** Over-allocated (standing) | — | `sources[i].overAllocated > 0`. | — | `overAllocated` | none | `budgetSources` (interim while `fundingSource` is `planned`) |
 
-**Not rows (by decision):** "over budget" (Home's Pulse carries it), a grant at its maximum, system
-events, and standing conditions — an over-allocated funding source (`S1`) is reported by the money
-service (contract 2, `sources[].overAllocated`) and shown on Money only.
+**Not rows (by decision):** no `H3` and nothing about photos (`photos` is never read; §2.0 #24); no "over
+budget" row (Home's Pulse carries it); no grant-at-maximum row; `N7` does not exist; and **no system-event
+rows** — the service reads objects, never `diary_entries` with `is_automatic = 1` (see the ADR-040
+Deviation Log entry of 2026-10-20). Offers are not a separate table: "offer" means an `invoices` row with status `quotation`, and
+`params.recordKind` (`offer` · `invoice`) on N4–N6 and H2 tells them apart.
 
-**Errors:** `500 INTERNAL_ERROR` only. Every figure comes from the money service (ADR-039) and the
-projected dates of contract 4, so Home equals the page it links to.
+**Open-payment items (N4–N6)** come from the money service (`listOpenPayments(db)` →
+`computeOpenPaymentItems`, the per-due-date decomposition of `computeOpenAmounts`, integer cents): a
+`final` item for a `pending` invoice with a residual `amount − Σ non-refund entries > 0` (due date = the
+invoice's), and a `progress` item for every pending non-refund entry on an invoice of any status (offers
+included; due date = the entry's). Pending refunds produce no item. Per invoice the items sum to
+`computeOpenAmounts`, so all items sum to `MoneySummary.stillToPay`.
+
+**Holds up** — `computeHoldsUp(index, subjectNodeId, ctx)` in `server/src/services/shared/holdsUp.ts` is the
+**only** definition. Breadth-first over the schedule graph's successor edges from the subject, not entering
+completed tasks or reached milestones, passing through unreached milestone nodes (milestone gates); cycle-safe.
+`count` = visited unfinished work items (never milestones, never the subject); `startingWithin14Days` = those
+not started whose planned start (`start_date ?? projectedStartDate`) is on or before T+14 (past starts
+included). A group uses `summarizeHoldsUp` on the union of its members' sets. **The task page (story 5.2)
+and the Reschedule preview (story 5.3, contract 3) must call `computeHoldsUp`; no surface counts its own.**
+
+**Critical line** — the former Critical Path card's rule, computed on the server: among
+`projection.criticalPath` tasks not completed with a shown end (`actual_end_date ?? projectedEndDate`), the
+earliest end (ties by id). `mustEndBy` = that end; `daysLeft` = `mustEndBy − T`; `criticalCount` =
+`criticalPath.length`; `level` (`CRITICAL_LINE_LEVELS`): `overdue` if `daysLeft < 0`, `critical` if `< 7`,
+`warning` if `<= 14`, else `on_track`.
+
+**Ordering:** `rows` — `red` before `amber`, then `holdsUp.count` descending (null = 0), then `date`
+ascending (null last), then rule order in `ATTENTION_RULES`, then `key` (total order). `tidyUp` — `date`
+ascending (null last), rule order, key. `standing` — amount descending, key. A group's `params.items` —
+holds-up count descending, then label, then id.
+
+**Facts, not blame:** `params` carry stored statuses, dates, signed day counts, amounts, the record's own
+name or number, and the record's **company** name (a task's assigned company, an invoice's or purchase's
+vendor) as an attribute. Never a user name, user id, e-mail or role, and never a field saying who should
+act. The client shows the company as an attribute ("· Company A"), never as the subject of a verb.
+
+**Errors:** `500 INTERNAL_ERROR` only (plus `401`).
+
+#### Row keys
+
+`<rule>:<subjectType>:<subjectId>`, e.g. `N1:work_item:<id>`, `N3:milestone:12`, `N4:invoice:<id>`,
+`N4:progress_payment:<depositId>`, `N8:budget_source:<id>`, `N2:group:2026-03-02` (group id = the shared
+planned start), `H1:diary_entry:<id>`. Pattern (`ATTENTION_ROW_KEY_PATTERN`, with `attentionRowKey()` and
+`isAttentionRowKey()` in `@cornerstone/shared`):
+
+```
+^(?:N(?:[1-6]|8|9|1[0-2])|H[124]):(?:work_item|milestone|invoice|progress_payment|household_item|budget_source|subsidy_program|diary_entry|group):[A-Za-z0-9._-]{1,64}$
+```
+
+A key carries its rule, so a payment that moves from N5 (due soon) to N4 (overdue) is a new key and shows
+again; N10 keeps its key when it turns late. `S1` keys are not snoozable (the pattern rejects them).
+
+#### `POST /api/attention/not-now`
+
+Body `{ "key": "<row key>" }` (`key` required, string, at most 100 characters, matches the pattern).
+Snoozes the key for the caller until `today + 7` (`ATTENTION_NOT_NOW_DAYS`); re-snoozing resets it. The key
+need not currently be a row (no existence oracle; rows are household-wide anyway).
+
+**Response 200:** `{ "key": "N1:work_item:wi-1", "snoozedUntil": "2026-03-17" }`.
+
+**Errors:** `400 VALIDATION_ERROR` (missing or invalid `key`). The body schema sets
+`additionalProperties: false`, which with the repo-wide AJV `removeAdditional` strips unknown properties
+rather than rejecting them.
+
+#### `DELETE /api/attention/not-now/:key`
+
+Removes the caller's snooze for `key` (the Undo of "Not now"). Idempotent: **204** whether or not it was
+snoozed. **Errors:** `400 VALIDATION_ERROR` when `:key` does not match the pattern.
+
+**Storage:** the caller's `attention.snoozed` preference (contract 18). Every write (POST, DELETE) runs read →
+prune → modify → write in **one** `db.transaction` on the caller's row only: entries with `until <= today`
+are dropped; when adding a key would exceed 500 entries (`ATTENTION_SNOOZE_MAX_KEYS`), the entries with the
+earliest `until` (ties: key ascending) are evicted; a write that leaves `{}` deletes the preference row.
+A snooze is live while `today < until` (exclusive: a snooze made on day D shows the row again on D + 7).
+Reads are lenient: a missing row, unparsable JSON, a non-object value, or entries with a bad key or date
+are ignored, never a 500.
+
+**Additions to the planned entry:** `link` (route id + params), `standing` (S1), `snoozedCount`, `holdsUp`
+on N3, `catchUp: null` instead of an absent field, `criticalLine.level`, `subject.area` (an `AreaSummary`)
+instead of `areaPath`, `params` discriminated by `rule`, and the two Not-now endpoints.
 
 ---
 
@@ -12400,6 +12538,10 @@ The endpoint stays **read-only** (ADR-014). A new optional field previews not-ye
 **Errors:** existing ones, plus `400 VALIDATION_ERROR` for an override that names an unknown work item
 (`details.workItemIds`) or sets `startDate` after `endDate`. A cycle introduced only by an override
 cannot occur (overrides change dates, not dependencies).
+
+**Holds up:** where the preview shows how much work a change holds up, it calls `computeHoldsUp`
+(`server/src/services/shared/holdsUp.ts`, contract 1) on the previewed projection — the one holds-up
+definition, shared with Home and the task page (story 5.2). It never counts its own.
 
 ---
 
@@ -13487,20 +13629,32 @@ An unknown query **key** is not an error (stripped, see Query); only an unknown 
 
 ---
 
-### 18. Preference keys — Planned (stories 3.3, 5.1) 🔒
+### 18. Preference keys — `attention.snoozed` Implemented (#2229); rest Planned (stories 3.3, 5.1) 🔒
 
 `/api/users/me/preferences` (unchanged endpoints) gains well-known keys, validated server-side (known
 keys only; other keys keep today's free-form behaviour):
 
 | Key | Value (JSON string) | Story |
 | --- | --- | --- |
-| `home.hiddenSections` | array of `needs-attention` · `tidy-up` · `this-week` · `pulse` · `latest-from-site` | 3.3 |
-| `attention.snoozed` | object `{ "<row key>": "YYYY-MM-DD" }`, at most 500 keys; expired keys pruned on write | 3.2, 3.3 |
-| `table.<pageKey>.columns` | unchanged key; column ids renamed where columns are renamed | 5.1 |
+| `home.hiddenSections` | array of `needs-attention` · `tidy-up` · `this-week` · `pulse` · `latest-from-site` | 3.3 (planned) |
+| `attention.snoozed` | object `{ "<row key>": "YYYY-MM-DD" }` (snoozed **until**, exclusive) — **implemented (#2229)** | 3.2 |
+| `table.<pageKey>.columns` | unchanged key; column ids renamed where columns are renamed | 5.1 (planned) |
 
-Validation: value must parse as the documented shape and stay under 16 KB, else `400 VALIDATION_ERROR`.
+**`attention.snoozed` (implemented, #2229).** Written normally by `POST /api/attention/not-now` and
+`DELETE /api/attention/not-now/:key` (contract 1), which prune entries with `until <= today` and cap the
+object at 500 keys (evicting the earliest `until`, ties by key) in one transaction. A direct
+`PATCH /api/users/me/preferences` with this key is validated strictly (`validateSnoozedPreferenceValue`):
+the value must be at most 16 KB (`ATTENTION_SNOOZE_MAX_BYTES`, 16 × 1024 UTF-16 code units), parse as JSON,
+be a plain object, hold at most 500 entries (`ATTENTION_SNOOZE_MAX_KEYS`), every key must match
+`ATTENTION_ROW_KEY_PATTERN` and every value must be a real `YYYY-MM-DD` date — else `400 VALIDATION_ERROR`
+with `details: { key: "attention.snoozed", reason }` (`reason`: `too_large` · `not_json` · `not_object` ·
+`too_many_keys` · `bad_key` · `bad_date`). PATCH does not prune. `DELETE /api/users/me/preferences/attention.snoozed`
+clears every snooze. Reads by the attention service are lenient (bad entries ignored).
 
-**Migration (data-only, no schema change):** a SQL migration maps `dashboard.hiddenCards` (old card ids)
+Validation of the planned keys: value must parse as the documented shape and stay under 16 KB, else `400
+VALIDATION_ERROR`.
+
+**Migration (data-only, no schema change; planned):** a SQL migration maps `dashboard.hiddenCards` (old card ids)
 to `home.hiddenSections` (the card → section map is fixed in story 3.3), and a later one renames column ids
 inside `table.*.columns` values (the old → new id map is fixed in story 5.1). Old keys are left in place
 (nothing is deleted) and are no longer read. `theme` and `locale` are unchanged; with no `locale`
@@ -13689,3 +13843,4 @@ in place.
 | 2026-10-19 | EPIC-21 contract 7 (Auth line) | PR #2323 architect review: the contract said `PATCH /api/photos/tags` is registered before `PATCH /api/photos/:id`; `server/src/routes/photos.ts` registers it after. Routing is still correct because find-my-way gives static segments precedence over parametric ones regardless of order. | Wiki was wrong; the sentence now states the precedence rule and the actual order. Source of truth: `server/src/routes/photos.ts`, `server/src/routes/photos.tags.test.ts`. |
 | 2026-10-19 | EPIC-21 contract 2 (rewritten, row 2, Implemented list); Budget Overview Response Shape and Endpoint; Budget Breakdown Response Shape and Endpoint notes; `GET /api/work-items/:workItemId/subsidy-payback`; `GET /api/household-items/:householdItemId/subsidy-payback`; household item `budgetSummary` | #2228 (story 3.1, money service). Contract 2 was a planned sketch: `possibleGrants` as a list, `notYetPaid.low/high`, `byArea[].paid`, per-row `expectedCost` / `expectedGrant` / `afterGrants` on the breakdown, no `records`. The overview and breakdown shapes were stale (the overview listed `projectedMin/Max`, `remainingVsProjected*`, `areaSummaries`, `unassignedSummary`, which the code does not return, and lacked `oversubscribedSubsidies`; the breakdown lacked `actualCostPaid/Pending`, `quoted`, `subsidyAdjustments`, `budgetSources` fields and the `deselectedSources` parameter). The grant notes described the pre-#2228 rules (every non-rejected grant counted, uncapped per-item payback, fixed = flat amount). | Contract 2 now carries the implemented `MoneySummary` / `BreakdownMoney` types and the rules table, marked Implemented. `possibleGrants` is a `MoneyRange` and grants are listed in `grants[]` with `counted`; `notYetPaid` uses `best/worst` (one range type); `byArea[].paid` is dropped (Paid is a whole-record figure); the breakdown additions are one unfiltered `money` object keyed by item id, so no existing row type changes; "by type" is served both by item type (`byType`) and by record type (`records.offers/invoices`). Legacy min/max grant fields are mapped by scenario (min = best, max = worst), so a capped item can show min > max. All five former grant computations are replaced; legacy fixed grants are kept (rule corrected on 2026-10-20, next row). The overview and breakdown shapes were rewritten to match `shared/src/types/budgetOverview.ts` / `budgetBreakdown.ts`; the payback endpoints gained `counted`, `expectedPayback`, `expectedTotalPayback`. |
 | 2026-10-20 | `GET /api/work-items/:workItemId/subsidy-payback` (notes); `GET /api/household-items/:householdItemId/subsidy-payback` (notes); Budget Overview Response Shape (grant notes); Subsidy Recalculation (EPIC-15) banner; EPIC-21 contract 2 rules rows 4 and 5; Budget Source computed-field notes | #2228 review: the 2026-10-19 revision described a superseded legacy fixed-grant rule (`reduction_value × linked items`, split equally over items) that the implementation does not use; the Budget Source notes did not say which lines feed the own-funds source's `paidAmount` / `claimedAmount`. | Corrected to the restored rule (owner: existing fixed grants shown unchanged): per linked item `reduction_value` split equally over its eligible lines, each part capped at the line's cost; the sum is the uncapped payout; `maximum_amount` caps it and the capped payout is spread weighted by the capped parts (largest remainder); a linked item with no eligible line pays 0 (visible change: the per-item endpoint used to show the flat value); `capped` only from `uncappedPayout.worst > expected.worst`; `eligibleItemCount` counts every linked item. The EPIC-15 per-line `min(reductionValue, costBasis)` cap is kept. Own funds' `paidAmount` / `claimedAmount` now include lines assigned to it by id (bug fix in #2228), plus no-source lines and remainders. |
+| 2026-10-20 | EPIC-21 contract 1 (rewritten, row 1, Implemented list); contract 3 (Holds up); contract 18 (heading, `attention.snoozed`, row 18); User Preferences (Shared Types `PreferenceKey`, notes, PATCH errors) | #2229 (story 3.2, attention service). Contract 1 was a planned sketch: `subject.areaPath`, free-form `params`, `holdsUp` on N1/N2 only, no deep link, no standing figures, no snoozed count, no Not-now endpoints, and `count` defined as red + amber rows. The as-built service also differs from the spec in four details: milestones are read from the schedule graph (`graph.milestones`), offers are `invoices` rows with status `quotation`, a snoozed N2 group counts 1 in `snoozedCount`, and `ATTENTION_LINK_ROUTES` is checked at compile time (`satisfies readonly ServedRouteId[]`). The `PreferenceKey` block also lacked `locale`. | Contract 1 replaced by the implemented specification (shapes, rule table, keys, ordering, holds up incl. N3, critical line with `level`, `link` via route ids, `standing`, `snoozedCount`, `POST /api/attention/not-now`, `DELETE /api/attention/not-now/:key`, storage and errors) documented as built. Contract 3 now requires the Reschedule preview to call `computeHoldsUp`. Contract 18 marks `attention.snoozed` implemented with its strict PATCH validation (16 KB, plain object, ≤ 500 entries, key pattern, real dates; `details.reason`). `PreferenceKey` gains `attention.snoozed` and `locale`. No schema change. |

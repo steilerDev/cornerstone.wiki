@@ -1956,6 +1956,16 @@ Stores per-user UI preferences as key-value pairs. Used for dashboard customizat
 - **ON DELETE CASCADE**: When a user is deleted, all their preferences are automatically cleaned up.
 - **No `deactivated_at`**: Preferences are hard-deleted when removed. There is no audit trail for preference changes.
 
+**Known keys with a server-validated value:**
+
+| Key | Value (JSON in `value`) | Limits | Written by |
+| --- | --- | --- | --- |
+| `attention.snoozed` (#2229) | object `{ "<attention row key>": "YYYY-MM-DD" }` — the date a "Not now" ends (exclusive: the row is hidden while today < date) | ≤ 500 entries, ≤ 16 KB (16 × 1024 UTF-16 code units); keys match `ATTENTION_ROW_KEY_PATTERN`, values are real dates | `POST`/`DELETE /api/attention/not-now…` (prune ended entries, evict earliest-ending beyond 500, delete the row when empty, one transaction) and `PATCH /api/users/me/preferences` (strict validation, no pruning) |
+
+No structural change and no migration: the key uses the existing key-value row (API Contract › EPIC-21
+contracts 1 and 18). Reads by the attention service are lenient — an unparsable value or bad entries are
+ignored, never an error.
+
 ### `app_settings`
 
 Stores application-level settings (not per-user) as key-value pairs. Used for household metadata consumed by the Bank Report Wizard and other global application state.
@@ -3092,3 +3102,4 @@ ALTER TABLE photos ADD COLUMN annotated_at TEXT;
 | 2026-10-19 | `diary_entries` (Metadata JSON shapes › Automatic entries, Source entity types) | #2223 design. The 2026-10-08 row above said the code had "never written" a metadata shape for automatic entries. That is wrong for the first auto-event release: from 2026-03-14 (#814) to 2026-03-16 (#895) `createAutomaticDiaryEntry` stored `{ changeSummary, previousValue?, newValue? }`. The v1 shapes and the backfill were only planned. | Corrected: pre-v1 rows documented; v1 shapes, `title = NULL`/`body = ''`, `created_by` and backfill `0047` specified for #2223 (ADR-040 §2, §5). No DDL change. |
 | 2026-10-19 | `diary_entries` (Metadata JSON shapes › Automatic entries) | #2223 implementation spec: the UX wording needs amounts and the offer/invoice distinction, and R2 compares metadata as JSON text, so key order matters. | Added the optional snapshot fields `amount`, `depositEntryType`, `invoiceStatus`, `legacy.depositId`, and the canonical key order. No DDL change. |
 | 2026-10-19 | `diary_entries` (Metadata JSON shapes › Automatic entries) | #2224 (story 2.5): the History page links a bank-report submission to its funding source, but no event stored the source id. | Added the optional snapshot `status_changed.budgetSourceId` (bank-report events only, written by `markInvoicesClaimed`); canonical key order now `…, depositId, batchId, budgetSourceId, revertOf`. No DDL change, no migration. |
+| 2026-10-20 | `user_preferences` (new "Known keys with a server-validated value" table) | #2229 (story 3.2): the `attention.snoozed` preference key gains a server-defined value shape and limits that the page did not record. | Added the key's value shape, limits and writers. No DDL change, no migration. |

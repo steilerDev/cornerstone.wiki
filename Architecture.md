@@ -1434,9 +1434,61 @@ Every money figure the UI shows comes from **one** server computation (ADR-039; 
   reads), **never** computed in a route or in another service. A consumer that needs a figure reads it
   from the service's result. A server-side consistency test runs the service and every consumer on a
   synthetic fixture and asserts equal values.
+- **Per-record figures for the attention service (#2229).** `MoneyResult.notYetSplitByInvoice` (cents, per
+  invoice or offer with an unsplit remainder of at least 1.00; `notYetSplit` keeps its shape) and
+  `listOpenPayments(db)` → `computeOpenPaymentItems` (`depositAggregateUtils.ts`: one item per still-payable
+  amount with its own due date, final or progress; per invoice the items sum to `computeOpenAmounts`, so
+  all items sum to Still to pay).
 - **Legacy fields.** The pre-EPIC-21 cost fields of the overview and breakdown are not re-derived; they
   stay as they are until their last consumer moves (plan stories 3.3, 4.5) and are then removed. Their
   grant-derived fields already come from the service.
+
+### Attention service (#2229)
+
+The Home "Needs attention" / "Tidy up" rows, the standing figures, the This-week critical line and the
+attention count come from **one** server computation (HTTP surface:
+[API Contract › EPIC-21 contract 1](API-Contract#1-get-apiattention-and-not-now--implemented-2229-story-32-)).
+
+- **Modules.** `server/src/services/attentionService.ts` (`getAttention`) does the reads: one
+  `loadScheduleGraph` + one `projectSchedule`, one money computation (`computeProjectMoney`) plus
+  `listOpenPayments`, and a constant number of bulk queries (tasks, invoices and offers, purchases, grants,
+  defects, drafts, areas) — never per row. The rules are pure: `services/shared/attentionRules.ts`
+  (`computeAttention`: no database, no clock — `today` and `now` come in), `services/shared/holdsUp.ts`
+  (`buildScheduleIndex`, `computeHoldsUp`, `summarizeHoldsUp`, `isFoldedLateStart`) and
+  `services/shared/attentionLinks.ts` (`attentionLinkOf`). "Not now" lives in
+  `services/attentionSnoozeService.ts` (lenient read, strict PATCH validation, transactional
+  `snooze` / `unsnooze`); routes in `routes/attention.ts`.
+- **One "today".** The server's UTC date, the scheduling engine's `todayUtc()`; every day count in a
+  response uses it.
+- **One Late definition.** A task is late exactly when contract 4's projection says `isLate` — the same
+  definition every surface uses (Tasks list, task page, timeline, Home). The attention service never
+  derives lateness from dates of its own; milestones are read from the same schedule graph
+  (`graph.milestones`) and use the projection's milestone `isLate`.
+- **One holds-up definition.** `computeHoldsUp` (breadth-first over successor edges, not entering finished
+  nodes, passing through unreached milestone gates; counts unfinished work items only) is the **only**
+  "holds up" count. The task page (story 5.2) and the Reschedule preview (story 5.3, contract 3) call it;
+  no surface counts its own.
+- **Critical line.** The former Critical Path card's rule (earliest-ending unfinished task on
+  `projection.criticalPath`; levels overdue / critical < 7 / warning ≤ 14 / on track) moves to the
+  server, so Home and the schedule give the same answer.
+- **Money figures from the money service only.** Open payments (N4–N6) come from `listOpenPayments`
+  (`computeOpenPaymentItems`, the per-due-date split of Still to pay), Ready to submit (N8) and
+  over-allocation (S1) from `MoneySummary.sources[]`, Not yet split (H2) from
+  `MoneyResult.notYetSplitByInvoice` — per the Money service rule above, nothing is computed here.
+- **No UI words from the server.** Rows carry ids, stored values, dates, amounts and counts; `params` is
+  discriminated by `rule`. The client renders sentences and tier labels in the UI language (as for
+  system events, ADR-040). System events are never attention rows: the service reads objects, never
+  `diary_entries` with `is_automatic = 1`, and never reads `photos`.
+- **Links via route ids.** Each row's `link` is `{ route, params, query }` with a route id from
+  `ATTENTION_LINK_ROUTES` (`satisfies readonly ServedRouteId[]`, so a planned route fails to compile); the
+  client calls `routeUrl()`. Interim targets for planned routes (N11 → `budgetSubsidies` while `grant` is
+  planned, S1 → `budgetSources` while `fundingSource` is planned) live only in `attentionLinkOf`; the story
+  that serves those routes switches them there.
+- **Facts, not blame.** Rows name records and their company as an attribute, never a user, and never a
+  field saying who should act. Client wording (story 3.3) shows the company as an attribute
+  ("· Company A"), never as the subject of a verb.
+- **Not now is per user.** Rows are household-wide; snoozes are the caller's `attention.snoozed`
+  preference (contract 18), pruned and capped at 500 keys on every write, read leniently.
 
 ### Areas & Trades (Structured Dimensions)
 
@@ -1767,3 +1819,4 @@ in place.
 | 2026-10-19 | Frontend Conventions › Dialog routes › Capture upload engine (new Leave rule and Camera extras bullets) | #2227 (story 2.8, rapid camera). The engine bullet said only that in-app navigation is never blocked and that `beforeunload` covers memory-only items. It did not record why no in-app blocker exists, the shutter's saving window, the camera's wait-on-exit, or that a draft created after the screen unmounted navigated the user back to the capture page (a latent bug). | Design change: `onShot(frame: Promise<File>)` with `savingCount`, Review (n)/Close waiting for stored shots with a 10 s cap, `beforeunload` extended to saving shots, the dropped in-app leave dialog and why (BrowserRouter has no `useBlocker`; the App-root queue keeps the write), `handleCreated` no longer navigating once unmounted, and the 8 MP low-resolution hint. Source of truth: `client/src/components/RapidCamera/RapidCamera.tsx`, `client/src/components/RapidCamera/resolution.ts`, `client/src/components/diary/CaptureScreen/useCapturePhotos.ts`, `client/src/components/diary/CaptureScreen/CaptureScreen.tsx`. |
 | 2026-10-19 | Key Architectural Patterns (new "Money service" subsection); UX Restructure (ADR-039 row) | #2228 (story 3.1). The page had no section on where money figures come from; ADR-039 was listed as planned only, and five grant computations lived in four services. | New subsection: engine/service split, one engine call per request, integer cents, largest-remainder pro rata, scenario naming, the shared helpers (Ready to submit = `getDrawDownSet`, Still to pay = `computeOpenAmounts`), and the rule that a new money figure is added to the money service, never computed in a route or another service. ADR-039 row marked server-implemented. |
 | 2026-10-20 | Key Architectural Patterns › Money service (Shared helpers bullet) | #2228 review round 2: the bullet said `getSourceReport` shares `combineSourceContributions`; it shares that function's parts (merge, per-invoice rounding, total) plus the Rail A filter and Rail B loader. | Bullet names the shared parts. No behaviour change. |
+| 2026-10-20 | Key Architectural Patterns › new Attention service section; Money service (per-record figures bullet) | #2229 (story 3.2). The page had no attention service, and the Money service section listed no per-record "not yet split" or per-due-date open payments, which the attention rules need. ADR-040 §1 said system events appear "when actionable, as one attention row". | New section: modules (`attentionService` reads; pure `attentionRules`, `holdsUp`, `attentionLinks`), one projection and one money run per request, contract 4's `isLate` as the one Late definition, `computeHoldsUp` as the one holds-up definition that stories 5.2 and 5.3 must call, the critical-line rule (the former Critical Path card), no UI words from the server, links as route ids with the interim targets kept in `attentionLinkOf`, facts not blame, and system events never as rows (ADR-040 Deviation Log). Money service bullet lists `notYetSplitByInvoice` and `listOpenPayments`. Documented as built. |
