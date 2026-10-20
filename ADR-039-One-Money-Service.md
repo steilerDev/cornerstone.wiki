@@ -195,8 +195,11 @@ that aggregation rather than re-deriving it. The own-funds (discretionary) sourc
 include the lines assigned to it by id, plus lines without a source and invoice remainders (a #2228 fix:
 lines assigned by id were missing). **Ready to submit** is the bank report's draw-down set
 itself: `sourceReportService.getDrawDownSet` and `getSourceReport(…, 'claim', …)` share one status
-predicate (`REPORT_TYPE_STATUSES`), one Rail A / Rail B query fragment and one combiner
-(`combineSourceContributions`, per-invoice rounding, zero rows dropped). Only `bank_loan` and
+predicate (`REPORT_TYPE_STATUSES`), one Rail A filter and Rail B loader (`railALineFilter`,
+`loadRailBRows`) and one combine-and-round path (`mergeContributions`, then `roundContributions`:
+per-invoice rounding, zero rows dropped; `sumRoundedAmounts` for the total). `getDrawDownSet` reaches
+it through `combineSourceContributions`; the report calls the two steps directly because it also needs
+the line-level Rail A contributions. Only `bank_loan` and
 `credit_line` sources have one; every other source type, own funds included, reports zero.
 
 **"By type" has two readings (amended in #2228)**, and both are served:
@@ -272,3 +275,4 @@ several areas (O6). Their UI answers are in the plan §7.6.
 | 2026-10-19 | §5 | "By type" was ambiguous. | Read both ways: by **item type** (`byType`: work items incl. orphan lines, household items) and by **record type** (`records.offers` / `records.invoices`: count, amount, Paid, Still to pay; offers also Remaining on offer). |
 | 2026-10-19 | §5 | Contract 2 listed `paid` per area. | Dropped: Paid is a whole-record figure and cannot be attributed to an area. Story 5.7's area summary defines it if needed. |
 | 2026-10-19 | §5 (Paid, Not yet paid) | Paid said "on records not fully paid"; Not yet paid said "per line". | Paid = `aggregateInvoiceStatusBreakdown` paid + claimed (progress payments on any record, offers included; received refunds negative). Not yet paid = Expected cost − Paid per scenario. |
+| 2026-10-20 | §5 (Ready to submit) | #2228 review round 2: the page named `combineSourceContributions` as the combiner both the bank report and the draw-down set call; the report calls its two steps instead. | Named the shared helpers precisely: `railALineFilter`, `loadRailBRows`, `mergeContributions`, `roundContributions`, `sumRoundedAmounts`. `getDrawDownSet` goes through `combineSourceContributions`; `getSourceReport` uses the same steps directly because it also needs the line-level Rail A contributions. No behaviour change. |
