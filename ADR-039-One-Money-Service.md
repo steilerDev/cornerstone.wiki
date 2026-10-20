@@ -123,15 +123,23 @@ All amounts are computed in integer cents (§1), so every sum is exact.
 - **The payout is not tracked.** `received` is a status (the end marker), not an amount; no received
   amount is stored or asked for.
 - **Fixed amounts are not offered.** `reduction_type` stays in the schema; the UI never offers `fixed`.
-  Existing `fixed` rows, if any, are **kept and still computed** (legacy rule, #2228): the uncapped
-  payout is `reduction_value × number of linked items`, capped at `maximum_amount` when it is set (for a
-  fixed grant `maximum_amount` caps the payout, not the eligible cost). The payout is split **equally**
-  over the linked items (largest remainder, ties by item key `kind:id` ascending), then within each item
-  over its eligible lines pro rata. An item with no eligible line keeps its share at item level (per
-  source it counts as unassigned). Fixed grants are shown read-only, so no stored data is silently
-  ignored.
-- **Pro rata per line, item, area and type.** A grant's payout (after the cap) is spread over its
-  eligible lines in proportion to their cost in the same scenario, with **largest-remainder allocation
+  Existing `fixed` rows, if any, are **kept and shown unchanged** (owner decision; legacy rule restored
+  in #2228), per scenario:
+  1. For **each linked item**, `reduction_value` is split equally over that item's eligible lines
+     (largest remainder in cents, ties by line id ascending).
+  2. Each line's part is capped at that line's cost in the scenario. The sum of the capped parts over
+     all linked items is the **uncapped payout**.
+  3. When `maximum_amount` is set it caps the payout (for a fixed grant it caps the payout, not the
+     eligible cost), and the capped payout is spread over the lines **weighted by their capped parts**
+     (largest remainder in cents). Without a cap each line keeps its capped part.
+  4. A linked item with **no eligible line pays 0** (so no item's cost can go negative).
+  5. `eligibleItemCount` still counts every linked item. `capped` is decided as for every grant
+     (below); the per-line cap of step 2 alone does not set it.
+
+  Fixed grants are shown read-only, so no stored data is silently ignored.
+- **Pro rata per line, item, area and type.** A percentage grant's payout (after the cap) is spread
+  over its eligible lines in proportion to their cost in the same scenario (fixed grants: weighted by
+  their capped parts, above), with **largest-remainder allocation
   in cents**: each line gets `floor(payout × cost / eligibleCost)`, and the leftover cents go one each
   to the largest fractional remainders, ties broken by line id ascending. The shares therefore add up to
   the payout exactly. When every eligible line costs 0 the payout is split equally. Per-item, per-area
@@ -183,7 +191,9 @@ registry and the definition as its tooltip. A figure without a registry label is
 
 Per-source figures (Allocated, Paid, Submitted, Ready to submit) keep today's tagged-deposit rules
 (Rail A / Rail B in `budgetSourceService.ts`) and the scope rules of ADR-036; the money service reuses
-that aggregation rather than re-deriving it. **Ready to submit** is the bank report's draw-down set
+that aggregation rather than re-deriving it. The own-funds (discretionary) source's Paid and Submitted
+include the lines assigned to it by id, plus lines without a source and invoice remainders (a #2228 fix:
+lines assigned by id were missing). **Ready to submit** is the bank report's draw-down set
 itself: `sourceReportService.getDrawDownSet` and `getSourceReport(…, 'claim', …)` share one status
 predicate (`REPORT_TYPE_STATUSES`), one Rail A / Rail B query fragment and one combiner
 (`combineSourceContributions`, per-invoice rounding, zero rows dropped). Only `bank_loan` and
@@ -255,7 +265,9 @@ several areas (O6). Their UI answers are in the plan §7.6.
 | 2026-10-19 | §1 | "The old response fields are derived from the money service" read as all legacy fields. | Only the **grant-derived** legacy fields come from the service (`subsidySummary.*`, `remainingVs*WithPayback`, breakdown `subsidyPayback` / `minSubsidyPayback` / `subsidyAdjustments` / per-source `subsidyPaybackMin/Max`, the per-item payback endpoints, Purchases `subsidyReduction`). The legacy **cost** fields are different, retired figures; they stay unchanged until their last consumer moves and are then removed. |
 | 2026-10-19 | §2 (Precisions) | Legacy min/max fields assumed an ordering. They are now mapped **by scenario**: `minTotalPayback` / `minSubsidyPayback` / `minPayback` = best scenario, `maxTotalPayback` / `subsidyPayback` / `maxPayback` = worst scenario. | Documented: for a per-item share of a capped grant the best-scenario share can exceed the worst-scenario one, so a capped item can show min > max. Project totals keep min ≤ max. |
 | 2026-10-19 | §2 (Precisions) | Orphan lines, "linked" and Not yet split were not pinned down. | Orphan lines count; linked = any `invoice_budget_lines` row, any status; linked lines are face value in all scenarios; Not yet split over all four statuses, over-itemized counts 0. |
-| 2026-10-19 | §3 | The fixed-amount rule said only "computed as today". | Legacy fixed grants are **kept**: `reduction_value × linked items`, capped at `maximum_amount`, split equally over the items, then pro rata over each item's eligible lines. Pro rata uses largest-remainder allocation in cents at line level. |
+| 2026-10-19 | §3 | The fixed-amount rule said only "computed as today". | Legacy fixed grants are **kept and shown unchanged** (owner): per linked item `reduction_value` is split equally over the item's eligible lines, each part capped at the line's cost; the sum is the uncapped payout; `maximum_amount` caps the payout, spread over the lines weighted by their capped parts. All splits are largest remainder in cents. (Corrected 2026-10-20, #2228 review: an earlier revision of this page described a superseded rule — `reduction_value × linked items`, split equally over the items — that the implementation does not use.) |
+| 2026-10-20 | §3 | Visible change: before #2228 the per-item payback endpoint showed a fixed grant's flat `reduction_value` for a linked item with no eligible line. | Such an item now pays 0 from a fixed grant, so no item's cost can go negative and every share sits on a line (per item, area, type and source). `eligibleItemCount` still counts it. |
+| 2026-10-20 | §5 (per-source Paid, Submitted) | Bug fix in #2228: the own-funds (discretionary) source's Paid and Submitted counted only lines without a source plus invoice remainders, not lines **assigned to it by id**. | Own funds' Paid and Submitted now also include the lines whose `budget_source_id` is the own-funds source. Other sources are unchanged. |
 | 2026-10-19 | §3 | Code counted `eligible` and `applied` grants; the user docs already said only Approved and Received grants count. | The code now matches the docs; `eligible` / `applied` grants are returned as possible (`possibleGrants`, `grants[].counted: false`), per item with `counted: false`. |
 | 2026-10-19 | §5 | "By type" was ambiguous. | Read both ways: by **item type** (`byType`: work items incl. orphan lines, household items) and by **record type** (`records.offers` / `records.invoices`: count, amount, Paid, Still to pay; offers also Remaining on offer). |
 | 2026-10-19 | §5 | Contract 2 listed `paid` per area. | Dropped: Paid is a whole-record figure and cannot be attributed to an area. Story 5.7's area summary defines it if needed. |
