@@ -786,6 +786,19 @@ For a new badge domain, add variant classes to `Badge.module.css` using the appr
 
 ---
 
+### CountBadge (#2231)
+
+**File**: `client/src/components/Badge/CountBadge.tsx`
+
+The decorative count pill on the shell bell and the bottom-bar Home slot. Props: `count` (renders nothing at 0 or below), `max` (default 99; above it the pill reads `99+`), `className` (the host positions it; the pill has no position of its own), `testId`.
+
+- Tokens: `--color-danger` / `--color-danger-text` (flip in dark mode), `--color-bg-primary` for a 1px `box-shadow` ring (a shadow, not a border, keeps the 16px box centred), `--spacing-4` height and min-width, `--spacing-1` inline padding, `--radius-full`, `--font-size-xs`, `--font-weight-semibold`.
+- Always `aria-hidden`: the host control's accessible name carries the exact count ("Needs attention, 3"; "Home, 3 need attention"). Never put an `aria-live` on it, and render no badge (not "0") while loading or after an error.
+- The visible cap is the badge only: headings, tab titles and accessible names show the exact number.
+- Use it for any future shell count; do not add another count pill.
+
+---
+
 ### SearchPicker
 
 **File**: `client/src/components/SearchPicker/SearchPicker.tsx`
