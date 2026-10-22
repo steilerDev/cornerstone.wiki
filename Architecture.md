@@ -1644,8 +1644,8 @@ Financing keep their own grammar.
   page ⋯ with the host's `menuItems`, then Columns… on the table layout, then Print), `ObjectListToolbar`
   (`role="search"`: search + `SearchEverywhereRow`, chips, Filters, Group by, Sort, note row),
   `ObjectListGroup`, `ObjectListRow`, `ObjectListColumnsDialog` (`Modal` around `ColumnSettingsList`),
-  `ObjectListFiltersPanel`, and the pure helpers `objectListUrl.ts`, `grouping.ts`, `groupOpenState.ts`
-  and `searchingAllNote.ts`. Group by and Sort are `OverflowMenu` `choice` groups (`menuitemradio`); an
+  `ObjectListFiltersPanel`, the hooks `useSearchDraft`, `useListAnnouncer` and `useContainerWide`, and
+  the pure helpers `objectListUrl.ts`, `grouping.ts`, `groupOpenState.ts` and `searchingAllNote.ts`. Group by and Sort are `OverflowMenu` `choice` groups (`menuitemradio`); an
   unavailable option is `ariaDisabled` with its reason as `description`. The host supplies everything
   page-specific through props: `fetchPage`, `title(item)` (`{ text, to, isUserText? }`),
   `renderSecondary` (area and company chips), `columns`, `renderStatus`, `renderCommand` (table only,
@@ -1656,8 +1656,9 @@ Financing keep their own grammar.
   **list's own width** (`container-type: inline-size`, `@container (max-width: 47.999rem)`, the first
   container query in the codebase), not the viewport. Every row test id goes through
   `dataTableTestId(prefix, key, surface)` (DataTable dual mount, above). `useContainerWide` (a
-  `ResizeObserver`; `true` when it is missing) only decides whether ⋯ offers Columns… and which surface
-  receives focus.
+  `ResizeObserver`; `true` when it is missing) decides whether ⋯ offers Columns…, which surface receives
+  focus, and the chip row's `FilterChipGroup` layout (`wrap` on a wide list, `scroll` below 768 px). The
+  results are one `<section aria-label="‹title›">` (`aria-busy` while loading).
 - **Title link.** The row title is a `NavAnchor` (real `href`, origin state for "Back to ‹list›", **no
   `target` attribute**) stretched over the row with `::after`; checkbox, chips, status, command, ⋯ and the
   expand toggle sit above it (`--z-raised`). Middle-click, Ctrl/⌘-click and "Open in new tab" work.
@@ -1673,16 +1674,20 @@ Financing keep their own grammar.
     outside the config); `page` and `pageSize` are **ignored and dropped**, so old bookmarks still open;
   - Clear filters removes `q`, the chip param and every filter param in one write and keeps sort and
     group, so the chip returns to the list's starting chip (WRK-009);
-  - search is a local draft with a 300 ms debounce, Enter flushes, and the URL syncs back into the draft
-    only when no commit is pending (the `DataTable` recipe; React Router transitions otherwise drop
-    keystrokes). The field carries `data-page-search` (Command search › `/`).
+  - search is a local draft (`useSearchDraft`) with a 300 ms debounce, Enter flushes, Clear filters
+    drops a pending commit, and the URL syncs back into the draft only when no commit is pending (React
+    Router transitions otherwise drop keystrokes). The field carries `data-page-search` (Command search
+    › `/`).
 - **Loading.** The page size is fixed at **100** (`OBJECT_LIST_PAGE_SIZE`, the API maximum of every list
   endpoint): the first batch is every row up to 100, then `useInfiniteScroll` loads 100 per batch.
   "Showing n of m" and `InfiniteScrollFooter` (Load more / Retry) appear only when `totalItems > 100`.
   State derived from a batch (`totalItems`, `groupCounts`, `meta`) is set only in `onPageApplied`
   (epoch-safe) and keeps its last value across a reset until the next batch applies. `updateItem`
   patches a row locally; `removeItem` removes locally, or **reloads from page 1 while rows remain on the
-  server** (offset paging would otherwise skip a row); `refresh` reloads (e.g. after Undo).
+  server** (offset paging would otherwise skip a row); `refresh` reloads (e.g. after Undo). The
+  infinite-scroll observer watches the viewport unless the host passes `scrollRoot` to
+  `useObjectList` (there is no automatic scroll-parent detection; a host whose list scrolls inside its
+  own container must pass it).
 - **Heading count** (`PageTitle` `suffix`, inside the h1 after the title or the view-menu button, so the
   button's name stays the plain title): `Tasks (47)`; `Tasks (12 of 47)` while a search or filter is
   active and the host passes `scopeTotal` (the unfiltered total of the current chip scope); no count
@@ -1707,8 +1712,10 @@ Financing keep their own grammar.
   are one O(n) pass over the same rows. **Open state**: a `done` group starts collapsed while another
   non-empty group exists (open when it is the only one); toggles are kept per list and group option in
   `sessionStorage` (`objectList:${listKey}:${group}`), restored on Back, never stored per user.
-- **Selection** (only with `bulkActions`): keys of loaded rows. Header and group checkboxes
-  (`TriStateCheckbox hideLabel`) cover the loaded rows they contain, collapsed groups included, and the
+- **Selection** (only with `bulkActions`): keys of loaded rows. Both surfaces have a select-all: the
+  table's header checkbox (`TriStateCheckbox hideLabel`, named `labels.selectAll`) and, on the card
+  surface, a visible "Select all" in the note row (hidden by the container query on the table
+  surface). They and the group checkboxes cover the loaded rows they contain, collapsed groups included, and the
   selection is pruned when rows leave. `SelectionActionBar` (`announce={false}`) shows "n selected", or
   "n selected, r more not loaded" while `hasMore`. **Esc** clears the selection when the event target is
   inside the list and the key was not already handled (`isEscapeHandled`; portaled menus bubble through
@@ -1734,8 +1741,11 @@ Financing keep their own grammar.
   `DataTable/ColumnSettingsList.tsx` (extracted from `DataTableColumnSettings` in #2234, no `DataTable`
   import). `useColumnPreferences` takes `readonly ColumnPreferenceColumn[]` (`{ key, defaultVisible? }`)
   instead of `ColumnDef`. Filter field renderers come from the host (`ObjectListFilterDef.render`), so
-  pickers such as `DateRangePicker` stay out of the template's closure. Target closure of
-  `ObjectList.tsx`: 1 primary, 1 search field, 0 destinations.
+  pickers such as `DateRangePicker` stay out of the template's closure. Measured closure of
+  `ObjectList.tsx`: 0 destinations, 1 search field (the toolbar) and 2 primaryButtons: the header's
+  "New ‹object›" and the Filters button's active-count badge (`shared.filtersToggleCount`, which the
+  analyzer counts because its class has a primary background; the Site diary's count carried it
+  before #2234).
 - **`ObjectListFiltersPanel`** is the one Filters surface: a button with the active count
   (`aria-haspopup="dialog"`, "Filters, n active"), an `AnchoredPanel` with a focus trap from 768 px and a
   bottom `Sheet` below with Clear (`btnText`) and Done (`btnSecondary`); the first field is focused on
