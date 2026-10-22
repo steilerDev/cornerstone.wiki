@@ -7334,7 +7334,7 @@ The admin view of `GET /api/users` extends each row with `lockedUntil` (`UserLis
 EPIC-08 adds two groups of endpoints:
 
 1. **Paperless-ngx Proxy** (`/api/paperless/*`) -- proxies requests to a Paperless-ngx instance, transforming responses into Cornerstone's own shapes. Keeps the API token server-side.
-2. **Document Links** (`/api/document-links`) -- CRUD for linking Paperless-ngx documents to Cornerstone entities (work items, household items, invoices).
+2. **Document Links** (`/api/document-links`) -- CRUD for linking Paperless-ngx documents to Cornerstone entities (work items, household items, invoices, funding sources, grants). The entity types are the shared tuple `DOCUMENT_LINK_ENTITY_TYPES` (`work_item`, `household_item`, `invoice`, `budget_source`, `subsidy_program`; `DocumentLinkEntityType` is derived from it, #2233), which the route schemas also use.
 
 Both groups require authentication. All proxy endpoints return `503 SERVICE_UNAVAILABLE` with error code `PAPERLESS_NOT_CONFIGURED` if the Paperless-ngx integration is not configured (missing `PAPERLESS_URL` or `PAPERLESS_API_TOKEN` environment variables).
 
@@ -7947,7 +7947,8 @@ Non-invoice entity types ignore the provided value and always store null (attach
 
 #### `DELETE /api/document-links/:id`
 
-Remove a link between a Cornerstone entity and a Paperless-ngx document.
+Remove a link between a Cornerstone entity and a Paperless-ngx document. The document itself stays in
+Paperless-ngx. The Documents panel's Unlink applies at once and offers Undo (#2233).
 
 **Auth required**: Yes
 
@@ -7957,13 +7958,22 @@ Remove a link between a Cornerstone entity and a Paperless-ngx document.
 | --------- | ------ | ---------------- |
 | `id`      | string | Document link ID |
 
-**Response** (204 No Content)
+**Response** (200 OK): `DeleteDocumentLinkResponse` (`shared/src/types/document.ts`) — `204 No Content` before #2233.
+
+```json
+{ "undo": { "token": "u_0123456789abcdef0123456789abcdef", "expiresAt": "2026-01-01T10:00:30.000Z" } }
+```
+
+`POST /api/undo/:token` re-inserts the link with its original id, type and creation time (EPIC-21
+[contract 11 › Document link snapshots](#document-link-snapshots-restore-kind--implemented-2233-)).
+Removing a link because its record was deleted issues no token.
 
 **Error responses:**
 
-| HTTP Status | Error Code  | When                    |
-| ----------- | ----------- | ----------------------- |
-| 404         | `NOT_FOUND` | Document link not found |
+| HTTP Status | Error Code     | When                    |
+| ----------- | -------------- | ----------------------- |
+| 401         | `UNAUTHORIZED` | No valid session        |
+| 404         | `NOT_FOUND`    | Document link not found |
 
 ---
 
@@ -12039,7 +12049,7 @@ interface BackupSchedulerStatusResponse {
 | 8   | Companies list fields on `GET /api/vendors` (1.7 part specified, #2213) | additive fields | 1.7, 4.12 | yes |
 | 9   | `GET /api/settings/integrations` (admin) — implemented (#2217)    | new endpoint      | 1.10              | yes |
 | 10  | Area counts (1.11 part implemented, #2218) and `GET /api/areas/:id/summary` | additive + new | 1.11, 5.7 | yes |
-| 11  | Status Undo by snapshot (`undo` token, `POST /api/undo/:token`) — implemented (#2209); area delete Undo implemented (#2218); photo delete Undo implemented (#2221); photo tag Undo implemented (#2226) | additive + new | 1.3, 1.11 | yes |
+| 11  | Status Undo by snapshot (`undo` token, `POST /api/undo/:token`) — implemented (#2209); area delete Undo implemented (#2218); photo delete Undo implemented (#2221); photo tag Undo implemented (#2226); document link delete Undo implemented (#2233) | additive + new | 1.3, 1.11 | yes |
 | 12  | `GET /api/diary-entries/related` (derived Site diary)            | new endpoint      | 4.12, 5.4, 5.5    | yes |
 | 13  | `GET /api/vendors/:id/relations`                                 | new endpoint      | 4.12              | yes |
 | 14  | `POST /api/source-reports/batches/:batchId/revert`               | new endpoint      | 4.11              | yes |
@@ -13148,7 +13158,7 @@ only, and the server restores what it recorded.
 
 Shared types (`shared/src/types/undo.ts`, exported from `@cornerstone/shared`): `UNDO_WINDOW_MS`
 (`30_000`), `UNDO_SUBJECT_TYPES` (`work_item`, `household_item`, `milestone`, `invoice`, `invoice_deposit`,
-`subsidy_program`, `diary_entry`, `budget_source`, from #2218 `area` and from #2221 `photo`, appended in that order), `UndoSubjectType`, `UndoToken`, `UndoRow`, `UndoResponse`, `WithUndo`.
+`subsidy_program`, `diary_entry`, `budget_source`, from #2218 `area`, from #2221 `photo` and from #2233 `document_link`, appended in that order), `UndoSubjectType`, `UndoToken`, `UndoRow`, `UndoResponse`, `WithUndo`.
 
 #### Producing a token
 
@@ -13277,8 +13287,8 @@ Processing:
 
 #### Delete snapshots (restore kind) — Implemented (#2218) 🔒
 
-A second snapshot kind restores a **deleted** record instead of previous column values. Two routes issue
-it: `DELETE /api/photos/:id` (below, #2221) and `DELETE /api/areas/:id`, which answers `200 { "undo": UndoToken }` on every successful delete
+A second snapshot kind restores a **deleted** record instead of previous column values. Three routes issue
+it: `DELETE /api/photos/:id` (below, #2221), `DELETE /api/document-links/:id` (below, #2233) and `DELETE /api/areas/:id`, which answers `200 { "undo": UndoToken }` on every successful delete
 (subject type `area`). Store, token format, user binding, single use, `UNDO_WINDOW_MS`, pruning and the
 500 cap are those above; the status-route rules do not apply.
 
@@ -13359,6 +13369,36 @@ the files and the discard step.
   `purgeTrashedPhoto`, `purgePhotoTrash` at startup) lives in `photoService`; `undoService` only gains the
   generic `discard` hook. The 30 s token window is longer than the 6 s toast (`UNDO_TOAST_MS`), as for
   every other Undo.
+
+#### Document link snapshots (restore kind) — Implemented (#2233) 🔒
+
+`DELETE /api/document-links/:id` answers `200 { "undo": UndoToken }` (`DeleteDocumentLinkResponse`) on
+every successful delete (subject type `document_link`, appended to `UNDO_SUBJECT_TYPES` after `photo`).
+The Documents panel unlinks without a confirmation and shows an Undo toast (JRN-083). Store, token
+format, user binding, single use, `UNDO_WINDOW_MS`, pruning and the 500 cap are those above. No
+`discard` callback is passed (nothing to clean up: the document stays in Paperless-ngx).
+
+- **Snapshot**, read in the same transaction as the delete: the full `document_links` row (`id`,
+  `entity_type`, `entity_id`, `paperless_document_id`, `attachment_type`, `created_by`, `created_at`). No
+  other table references `document_links`. Link create and delete write no events, so none are retracted.
+- **`POST /api/undo/:token`**, after the lookup step above (the token is consumed by `200` and `409` alike):
+  1. **Conflict check.** `409 CONFLICT` with
+     `details: { "changed": [{ "type": "document_link", "id": "<link id>" }] }` and nothing restored when
+     the linked record (`entity_type`/`entity_id`) no longer exists, when a link with the same
+     `(entity_type, entity_id, paperless_document_id)` exists again (the document was re-linked inside
+     the window), or when a row with the link's `id` exists.
+  2. **Restore.** Re-insert the row with its original `id`, `attachment_type` and `created_at`
+     (`document_links` has no `updated_at`). `created_by` is kept only while that user exists, otherwise
+     `NULL`; a dropped author is not a conflict.
+  3. Respond `{ "restored": [{ "type": "document_link", "id": "<link id>" }], "retractedEventIds": [] }`.
+- **Other link deletes are unchanged.** `deleteLinksForEntity` (run when a work item, purchase, invoice,
+  funding source or grant is deleted) still hard-deletes and issues no token. An Undo of an earlier
+  unlink whose record was deleted meanwhile answers `409` by step 1.
+- **Server shape.** `documentLinkService.deleteLinkWithSnapshot` (read + delete in one transaction;
+  `null` → `404`) returns the snapshot and `documentLinkService.restoreDeletedLink` (typed on
+  `UndoTransaction`) is the restore callback. The existence check is the shared helper `entityExists`
+  (`Pick<DbType, 'select'>`, used by `createLink` too, which keeps its five type-specific `404` messages).
+  `undoService` only excludes `document_link` from `StatusUndoSubjectType`, like `area` and `photo`.
 
 #### Photo tag snapshots (restore kind) — Implemented (#2226, story 2.7) 🔒
 
@@ -14093,3 +14133,4 @@ in place.
 | 2026-10-22 | EPIC-21 contract 18 (Home keys table, validation rules) | #2230 review (PR #2327): the boolean keys had two rules. The server accepted any value that JSON-parses to `true` (e.g. `" true"`), and the client read only the exact string `true`. | The server now accepts exactly the strings `true` or `false` for `home.movedNoticeSeen` and `home.setupDismissed`, after the 1024-character check, with no JSON parsing. Anything else is `400` with reason `not_boolean` (renamed from `not_true`). `not_json` applies to the array keys only. The keys table, the rules table and the read note are updated. Source of truth: `shared/src/lib/homePreferences.ts`. |
 | 2026-10-22 | `GET /api/timeline` (query parameters, example, `TimelineResponse`, new `TimelineHoldsUp`, errors, Notes); EPIC-21 contract 1 (Holds up, callers) | #2232 (story 3.5, consistency test). The Schedule and Calendar tooltips labelled a client count of **direct** successors (finished ones included, milestone gates excluded; the milestone tooltip counted the tasks requiring it directly) "Holds up", while Home's attention rows show `computeHoldsUp` under the same words. The timeline response carried no holds-up figure, so the client had nothing else to show. | `GET /api/timeline` now returns `holdsUp` (`TimelineHoldsUp`: per work item and milestone, from `computeHoldsUp` on the request's one graph, `today` and projection); the tooltips read it. Contract 1 lists the timeline as a caller of the one definition. Optional in the shared type only for older test mocks. Also corrected while verifying: the section documented `from` / `to` / `milestoneId` query parameters, their filtering rules and a 400 `VALIDATION_ERROR`, but the route (`routes/timeline.ts`) takes no query parameters and `getTimeline(db)` always returns the whole timeline; the parameters, filter notes and the 400 row are removed. |
 | 2026-10-22 | `GET /api/invoices` (`summary.claimable` note); EPIC-21 contract 2 (rule 9, project `readyToSubmit`) | #2232 (story 3.5). `summary.claimable` (the Invoices "Ready to submit" card) came from `aggregateClaimableBreakdown`: the residual of **every** pending or paid invoice except discretionary deposits, a second definition of Ready to submit next to the money service's draw-down set over `bank_loan` / `credit_line` sources (ADR-039 §5). Any pending invoice funded by own funds, or by nothing, made the Invoices card differ from Home's "ready to submit" rows. The page never said where the field came from. | `summary.claimable` = `getReadyToSubmit(db)`, the extracted money-service function that also feeds `money.readyToSubmit` and `sources[].readyToSubmit`. `aggregateClaimableBreakdown` lost its claimable half and is now `computeQuotationCoveredByDeposits` (unchanged quotation coverage). Field names and shape unchanged. |
+| 2026-10-22 | `DELETE /api/document-links/:id`; EPIC-21 contract 11 (new Document link snapshots, `UNDO_SUBJECT_TYPES`, Delete snapshots intro, overview row 11); EPIC-08 Overview | #2233 (P4.1, PO ruling 6). The Documents panel's Unlink applies at once with an Undo toast (JRN-083), but `DELETE /api/document-links/:id` answered `204` with nothing to restore. The EPIC-08 overview also still listed only three linkable record types, although funding sources and grants have been linkable for a long time, and the delete listed no `401`. | Decision change: the delete answers `200 { undo }` (`DeleteDocumentLinkResponse`) through the restore snapshot kind of #2218; `UNDO_SUBJECT_TYPES` gains `document_link`. Restore re-inserts the row with its original id, type and creation time, nulls a deleted author, and answers `409` when the record is gone, the document was re-linked, or the id is taken. Cascade deletes issue no token. Overview corrected to all five types and the shared `DOCUMENT_LINK_ENTITY_TYPES` tuple; `401` row added. Source of truth: `shared/src/types/document.ts`, `server/src/routes/documentLinks.ts`, `server/src/services/documentLinkService.ts`. |

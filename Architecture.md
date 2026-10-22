@@ -488,6 +488,18 @@ client/src/i18n/
 
 **Union-derived keys (#2029):** A string-literal union that must be enumerated at runtime is declared as an `as const` tuple, with the type derived from it so the two cannot drift (`export const SOURCE_REPORT_TYPES = [...] as const; export type SourceReportType = (typeof SOURCE_REPORT_TYPES)[number]`; likewise `BUDGET_SOURCE_TYPES`, `INVOICE_STATUSES`, `ATTACHMENT_TYPES`). The tuple lives in `@cornerstone/shared` when the server also uses the union, and is client-local when only the client enumerates it (`REPORT_SKIP_REASONS` in `client/src/lib/reportContent/types.ts`). Any translation key built from a union member goes through a key set in the `I18N_UNION_KEYS` registry in `client/src/i18n/unionKeys.ts` (`set.key(member)` returns `${prefix}.${member}`), never through a template-literal key at the call site. `client/src/i18n/templateLiteralKeys.test.ts` scans `client/src` for template-literal `t()` keys and fails on any match outside its explicit allow-list of non-union sites, so a new union key built by template literal is caught at test time (#2136). The factory is module-private, so every key set lives in the registry, and `unionKeys.test.ts` iterates the registry against every locale: adding a union member without a translation fails a test instead of rendering a raw key (in the report PDFs, to a bank). The module is pure data with no i18next import, so it respects the injection-only locale contract of [ADR-034](ADR-034-Client-Side-Report-PDF-Generation): consumers pass `set.key(member)` to their own injected or hook-provided `t()`. Each status vocabulary has exactly one canonical key set in the `common` namespace (`statusVocabulary.*`, #2192), whose labels are the glossary v1 words; the domain glossary is read through `client/src/i18n/glossary.ts`, whose former names are the client-side search aliases of API-Contract EPIC-21 contract 6 (`findSearchDestinations`, #2210).
 
+**User content carries its own language (#2233).** Text the user typed (titles that wrap, names,
+descriptions, notes, document titles, preview text) is in the household's entries language, not
+necessarily the UI language. Such elements get `lang` (the entries language from `useEntriesLanguage()`)
+and the `.userText` utility (`client/src/styles/shared.module.css`: `hyphens: auto`,
+`overflow-wrap: break-word`, `word-break: normal`), so screen readers pronounce them and browsers
+hyphenate them correctly. Use the hook `useUserText()` (`client/src/hooks/useUserText.ts`), which returns
+`(extraClassName?) => { lang?, className }`, or the pure `userTextProps(lang, extraClassName?)`
+(`client/src/lib/userText.ts`); with no entries language the class is applied without `lang`. **Never** on
+translated or fallback strings ("Untitled task", "Document #12"), formatted dates and amounts, or
+single-line ellipsised text (summary-strip values, tab labels, breadcrumb crumbs). Text with its own
+language keeps it: the report editor applies the report language, not `useUserText`.
+
 **Context tree:**
 
 ```
@@ -613,8 +625,11 @@ The sidebar is the navigation (#2205); no page renders a tab row.
   deleted and `PageLayout` has no `subNav` slot. `client/src/navigation/noTabRows.test.ts` (TypeScript AST over
   non-test `client/src`) fails on a tab array (an array literal of two or more objects that each have
   `to`/`href` and `label`/`labelKey`), on a `SubNav` import or `SubNavTab` outside `components/SubNav/`,
-  on any `ScheduleSubNav` and on a `subNav` JSX attribute. `SubNav` itself stays, without consumers, until the `ObjectTabs` story (plan §5.11)
-  extends it and relaxes that guard deliberately.
+  on any `ScheduleSubNav` and on a `subNav` JSX attribute. `SubNav` is **deleted** (#2233): the guard
+  asserts the folder is gone and flags a `SubNav` import from anywhere. The one tab component is
+  `ObjectTabs` (Detail template below): its ids are a string tuple (`OBJECT_TAB_IDS`), not an array of
+  `to`/`href` + label objects, so it never trips the guard, and its same-page `?tab=` hrefs are computed
+  from `useLocation()`, not written as app paths.
 - **Admin views** (Users, Backups, Integrations) are hidden from members by `navSections`; the routes stay
   role-guarded (`RoleGuard`, D-23), so hiding is never the only protection.
 
@@ -904,7 +919,12 @@ no drawer, no floating menu button and no overlay.
   `contentMaxWidth` (a CSS length: header content and body are centred in a column of at most that
   width while the panel still fills the screen; omitted, nothing changes). `Modal` gains `headerStart`
   too, and with #2211 `hideTitle` and `variant="palette"` (no header row or Close button, a wide panel
-  in the upper third; the command search only). Both containers restore focus through
+  in the upper third; the command search only). #2233 adds `variant="side"` (fixed to the right edge,
+  full height, `width: var(--side-sheet-width)` (30rem) capped at `100vw`, enters with a `translateX`
+  slide that reduced motion turns off; the body is the scroll container, the footer is pinned; the
+  Documents panel from 768 px) and `focusTitleOnOpen` (the h2 gets `tabIndex={-1}` and takes focus on
+  open instead of the first control; `initialFocusRef` wins when both are set). Every variant is hidden
+  in print. Both containers restore focus through
   one chain, **`useFocusRestore`** (`components/Modal/useFocusRestore.ts`): the opener
   (`document.activeElement` at mount), then `returnFocusRef`, then `focusPageHeading()`, never `<body>`.
 - **`useFocusTrap`** (`client/src/components/Modal/useFocusTrap.ts`, with `getFocusableElements`): the
@@ -1408,6 +1428,14 @@ UndoToast, ConfirmDialog):
   through `useUndoableStatusChange`, which PATCHes the record and shows the `undo` toast variant
   (`useToast().showUndoToast`, `UNDO_TOAST_MS` = 6 s, below the server's `UNDO_WINDOW_MS` = 30 s). Undo
   (the toast button or Ctrl/⌘ Z) posts only the token to `POST /api/undo/:token`.
+  `StatusMenu` takes an optional `className` (#2233) that replaces its default secondary trigger class for
+  the `action` and `button` appearances (not `chip`); `ObjectHeader` passes its primary class through it.
+  Busy styling hangs on StatusMenu's own stable `.trigger` class, so it works with any host class, and
+  `StatusMenu`'s stylesheet never sets a primary background itself. A chip prints as bordered text.
+- **Removing a link applies at once with Undo.** Unlinking a document (Documents panel) is not a
+  destructive confirmation: it applies immediately and shows the `undo` toast with the restore token of
+  `DELETE /api/document-links/:id` (API contract 11 › Document link snapshots, #2233), like removing a
+  photo from a draft. Focus moves to the neighbouring row's ⋯ (next, else previous, else Link document).
 - **Destructive actions use `ConfirmDialog`** (`client/src/components/ConfirmDialog/`, built on `Modal`
   with `role="alertdialog"`): every delete, remove, revoke, deactivate, restore and discard confirmation.
   No `window.confirm`, no inline Confirm/Cancel swap, no hand-written overlay. Records that others
@@ -1476,6 +1504,120 @@ UndoToast, ConfirmDialog):
 - **A→B→A leaves no History.** A manual reverse move inside the Undo window, or an Undo, removes the
   forward move's system event instead of adding another (ADR-040 W1, W3, W4).
 
+#### Detail template (#2233, EPIC-21)
+
+Five shared components make up an object page (task, purchase, milestone, invoice/offer, funding source,
+grant, company): `ObjectHeader`, `SummaryStrip`, `ObjectTabs`, `SectionCard` and `DocumentsPanel`
+(visual spec: Style Guide › Detail template). #2233 builds them and adopts only the Documents panel;
+header, strip, tabs and section cards are adopted by the story that owns each page (P4.7, P4.10, P4.12,
+P5.4, P5.5, P5.6), which also asserts the measured height bound of the header and strip (jsdom has no
+layout, so #2233 tests only the structural rules).
+
+- **`ObjectHeader`** (`client/src/components/ObjectHeader/`): breadcrumb slot (`PageBreadcrumbs`), one h1
+  (the object's name through `PageTitle`, with `lang` + `.userText` unless `titleIsUserText={false}` for a
+  translated fallback), one status slot (a `StatusMenu` chip or a `Badge`), **exactly one primary**
+  (required), at most one secondary (the page's `btnSecondary`), and a ⋯ "Page actions" menu: Copy link,
+  Print, any `extraItems`, then a separator and Delete only when `onDelete` is given (the page keeps the
+  `ConfirmDialog` and `useDeleteImpact`). The primary is a union `ObjectHeaderPrimary`:
+  - `kind: 'status'`: the forward status move as `StatusMenu appearance="action"` (date chips and Undo stay
+    StatusMenu's). `forwardActionTo(transitions)` (`primaryAction.ts`) returns the `to` of the first
+    `direction: 'forward'` transition, else `null`;
+  - `kind: 'link'`: in-app navigation. When there is no forward move (terminal state) the primary is
+    **Log** (`useLogPrimary()`, a new diary entry built through `useCreateEntryLink('diaryEntry')`, never a
+    bare `navigate`); an offer's primary is **Convert to invoice** (the page's own link, P4.7);
+  - `kind: 'button'`: opens a dialog or runs an action (`aria-disabled` + `aria-busy` while busy).
+
+  **One counted primary (pattern baseline).** `primaryButtons` counts JSX `className={X.Y}` sites whose
+  class composes a primary background. `ObjectHeader.tsx` has exactly one `className={styles.primary}`
+  site: the module-private `PrimaryControl` switches on `kind` and applies the class it receives as an
+  identifier, and the header renders it once. Do not "simplify" it into three `styles.primary` sites.
+  `SectionCard.tsx` likewise has exactly one (`styles.save`); `ObjectTabs`, `SummaryStrip`, every file under
+  `DocumentsPanel/`, `LinkedDocumentCard`, `Sheet` and `StatusMenu` have none.
+
+  **Copy link** copies `window.location.origin` + the `useHref` of the current pathname plus `?tab=` when a
+  tab param is present; every other query param (`depError`, `payment`, `edit`, …) is dropped. It writes
+  through `copyText()` (`client/src/lib/copyText.ts`): `navigator.clipboard.writeText`, falling back to a
+  hidden `<textarea>` + `document.execCommand('copy')` because self-hosted instances often run over plain
+  http, where the Clipboard API is undefined; it returns a boolean and never throws. The toast is "Link
+  copied." or an error. **Print** closes the menu and calls `window.print()` on the next animation frame.
+  **Layout**: one row from 768 px; below it the h1 with the ⋯ pinned top right, then the status, then the
+  action group (side by side from 480 px, stacked below). DOM order equals visual order.
+- **Print** (PLT-016): an object page prints the header (h1, status as text), the summary strip and the
+  active tab only; the ⋯, primary, secondary, tab list, inactive panels, the Documents fact, section-card
+  Edit buttons and footers, and every `Sheet` are hidden. `color-scheme: light` in print.
+- **`SummaryStrip`** (`client/src/components/SummaryStrip/`): a `<section>` named "‹Type› summary" around
+  a `<dl>` of 4–7 facts (`facts.slice(0, 7)`; more are not rendered), 4 columns from 768 px, 2 below. Each
+  fact is `div > dt + dd` with the interactive element inside the `dd`, stretched over the cell
+  (`::after`) and named by label then value (`aria-labelledby`). Values are one line with ellipsis; an
+  empty value shows an en dash with a visually hidden "Not set". `figureKind` sets `data-figure` on the
+  value (Figure consistency). `SummaryFact` kinds:
+  - `link`: another page, a `NavAnchor` with origin state;
+  - `tab`: a same-page tab, a real anchor (`href` from `useObjectTabs().hrefFor`) whose plain left click
+    calls `onActivate` instead of navigating (`isPlainLeftClick`); modified clicks behave as links;
+  - `button`: opens a dialog (`aria-haspopup="dialog"`, `aria-expanded`, `buttonRef`), e.g. the Documents
+    fact.
+- **`ObjectTabs`** (`client/src/components/ObjectTabs/`): ARIA tabs (`role="tablist"` named "‹Type›
+  sections", roving `tabIndex`, Arrow keys wrap, Home/End, automatic activation). The ids are the tuple
+  `OBJECT_TAB_IDS` (`overview`, `timing`, `work`, `cost`, `payments`, `diary`, `history`, in that canonical
+  order; `orderObjectTabs` sorts and de-duplicates); labels come from `I18N_UNION_KEYS.objectTab`. Only
+  `COUNTED_OBJECT_TABS` (`cost`, `payments`, `diary`) show a count, "Cost (3)", exact, "(0)" included;
+  `null` hides it while loading. A single applicable tab renders no tab list. Panels mount lazily on
+  first visit and then stay mounted and `hidden`.
+  **URL rules** (`useObjectTabs(available)`, shared by `ObjectTabs` and the strip's `tab` facts): the
+  **first applicable tab is the canonical no-param state**. An absent `?tab=` shows the first tab and the
+  URL is not rewritten; an unknown value is removed with a `replace` navigation; selecting the first tab
+  removes the param; selecting another sets it. Every write is `setSearchParams(…, { replace: true })`
+  and keeps the other params. (Rewriting to `?tab=<first>` on every visit was rejected: it would change
+  every detail URL and diverge from `routeUrl()` output.) So Copy link carries `?tab=` exactly when a
+  non-first tab is active. `select(id, { focusPanel: true })` focuses the panel's first h2 once rendered.
+  No route-map change: `tab` is a query param of the object's route.
+- **`SectionCard`** (`client/src/components/SectionCard/`): one card of an object page; read mode has an
+  h2 and Edit ("Edit ‹section›"), edit mode is a `<form>` with Cancel then Save (`aria-disabled` while
+  clean or busy, never native `disabled`). Enter in an input saves; Ctrl/⌘+Enter saves from a textarea
+  (with a visible hint). Escape cancels unless it was already handled (`isEscapeHandled`), the card is
+  busy, or the event target is not inside the form (portaled popovers bubble through the React tree).
+  Cancel or Escape with changes opens the `ConfirmDialog` "Discard changes?" (Keep editing / Discard).
+  While dirty it guards `beforeunload` only: the app uses `BrowserRouter` (no `useBlocker`), so in-app
+  navigation is not blocked, as in ObjectForm and the capture screen. **`SectionCardScope`** (a context
+  around a page's cards) allows **one card in edit mode at a time**: Edit on a second card closes a clean
+  open card silently, and asks Discard / Keep editing for a dirty one (Keep editing returns focus to the
+  dirty card). The scope renders the one persistent visually hidden `role="status"` (no
+  `aria-live`/`aria-atomic`) for every card's "‹Section› saved." announcement; a card outside a scope has
+  its own.
+- **`DocumentsPanel`** (`client/src/components/DocumentsPanel/`): the linked Paperless-ngx documents of a
+  record in a `Sheet` (`variant="side"` from 768 px, `fullScreen` below, `focusTitleOnOpen`, title
+  "Documents (n)"). The host page calls **`useDocumentsPanel(entityType, entityId, options?)`**, which owns
+  the Paperless status, the links, the open state and the picker view, so the state (and an Undo after
+  the sheet closed) survives closing. It returns `mode`, `count`, `open`, `triggerRef`, the strip `fact`
+  and the `panel` node, which the page renders once.
+  - **Modes**: `pending` (status loading: no trigger, empty fact value); `full` (configured and
+    reachable); `unreachable` (configured but down: cards fall back to "Document #id", the picker shows
+    its unreachable state); not configured or the status request failed: `readOnly` when links exist (a
+    notice with the count, the Integrations link for admins, rows without actions), else `hidden`
+    (nothing rendered anywhere, `fact: null`).
+  - **List**: rows are `LinkedDocumentCard` (title as user text, meta, the invoice document-type select,
+    a Details disclosure with the inline `DocumentDetailPanel`, and a ⋯ with Open in Paperless, Itemize for
+    invoices when auto-itemize is on, and Unlink). Unlink applies at once with Undo (Grammar foundations).
+    The footer has Link document, and **Browse all** only while route `documents` is served
+    (`isRouteServed`, P5.8; a `NavAnchor` with origin state, so Back returns to the object). There is no
+    deep link to the open panel.
+  - **Link document** swaps the sheet body to the picker (`DocumentBrowser mode="modal"`; the sheet body
+    is its scroll root) with a "‹ Documents" back button in `headerStart`. Escape in the picker returns to
+    the list (`markEscapeHandled`); a second Escape closes the sheet. Per-record wording ("this task", the
+    empty-state text) comes from `I18N_UNION_KEYS.documentLinkEntity` / `documentLinkEmptyBody`, keyed by
+    the shared tuple `DOCUMENT_LINK_ENTITY_TYPES`.
+  - **Interim trigger.** Pages not yet on the template render **`DocumentsPanelButton`** ("Documents
+    (n)", a `btnSecondary` with `aria-haspopup="dialog"`) where the old documents section was: the task,
+    purchase and invoice/offer pages, and each Funding sources / Grants row (`contextName` adds the row's
+    name to the accessible name). It renders nothing for `pending` and `hidden`. A page that adopts
+    `SummaryStrip` swaps it for `useDocumentsPanel().fact`. `LinkedDocumentsSection` (with its hand-rolled
+    picker dialog and its `ConfirmDialog` unlink) is deleted.
+- **`PageLayout`** takes either `title` (its built-in title row) or a `header` node (e.g. `ObjectHeader`),
+  never both; `PageTitle` takes an optional `lang` on its plain h1.
+- **Retired**: `SubNav` (no consumers; `ObjectTabs` is the tab component) and `EditableField` (the report
+  editor keeps its edited dot, counter and reset-to-generated behaviour in a module-private `OverrideField`
+  inside `ReportContentEditor.tsx`, with the same DOM and selectors).
+
 ### Undo snapshots and delete impact (#2209)
 
 - **Undo snapshots** (`server/src/services/undoService.ts`, API contract 11). The eight status PATCH routes
@@ -1487,7 +1629,7 @@ UndoToast, ConfirmDialog):
   single use (consumed by `200` and `409`), 30 s (`UNDO_WINDOW_MS`), at most 500 entries, cleared by a
   restart. No table holds snapshots. Undo restores the tracked columns in one transaction, refuses with
   `409` when any snapshot row changed since, writes no events and does not reschedule. Delete snapshots
-  (`issueRestoreToken`: area delete #2218, photo delete #2221) re-insert deleted rows through a callback;
+  (`issueRestoreToken`: area delete #2218, photo delete #2221, document link delete #2233) re-insert deleted rows through a callback;
   a photo snapshot also owns files in the photo trash, which an optional `discard` hook removes once the
   token expires, is evicted or is refused, and which the server empties at startup. Photo tag changes
   (`PATCH /api/photos/tags`, and `PATCH /api/photos/:id` when a tag changed, #2226) use the same restore
@@ -2064,3 +2206,4 @@ in place.
 | 2026-10-22 | Frontend Conventions › Grammar foundations (toasts above dialogs, Undo in the Tab cycle) | #2230 review (PR #2327): the earlier bullet described a trap that stepped every Tab through its own list. That gave each radio of a group its own Tab stop and skipped natively focusable elements outside the selector. The trap was changed. | Bullet rewritten as built: Tab inside the dialog is native; the trap steps in only at the joins (last/first stop ↔ toast buttons, wrap when no toast, `body` → first/last); an edge radio group counts as one stop; targets that refuse focus are skipped. Source of truth: `client/src/components/Modal/useFocusTrap.ts`. |
 | 2026-10-22 | App shell and top bar (intro, Structure, Bottom bar, `useFocusTrap`; new Attention state and bell bullet); Page identity › Title options; Frontend Conventions › Grammar foundations (Dialog stacking; new `AnchoredPanel` options and nesting bullet); Key Architectural Patterns › Home | #2231 (story 3.4). The page described the bell as an inert placeholder, `homeBadge` as unwired and Home as owning `useAttention()`. `AnchoredPanel` was a popover-only panel that closed on any press outside it (including a nested status menu, a stacked dialog and the Undo toast), and its Escape also closed a trapping host. There was no title prefix, and Title options did not list the `overlay` option that #2212 added (ObjectForm). | One shell attention state (`AttentionProvider` / `useShellAttention`, refresh policy, count rule), the desktop bell and its focus rules, `CountBadge` on the Home slot, `useDocumentTitle` `overlay` (documented late) and `prefix` (Home only; `RouteTitleFallback` unchanged, with the reason), `AnchoredPanel` `placement` / `layer="dialog"` / outside-press exclusions (except a container that holds the panel anchor) / capture-phase nested Escape with `markEscapeHandled`. Source of truth: `client/src/attention/`, `components/TopBar/AttentionBell.tsx`, `components/Badge/CountBadge.tsx`, `components/Modal/AnchoredPanel.tsx`, `useFocusTrap.ts`, `hooks/useDocumentTitle.ts`. |
 | 2026-10-22 | Key Architectural Patterns › new Figure consistency section; Money service (Shared helpers); Attention service (One holds-up definition); Home (Interim targets) | #2232 (story 3.5). The page had no rule for keeping figures equal across screens beyond the server consistency test. The Money service section did not mention that the Invoices `summary.claimable` was a separate Ready-to-submit computation, the Attention section named only future callers of `computeHoldsUp` while the Schedule tooltips counted their own "Holds up", and Home's Left to spend link led to a page that showed a different figure under its former name. | New section: the closed `FigureKind` list, the `data-figure` marker rule, the server and rendered consistency tests, the guard test, and the contract that later surfaces register themselves (AC3). Money service: `getReadyToSubmit(db)` feeds `summary.claimable` too. Attention: the timeline is a caller. Home: the link target now shows the same figure (interim row). |
+| 2026-10-22 | Internationalization (new user-content language paragraph); Frontend Conventions › Sidebar from NavConfig (No tab rows), App shell and top bar (`Sheet`), Grammar foundations (StatusMenu `className`, unlink with Undo), new Detail template subsection; Undo snapshots | #2233 (P4.1). The No tab rows bullet said `SubNav` stays, without consumers, until the `ObjectTabs` story extends it and relaxes the guard. #2233 deleted `SubNav` instead: `ObjectTabs` is a new ARIA tabs component, and keeping both would be a parallel implementation. The page had no rule for the language of user-typed text, and `Sheet` had no side variant. | Decision change: `SubNav` and `EditableField` deleted; the guard now flags any `SubNav` import. Documented the five template components (the one-primary rule and `PrimaryControl`, the fact kinds, the `?tab=` rules with the first tab as the no-param state, `SectionCard` + `SectionCardScope`, `useDocumentsPanel` and the interim `DocumentsPanelButton`), the print rules, `Sheet variant="side"` and `focusTitleOnOpen`, StatusMenu `className`, the `useUserText` rule and the document-link Undo snapshot. Source of truth: `client/src/components/{ObjectHeader,SummaryStrip,ObjectTabs,SectionCard,DocumentsPanel}/`, `client/src/components/Modal/Sheet.tsx`, `client/src/hooks/useUserText.ts`. |
