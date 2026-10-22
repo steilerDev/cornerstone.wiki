@@ -1531,6 +1531,42 @@ Labels come from the union key sets (manual types the canonical type words, auto
 
 **Accessibility summary.** One h1; the strip landmark is named "‹Type› summary"; one tablist; panels and cards are labelled by their heading; the h1 is not a tab stop; focus order is status → secondary → primary → ⋯ → facts → selected tab → panel; every control is 44px below 1024px; one persistent `role="status"` per page (cards) and one per sheet (documents); `prefers-reduced-motion: reduce` removes the tab and card colour transitions and the side-sheet slide.
 
+### Object list (#2234): ObjectList, ObjectListFiltersPanel and the ReferenceList search
+
+**Status**: implemented in #2234 (full spec: comment on issue #2234; deviations in the Deviation Log). New shared component `ObjectList` (`components/ObjectList/`, the planned `allowedAdditions` entry consumed in the same PR) with parts `ObjectListHeader`, `ObjectListToolbar`, `ObjectListGroup`, `ObjectListRow`, `ObjectListFiltersPanel`, and the hooks `useObjectList`, `useContainerWide`, `useListAnnouncer`, `useSearchDraft`. Built on DataTable's primitives, not beside them (`useColumnPreferences`, `ColumnSettingsList`, `dataTableTestId`); `DataTable` stays for flat tables. Extended: `OverflowMenu` (`choice` entries with `ariaDisabled` + `description`), `PageTitle` (`suffix`), `SelectionActionBar` (`announce`, `testId`), `TriStateCheckbox`, `useInfiniteScroll`. Extracted: the Site diary Filters surface became `ObjectListFiltersPanel`; `DiaryFilters` is now a consumer. Pages adopt `ObjectList` in later stories (the template is build-only). No new token. Placement `All lists › header / toolbar / group / row`.
+
+**Header.** `PageLayout` `header` slot: one row, h1 = plural object name with the count as a muted suffix inside the h1 (`Tasks (47)`; filtered `Tasks (12 of 47)`; absent while loading; the tab title never carries the count), **one primary** `New ‹object›` (`.primary` composes `btnPrimary`; the only primary the list owns, always present, also when the list is empty), then the ⋯ menu "Page actions" (list entries, **Columns…**, **Print**). No secondary in the header. Grid and breakpoints as `ObjectHeader`: below 768px row 1 is the title and ⋯, row 2 the primary at full width.
+
+**Toolbar** (`role="search"`; DOM order = visual order = tab order): own search (`type="search"`, `data-page-search`, 300 ms debounce, Enter commits, `SearchEverywhereRow` below), `FilterChipGroup` of 2 to 4 chips plus "All" (pick-one; wrap from 768px **list** width, one scrolling line below), **Filters** (`ObjectListFiltersPanel`), **Group by**, **Sort**, then the note row.
+
+- **Default chip and search.** The household's starting chip is the *absent* `status` parameter; choosing it explicitly writes it, "All" writes `status=all`. A non-empty `q` with no explicit chip **searches every chip**: no chip is pressed and the note row reads `Searching all · ‹n› more in ‹Chip›` (`Searching all` when n is 0). A chip pressed during a search is respected and the note disappears.
+- **Filters** is a `btnSecondaryCompact` with `(n)` when n sheet filters are active (the count badge is `.filtersToggleCount`, primary coloured; the static analyzer counts it, accepted). Surface: `AnchoredPanel` from 768px viewport width (`width: min(22.5rem, 100vw - 2 * var(--spacing-4))`, `--color-bg-primary`, `1px solid var(--color-border)`, `--radius-md`, `--shadow-lg`), bottom `Sheet` below with a footer of a text **Clear** and a secondary **Done**. One `<fieldset>`/`<legend>` per filter; changes apply at once; focus opens on the first field and returns to the button. Neither Done nor Clear is ever primary (the Site diary Done changed from primary to secondary).
+- **Group by / Sort** are `btnSecondaryCompact` buttons that show the current choice ("Group: Area", "Sort: Due date") and open an `OverflowMenu` with `choice` entries (`menuitemradio`, `aria-checked`); Sort has a second `choice` entry for direction. An unavailable group option is `aria-disabled` with its reason as description. Desktop header sort stays in sync.
+- **Note row**: select-all (narrow layout only), the searching-all text, the grouping-unavailable reason, and the text button **Clear filters** (clears search, filters and chips to default; keeps sort and group; focus returns to the search field).
+- Never a segment control, tab row or second search.
+
+**Surfaces and container width.** `.root` is `container-type: inline-size`; the table surface shows at a **list** width of at least 48rem (768px), the card surface below (`@container (max-width: 47.999rem)`), because the sidebar, side sheets and tablet shells shrink the content area. Both surfaces are mounted (DataTable dual mount); ids come from `dataTableTestId(prefix, id, surface)`.
+
+**Groups.** Table: one `<table>` with a heading `<tbody>` (`<tr><th scope="rowgroup" colSpan>`) and a body `<tbody hidden>` per group; cards: `<section aria-labelledby>` with a `<ul>`. Heading: optional group `TriStateCheckbox` (a **sibling** of the toggle), then an `h2` holding one disclosure button (whole row, 44px, `aria-expanded`, `aria-controls`, optional `Badge`, label, muted count `Late (3)` or `3 of 8` while rows are not all loaded, caret `▸` rotated 90deg when open; the rotation transitions only under `prefers-reduced-motion: no-preference`). Heading cell `--color-bg-secondary`, `border-bottom: 1px solid var(--color-border)`, title `--font-size-base` semibold. Open state is session state, not in the URL; the toggle is never unmounted so focus stays on it.
+
+**Row.** Table row min-height `calc(var(--touch-target-min) + var(--spacing-2))`, `border-bottom: 1px solid var(--color-border)`, cells in this order: checkbox (only with bulk actions), expand (only with child rows), **title cell**, columns, status, row command, ⋯. The **title is a real `<a href>`** (`NavAnchor` with the origin state, no `target`; Ctrl/middle click opens a new tab, a plain click keeps Back-to-origin), `--color-text-primary`, medium, and it is the row's one stretched link (`::after { inset: 0 }` on the positioned row). Every sibling control (checkbox, secondary chips, status chip, command, ⋯, expand) is lifted above it with `position: relative; z-index: var(--z-raised)` and is never nested in the link. Secondary line under the title (table surface only): `--font-size-xs`, `--color-text-muted`, area chip with the **full path** and company chip. Row command = a `StatusMenu` `action` styled secondary compact, never primary. Hover (`(hover: hover)`) `--color-bg-secondary`; selected `--color-primary-bg` (with the checked box, never colour alone; text stays `--color-text-body`). **Focus: an inset ring on the title link's `::after` — `box-shadow: inset 0 0 0 2px var(--color-border-focus)` — not a ring on the `<tr>`** (the table surface scrolls horizontally and clips overflow, and `box-shadow` on a collapsed-border table row is not reliably painted); the same inset ring is used on cards for one rule. **Checkboxes** sit in a 44 x 44px hit area (a label or padding box around the 20px control) at every width, group and select-all included.
+
+**Narrow rows: two lines.** Line 1: checkbox, title (the stretched link, one line with ellipsis, full text in its accessible name), status chip, ⋯ (the command moves into ⋯). Line 2: **exactly three facts**, `--font-size-sm`, `--color-text-muted`, `·` separators `aria-hidden`, `flex-wrap: nowrap`, each fact `min-width: 0` with ellipsis; the fact marked `keep` (the area path) shrinks last. `renderSecondary` is table-only; card chips go in the facts.
+
+**States.** First load `Skeleton` (toolbar stays mounted afterwards); error `FormError` + Retry with focus on the heading; empty `EmptyState` (message and description only, the header primary is the action); filtered-empty adds Clear filters. Up to 100 matching rows load all; beyond that `useInfiniteScroll` + `InfiniteScrollFooter` + `useInfiniteScrollAnnouncements`, with "Showing n of m". The numbered pager and the page-size select are retired.
+
+**URL state.** Every change is `replace`; existing names are kept (`q`, `sortBy`, `sortOrder`, `filters`, `group`, `status`); **absent means default** for `status`, `group` and sort; unknown values are removed with `replace`; `page`/`pageSize` are read and dropped; group open state, selection and the Filters sheet are not in the URL.
+
+**Selection.** Row, group (tri-state) and select-all checkboxes; `SelectionActionBar` (sticky bottom, count + Clear selection + at most three non-primary actions, delete via `ConfirmDialog`); only visible rows stay selected when search or filters change; **Esc clears the selection** when focus is inside the list and no popover handled the key (`markEscapeHandled`); focus after a bulk action goes to the next remaining row's title link, else the h1. The list owns **one persistent `role="status"` with `aria-atomic="true"`** (no `aria-live`), always mounted and visually hidden, for result counts, group collapse, selection count and the searching-all text; the action bar passes `announce={false}` so the count is not announced twice.
+
+**ReferenceList search (Project setup).** A search field (`.search` composes `.input`, 44px, focus `--shadow-focus`) appears at 8 or more rows (`REFERENCE_LIST_SEARCH_MIN_ROWS`) and stays while a query is typed; the count is a muted suffix in the h2; no match shows `EmptyState` with a **Clear search** action; reorder (handles, Move up/down) is `aria-disabled` while a query is active, with the reason as the handles' description. No chips, group or sort: the user's order is the order.
+
+**Print.** Header and toolbar are hidden except the h1; the table surface prints with every group open and every child row shown; checkboxes, expand toggles, commands, ⋯, the group checkbox, the caret and the "Showing" line are hidden; `color-scheme: light`; rows `break-inside: avoid`, group heading `break-after: avoid`.
+
+**Tokens and dark mode.** No new tokens. Used: `--color-bg-primary/-secondary`, `--color-primary-bg`, `--color-border`, `--color-border-strong`, `--color-border-focus`, `--color-text-primary/-body/-muted`, `--shadow-focus`, `--shadow-lg`, `--radius-sm/-md/-lg`, `--spacing-*`, `--font-size-xs/sm/base/2xl`, `--touch-target-min`, `--z-raised`, `--transition-fast`. Layer-2 tokens only; `--color-primary-bg` flips to a translucent blue in dark mode. Add the pairs `--color-text-body` on `--color-primary-bg` and `--color-text-muted` on `--color-bg-secondary` to the #2200 contrast test.
+
+**Accessibility summary.** One h1 (with count); a search landmark; chips named "Filter by status"; groups are labelled sections or row groups with an `h2` button; per-row tab order is checkbox, title, chips, status, command, ⋯; every control is 44px below 1024px and at least 24px with a pointer; names start with their visible text; no information by colour alone; reduced motion removes the caret and hover transitions.
+
 ---
 
 ## Dark Mode Implementation Guide
@@ -2050,7 +2086,21 @@ Dated 2026-10-22. Where the implementation differs from the visual spec (comment
 
 Found while specifying (fixed by the new components, not deviations): `SubNav` used `--shadow-focus-subtle` (10% alpha, under 3:1) for its focus ring and `--color-primary` text for the active tab (4.07:1 in dark mode); `ObjectTabs` uses the tab bar plus text-primary instead. The detail pages' click-to-edit `<h1 onClick>` was not keyboard reachable.
 
+### Deviation Log: Object list (#2234)
+
+Dated 2026-10-22. Where the implementation differs from the visual spec (comment on issue #2234), decided by the dev-team-lead and product owner, accepted:
+
+- (L1) Build-only: `ObjectList` ships as a template with no page adopting it; the list pages migrate in P4.6, P5.1 and P5.2.
+- (L2) Group by and Sort use the existing `OverflowMenu` (`choice` entries) instead of a new anchored panel / bottom sheet; the Filters surface keeps the panel / sheet split.
+- (L3) The list's live region keeps `aria-atomic="true"` (the spec said no `aria-atomic`); announcements are single short sentences, so a whole-region read is correct.
+- (L4) The Site diary Filters sheet's **Done** became secondary and **Clear** a text button (it was primary).
+- (L5) Select-all appears in the note row on the card (narrow) layout only and in the table header on the wide layout.
+- (L6) Cards are strictly two lines; `renderSecondary` is table-only and card chips go into the three facts.
+- (L7) Chips wrap or scroll by the **list's** container width, not the viewport.
+- (L8) The Filters count badge stays primary coloured (`.filtersToggleCount`), so the analyzer counts a second primary on pages that show it.
+- (L9) The wide Filters panel has no Done or Clear footer (Esc and outside press close it; Clear filters is in the note row); the footer exists on the bottom sheet only.
+
 ---
 
-_Last updated: Detail template (#2233)
+_Last updated: Object list (#2234)
 _Managed by the `ux-designer` agent_
