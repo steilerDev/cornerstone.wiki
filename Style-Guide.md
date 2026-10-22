@@ -1452,6 +1452,45 @@ Labels come from the union key sets (manual types the canonical type words, auto
 **Accessibility summary.** Select tiles are native checkboxes in a labelled group; the selection count is a polite status; the bulk dialog and the details sheet use the shared dialog focus chain; hidden phone chrome never leaves the tab order; all targets are at least 44px; focus rings are `--shadow-focus` on themed surfaces and `--color-photo-focus-ring` on the dark photo surface.
 ---
 
+### Home (#2230): Needs attention, This week, Pulse and the set-up checklist
+
+**Status**: implemented in #2230 (full spec: comment on issue #2230; deviations in the Deviation Log). New shared components: `AttentionList` / `AttentionRowView` (`components/AttentionList/`, the rows of Needs attention, Tidy up and the catch-up dialog, later the bell) and `StatTile` (`components/StatTile/`). Extended, not forked: `FeedRow` (`variant="object"`), `FeedGroup` (`headingLevel`, `collapse`), `PageLayout` (`maxWidth="column"`, `subtitle`), `FilterChipGroup` (`variant="navigate"`), `Badge` (maps `attentionTier`, `criticalLine`, `budgetVerdict`, `criticalSignal`). Retired: `DashboardPage` and every Dashboard card. Placement `Home › Home › page`.
+
+**Page frame.** `PageLayout maxWidth="column"`: one 880px reading column (`calc(55rem + 2 * var(--spacing-8))`), left aligned, so the h1, the sub-line, the page ⋯ and the sections share one edge. `subtitle` is a muted `--font-size-sm` line (`‹house› · ‹long date›`) in a title column; with a subtitle the page ⋯ stays a compact control beside the title on phones. Sections are `--spacing-6` apart (`--spacing-8` from 768px). The page ⋯ (`OverflowMenu`, accessible name "Page actions") holds Customize… and What moved where (external, new tab, sr-only "(opens in a new tab)"). Order: phone and tablet "Where are you?" and last log, the one-time moved notice, then the set-up card **or** Needs attention · Tidy up · This week · Pulse · Latest from the site, then the footer link. Each section is a `FeedGroup` (`<section aria-labelledby>`, one `h2`, `aria-busy` while loading); a failing section shows `FormError` plus "Try again" and never blanks the page.
+
+**`FeedRow variant="object"`.** A record that needs a look (attention rows, This week items). Row: `--color-bg-secondary`, `--radius-md`, `--spacing-3` padding (`--spacing-4` from 768px), `border-left: 3px solid` `--color-border` (`none`), `--color-danger` (`red`) or `--color-warning` (`amber`). **The border only reinforces: the tier is always a `Badge` with an icon and a word.** Top to bottom: meta line (badges; the key figure at the end, `--font-size-base` semibold tabular-nums, preceded by an sr-only "Amount:"), title line (muted kind word, then the title as the row's **one** link: `--font-size-base` semibold, two-line clamp, `data-row-focus`; a group row has a plain-text title with `tabIndex={-1}`; then muted context: area path, company), sentence (`--font-size-sm`, `--color-text-secondary`), note lines (holds up, waits for, back on), action row (`flex`, wraps, `--spacing-2` gap; full width below 480px) and nested content. The row is not one click target.
+
+**Needs attention.** Heading "Needs attention (n)" (n = the server `count`, never `rows.length`; the same n as the bell). Rows in server order (red, amber, holds up, then date); the first 8, then `btnSecondary` "Show all (n)" / "Show fewer" (`aria-expanded`, `aria-controls`, a persistent `role="status"` announces "Showing all n items"). The section is **never hideable** (capability PLT-049). A catch-up strip (`.noticeStrip`: `--color-bg-secondary`, `1px solid var(--color-border)`, `--radius-md`) "n tasks are late · Review all" opens the catch-up dialog (`Modal` from 768px, full-screen `Sheet` below; one row per late task; the last row leaving moves focus to Close). Empty: `EmptyState` "Nothing needs you right now." Snoozed rows: a muted "n hidden for now" line with a text button, and "Back on ‹date›" plus "Show again" on a shown row. **Focus after a row leaves:** the row now at its place, else the previous, else the section heading; never `<body>`. Actions are at most two inline (`StatusMenu action`, or `btnSecondaryCompact` links) then **Not now** (a text button; hides 7 days; hint through `title` and `aria-describedby`; toast "Hidden for 7 days." with Undo). Status changes go through `useUndoableStatusChange`; Discard goes through `ConfirmDialog` with delete-impact consequences and, when photos are still waiting, one extra lead line.
+
+**Tidy up.** The same rows under `FeedGroup collapse`: the whole heading is one toggle button (`aria-expanded`, `aria-controls`, 44px, caret `▸` rotated 90deg when open, `--transition-fast` only under `prefers-reduced-motion: no-preference`). It is the only collapsible section, mounted only while there is something to tidy, and hideable in Customize. State is stored per account (`home.collapsedSections`).
+
+**Badge maps** (colour only from `useStatusBadgeVariants()`; each badge has an icon and the word):
+
+| Map | Values | Class (`Badge.module.css`) | Tokens |
+| --- | --- | --- | --- |
+| `attentionTier` | `late`, `overdue` | `.attentionRed` | `--color-status-blocked-bg` / `-text` |
+| | `due`, `ready`, `follow_up` | `.attentionAmber` | `--color-warning-badge-bg` / `--color-warning-badge-text` (see the Deviation Log) |
+| | `tidy` | `.attentionTidy` | `--color-status-not-started-bg` / `-text` |
+| `criticalLine` | `on_track` / `warning` / `critical`, `overdue` | `.criticalOnTrack` / `.attentionAmber` / `.attentionRed` | completed pair / amber / blocked pair |
+| `budgetVerdict` | `on_budget`, `over_budget` | `.verdictOnBudget`, `.verdictOverBudget` | success badge pair / blocked pair; "Tight" is never shown |
+| `criticalSignal` | `critical` | `.scheduleCritical` | blocked pair |
+
+**This week.** The critical line (`.noticeStrip`: level badge, "Critical path:" and the task link, area, "must end by ‹date› · n days left" or "should have ended …", "n tasks on the critical path"), then the next 7 days as day groups (`FeedGroup headingLevel={3}`, lighter heading `--font-size-base` with a `1px` `--color-border` rule; "Today" and "Tomorrow" carry the date as detail), items as `FeedRow variant="object" severity="none"` (kind badge, schedule and critical chips, amount, title link, area, company, "Waits for ‹task›"). Anything already in Needs attention is dropped. A `btnSecondary` "Next 14 days" disclosure opens the following days (session state); "Open schedule ›" is a text link in the same footer row (stacked on phones).
+
+**`StatTile` and Pulse.** `StatTile`: the whole tile is one `NavAnchor` (`--color-bg-secondary`, `1px solid var(--color-border)`, `--radius-md`, `--spacing-4` padding; hover `--color-border-strong` plus `--shadow-sm` under `(hover: hover)`; focus `--color-border-focus` plus `--shadow-focus`), with an `h3` label (`--font-size-sm`, `--color-text-secondary`, trailing aria-hidden ›), a figure (`--font-size-3xl` bold tabular-nums; `--font-size-2xl` below 480px; `figureSize="medium"` is `--font-size-xl`) and a detail line (`--font-size-sm`, `--color-text-muted`). Its accessible name is its text; a non-text figure (the en dash) is `role="img"` with `figureLabel`. Pulse is a `<ul>` of three tiles, **3 columns from 640px, 1 below**: Left to spend (figure, verdict `Badge`, "Range ‹from› to ‹to›" with signs in the text; without a funding source and a cost: en dash "No figure yet" and the setup hint), Still to pay (figure, "n open invoices"), Progress ("n of m tasks done", "n in progress" and a decorative bar: `--spacing-2` high, track `--color-bg-tertiary`, fill `--color-primary` through `currentcolor`, 4.70:1 light and 4.07:1 dark, `aria-hidden`).
+
+**Where are you? (below 1024px).** Small `h2` plus `FilterChipGroup variant="navigate" layout="scroll"`: up to 5 recently photographed areas and "Other area", each a **link** chip (no `aria-pressed`; 44px; `max-width: 14rem`, ellipsis, full path in `title`) to `quickLogHref('photo', …)`, then the last log as a 44px link. The chip's accessible name is its visible path (the repo rule is that a name starts with its visible text), inside a group named by the heading.
+
+**Set up your build.** Shown instead of the sections until the basics exist or the user skips. `FeedGroup` with "(n of m done)" and an `<ol>`: each step a `--color-bg-secondary` card, a 24px glyph (done: `--color-success` fill with a check in `--color-bg-primary`; to do: `1px solid var(--color-border-strong)`; unknown: dashed), an sr-only prefix ("Done:", "To do:", "Not checked:"), the step as a 44px link or button (semibold, trailing ›), a muted purpose line. "Couldn't check" plus "Try again" for an unreadable step. Footer: `btnSecondaryCompact` "Skip setup" and a muted hint.
+
+**Customize and the moved notice.** Customize: `Modal` from 768px, bottom `Sheet` below; a `<fieldset>` with `<legend>` and one native checkbox row per hideable section (44px rows, `accent-color: var(--color-primary)`), changes save at once and a persistent `role="status"` announces "Pulse hidden"; the footer holds the one `btnPrimary`, "Done". The one-time moved notice is `bannerInfo` with a neutral dismiss button (44px) and a link to the help page.
+
+**Toasts above dialogs.** `--z-toast` (1200) puts the Toast region above every dialog layer and popover, and `useFocusTrap` adds the toast region's buttons (`[data-toast-container]`) to the topmost dialog's Tab cycle, so Undo can be reached and clicked without closing the dialog.
+
+**Accessibility summary.** Section headings carry their counts; tier and critical level are text plus icon; amounts read "Amount: ‹figure›"; the row link is the title; actions are real buttons and links of 44px; one persistent `role="status"` (never also `aria-live`) per list or dialog; no horizontal scroll at 320px (sentences wrap, paths ellipsise). Dark mode: semantic tokens only.
+
+---
+
 ## Dark Mode Implementation Guide
 
 ### How the 3-Layer System Works
@@ -1930,6 +1969,20 @@ Dated 2026-10-19. Where the implementation differs from the visual spec (comment
 - (D6) The phone viewer hides the shell bars by not rendering them (`useImmersiveShell`), not with a `data-layout` value: a CSS-only switch would leave `html[data-shell-bar]` and the bar padding in place. The viewer's own chrome is hidden with `opacity` and `pointer-events` so focus can reveal it.
 - (D7) `AreaLink` links to the Areas index (`routeUrl('areas')`) until route `area` is served (P5.7), with a marker comment; the spec's `isRouteServed('area')` switch was dropped because the interim pattern elsewhere is the marker comment.
 
+### Deviation Log: Home (#2230)
+
+Dated 2026-10-22. Where the implementation differs from the visual spec (comment on issue #2230), all accepted:
+
+- (H1) The attention row variant is `FeedRow variant="object"` (renamed from `attention`) because This week items use it too.
+- (H2) Needs attention is not hideable (capability PLT-049); only Tidy up collapses, and Customize says so.
+- (H3) The "Holds up" term hint is not built: the line is a plain fact. Not now keeps its hint (`title` plus `aria-describedby`) and is followed by the Undo toast.
+- (H4) The Discard confirmation lead is the delete-impact consequences plus one line for photos still waiting to upload.
+- (H5) Money wording follows the pattern baseline: "Add your first funding source" and "n open invoices" (the Still to pay tile links to the open invoices).
+- (H6) The Pulse progress fill is `color: var(--color-primary)` with `background-color: currentcolor`: same colour, and it stays visible in forced-colors mode.
+- (H7) Links whose final home is not built yet are interim and carry marker comments (Left to spend without a source, Still to pay, Reschedule).
+- (H8) Where-chip accessible names are the visible area path, not "Log in ‹path›": the repo rule is that an accessible name starts with its visible text.
+- (H9) Round-1 review requirements (verify in the PR): the set-up success glyph uses `--color-bg-primary` (white on emerald-400 was 1.92:1 in dark mode); the amber attention badge uses a new `--color-warning-badge-text` (orange-700 on the row fill was 4.42:1); the text-button recipe is one shared `.btnText`; the moved-notice dismiss is neutral, not danger red; an unreadable set-up step is announced "Not checked:", not "To do:".
+
 ### Deviation Log: RapidCamera (#2227)
 
 Dated 2026-10-19. Where the implementation differs from the visual spec (comment on issue #2227), accepted:
@@ -1939,5 +1992,5 @@ Dated 2026-10-19. Where the implementation differs from the visual spec (comment
 
 ---
 
-_Last updated: RapidCamera (#2227)
+_Last updated: Home (#2230)
 _Managed by the `ux-designer` agent_
