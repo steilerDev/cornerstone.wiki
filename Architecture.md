@@ -1590,6 +1590,13 @@ layout, so #2233 tests only the structural rules).
   the Paperless status, the links, the open state and the picker view, so the state (and an Undo after
   the sheet closed) survives closing. It returns `mode`, `count`, `open`, `triggerRef`, the strip `fact`
   and the `panel` node, which the page renders once.
+  - **Shared Paperless status** (`client/src/lib/paperlessStatusCache.ts`, PR #2330 review): the hook
+    reads the status through `getSharedPaperlessStatus(force?)`, not `getPaperlessStatus()`, because one
+    page can host many panels (a "Documents (n)" button per Funding sources / Grants row) and the
+    server's status endpoint calls Paperless-ngx. Concurrent callers share one in-flight request; a
+    successful answer is reused for `PAPERLESS_STATUS_TTL_MS` (10 s); a failure is never cached. "Try
+    again" passes `force` to skip the cache. `resetPaperlessStatusCache()` clears it (tests). Other
+    Paperless-gated surfaces that can appear many times on one page use the same helper.
   - **Modes**: `pending` (status loading, or Paperless off while the links load: no trigger and
     `fact: null`, so the strip shows no Documents fact rather than "Not set", and `open()` does
     nothing); `full` (configured and
