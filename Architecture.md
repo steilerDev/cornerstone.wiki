@@ -1469,8 +1469,11 @@ attention count come from **one** server computation (HTTP surface:
   "holds up" count. The task page (story 5.2) and the Reschedule preview (story 5.3, contract 3) call it;
   no surface counts its own.
 - **Critical line.** The former Critical Path card's rule (earliest-ending unfinished task on
-  `projection.criticalPath`; levels overdue / critical < 7 / warning ≤ 14 / on track) moves to the
-  server, so Home and the schedule give the same answer.
+  `projection.criticalPath`, ties going to the first in stored order, `ORDER BY rowid`; levels overdue /
+  critical < 7 / warning ≤ 14 / on track) moves to the server, so Home and the schedule give the same
+  answer.
+- **Deliveries are date-based.** N10 derives late (expected delivery = target ?? earliest, before today)
+  and due (target or earliest within 7 days) from the dates; it never reads the stored `is_late` flag.
 - **Money figures from the money service only.** Open payments (N4–N6) come from `listOpenPayments`
   (`computeOpenPaymentItems`, the per-due-date split of Still to pay), Ready to submit (N8) and
   over-allocation (S1) from `MoneySummary.sources[]`, Not yet split (H2) from
@@ -1820,3 +1823,4 @@ in place.
 | 2026-10-19 | Key Architectural Patterns (new "Money service" subsection); UX Restructure (ADR-039 row) | #2228 (story 3.1). The page had no section on where money figures come from; ADR-039 was listed as planned only, and five grant computations lived in four services. | New subsection: engine/service split, one engine call per request, integer cents, largest-remainder pro rata, scenario naming, the shared helpers (Ready to submit = `getDrawDownSet`, Still to pay = `computeOpenAmounts`), and the rule that a new money figure is added to the money service, never computed in a route or another service. ADR-039 row marked server-implemented. |
 | 2026-10-20 | Key Architectural Patterns › Money service (Shared helpers bullet) | #2228 review round 2: the bullet said `getSourceReport` shares `combineSourceContributions`; it shares that function's parts (merge, per-invoice rounding, total) plus the Rail A filter and Rail B loader. | Bullet names the shared parts. No behaviour change. |
 | 2026-10-20 | Key Architectural Patterns › new Attention service section; Money service (per-record figures bullet) | #2229 (story 3.2). The page had no attention service, and the Money service section listed no per-record "not yet split" or per-due-date open payments, which the attention rules need. ADR-040 §1 said system events appear "when actionable, as one attention row". | New section: modules (`attentionService` reads; pure `attentionRules`, `holdsUp`, `attentionLinks`), one projection and one money run per request, contract 4's `isLate` as the one Late definition, `computeHoldsUp` as the one holds-up definition that stories 5.2 and 5.3 must call, the critical-line rule (the former Critical Path card), no UI words from the server, links as route ids with the interim targets kept in `attentionLinkOf`, facts not blame, and system events never as rows (ADR-040 Deviation Log). Money service bullet lists `notYetSplitByInvoice` and `listOpenPayments`. Documented as built. |
+| 2026-10-22 | Key Architectural Patterns › Attention service (Critical line; new Deliveries bullet) | #2229 changed after the 2026-10-20 pass: the critical line's tie-break is the first task in stored order (`ORDER BY rowid`), as in the former card, not id ascending as implied; N10 became date-based and no longer reads `household_items.is_late`. | Critical-line bullet names the tie-break; new bullet states N10 is derived from delivery dates. Contract 1 has the detail. Documented as built. |
