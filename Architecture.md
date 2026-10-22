@@ -1349,8 +1349,8 @@ places ("Go to") through NavConfig and the glossary, client-side.
   `useKeyboardShortcuts` is not used for ⌘K because it ignores modified keys and editable targets.
 - **`/` and `data-page-search`**: the shell registers `/` once, as a **fallback** shortcut
   (`useKeyboardShortcuts(…, { fallback: true })`). It focuses and selects the page's own list field (the
-  visible element marked `data-page-search`: the `DataTable` toolbar field and the Site diary search
-  field), and
+  visible element marked `data-page-search`: the `DataTable` toolbar field, the `ObjectList` toolbar
+  field and the Site diary search field), and
   opens the search when there is none. A page marks at most one field `data-page-search`, and pages no
   longer register `/` themselves. `WorkItemsPage` and `MilestonesPage` build their `?` help from
   `useShortcutRegistry()?.snapshot()`, so the shell's `/` and `n` rows stay listed.
@@ -1626,6 +1626,142 @@ layout, so #2233 tests only the structural rules).
 - **Retired**: `SubNav` (no consumers; `ObjectTabs` is the tab component) and `EditableField` (the report
   editor keeps its edited dot, counter and reset-to-generated behaviour in a module-private `OverrideField`
   inside `ReportContentEditor.tsx`, with the same DOM and selectors).
+
+#### Object list (#2234, EPIC-21)
+
+One shared template for the five object lists: Tasks, Purchases, Invoices (offers and invoices in one
+list), Milestones and Companies (visual spec: Style Guide › Object list). #2234 builds it, proves it at
+component level and adopts two of its parts (`ObjectListFiltersPanel` in the Site diary, the
+`ReferenceList` search on Settings › Project setup). The list pages adopt the template in their own
+stories (Invoices P4.6 #2238, Tasks P5.1 #2245, Purchases / Companies / Milestones P5.2 #2246); each
+retires `DataTable` on its page, drops `page` / `pageSize` from its route's `carries` (`routeMap.ts` and
+`routemap.json` together) and asserts the browser-level behaviour. Site diary, Areas, Photos and
+Financing keep their own grammar.
+
+- **Parts** (`client/src/components/ObjectList/`, barrel `index.ts`): `ObjectList` (the template, the one
+  counted shared component), `useObjectList` (URL state + data controller), `ObjectListHeader` (h1 with
+  count, **exactly one primary** "New ‹object›" through one literal `className={styles.primary}`, and a
+  page ⋯ with the host's `menuItems`, then Columns… on the table layout, then Print), `ObjectListToolbar`
+  (`role="search"`: search + `SearchEverywhereRow`, chips, Filters, Group by, Sort, note row),
+  `ObjectListGroup`, `ObjectListRow`, `ObjectListColumnsDialog` (`Modal` around `ColumnSettingsList`),
+  `ObjectListFiltersPanel`, and the pure helpers `objectListUrl.ts`, `grouping.ts`, `groupOpenState.ts`
+  and `searchingAllNote.ts`. Group by and Sort are `OverflowMenu` `choice` groups (`menuitemradio`); an
+  unavailable option is `ariaDisabled` with its reason as `description`. The host supplies everything
+  page-specific through props: `fetchPage`, `title(item)` (`{ text, to, isUserText? }`),
+  `renderSecondary` (area and company chips), `columns`, `renderStatus`, `renderCommand` (table only,
+  never primary), `rowMenu`, exactly three `facts` for the two-line card row, `expandable` child rows,
+  `bulkActions` (children of `SelectionActionBar`, at most 3, never primary; omitted = no checkboxes),
+  `summary` (footer sum row), `searchingAll` and `scopeTotal`. The template owns no page data.
+- **Two surfaces, one mount.** The table and the two-line card list are both mounted and switch on the
+  **list's own width** (`container-type: inline-size`, `@container (max-width: 47.999rem)`, the first
+  container query in the codebase), not the viewport. Every row test id goes through
+  `dataTableTestId(prefix, key, surface)` (DataTable dual mount, above). `useContainerWide` (a
+  `ResizeObserver`; `true` when it is missing) only decides whether ⋯ offers Columns… and which surface
+  receives focus.
+- **Title link.** The row title is a `NavAnchor` (real `href`, origin state for "Back to ‹list›", **no
+  `target` attribute**) stretched over the row with `::after`; checkbox, chips, status, command, ⋯ and the
+  expand toggle sit above it (`--z-raised`). Middle-click, Ctrl/⌘-click and "Open in new tab" work.
+- **URL state** (`objectListUrl.ts`, `useObjectList`). Params: `q`, the chip param (`status` unless
+  configured otherwise, e.g. Companies' trade), `group`, `sortBy` + `sortOrder`, and the configured filter
+  params, written verbatim (existing serialisations keep working). Rules:
+  - every write is `setSearchParams(…, { replace: true })` and keeps the params it does not own
+    (`create`, `trades`, `payment`, …);
+  - **absent = default**: no chip param = the list's starting chip (or All), no `group` = the default
+    group option, no `sortBy` = the default sort; a group or sort equal to its default is removed, but a
+    pressed chip is always written explicitly (the starting chip and `all` included);
+  - **unknown values are removed** once with a `replace` navigation (a chip, group, sort key or order
+    outside the config); `page` and `pageSize` are **ignored and dropped**, so old bookmarks still open;
+  - Clear filters removes `q`, the chip param and every filter param in one write and keeps sort and
+    group, so the chip returns to the list's starting chip (WRK-009);
+  - search is a local draft with a 300 ms debounce, Enter flushes, and the URL syncs back into the draft
+    only when no commit is pending (the `DataTable` recipe; React Router transitions otherwise drop
+    keystrokes). The field carries `data-page-search` (Command search › `/`).
+- **Loading.** The page size is fixed at **100** (`OBJECT_LIST_PAGE_SIZE`, the API maximum of every list
+  endpoint): the first batch is every row up to 100, then `useInfiniteScroll` loads 100 per batch.
+  "Showing n of m" and `InfiniteScrollFooter` (Load more / Retry) appear only when `totalItems > 100`.
+  State derived from a batch (`totalItems`, `groupCounts`, `meta`) is set only in `onPageApplied`
+  (epoch-safe) and keeps its last value across a reset until the next batch applies. `updateItem`
+  patches a row locally; `removeItem` removes locally, or **reloads from page 1 while rows remain on the
+  server** (offset paging would otherwise skip a row); `refresh` reloads (e.g. after Undo).
+- **Heading count** (`PageTitle` `suffix`, inside the h1 after the title or the view-menu button, so the
+  button's name stays the plain title): `Tasks (47)`; `Tasks (12 of 47)` while a search or filter is
+  active and the host passes `scopeTotal` (the unfiltered total of the current chip scope); no count
+  while the first batch loads. A chip on its own, the starting one included, is not a filter.
+  `useDocumentTitle` gets the plain plural name, never the count.
+- **Searching all.** Only a list with a starting chip has it (Invoices: To pay). A non-empty `q` with no
+  explicit chip searches every chip (`ObjectListQuery.searchingAll`, `chip: 'all'`), no chip is pressed,
+  and the note row reads "Searching all · n more in ‹Chip›" (two chips: "in Offers and Paid"; three or
+  more: "in other statuses"; n = 0: "Searching all"). Pressing a chip writes it and ends the mode. The
+  numbers come from `GET /api/invoices` `chipCounts` (API Contract); no other list endpoint returns
+  facet counts.
+- **Grouping.** An `ObjectListGroupOption` maps a row to `{ key, label, badge?, done? }`; groups follow
+  `order`, then A–Z by label. **Client grouping needs the whole set**: when `totalItems > 100` a client
+  option is `aria-disabled` with "Grouping needs all rows. Narrow the list to 100 or fewer." and the list
+  renders ungrouped with that reason in the note row. A partial grouping with wrong counts is never
+  rendered. **Server option contract** (`server: true`; only Tasks' Time window, built in P5.1): the
+  host sends the group (`ObjectListQuery.serverGroup`), and the endpoint returns rows ordered by group,
+  then by the sort key, plus `groupCounts` (key → rows matching the query), so the option works at any
+  size and a group header reads "(loaded of count)" until its rows are loaded. P5.1 feasibility:
+  `listWorkItems` already loads every filtered row with the schedule projection before slicing the page,
+  so the buckets (Late via contract 4 `isLate`, This week, Next 2 weeks, Later, Done) and their counts
+  are one O(n) pass over the same rows. **Open state**: a `done` group starts collapsed while another
+  non-empty group exists (open when it is the only one); toggles are kept per list and group option in
+  `sessionStorage` (`objectList:${listKey}:${group}`), restored on Back, never stored per user.
+- **Selection** (only with `bulkActions`): keys of loaded rows. Header and group checkboxes
+  (`TriStateCheckbox hideLabel`) cover the loaded rows they contain, collapsed groups included, and the
+  selection is pruned when rows leave. `SelectionActionBar` (`announce={false}`) shows "n selected", or
+  "n selected, r more not loaded" while `hasMore`. **Esc** clears the selection when the event target is
+  inside the list and the key was not already handled (`isEscapeHandled`; portaled menus bubble through
+  the React tree, hence the `contains` check), then marks it handled. Ctrl/⌘+A is not taken.
+- **Focus never drops to `<body>`**: a group toggle keeps focus; when the focused row leaves (bulk action,
+  removal, a status change out of the chip) focus moves to the title link at the same index on the
+  visible surface (else the previous row), else the h1; Retry after a failed first load focuses the h1;
+  Clear filters focuses the search field.
+- **Announcements.** One always-mounted `role="status" aria-atomic="true"` region per list (the ref
+  returned by `useInfiniteScrollAnnouncements`); `useListAnnouncer` writes it imperatively (clear, then
+  set on the next animation frame) for the result count after a settled load, batch and end-of-list
+  messages, the selection count, group expanded/collapsed and the searching-all note.
+- **Columns.** ⋯ › Columns… (table layout only) opens a `Modal` with `ColumnSettingsList` (show/hide,
+  reorder, reset; PLT-115), persisted per user by `useColumnPreferences(listKey, columns)` under
+  `table.${listKey}.columns`, the key the page's `DataTable` used, so saved preferences carry over.
+  Title, status, command and ⋯ are not columns.
+- **Print** (PLT-016): the table surface at any width, all groups and child rows expanded; toolbar, note
+  row, checkboxes, command and ⋯ cells, selection bar, footer and status region hidden.
+- **Pattern baseline: no DataTable imports.** The analyzer follows `import type` too, and the closure of
+  `DataTable.tsx` carries 5 primary buttons and 1 search field. Nothing under `ObjectList/` imports, even
+  type-only, `DataTable.tsx`, `DataTableHeader.tsx`, `DataTableColumnSettings.tsx`,
+  `DataTableFilterPopover.tsx` or `DataTable/filters/*`; allowed are `DataTable/dataTableTestId.ts` and
+  `DataTable/ColumnSettingsList.tsx` (extracted from `DataTableColumnSettings` in #2234, no `DataTable`
+  import). `useColumnPreferences` takes `readonly ColumnPreferenceColumn[]` (`{ key, defaultVisible? }`)
+  instead of `ColumnDef`. Filter field renderers come from the host (`ObjectListFilterDef.render`), so
+  pickers such as `DateRangePicker` stay out of the template's closure. Target closure of
+  `ObjectList.tsx`: 1 primary, 1 search field, 0 destinations.
+- **`ObjectListFiltersPanel`** is the one Filters surface: a button with the active count
+  (`aria-haspopup="dialog"`, "Filters, n active"), an `AnchoredPanel` with a focus trap from 768 px and a
+  bottom `Sheet` below with Clear (`btnText`) and Done (`btnSecondary`); the first field is focused on
+  open; no primary. The Site diary's `DiaryFilters` renders its content inside it since #2234, keeping its
+  `diary-filters-*` ids. No second Filters implementation.
+- **`ReferenceList` search** (AC9; Settings › Project setup › cost categories, purchase categories, photo
+  orientations): a search field appears from **8 rows** (`REFERENCE_LIST_SEARCH_MIN_ROWS`, and stays
+  while a query is typed) and matches name and description through `foldSearchText`. It is local state,
+  not URL state, and carries **no** `data-page-search` (three lists share the page). The h2 shows the row
+  count. While searching, reorder is off (handles `aria-disabled` with "Clear the search to reorder." as
+  their description, Move up / Move down `ariaDisabled`), so a filtered order is never saved; no match
+  shows `EmptyState` "No ‹items› match." with Clear search; the match count is announced 500 ms after the
+  last keystroke.
+- **Per-list defaults** (PO ruling on #2234; the binding input of the adopter stories):
+
+  | List | Group by (default) | Other Group by options | Status chips | Starting chip |
+  | --- | --- | --- | --- | --- |
+  | Tasks | Time window: Late, This week, Next 2 weeks, Later, Done (Late first, Done collapsed); `server: true` | None, Status, Area, Company | Not started · In progress · Done | none |
+  | Purchases | None | Status, Area, Company | Planned · Ordered · Delivery scheduled · Delivered | none |
+  | Invoices | None | Status, Company | To pay · Offers · Paid · Submitted, plus All | To pay (oldest first, overdue first, as MNY-055) |
+  | Milestones | None | Status | Upcoming · Reached | none |
+  | Companies | None (flat A–Z) | Trade | trade chips (no status) | none |
+
+  Chip words are glossary status words, used verbatim. Every list header has one primary ("New ‹object›")
+  plus ⋯; Companies' Trades moves from its header into ⋯ › Trades (`?trades=1`, 2 clicks) when P5.2
+  puts Companies on the template.
 
 ### Undo snapshots and delete impact (#2209)
 
@@ -2217,3 +2353,4 @@ in place.
 | 2026-10-22 | Key Architectural Patterns › new Figure consistency section; Money service (Shared helpers); Attention service (One holds-up definition); Home (Interim targets) | #2232 (story 3.5). The page had no rule for keeping figures equal across screens beyond the server consistency test. The Money service section did not mention that the Invoices `summary.claimable` was a separate Ready-to-submit computation, the Attention section named only future callers of `computeHoldsUp` while the Schedule tooltips counted their own "Holds up", and Home's Left to spend link led to a page that showed a different figure under its former name. | New section: the closed `FigureKind` list, the `data-figure` marker rule, the server and rendered consistency tests, the guard test, and the contract that later surfaces register themselves (AC3). Money service: `getReadyToSubmit(db)` feeds `summary.claimable` too. Attention: the timeline is a caller. Home: the link target now shows the same figure (interim row). |
 | 2026-10-22 | Internationalization (new user-content language paragraph); Frontend Conventions › Sidebar from NavConfig (No tab rows), App shell and top bar (`Sheet`), Grammar foundations (StatusMenu `className`, unlink with Undo), new Detail template subsection; Undo snapshots | #2233 (P4.1). The No tab rows bullet said `SubNav` stays, without consumers, until the `ObjectTabs` story extends it and relaxes the guard. #2233 deleted `SubNav` instead: `ObjectTabs` is a new ARIA tabs component, and keeping both would be a parallel implementation. The page had no rule for the language of user-typed text, and `Sheet` had no side variant. | Decision change: `SubNav` and `EditableField` deleted; the guard now flags any `SubNav` import. Documented the five template components (the one-primary rule and `PrimaryControl`, the fact kinds, the `?tab=` rules with the first tab as the no-param state, `SectionCard` + `SectionCardScope`, `useDocumentsPanel` and the interim `DocumentsPanelButton`), the print rules, `Sheet variant="side"` and `focusTitleOnOpen`, StatusMenu `className`, the `useUserText` rule and the document-link Undo snapshot. Source of truth: `client/src/components/{ObjectHeader,SummaryStrip,ObjectTabs,SectionCard,DocumentsPanel}/`, `client/src/components/Modal/Sheet.tsx`, `client/src/hooks/useUserText.ts`. |
 | 2026-10-22 | Frontend Conventions › Detail template (`DocumentsPanel`) | PR #2330 architect review. The section gave `useDocumentsPanel` an `options?` argument and said a pending panel has a fact with an empty value. The shipped hook takes `(entityType, entityId)` (the row name goes to `DocumentsPanelButton`'s `contextName`), returns `fact: null` while pending, and ignores `open()` until the mode is resolved. | Wiki outdated, corrected to the code. Source of truth: `client/src/components/DocumentsPanel/useDocumentsPanel.tsx`. |
+| 2026-10-22 | Frontend Conventions › new Object list section; Command search (`data-page-search` fields) | #2234 (P4.2). The page had no list template: each list page composed `DataTable` with numbered pages and a page-size select, its own chips and its own Filters surface. | New Object list section: parts, the two surfaces switched by a container query, URL-state rules (replace, absent = default, unknown values removed, `page`/`pageSize` dropped), load-all up to 100 then infinite scroll, the heading count, searching all (with `GET /api/invoices` `chipCounts`), the grouping rule (client grouping off above 100 rows; the `server: true` contract for Tasks' Time window, P5.1), selection, Esc, focus and announcement rules, the no-DataTable-imports baseline rule, `ObjectListFiltersPanel` (adopted by the Site diary), the `ReferenceList` search from 8 rows, and the PO's per-list defaults for the adopter stories (P4.6, P5.1, P5.2). The `/` paragraph lists the `ObjectList` field. |

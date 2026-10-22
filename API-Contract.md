@@ -4758,7 +4758,7 @@ Returns a paginated list of all invoices across all vendors. Supports filtering 
 | `page`        | integer                                                       | `1`     | >= 1        | Page number (1-indexed)                                                                                                                            |
 | `pageSize`    | integer                                                       | `25`    | 1-100       | Items per page                                                                                                                                     |
 | `q`           | string                                                        | --      | Max 200     | Search in invoice number, company (vendor) name, or description (case-insensitive)                                                                                                      |
-| `status`      | `pending` \| `paid` \| `claimed`                              | --      | --          | Filter by invoice status                                                                                                                           |
+| `status`      | `pending` \| `paid` \| `claimed` \| `quotation`              | --      | --          | Filter by invoice status (`quotation` = offers)                                                                                                    |
 | `vendorId`    | string                                                        | --      | --          | Filter by vendor UUID                                                                                                                              |
 | `amountMin`   | number                                                        | --      | --          | Filter: minimum invoice amount (inclusive)                                                                                                         |
 | `amountMax`   | number                                                        | --      | --          | Filter: maximum invoice amount (inclusive)                                                                                                         |
@@ -4826,12 +4826,42 @@ Returns a paginated list of all invoices across all vendors. Supports filtering 
   },
   "filterMeta": {
     "amount": { "min": 150.0, "max": 25000.0 }
+  },
+  "chipCounts": {
+    "matching": { "toPay": 3, "offers": 2, "paid": 9, "submitted": 1, "all": 14 },
+    "outsideToPay": { "offers": 1, "paid": 9, "submitted": 1, "all": 11 },
+    "totals": { "toPay": 5, "offers": 4, "paid": 30, "submitted": 7, "all": 44 }
   }
 }
 ```
 
 **Notes:**
 
+- **`chipCounts` (#2234, EPIC-21 P4.2):** row counts for the Invoices list's status chips, always
+  present (additive; no opt-in parameter). Shared type `InvoiceChipCounts` (`shared/src/types/invoice.ts`,
+  chip tuple `INVOICE_LIST_CHIPS = ['toPay', 'offers', 'paid', 'submitted']`; `all` is added to every
+  tally). The chips **overlap**, so they are not a `GROUP BY status`: an offer with a pending progress
+  payment counts in both `offers` and `toPay`, and so does a paid invoice with a pending refund.
+
+  | Chip        | Predicate on an `invoices` row                                                                                    |
+  | ----------- | ----------------------------------------------------------------------------------------------------------------- |
+  | `toPay`     | the `openOnly` predicate: `status = 'pending'` OR at least one `invoice_deposits` row with `status = 'pending'` |
+  | `offers`    | `status = 'quotation'`                                                                                            |
+  | `paid`      | `status = 'paid'`                                                                                                 |
+  | `submitted` | `status = 'claimed'`                                                                                              |
+  | `all`       | every row                                                                                                         |
+
+  - `matching`: counts over the rows that match **every list condition except `status` and `openOnly`**
+    (`q`, `vendorId`, `dateFrom`/`dateTo`, `dueDateFrom`/`dueDateTo`, `amountMin`/`amountMax`). So
+    `status=paid` does not change `chipCounts`.
+  - `outsideToPay`: of `matching`, the rows **not** in `toPay`, per chip (`offers`, `paid`, `submitted`,
+    `all`). It feeds the list note "Searching all · n more in ‹Chip›" (a search with no explicit chip on
+    a list whose starting chip is To pay; wiki Architecture › Object list).
+  - `totals`: the same tally over **all** invoices with no condition: the `m` of the heading
+    "Invoices (n of m)" (`totals[chip]` for the current chip, `totals.all` while searching all).
+  - The `toPay` predicate is one server function shared with the `openOnly` filter, so the two cannot
+    drift. Each tally is one aggregate pass (`COUNT(*)` plus `SUM(CASE …)`) over `invoices ⋈ vendors`;
+    all inputs are bound parameters.
 - The `summary` field is always the **global** unfiltered summary across all invoices, regardless of the current filter or search parameters. This provides consistent dashboard-level totals. This also applies to `summary.openPayable` and `summary.refundsDue` (Story #2046) — they do not change when `openOnly` or any other filter is applied.
 - **`summary.claimable` is Ready to submit (#2232):** the money service's `getReadyToSubmit(db)`, i.e. `{ count: money.readyToSubmit.count, totalAmount: money.readyToSubmit.amount }` of `GET /api/budget/overview` (EPIC-21 contract 2, rule 9): the bank report's draw-down set over `bank_loan` / `credit_line` sources, `count` = distinct invoices. Own-funds and unfunded invoices never count. Global, like the rest of `summary`. `summary.quotationCoveredByDeposits` is unchanged (`computeQuotationCoveredByDeposits`).
 - `summary.overdue` includes pending invoices with a `dueDate` before today (local time). This is a subset of `summary.pending` and helps highlight invoices requiring immediate attention.
@@ -14134,3 +14164,4 @@ in place.
 | 2026-10-22 | `GET /api/timeline` (query parameters, example, `TimelineResponse`, new `TimelineHoldsUp`, errors, Notes); EPIC-21 contract 1 (Holds up, callers) | #2232 (story 3.5, consistency test). The Schedule and Calendar tooltips labelled a client count of **direct** successors (finished ones included, milestone gates excluded; the milestone tooltip counted the tasks requiring it directly) "Holds up", while Home's attention rows show `computeHoldsUp` under the same words. The timeline response carried no holds-up figure, so the client had nothing else to show. | `GET /api/timeline` now returns `holdsUp` (`TimelineHoldsUp`: per work item and milestone, from `computeHoldsUp` on the request's one graph, `today` and projection); the tooltips read it. Contract 1 lists the timeline as a caller of the one definition. Optional in the shared type only for older test mocks. Also corrected while verifying: the section documented `from` / `to` / `milestoneId` query parameters, their filtering rules and a 400 `VALIDATION_ERROR`, but the route (`routes/timeline.ts`) takes no query parameters and `getTimeline(db)` always returns the whole timeline; the parameters, filter notes and the 400 row are removed. |
 | 2026-10-22 | `GET /api/invoices` (`summary.claimable` note); EPIC-21 contract 2 (rule 9, project `readyToSubmit`) | #2232 (story 3.5). `summary.claimable` (the Invoices "Ready to submit" card) came from `aggregateClaimableBreakdown`: the residual of **every** pending or paid invoice except discretionary deposits, a second definition of Ready to submit next to the money service's draw-down set over `bank_loan` / `credit_line` sources (ADR-039 §5). Any pending invoice funded by own funds, or by nothing, made the Invoices card differ from Home's "ready to submit" rows. The page never said where the field came from. | `summary.claimable` = `getReadyToSubmit(db)`, the extracted money-service function that also feeds `money.readyToSubmit` and `sources[].readyToSubmit`. `aggregateClaimableBreakdown` lost its claimable half and is now `computeQuotationCoveredByDeposits` (unchanged quotation coverage). Field names and shape unchanged. |
 | 2026-10-22 | `DELETE /api/document-links/:id`; EPIC-21 contract 11 (new Document link snapshots, `UNDO_SUBJECT_TYPES`, Delete snapshots intro, overview row 11); EPIC-08 Overview | #2233 (P4.1, PO ruling 6). The Documents panel's Unlink applies at once with an Undo toast (JRN-083), but `DELETE /api/document-links/:id` answered `204` with nothing to restore. The EPIC-08 overview also still listed only three linkable record types, although funding sources and grants have been linkable for a long time, and the delete listed no `401`. | Decision change: the delete answers `200 { undo }` (`DeleteDocumentLinkResponse`) through the restore snapshot kind of #2218; `UNDO_SUBJECT_TYPES` gains `document_link`. Restore re-inserts the row with its original id, type and creation time, nulls a deleted author, and answers `409` when the record is gone, the document was re-linked, or the id is taken. Cascade deletes issue no token. Overview corrected to all five types and the shared `DOCUMENT_LINK_ENTITY_TYPES` tuple; `401` row added. Source of truth: `shared/src/types/document.ts`, `server/src/routes/documentLinks.ts`, `server/src/services/documentLinkService.ts`. |
+| 2026-10-22 | `GET /api/invoices` (`status` query row, example, new `chipCounts` note) | #2234 (P4.2, Object list). The `status` row listed only `pending` · `paid` · `claimed`, but the route's query schema (`routes/standaloneInvoices.ts`) has long accepted `quotation` as well. The response had no per-chip counts, so the Invoices list could not show "Searching all · n more in ‹Chip›" or "Invoices (n of m)". | `status` row corrected to include `quotation` (wiki was behind; no code change for it). Decision change: the response gains `chipCounts` (`matching`, `outsideToPay`, `totals`; shared type `InvoiceChipCounts`), always present, with the chip predicates table; `toPay` reuses the one `openOnly` predicate. Source of truth: `shared/src/types/invoice.ts`, `server/src/services/invoiceService.ts` (`openItemCondition`, `countInvoiceChips`). |
