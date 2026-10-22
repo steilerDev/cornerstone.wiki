@@ -644,12 +644,25 @@ hard-codes a parent, a section name or a path.
   `useLocation().key` without a provider): opening or closing a dialog route changes the real location
   but not the display location, and the page behind must re-assert its title when the dialog closes
   (see Dialog routes).
-- **Title options**: `useDocumentTitle(pageTitle, { section?, house? })`, both default `true`.
+- **Title options**: `useDocumentTitle(pageTitle, { section?, house?, overlay?, prefix? })`; `section`
+  and `house` default `true`, `overlay` defaults to `false`, `prefix` to none.
   `section: false` drops the section segment (No access renders at an admin route, but its title is
   "No access · ‹house›"). `house: false` uses the product name `Cornerstone` instead of the house name
   (sign-in and setup always say "· Cornerstone", even in the instant before a signed-in user is
   redirected away). The effect depends on the two booleans (`options?.section !== false`,
   `options?.house !== false`), never on the options object, so an inline object literal does not re-run it.
+  `overlay: true` (#2212) marks a dialog's title (ObjectForm): while any overlay title is mounted (a
+  module counter), page titles do not write `document.title`, however late a lazy page behind the
+  dialog mounts; the page re-asserts its title on the navigation that closes the dialog.
+  `prefix` (#2231) is a string put in front of the whole title, separated by one space
+  (`composeDocumentTitle({ …, prefix })`; a null or blank prefix leaves the title unchanged). Only Home
+  uses it: while Needs attention has rows, Home's title is `(n) Home · ‹house›`, where `(n)` is the same
+  `home:count` string as the Needs-attention heading detail and n is `data.count` from the shell
+  attention state (see App shell › Attention state and bell). Other pages carry no prefix.
+  `RouteTitleFallback` is **unchanged** and never adds the prefix: it runs in a layout effect, and Home's
+  passive title effect re-asserts the prefixed title in the same commit on every dependency the
+  fallback has, so a prefix-less title never paints on Home. Making the prefix app-wide later would mean
+  moving `AttentionProvider` above `RouteTitleFallback` and giving the fallback the prefix.
 - **Breadcrumb = parents only**, built by `breadcrumbChain()` from the route map's `parent` links (root
   first, unserved ancestors skipped). Labels come from NavConfig (`common:navigation.*`), else from
   `PAGE_LABEL_KEYS` (see below); an object
@@ -755,8 +768,8 @@ hard-codes a parent, a section name or a path.
 #### App shell and top bar (#2206, #2207)
 
 The shell has two layouts, switched at 1024 px. **From 1024 px**: the sidebar and the desktop top bar
-(breadcrumb row on the left; Search, live since #2211 (see Command search); the attention bell, an
-inert `aria-disabled` placeholder until the attention story; the New menu, live since #2212; the user
+(breadcrumb row on the left; Search, live since #2211 (see Command search); the Needs attention
+bell, live since #2231 (see Attention state and bell); the New menu, live since #2212; the user
 menu on the right). **Below 1024 px** (phones
 and tablets alike, no separate rail): the compact top bar, the bottom bar and the More sheet. There is
 no drawer, no floating menu button and no overlay.
@@ -773,7 +786,9 @@ no drawer, no floating menu button and no overlay.
   `resolveNavActive(pathname, sections)` result, passed to `Sidebar`, `BottomBar` and `MoreSheet`. So
   one rule decides the highlight at every width (ADR-038 §1 rule 3). The providers
   `ShortcutRegistryProvider`, `BreadcrumbSlotContext`, `PreviousPathContext` and `ViewMenuContext`
-  wrap the whole shell.
+  wrap the whole shell. `AttentionProvider` (#2231) wraps both layouts from outside: the exported
+  `AppShell` is `<AttentionProvider><AppShellFrame /></AttentionProvider>`, so the frame can read the
+  attention state for the Home slot badge.
 - **Why the top bar sits outside `.mainContent`**: `.mainContent` has `overflow-y: auto`, but it never
   scrolls. The document scrolls, because `.appShell` sets `min-height` (`100vh`, then `100dvh`), not
   `height`. A `position: sticky` bar inside `.mainContent` would stick to a box that never scrolls, so
@@ -805,8 +820,50 @@ no drawer, no floating menu button and no overlay.
   replace exactly like the sidebar (`replace = isCurrent && active.exact`). **More is highlighted**
   (`aria-current="true"`) when the active section is not one of `PHONE_BAR_SECTIONS`, i.e. it lives in
   the sheet; a member on an admin URL (No access) therefore highlights More, as the sidebar highlights
-  Settings. 404 and unknown routes highlight nothing. The Home slot takes an optional needs-attention
-  count (`homeBadge`, story 3.4).
+  Settings. 404 and unknown routes highlight nothing. The Home slot shows the Needs-attention
+  count (`homeBadge`, wired by `AppShell` from `useShellAttention().data?.count` since #2231) as a
+  `CountBadge` (`components/Badge/CountBadge.tsx`, position class `.homeBadge`); the slot's
+  `aria-label` (`navigation.homeAttention_*`) carries the exact count. No badge at 0, while loading or
+  after an error.
+- **Attention state and bell (#2231).** One attention state per signed-in shell:
+  `AttentionProvider` (`client/src/attention/`) owns the app's only `useAttention()` call
+  (`GET /api/attention`, API contract 1) and exposes it with `useShellAttention()` (throws outside the
+  provider) as `ShellAttention` = `UseAttentionResult` plus `refreshStale(maxAgeMs)` and `homeHeadingRef`.
+  Four places read it: Home's sections, the desktop bell, the bottom bar's Home slot and Home's tab title.
+  So an optimistic `removeRow` (a status action or Not now, on Home or in the bell) changes the badge, the
+  Home heading and the title in the same render. No page or component calls `useAttention()` itself.
+  - **Count rule**: the shown number is the server's `data.count` only (unsnoozed Needs-attention rows,
+    an N2 group counting as 1; `tidyUp` and `standing` never count, and `includeSnoozed` does not change
+    it). The badge and the title prefix show only when `data !== null && data.count > 0`, the same
+    condition as Home's heading detail, so there is never a "0", a guess or a stale number while loading
+    or after an error. Badges cap their text at `99+`; headings, the title and accessible names show
+    the exact number.
+  - **Refresh policy**: every refresh is silent (data stays on screen); there is **no polling**. A
+    real route change (`useRealLocationKey()` changes, never on first mount), the tab becoming visible
+    (`visibilitychange`) or the window gaining focus, and opening the bell each call
+    `refreshStale(ATTENTION_STALE_MS)` (60 s): it refetches only when the last request **started** 60 s
+    or more ago. Home's mount calls `refreshStale(HOME_ATTENTION_STALE_MS)` (2 s), so Home stays as fresh
+    as before while the provider's first load and a route-change refresh are not repeated. The provider
+    stamps the request time in its wrapped `refresh`, `retry` and `setIncludeSnoozed` and in a mount
+    effect (never `Date.now()` during render). The constants and `NEEDS_ATTENTION_LIMIT` (8) live in
+    `attention/attentionContext.ts`, so the shell never imports a page file. `AppShell` renders only
+    under `AuthGuard`, so nothing is fetched while signed out.
+  - **Bell** (`components/TopBar/AttentionBell.tsx`, desktop top bar only; there is no bell below
+    1024 px, where the Home slot carries the count): a `button` (`aria-haspopup="dialog"`,
+    `aria-expanded`, `aria-controls` only while open; name "Needs attention", or "Needs attention, n"
+    when n > 0) with a `CountBadge`. It opens an `AnchoredPanel` (`role="dialog"`, `trapFocus`,
+    `placement="bottom-end"`, `layer="dialog"`, `closeSignal={location.key}`): a sticky header (h2
+    "Needs attention", focused on open through a callback ref because `FloatingPortal` mounts one commit
+    late, plus Home's `(n)` detail), a body (Skeleton on first load; FormError plus Try again after a
+    failed first load; EmptyState when empty; else `AttentionList` with the unsnoozed rows, first 8 then
+    "Show all (n)") and a sticky footer link **Open Home** (`btnSecondary`, never primary). The popover
+    has no catch-up "Review all" line. Clicking the bell while open closes it.
+  - **Bell focus rules**: Escape returns focus to the bell. An outside press returns focus to the bell
+    only when focus would otherwise be lost (`document.activeElement` is `body` or null), so it never
+    steals focus from the control the user just pressed. A row's link closes the panel (`onNavigate`)
+    and the target page takes focus as usual. **Open Home** on Home navigates with `replace` and, after
+    the route dismiss, focuses Home's Needs-attention h2 (`homeHeadingRef`); from any other page it is a
+    normal push and focus is not moved.
 - **More sheet** (`client/src/components/MoreSheet/`): `Sheet` content. A `<nav>` "More" lists the
   remaining sections in NavConfig's `MORE_SHEET` groups (Tasks · Purchases · Money · Companies; Areas ·
   History · Documents [Paperless only]; Settings), filtered by `navSections`, each a `NavAnchor` that
@@ -855,7 +912,10 @@ no drawer, no floating menu button and no overlay.
   command-search result anchor, would otherwise become the trap's last element and Tab would leave the
   dialog). A new dialog-like surface uses it instead of its own keydown loop. It calls
   `preventDefault()` on the Escape it handles, so keyboard handlers further out (viewers, pages) skip
-  events with `defaultPrevented` (#2226).
+  events with `defaultPrevented` (#2226). An Escape already consumed by a nested non-trapping popover is
+  marked with `markEscapeHandled(e)` (a module `WeakSet`; `isEscapeHandled(e)` reads it), and the trap
+  ignores a marked Escape before its topmost check (#2231; see Grammar foundations › `AnchoredPanel`
+  options and nesting).
 - **`NavAnchor`** (`client/src/navigation/NavAnchor.tsx`): a real `<a>` (middle click and copy link
   work) built with `useHref` + `useLinkClickHandler`, with optional `replace`, `state` (history state
   passed to the navigation; the New sheet uses it for origin and dialog background) and an `onNavigate`
@@ -1364,7 +1424,9 @@ UndoToast, ConfirmDialog):
   the **topmost** dialog handles Escape and Tab: `useFocusTrap` keeps a stack and ignores keys in the
   others. Popovers (`OverflowMenu`'s fixed portal `.menuFixed`, `AnchoredPanel`) sit at
   `calc(var(--z-modal) + 100)`, above every dialog, so a menu opened inside a stacked dialog is never
-  covered. More than ~49 stacked dialogs would reach the popover layer; nothing comes close.
+  covered. The exception is an `AnchoredPanel` with `layer="dialog"` (#2231, the attention bell): it
+  joins the dialog levels instead, so a dialog opened from inside it (a row's Discard `ConfirmDialog`)
+  stacks above it. More than ~49 stacked dialogs would reach the popover layer; nothing comes close.
   ObjectForm flows still never stack (child step instead), per Dialog routes.
 - **Toasts above dialogs; Undo in the Tab cycle (#2230).** The toast container sits at `--z-toast`
   (1200), above every dialog (`--z-modal` + 2 per level) and every popover (`--z-modal` + 100 = 1100), so
@@ -1389,6 +1451,26 @@ UndoToast, ConfirmDialog):
   picker inside the panel (the Site diary Filters' area and company fields) does not close the panel
   before the selection lands. Escape inside an open picker already stops propagation in SearchPicker, so
   it closes only the dropdown.
+- **`AnchoredPanel` options and nesting (#2231).** All additive; the defaults keep the earlier behaviour.
+  - `placement`: `'bottom-start'` (default) or `'bottom-end'`, passed to `useFloating`.
+  - `layer`: `'popover'` (default, `calc(var(--z-modal) + 100)`) or `'dialog'`. With `'dialog'` the panel
+    takes a level from `useDialogLevel` (called unconditionally, active only while open) and the
+    z-index `calc(var(--z-modal) + 2 × level)`. Dialogs opened later stack above it; nested popovers
+    (`--z-modal` + 100) and toasts (`--z-toast`) stay above it. Use it for a panel that hosts actions
+    which open dialogs.
+  - The root carries `data-anchored-panel`. **Outside press**: a `mousedown` whose target is inside
+    `[data-search-picker-dropdown]`, another `[data-anchored-panel]` (a nested panel, e.g. a row's
+    StatusMenu), `[aria-modal="true"]` (a stacked Modal, Sheet or ConfirmDialog) or
+    `[data-toast-container]` (Undo) is not an outside press, **unless that container also holds this
+    panel's anchor**. The excluded surfaces are the ones layered *over* the panel; the panel's own host
+    (the bell panel around a row's StatusMenu, the Modal around a StatusMenu in the catch-up dialog)
+    holds the anchor, and a press elsewhere in the host still closes the nested panel. Without the
+    exclusions a press in a row's status menu closed the host panel and unmounted the menu before the
+    click landed.
+  - **Nested Escape**: the non-trapping panel's Escape listener is registered in the **capture** phase
+    on `document`; on Escape it calls `markEscapeHandled(e)` and dismisses, and the trapping panel or
+    dialog around it ignores the marked event. So Escape closes only the innermost popover; a second
+    Escape closes the host. `defaultPrevented` semantics are unchanged.
 - **A→B→A leaves no History.** A manual reverse move inside the Undo window, or an Undo, removes the
   forward move's system event instead of adding another (ADR-040 W1, W3, W4).
 
@@ -1524,14 +1606,14 @@ subtitle "‹house› · ‹long date›" (date from the device's local day) and
 and **What moved where** (`HOME_HELP_URL`, a docs-site page opened in a new tab; there is no in-app help
 route).
 
-**Section order and data sources.** Each section loads on its own (`useLoadOnce` / `useAttention`) with
+**Section order and data sources.** Each section loads on its own (`useLoadOnce`, or the shell attention state for the attention sections) with
 its own Skeleton, EmptyState and `SectionError` (FormError plus Retry), so one failing section never
 blanks the page:
 
 | # | Section (`HOME_SECTION_IDS`) | Data | Hideable / collapsible |
 | --- | --- | --- | --- |
 | — | Where are you? (below 1024 px only) | `listDiaryEntries({ automatic: false, pageSize: 10 })`: the last log (item 0, draft or saved) and up to 5 recent area chips (`photoAreas` in entry order, de-duplicated by id); links are `quickLogHref('photo', { areaId })`. An area photographed only on older entries is not offered. | no |
-| 1 | `needs-attention` | `GET /api/attention` `rows` (contract 1), first 8 then "Show all (n)"; the catch-up dialog when `catchUp` is set | **never hidden** |
+| 1 | `needs-attention` | `GET /api/attention` `rows` (contract 1) through `useShellAttention()`, first 8 then "Show all (n)"; the catch-up dialog when `catchUp` is set | **never hidden** |
 | 2 | `tidy-up` | the same response's `tidyUp` | hideable; the only collapsible section |
 | 3 | `this-week` | `criticalLine` from `GET /api/attention`, then `GET /api/home/week` (contract 24) grouped by day: 7 days, then "Next 14 days" on demand; "Open schedule" → `scheduleGantt` | hideable |
 | 4 | `pulse` | `GET /api/home/pulse`: Left to spend, Still to pay, Progress (three `StatTile`s) | hideable |
@@ -1543,6 +1625,14 @@ but never keep Home in set-up mode. If the setup request fails, Home shows the s
 (`home.hiddenSections`, `home.collapsedSections`, `home.movedNoticeSeen`, `home.setupDismissed`; contract
 18) are read leniently through `useHomePreferences` and written with the strict server validation; the
 legacy `dashboard.hiddenCards` is no longer read (migration 0048 mapped it once).
+
+**Attention state (#2231).** Home reads `useShellAttention()` (App shell › Attention state and bell)
+instead of its own `useAttention()`; the sections still receive a `UseAttentionResult` (`ShellAttention`
+extends it). The Needs-attention h2 is the provider's `homeHeadingRef`, so the bell's Open Home can focus
+it. On mount Home calls `refreshStale(HOME_ATTENTION_STALE_MS)` (2 s). `includeSnoozed` ("Hidden for
+now") stays Home-local in effect: on unmount Home calls `setIncludeSnoozed(false)` if it was on, and the
+bell filters out snoozed rows anyway. The tab title carries the `(n)` prefix (Page identity › Title
+options).
 
 **One definition per figure** (no Home-local rule):
 
@@ -1573,8 +1663,9 @@ legacy `dashboard.hiddenCards` is no longer read (migration 0048 mapped it once)
 - **`AttentionList`** (`components/AttentionList/`): the attention rows (`AttentionRowView`) with their
   status actions and Undo, "Not now" with Undo (`DELETE /api/attention/not-now/:key`), N2 group
   disclosure, the focus rule when a row leaves, Discard via `useDiscardDraft` (`capture/`, shared with
-  `DiaryUnfinished`) and "Show all". It owns no data (`useAttention()` does). Used by Needs attention,
-  Tidy up and the catch-up dialog; the shell bell (story 3.4) reuses it. Row wording is in
+  `DiaryUnfinished`) and "Show all". It owns no data (the shell attention state does, through
+  `useShellAttention()`). Used by Needs attention, Tidy up, the catch-up dialog and the top-bar bell's
+  popover (#2231). Row wording is in
   `common:attention.*`; sentences come from one exhaustive switch over `params.rule` with literal keys.
 - **`StatTile`** (`components/StatTile/`): a linked figure tile (label, figure, optional `figureLabel` for a
   non-text figure, detail).
@@ -1925,3 +2016,4 @@ in place.
 | 2026-10-22 | Dashboard & User Preferences; Internationalization (file structure); Page identity (views); Attention service (modules, holds-up bullet); new Key Architectural Patterns › Home; UX Restructure (API Contract row) | #2230 (story 3.3). The page still described the dashboard grid at `/` with client-side per-card fetches and `dashboard.hiddenCards`, called the preference store fully open, listed a `dashboard` i18n namespace (and only 11 of today's 16 namespaces), named `dashboard` as an interim view alias, had no "held up by" function and no Home section, and said the EPIC-21 contracts were "18 plus 2a and 19". | Dashboard paragraph marked retired and pointed at Home; preference notes name the strict keys; namespace list updated (`home` replaces `dashboard`); the `dashboard` alias is now a redirect; new Home section documents section order and data sources, set-up mode, the one-definition rules (`heldUpCauseOf` shared with N2 folding, money only from the money service, progress from `listWorkItems`, links via `attentionLinkOf`), the interim targets (Reschedule → `#constraints` until 5.2, needs-setup → `budgetSources` until 4.10, Left to spend → Money › Overview until 4.5, Still to pay → `openOnly` until 4.6) and the shared components (`AttentionList`, `StatTile`, `FeedRow variant="object"`, `FeedGroup` props, `FilterChipGroup variant="navigate"`, `PageLayout` column/subtitle). Source of truth: `client/src/pages/HomePage/`, `server/src/services/homeService.ts`. |
 | 2026-10-22 | Frontend Conventions › Grammar foundations (new bullet: toasts above dialogs, Undo in the Tab cycle) | #2230 review: the page said only the topmost dialog handles Tab and that popovers (`--z-modal` + 100) sit above every dialog; it did not say where toasts stack or whether a toast's Undo is reachable by keyboard while a dialog is open. #2230 raised `--z-toast` to 1200 and made `useFocusTrap` include `[data-toast-container]` buttons. | New bullet documents the toast layer (1200, above dialogs and popovers) and the trap's toast-inclusive, try-and-verify Tab stepping (skip elements that refuse focus; unlisted non-body focus left to the browser; body → first/last). Source of truth: `client/src/components/Modal/useFocusTrap.ts`, `client/src/styles/tokens.css`, `client/src/components/Toast/Toast.tsx`. |
 | 2026-10-22 | Frontend Conventions › Grammar foundations (toasts above dialogs, Undo in the Tab cycle) | #2230 review (PR #2327): the earlier bullet described a trap that stepped every Tab through its own list. That gave each radio of a group its own Tab stop and skipped natively focusable elements outside the selector. The trap was changed. | Bullet rewritten as built: Tab inside the dialog is native; the trap steps in only at the joins (last/first stop ↔ toast buttons, wrap when no toast, `body` → first/last); an edge radio group counts as one stop; targets that refuse focus are skipped. Source of truth: `client/src/components/Modal/useFocusTrap.ts`. |
+| 2026-10-22 | App shell and top bar (intro, Structure, Bottom bar, `useFocusTrap`; new Attention state and bell bullet); Page identity › Title options; Frontend Conventions › Grammar foundations (Dialog stacking; new `AnchoredPanel` options and nesting bullet); Key Architectural Patterns › Home | #2231 (story 3.4). The page described the bell as an inert placeholder, `homeBadge` as unwired and Home as owning `useAttention()`. `AnchoredPanel` was a popover-only panel that closed on any press outside it (including a nested status menu, a stacked dialog and the Undo toast), and its Escape also closed a trapping host. There was no title prefix. | One shell attention state (`AttentionProvider` / `useShellAttention`, refresh policy, count rule), the desktop bell and its focus rules, `CountBadge` on the Home slot, `useDocumentTitle` `prefix` (Home only; `RouteTitleFallback` unchanged, with the reason), `AnchoredPanel` `placement` / `layer="dialog"` / outside-press exclusions / capture-phase nested Escape with `markEscapeHandled`. Source of truth: `client/src/attention/`, `components/TopBar/AttentionBell.tsx`, `components/Badge/CountBadge.tsx`, `components/Modal/AnchoredPanel.tsx`, `useFocusTrap.ts`, `hooks/useDocumentTitle.ts`. |
