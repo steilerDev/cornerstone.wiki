@@ -9329,7 +9329,11 @@ interface UserPreference {
 
 /** Well-known preference keys */
 type PreferenceKey =
-  | 'dashboard.hiddenCards' // JSON array of card IDs to hide
+  | 'dashboard.hiddenCards' // legacy (read only by migration 0048): JSON array of card IDs to hide
+  | 'home.hiddenSections' // JSON array of hideable Home section ids (EPIC-21 contract 18)
+  | 'home.collapsedSections' // JSON array of collapsed Home section ids (tidy-up only)
+  | 'home.movedNoticeSeen' // 'true' once the "what moved where" notice was dismissed
+  | 'home.setupDismissed' // 'true' once set-up mode was skipped
   | 'attention.snoozed' // JSON object { "<attention row key>": "YYYY-MM-DD" } (snoozed until, exclusive)
   | 'theme' // 'light' | 'dark' | 'system'
   | 'locale'; // ISO 639-1 language code (e.g., 'en', 'de')
@@ -9342,7 +9346,8 @@ type AttentionSnoozedPreference = Record<string, string>;
 
 - Keys use dot-notation namespacing (e.g., `dashboard.hiddenCards`)
 - Unknown keys are accepted and stored -- the API does not validate key names, allowing the client to evolve preference keys without backend changes
-- Exception: `attention.snoozed` is validated strictly on `PATCH` (EPIC-21 contract 18); other keys keep the free-form behaviour
+- Exceptions: `attention.snoozed` and the four `home.*` keys are validated strictly on `PATCH` (EPIC-21 contract 18); other keys keep the free-form behaviour
+- `dashboard.hiddenCards` is legacy since #2230: no client reads or writes it; migration 0048 read it once to seed `home.hiddenSections`, and existing rows are kept
 - Values are opaque strings from the API perspective; the client is responsible for encoding/decoding
 
 ---
@@ -9419,7 +9424,7 @@ Upsert a single preference. Creates the preference if it does not exist, or upda
 
 | HTTP Status | Error Code         | When                                |
 | ----------- | ------------------ | ----------------------------------- |
-| 400         | `VALIDATION_ERROR` | Missing or invalid `key` or `value`; an `attention.snoozed` value that breaks contract 18's rules |
+| 400         | `VALIDATION_ERROR` | Missing or invalid `key` or `value`; an `attention.snoozed` or `home.*` value that breaks contract 18's rules (`details: { key, reason }`) |
 | 401         | `UNAUTHORIZED`     | No valid session                    |
 
 ---
@@ -12000,7 +12005,7 @@ interface BackupSchedulerStatusResponse {
 
 ## EPIC-21 (UX restructure): Planned contracts
 
-> **Status: Planned — EPIC-21 (UX restructure, [#2190](https://github.com/steilerDev/cornerstone/issues/2190)). Only the entries marked "Implemented" (1, 2, 4, 5, 6, 7, 9, 11, 17, 19, 20, 21, 22, 23, the list-count part of 10 and the `attention.snoozed` key of 18) exist; entries marked "Specified" are designed for a story in progress; the rest do not exist yet.** Each entry
+> **Status: Planned — EPIC-21 (UX restructure, [#2190](https://github.com/steilerDev/cornerstone/issues/2190)). Only the entries marked "Implemented" (1, 2, 4, 5, 6, 7, 9, 11, 17, 19, 20, 21, 22, 23, 24, the list-count part of 10, and the `attention.snoozed` and `home.*` keys and migration 0048 of 18) exist; entries marked "Specified" are designed for a story in progress; the rest do not exist yet.** Each entry
 > is replaced by its final, implemented specification in the story that ships it (and the "Planned" marker
 > removed). Story ids are the plan's ids (`plan/restructure`); the matching GitHub issue numbers are on
 > the EPIC-21 epic. Design records: [ADR-038](ADR-038-Information-Architecture-v2) (routes, navigation),
@@ -12013,7 +12018,7 @@ interface BackupSchedulerStatusResponse {
 > session, omitted from the tables below), the standard error shape, offset pagination (ADR-012) where a
 > list is paginated, camelCase JSON, ISO dates (`YYYY-MM-DD`) and ISO timestamps. Money amounts are
 > numbers in the configured currency, gross, rounded to cents. No entry needs a schema change (Q3);
-> ADR-040 adds one **data-only** migration (contract 17).
+> ADR-040 adds one **data-only** migration (contract 17), and contract 18 another (0048, #2230).
 
 | #   | Contract                                                         | Kind              | Plan story        | 🔒  |
 | --- | ---------------------------------------------------------------- | ----------------- | ----------------- | --- |
@@ -12035,12 +12040,13 @@ interface BackupSchedulerStatusResponse {
 | 15  | `GET /api/paperless/documents/:id/prefill`                       | new endpoint      | 4.9               | yes |
 | 16  | `expectedCost` on `GET /api/work-items`                          | additive field    | 5.1               | yes |
 | 17  | `GET /api/history` + event metadata + backfill migration — implemented (#2223, #2224) | new endpoint + data migration | 2.4, 2.5 | yes |
-| 18  | Preference keys: Home sections, "Not now" (`attention.snoozed` implemented, #2229), migrated column ids | new keys + data migration | 3.2, 3.3, 5.1 | yes |
+| 18  | Preference keys: "Not now" (`attention.snoozed` implemented, #2229), Home keys + migration 0048 (implemented, #2230), migrated column ids | new keys + data migration | 3.2, 3.3, 5.1 | yes |
 | 19  | `GET /api/delete-impact/:entityType/:id` (delete counts for ConfirmDialog) — implemented (#2209) | new endpoint | 1.3 | yes |
 | 20  | `entriesLanguage` on `GET`/`PATCH /api/settings` — implemented (#2215), see [Household Settings](#household-settings) | additive field | 1.9 | no |
 | 21  | `PATCH …/reorder` for budget categories, household item categories, orientations — implemented (#2215); areas implemented (#2218), see [Reference List Reorder](#reference-list-reorder) | new endpoints | 1.9 | yes |
 | 22  | `lockedUntil` on `GET /api/users` (admin callers) — implemented (#2219), see [GET /api/users](#get-apiusers) | additive field | 1.12 | yes |
 | 23  | Site diary list fields and filters (`thumbnails`, `photoAreas`, `areaId`, `vendorId`, `GET /api/diary-entries/filter-options`) — implemented (#2225), see [Diary Endpoints](#diary-endpoints) | additive fields + new endpoint | 2.6 | yes |
+| 24  | `GET /api/home/week`, `/pulse`, `/setup` (Home aggregates) — implemented (#2230) | new endpoints | 3.3 | yes |
 
 Contract 2a is not in the plan's list of 18; it is the API half of §2.0 #15 ("a grant lists its eligible
 tasks and purchases", linked from the grant page) and is added here so story 4.10 has a contract.
@@ -12052,6 +12058,9 @@ Contract 22 is not in the plan's list either; story 1.12 (#2219) needs the lock 
 Contract 23 is not in the plan's list either; story 2.6 (#2225) needs thumbnails and photo areas on the
 list rows and the Filters sheet's sources (types in use, areas on diary photos, companies used). No schema
 change (Q3): every field is derived from `photos`, `areas`, `vendors` and the entries' `metadata`.
+Contract 24 is not in the plan's list either; story 3.3 (#2230) needs the dated items of the next three
+weeks, the Pulse figures and the set-up state, which no existing endpoint returns in one place. It reads
+only what contracts 1, 2 and 4 already compute (no schema change).
 
 ---
 
@@ -12109,7 +12118,7 @@ itself).
       "amount": 1200,
       "holdsUp": null,
       "params": { "rule": "N4", "recordKind": "invoice", "paymentKind": "progress", "invoiceId": "inv-4",
-                  "invoiceNumber": "INV-0042", "companyName": "Company B", "invoiceDate": "2026-02-01",
+                  "companyId": "v-2", "invoiceNumber": "INV-0042", "companyName": "Company B", "invoiceDate": "2026-02-01",
                   "dueDate": "2026-03-01", "dueInDays": -9, "daysOpen": 37 },
       "actions": ["mark_paid"],
       "link": { "route": "invoice", "params": { "id": "inv-4" }, "query": { "payment": "dep-3" } },
@@ -12190,7 +12199,9 @@ Deviation Log entry of 2026-10-20). Offers are not a separate table: "offer" mea
 `final` item for a `pending` invoice with a residual `amount − Σ non-refund entries > 0` (due date = the
 invoice's), and a `progress` item for every pending non-refund entry on an invoice of any status (offers
 included; due date = the entry's). Pending refunds produce no item. Per invoice the items sum to
-`computeOpenAmounts`, so all items sum to `MoneySummary.stillToPay`.
+`computeOpenAmounts`, so all items sum to `MoneySummary.stillToPay`. N4–N6 `params.companyId` (#2230) is the
+invoice's `vendor_id` (`OpenPaymentItem.vendorId`): the `:vendorId` that Mark paid needs for
+`PATCH /api/vendors/:vendorId/invoices/:id`. It follows `invoiceId`; `companyName` stays the display name.
 
 **Holds up** — `computeHoldsUp(index, subjectNodeId, ctx)` in `server/src/services/shared/holdsUp.ts` is the
 **only** definition. Breadth-first over the schedule graph's successor edges from the subject, not entering
@@ -12199,6 +12210,12 @@ completed tasks or reached milestones, passing through unreached milestone nodes
 not started whose planned start (`start_date ?? projectedStartDate`) is on or before T+14 (past starts
 included). A group uses `summarizeHoldsUp` on the union of its members' sets. **The task page (story 5.2)
 and the Reschedule preview (story 5.3, contract 3) must call `computeHoldsUp`; no surface counts its own.**
+
+**Held up by** — `heldUpCauseOf(index, workItemId, projection)` (same module, #2230) returns the unfinished
+direct predecessor (a real predecessor, or a contributor of an unreached milestone gate) that is late or held
+up, choosing the latest `projectedEndDate` (null last), ties by id ascending; `null` when there is none. N2
+folding is `isFoldedLateStart` = `heldUpCauseOf(…) !== null`, and Home's "Waits for" line (contract 24,
+`heldUpBy`) calls the same function, so folding and "Waits for" share one definition.
 
 **Critical line** — the former Critical Path card's rule, computed on the server: among
 `projection.criticalPath` tasks not completed with a shown end (`actual_end_date ?? projectedEndDate`), the
@@ -12376,6 +12393,8 @@ interface MoneySummary {
   afterGrants: MoneyRange;
   paid: number;
   stillToPay: number;
+  /** Records (offers + invoices) with something still to pay (#2230). */
+  stillToPayCount: number;
   notYetPaid: MoneyRange;
   notYetSplit: NotYetSplit;
   readyToSubmit: ReadyToSubmit;
@@ -12414,6 +12433,7 @@ shortened, so they do not add up to the totals):
     "afterGrants": { "expected": 501200, "best": 491000, "worst": 511000 },
     "paid": 180000,
     "stillToPay": 20000,
+    "stillToPayCount": 4,
     "notYetPaid": { "expected": 361200, "best": 350500, "worst": 371900 },
     "notYetSplit": { "amount": 900, "recordCount": 2 },
     "readyToSubmit": { "count": 1, "amount": 12000 },
@@ -12482,7 +12502,7 @@ shortened, so they do not add up to the totals):
 | 5 | Pro rata | A payout is split over its eligible lines by cost, largest remainder in cents (ties by line id), so shares add up exactly; zero eligible cost = equal split. Fixed grants: the payout is split over the lines **weighted by their capped parts** (largest remainder, ties by line id); without a cap each line keeps its capped part. A linked item with no eligible line pays 0. Item, area and type shares sum line shares of **counted** grants. `afterGrants = expectedCost − expectedGrants` at every level. |
 | 6 | `fundingTotal`, `activeSourceCount` | Σ `total_amount` and count of `status = 'active'` sources, own funds included. |
 | 7 | `leftToSpend` | `fundingTotal + expectedGrants − expectedCost` per scenario. **Strict verdict (§2.0 #23):** `null` when `activeSourceCount = 0` or `expectedCost.expected = 0`; else `over_budget` when `expected < 0` (in cents), else `on_budget`. **No `tight` value.** Invariant `best ≥ expected ≥ worst`. |
-| 8 | `paid`, `stillToPay`, `notYetPaid` | Over all invoices with their progress payments: `paid` = paid + claimed of `aggregateInvoiceStatusBreakdown` (residual of paid/claimed records; paid/claimed progress payments on any record, offers included; received refunds negative). `stillToPay` = `computeOpenAmounts(…).openPayable` (the Invoices summary / company balance helper; `claimed` never counts). `notYetPaid = expectedCost − paid` per scenario. |
+| 8 | `paid`, `stillToPay`, `notYetPaid` | Over all invoices with their progress payments: `paid` = paid + claimed of `aggregateInvoiceStatusBreakdown` (residual of paid/claimed records; paid/claimed progress payments on any record, offers included; received refunds negative). `stillToPay` = `computeOpenAmounts(…).openPayable` (the Invoices summary / company balance helper; `claimed` never counts). `stillToPayCount` (#2230) = the offers' plus the invoices' `openPayable.count` (records with an open amount; the two sets are disjoint), so it equals `GET /api/invoices` `summary.openPayable.count` (the Invoices "Open payable" card) by construction. It is on `MoneySummary` only, not on `records.*`. `notYetPaid = expectedCost − paid` per scenario. |
 | 8 | `records` | `offers` = records with status `quotation`, `invoices` = `pending`/`paid`/`claimed`: count, Σ amount, and the same two helpers on that subset. `offers.remainingOnOffer` = Σ `max(0, amount − Σ non-refund progress payments)`. Invariant: offers + invoices = project `paid` and `stillToPay`. These are the "by record type" figures. |
 | 9 | `sources[]` | Every source, any status, ordered by name, id. `allocated` = Σ expected line cost with that `budget_source_id` (equals the funding source's `usedAmount`); `unallocated = max(0, amount − allocated)`; `overAllocated = max(0, allocated − amount)` (standing condition S1). `paid` / `submitted` = today's Rail A / Rail B claimed + unclaimed / claimed (discretionary rails for own funds). `readyToSubmit` only for `bank_loan` / `credit_line`: exactly the bank report's draw-down set (`getDrawDownSet`, statuses `pending`/`paid`, per-invoice rounding, zero rows dropped); `count` = invoice rows. Every other type is `{ count: 0, amount: 0 }`. |
 | 9 | `readyToSubmit` (project) | `count` = distinct invoices across the loan / credit-line sets; `amount` = Σ source amounts. |
@@ -13632,16 +13652,41 @@ An unknown query **key** is not an error (stripped, see Query); only an unknown 
 
 ---
 
-### 18. Preference keys — `attention.snoozed` Implemented (#2229); rest Planned (stories 3.3, 5.1) 🔒
+### 18. Preference keys — Implemented: `attention.snoozed` (#2229), Home keys and migration 0048 (#2230); column ids Planned (story 5.1) 🔒
 
 `/api/users/me/preferences` (unchanged endpoints) gains well-known keys, validated server-side (known
 keys only; other keys keep today's free-form behaviour):
 
 | Key | Value (JSON string) | Story |
 | --- | --- | --- |
-| `home.hiddenSections` | array of `needs-attention` · `tidy-up` · `this-week` · `pulse` · `latest-from-site` | 3.3 (planned) |
+| `home.hiddenSections` | array of `HOME_HIDEABLE_SECTION_IDS`: `tidy-up` · `this-week` · `pulse` · `latest-from-site` — **implemented (#2230)** | 3.3 |
+| `home.collapsedSections` | array of `HOME_COLLAPSIBLE_SECTION_IDS`: `tidy-up` only — **implemented (#2230)** | 3.3 |
+| `home.movedNoticeSeen` | `true` (the "what moved where" notice was dismissed) — **implemented (#2230)** | 3.3 |
+| `home.setupDismissed` | `true` (set-up mode was skipped with "Skip setup") — **implemented (#2230)** | 3.3 |
 | `attention.snoozed` | object `{ "<row key>": "YYYY-MM-DD" }` (snoozed **until**, exclusive) — **implemented (#2229)** | 3.2 |
 | `table.<pageKey>.columns` | unchanged key; column ids renamed where columns are renamed | 5.1 (planned) |
+
+**Home keys (implemented, #2230).** Section ids are `HOME_SECTION_IDS` = `needs-attention` · `tidy-up` ·
+`this-week` · `pulse` · `latest-from-site` (`shared/src/lib/homePreferences.ts`, the Home section order).
+**`needs-attention` is not a valid `home.hiddenSections` member**: Needs attention always shows (capmap
+PLT-049), so there is no "every section hidden" state. Only Tidy up collapses. A direct
+`PATCH /api/users/me/preferences` with one of the four keys is validated by `validateHomePreferenceValue`
+(shared, so the client and server use one rule), checked in this order:
+
+| Rule | `reason` |
+| --- | --- |
+| `value` longer than 1024 characters (`HOME_PREFERENCE_MAX_LENGTH`) | `too_large` |
+| `value` does not parse as JSON | `not_json` |
+| Array keys: the parsed value is not an array | `not_array` |
+| Array keys: a member that is not a string in the key's tuple (e.g. `needs-attention` in `home.hiddenSections`, `pulse` in `home.collapsedSections`) | `bad_section` |
+| Array keys: a repeated member | `duplicate` |
+| Boolean keys: the parsed value is not exactly `true` (`false`, `"true"`, `1` are rejected) | `not_true` |
+
+An empty array is valid (nothing hidden / nothing collapsed). Errors are `400 VALIDATION_ERROR` with
+`details: { key, reason }`, e.g. `{ "key": "home.hiddenSections", "reason": "bad_section" }`. To clear a key
+the client calls `DELETE /api/users/me/preferences/<key>` (unchanged). Reads are lenient on the client
+(`parseHomeSectionIds`: unparsable or non-array → `[]`, unknown and repeated members dropped, result in
+tuple order), so a row written before the validation existed never breaks Home.
 
 **`attention.snoozed` (implemented, #2229).** Written normally by `POST /api/attention/not-now` and
 `DELETE /api/attention/not-now/:key` (contract 1), which prune entries with `until <= today` and then
@@ -13655,14 +13700,30 @@ with `details: { key: "attention.snoozed", reason }` (`reason`: `too_large` · `
 `too_many_keys` · `bad_key` · `bad_date`). PATCH does not prune. `DELETE /api/users/me/preferences/attention.snoozed`
 clears every snooze. Reads by the attention service are lenient (bad entries ignored).
 
-Validation of the planned keys: value must parse as the documented shape and stay under 16 KB, else `400
-VALIDATION_ERROR`.
+**Migration 0048 (implemented, #2230; data only, no schema change).**
+`server/src/db/migrations/0048_home_hidden_sections.sql` seeds `home.hiddenSections` from the legacy
+`dashboard.hiddenCards` (old card ids). A section is hidden only when **every** old card that maps into it
+was hidden:
 
-**Migration (data-only, no schema change; planned):** a SQL migration maps `dashboard.hiddenCards` (old card ids)
-to `home.hiddenSections` (the card → section map is fixed in story 3.3), and a later one renames column ids
-inside `table.*.columns` values (the old → new id map is fixed in story 5.1). Old keys are left in place
-(nothing is deleted) and are no longer read. `theme` and `locale` are unchanged; with no `locale`
-preference the client follows the browser language (§2.0 #16).
+| Home section | Old dashboard cards (all must be hidden) |
+| --- | --- |
+| `this-week` | `upcoming-milestones`, `critical-path`, `mini-gantt` |
+| `pulse` | `budget-summary`, `work-item-progress`, `invoice-pipeline` |
+| `latest-from-site` | `recent-diary` |
+| `needs-attention`, `tidy-up` | never hidden by the migration |
+
+The other old cards (`source-utilization`, `subsidy-pipeline`, `quick-actions`) map to no section;
+their content moved to Money pages or the top-bar New menu. It runs only for users whose `dashboard.hiddenCards` value is valid
+JSON of type array (`json_valid` / `json_type` inside a `CASE`, never a bare `json_each` on unvalidated
+text) and who have **no** `home.hiddenSections` row yet, and inserts a row only when at least one section is
+hidden. The value is written as `JSON.stringify` would write it, in tuple order (e.g.
+`["this-week","pulse"]`), with `created_at`/`updated_at` = `strftime('%Y-%m-%dT%H:%M:%fZ','now')`.
+`dashboard.hiddenCards` is never modified or deleted (and no longer read). Re-running changes nothing.
+
+**Migration (planned, story 5.1):** a later data-only migration renames column ids inside
+`table.*.columns` values (the old → new id map is fixed in story 5.1). Old keys are left in place.
+`theme` and `locale` are unchanged; with no `locale` preference the client follows the browser language
+(§2.0 #16).
 
 ---
 
@@ -13734,6 +13795,170 @@ their DELETE is allowed (#808).
 | 400 | `VALIDATION_ERROR` | `entityType` not in the list, or `id` empty or longer than 64 characters |
 | 401 | `UNAUTHORIZED` | No valid session |
 | 404 | `NOT_FOUND` | No record of that type with that id (for `milestone`, also a non-integer id) |
+
+---
+
+### 24. `GET /api/home/week`, `/pulse`, `/setup` — Implemented (#2230, story 3.3) 🔒
+
+Three read-only aggregates behind the Home page (wiki Architecture › Home). Routes
+`server/src/routes/home.ts`, service `server/src/services/homeService.ts`, types
+`shared/src/types/home.ts` (exported from `@cornerstone/shared`). No schema change, no write.
+
+**Auth:** session required (`401 UNAUTHORIZED`), member or admin alike. `/week` and `/pulse` are
+household-wide (every user sees the same answer); `/setup` omits the admin-only steps for members.
+**Request:** no path parameters, no body; unknown query keys are stripped (repo-wide AJV
+`removeAdditional`), not rejected. **Errors:** `500 INTERNAL_ERROR` only (plus `401`).
+**No UI words:** like contract 1, responses carry ids, stored values, dates, amounts and counts; the client
+words them in the UI language. **One "today":** the server's UTC date for the request (the scheduling
+engine's `todayUtc()` rule), so `/week` and `GET /api/attention` agree on every day.
+
+#### `GET /api/home/week`
+
+The dated items of the next three weeks: tasks that start or end, payments due, deliveries and milestones,
+from today to today + 20 (`HOME_AGENDA_DAYS = 21`). The client shows the first 7 days
+(`HOME_WEEK_DAYS`) as "This week" and the rest behind "Next 14 days". Before computing, the route runs
+`ensureDailyReschedule` (as `GET /api/attention` does), so tasks and purchases carry that day's dates.
+
+**Response 200 — `HomeWeekResponse`** (synthetic example):
+
+```json
+{
+  "today": "2026-03-10",
+  "from": "2026-03-10",
+  "to": "2026-03-30",
+  "items": [
+    {
+      "key": "starts:work_item:wi-5",
+      "kind": "starts",
+      "date": "2026-03-10",
+      "subject": { "type": "work_item", "id": "wi-5", "label": "Task C",
+                   "area": { "id": "a-2", "name": "Ground floor", "color": null,
+                             "ancestors": [{ "id": "a-1", "name": "Building", "color": null }] } },
+      "link": { "route": "workItem", "params": { "id": "wi-5" }, "query": {} },
+      "companyName": "Company A",
+      "amount": null,
+      "recordKind": null,
+      "schedule": { "isLate": false, "lateDays": null, "isHeldUp": true, "isCritical": true },
+      "heldUpBy": { "id": "wi-4", "label": "Task B" }
+    },
+    {
+      "key": "payment:progress_payment:dep-7",
+      "kind": "payment",
+      "date": "2026-03-12",
+      "subject": { "type": "progress_payment", "id": "dep-7", "label": "INV-0050", "area": null },
+      "link": { "route": "invoice", "params": { "id": "inv-6" }, "query": { "payment": "dep-7" } },
+      "companyName": "Company B",
+      "amount": 1500,
+      "recordKind": "invoice",
+      "schedule": null,
+      "heldUpBy": null
+    },
+    {
+      "key": "milestone:milestone:12",
+      "kind": "milestone",
+      "date": "2026-03-20",
+      "subject": { "type": "milestone", "id": "12", "label": "Milestone A", "area": null },
+      "link": { "route": "milestone", "params": { "id": "12" }, "query": {} },
+      "companyName": null,
+      "amount": null,
+      "recordKind": null,
+      "schedule": null,
+      "heldUpBy": null
+    }
+  ]
+}
+```
+
+| Field | Rule |
+| --- | --- |
+| `today` / `from` / `to` | `from` = `today`; `to` = `today + 20`. Every `items[].date` lies in `[from, to]`. |
+| `key` | `<kind>:<subject.type>:<subject.id>`, unique within a response. Not a "Not now" key. |
+| `kind` | `HOME_AGENDA_KINDS` = `starts` · `ends` · `payment` · `delivery` · `milestone`. |
+| `subject` | The same `AttentionSubject` shape and the same type/id an attention row about that record carries (contract 1), so the client can drop repeats: a task `work_item`, a final payment `invoice` (the invoice id), a progress payment `progress_payment` (the deposit id), a purchase `household_item`, a milestone `milestone` (id as a string). `area` is set for tasks and purchases. |
+| `link` | `{ route, params, query }` built by `attentionLinkOf` (`services/shared/attentionLinks.ts`), the one place for attention deep links: a task → `workItem {id}` (as N1), a payment → `invoice {id: invoiceId}` plus `payment: depositId` for a progress payment (as N4/N5), a purchase → `householdItem {id}` (as N10), a milestone → `milestone {id}` (as N3). Never a path string. |
+| `companyName` | The task's assigned company, the invoice's or purchase's vendor; `null` for milestones or when none. An attribute, never an actor (Facts, not blame). |
+| `amount` / `recordKind` | Payments only: the open-payment item's amount (major units, cents) and `offer` for an `invoices` row with status `quotation`, else `invoice`. `null` for every other kind. |
+| `schedule` | `starts` / `ends` only: `isLate`, `lateDays`, `isHeldUp` from the projection (contract 4) and `isCritical` = the task is on `projection.criticalPath`. `null` otherwise. |
+| `heldUpBy` | `starts` / `ends` of a task whose projection says `isHeldUp`: `{ id, label }` of `heldUpCauseOf(…)` (contract 1 › Held up by, the N2 folding rule), label = that task's title. `null` otherwise. |
+
+**Items** (T = `today`; one `loadScheduleGraph` + one `projectSchedule(graph, T)`; one query per kind;
+never a query per item):
+
+| Kind | Source and predicate | `date` |
+| --- | --- | --- |
+| `starts` | `work_items` with `status = 'not_started'` whose shown start (`shownWorkItemDates`: actual start ?? projected start) lies in range | shown start |
+| `ends` | `work_items` not `completed`, with no `actual_end_date`, whose shown end (the projected end) lies in range. A task can yield both a `starts` and an `ends` item. | shown end |
+| `payment` | Open-payment items (`listOpenPayments`, contract 1's N4–N6 source) with a due date in range | due date |
+| `delivery` | `household_items` with `status != 'arrived'` and no `actual_delivery_date`, whose `latest_delivery_date ?? earliest_delivery_date ?? target_delivery_date` (the N10 row date) lies in range | that date |
+| `milestone` | `milestones` not reached (`is_completed = 0 AND completed_at IS NULL`) with `target_date` in range | target date |
+
+**Order:** `date` ascending, then kind in `HOME_AGENDA_KINDS` order, then `subject.label`
+(case-insensitive), then `subject.id`. **Complete:** never sampled, no limit. **Repeats are not removed
+on the server:** the client drops an item whose subject (type + id) is the subject of a `GET /api/attention`
+row (not Tidy up), N2 group members counting as `work_item` subjects, so a late task or an overdue payment
+shows once, in Needs attention.
+
+#### `GET /api/home/pulse`
+
+The three Pulse tiles. **Response 200 — `HomePulseResponse`** (synthetic):
+
+```json
+{
+  "leftToSpend": { "expected": 12500, "best": 21000, "worst": 3000, "verdict": "on_budget" },
+  "stillToPay": 4200.5,
+  "stillToPayCount": 3,
+  "progress": { "total": 40, "done": 12, "inProgress": 5 }
+}
+```
+
+| Field | Rule |
+| --- | --- |
+| `leftToSpend` | `MoneySummary.leftToSpend` verbatim (contract 2, rule 7), incl. the strict `verdict` (`null` without an active funding source or a cost). |
+| `stillToPay` / `stillToPayCount` | `MoneySummary.stillToPay` and `.stillToPayCount` verbatim (contract 2, rule 8): equal to the Invoices page "Open payable" card (`summary.openPayable.totalAmount` / `.count`). |
+| `progress` | `total`, `done`, `inProgress` = `listWorkItems(db, { pageSize: 1, status })` `pagination.totalItems` with `status` unset / `completed` / `in_progress` — the same query `GET /api/work-items` runs, so each equals the Tasks list count for that filter by construction. |
+
+One `computeProjectMoney` run per request; no money figure is computed here.
+
+#### `GET /api/home/setup`
+
+The set-up checklist. **Response 200 — `HomeSetupResponse`** (synthetic, admin caller):
+
+```json
+{
+  "coreComplete": false,
+  "steps": [
+    { "id": "house", "done": true },
+    { "id": "areas", "done": true },
+    { "id": "funding", "done": false },
+    { "id": "companies", "done": true },
+    { "id": "tasks", "done": false },
+    { "id": "household", "done": false },
+    { "id": "backups", "done": null },
+    { "id": "firstLog", "done": false }
+  ]
+}
+```
+
+| Step (`HOME_SETUP_STEPS` order) | `done` when |
+| --- | --- |
+| `house` | The household name setting is non-empty after trimming. |
+| `areas` | At least one `areas` row. |
+| `funding` | An `active` funding source with `total_amount > 0`. |
+| `companies` | At least one `vendors` row. |
+| `tasks` | A task with a `start_date` or `end_date` whose money-service expected cost (`BreakdownMoney.workItems[id].expectedCost.expected`) is above 0. The money run happens only when a dated task exists. |
+| `household` (admin only) | More than one user without `deactivated_at`. |
+| `backups` (admin only) | `BACKUP_CADENCE` is set, else the backup directory holds at least one archive (`listBackups`). If listing throws, `done` is `null` (could not be checked) and the server logs a warning with the error name only, **never the path**. |
+| `firstLog` | A saved, non-automatic diary entry. |
+
+`steps` follows `HOME_SETUP_STEPS` and **omits** `household` and `backups` for members (they are not
+returned as `false`). `coreComplete` = the five `HOME_SETUP_CORE_STEPS` (`house` … `tasks`) are all `true`.
+Set-up mode is a client rule: Home shows the checklist while `coreComplete` is false and the caller has no
+`home.setupDismissed` preference (contract 18); steps 6–8 are listed but never keep Home in set-up mode.
+
+**Security:** read-only aggregates of data every member and admin already reads (tasks, invoices,
+purchases, milestones, money summary); no user names, e-mails or ids are returned; the user count and
+backup state go to admins only, as booleans; the backup path is never returned or logged; all queries are
+bound drizzle `sql` templates with no caller input.
 
 ---
 
@@ -13851,3 +14076,4 @@ in place.
 | 2026-10-22 | EPIC-21 contract 1 (Query paragraph, `actions` field, N10 rule, Critical line) | #2229 changed after the 2026-10-20 pass: (1) N10 no longer reads the stored `is_late` flag — late and due are derived from the delivery dates, and `params` gained `dueInDays`; the Query paragraph still said the route reschedules to write `is_late` for N10. (2) The `actions` field note did not say a grouped N2 row has none. (3) The critical line broke ties by id ascending; it now takes the first task in stored order (`ORDER BY rowid`), matching the former Critical Path card. | Contract 1 updated as built: N10 rule rewritten (expected delivery = target ?? earliest; red when expected < today; amber when target or earliest is within today…today+7; derived `isLate`; `dueInDays`; the daily reschedule floors constrained purchase dates to today, so red mostly appears for a target that passes after that day's reschedule), grouped N2 rows have no actions, critical-line tie-break by stored order. No schema change. |
 | 2026-10-22 | EPIC-21 contract 1 (Query paragraph, N2 folding, N10 rule, Storage); contract 18 (`attention.snoozed`); `TimelineHouseholdItem.isLate`; household item `isLate` | #2229 review (on top of the earlier 2026-10-22 row): (1) purchase Late had three meanings — the stored `is_late` (documented as actual delivery after target), the date-based N10 rule of the earlier row, and the Purchases badge. (2) The snooze cap was documented as 500 keys only. (3) The N2 folding note did not say a reached milestone never folds a late task. | Code changed to one definition, `isPurchaseLate` (not arrived, no actual delivery date, and planned date (`latest_delivery_date ?? earliest_delivery_date`) before today — `isPurchaseLate`, `server/src/services/shared/purchaseLate.ts`), which the daily reschedule now stores in `household_items.is_late`; N10 red = `isPurchaseLate`, amber = any of target/earliest/latest within T…T+7, row date `latest ?? earliest ?? target`, `dueInDays` a number. Supersedes the earlier row's N10 text and its note about red appearing mostly after a target passes post-reschedule. Both `isLate` comments updated. Snooze pruning: 500 keys and 16 KB, whichever first; earliest `until` evicted (ties by key); the new entry never. N2 folding note added. |
 | 2026-10-22 | Timeline notes (`householdItems` array, `isLate`) | #2229 review (PR #2326): the Timeline notes still described the old flag ("the computed earliest delivery date is in the past and was floored to today"), contradicting `TimelineHouseholdItem.isLate` and contract 1 N10. | Note reworded to `isPurchaseLate` (not arrived, no actual delivery date, planned date `latestDeliveryDate ?? earliestDeliveryDate` before today), stored by the daily reschedule; flooring no longer sets the flag. No schema change. |
+| 2026-10-22 | EPIC-21 status sentence and index (rows 18, 24); contract 1 (N4 example, open-payment items, new "Held up by"); contract 2 (`MoneySummary`, example, rule 8); contract 18 (rewritten); new contract 24; User Preferences (`PreferenceKey`, notes, PATCH errors) | #2230 (story 3.3, Home). Contract 18 listed `needs-attention` as a valid `home.hiddenSections` member, gave only a generic "under 16 KB" rule for the planned keys, named no collapse, notice or set-up keys, and left the card → section map open. Attention rows N4–N6 carried only `companyName`, so Mark paid could not build `PATCH /api/vendors/:vendorId/invoices/:id`; `MoneySummary` had no count of records still to pay; no endpoint returned the next weeks' dated items, the Pulse figures or the set-up state; and the N2 folding rule had no function that named the predecessor. | Contract 18 documents the four `home.*` keys as built: section tuples (`needs-attention` is not hideable, only `tidy-up` collapses), `validateHomePreferenceValue` (1024 characters, `details.reason` `too_large` · `not_json` · `not_array` · `bad_section` · `duplicate` · `not_true`) and migration 0048 with its card → section map. Contract 24 documents `GET /api/home/week`, `/pulse` and `/setup` (shapes, item rules, order, admin-only steps, 401/500). Contract 1 gains `params.companyId` on N4–N6 and `heldUpCauseOf` (folding and Home's "Waits for" share it); contract 2 gains `stillToPayCount` (= Invoices `openPayable.count`). `dashboard.hiddenCards` is marked legacy. Source of truth: `shared/src/lib/homePreferences.ts`, `shared/src/types/home.ts`, `server/src/services/homeService.ts`, `server/src/db/migrations/0048_home_hidden_sections.sql`. |

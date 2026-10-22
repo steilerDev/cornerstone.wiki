@@ -50,8 +50,8 @@ deletes `interim` in the same pull request.
 
 | Stage     | Count | Meaning                                                                                                  |
 | --------- | ----- | -------------------------------------------------------------------------------------------------------- |
-| `done`    | 62    | Served exactly as the tables below say                                                                   |
-| `interim` | 15    | Served today, not yet in final form: today's page still serves it, or a one-hop redirect to today's equivalent |
+| `done`    | 65    | Served exactly as the tables below say                                                                   |
+| `interim` | 12    | Served today, not yet in final form: today's page still serves it, or a one-hop redirect to today's equivalent |
 | `planned` | 13    | Not served yet: 6 new pages, 2 repair redirects, 2 query maps, 3 conditional redirects                   |
 
 Planned query maps keep rendering today's page with the query intact until their story lands.
@@ -64,13 +64,14 @@ link only to served route ids (`routeUrl()` rejects planned ones at compile time
 
 | Current URL | Final target | Served today | Removed by |
 | --- | --- | --- | --- |
-| `/` | Home page | redirect → `/project/overview` | P3.3 Home ([#2230](https://github.com/steilerDev/cornerstone/issues/2230)) |
-| `/project/overview` | redirect → `/` | page (today's dashboard) | P3.3 Home ([#2230](https://github.com/steilerDev/cornerstone/issues/2230)) |
-| `/project` | redirect → `/` | redirect → `/project/overview` | P3.3 Home ([#2230](https://github.com/steilerDev/cornerstone/issues/2230)) |
 | `/budget/sources` | redirect → `/budget/financing#sources` | page | P4.10 Financing ([#2242](https://github.com/steilerDev/cornerstone/issues/2242)) |
 | `/budget/subsidies` | redirect → `/budget/financing#grants` | page | P4.10 Financing ([#2242](https://github.com/steilerDev/cornerstone/issues/2242)) |
 | `/project/household-items/:id/edit` | redirect → `/project/household-items/:id?edit=overview` | page | P5.5 Purchase page ([#2249](https://github.com/steilerDev/cornerstone/issues/2249)) |
 | `/household-items/:id/edit` | redirect → `/project/household-items/:id?edit=overview` | redirect → `/project/household-items/:id/edit` | P5.5 Purchase page ([#2249](https://github.com/steilerDev/cornerstone/issues/2249)) |
+
+`/`, `/project/overview` and `/project` are `done` since P3.3 ([#2230](https://github.com/steilerDev/cornerstone/issues/2230)):
+`/` renders Home (`routePattern('home')`), and `/project/overview` (route id `dashboard`) and `/project`
+redirect to `/` in one hop (`LIVE_REDIRECT_ROUTES`, query and hash carried). The dashboard page is deleted.
 
 The six Companies entries (`/companies`, `/companies/:id`, `/settings/vendors`, `/settings/vendors/:id`,
 `/budget/vendors`, `/budget/vendors/:id`) are `done` since P1.7 ([#2213](https://github.com/steilerDev/cornerstone/issues/2213)):
@@ -123,7 +124,7 @@ conditional redirects stay planned (see ADR-038 Deviation Log).
 
 | Prefix                               | Section  | Note                                                                       |
 | ------------------------------------ | -------- | -------------------------------------------------------------------------- |
-| `/`                                  | Home     | renders Home (today it redirects to `/project/overview`)                   |
+| `/`                                  | Home     | renders Home (since #2230)                                                 |
 | `/project/work-items`, `/project/milestones`, `/schedule/*` | Tasks | Tasks list; Schedule, Calendar and Milestones are views under Tasks |
 | `/project/household-items`           | Purchases |                                                                           |
 | `/diary`                             | Site diary | people's entries only; system events move to `/history`                 |
@@ -152,7 +153,7 @@ conditional redirects stay planned (see ADR-038 Deviation Log).
 | `/project/milestones/new` | `/project/milestones/new` | kept | Tasks | member | none | — | `date` | Opens the New milestone dialog over the page you came from, or over the Milestones list on a deep link (#2212). `?date=` pre-fills the target date. |
 | `/project/milestones/:id` | `/project/milestones/:id` | kept | Tasks | member | none | **yes** | `tab` | Milestone page; ?tab=work\|history. Stored in iCal events, so permanent. |
 | `/budget/overview` | `/budget/overview` | kept | Money | member | none | — | `paymentStatus`, `deselectedSources`, `by` | Money (overview; h1 'Money'): Left to spend headline, funding rows, breakdown. `?paymentStatus=` and `?deselectedSources=` kept; new `?by=area\|type\|category\|source`. |
-| `/budget/invoices` | `/budget/invoices` | kept | Money | member | none | — | `q`, `sortBy`, `sortOrder`, `page`, `pageSize`, filters, `status`, `create`, `kind`, `companyId` | Money › Invoices (h1 'Invoices'): **offers and invoices in one list** (§2.0 #3) with status chips To pay · Offers · Paid · Submitted · All and paging. `?status=` keeps the stored values (`pending`, `quotation`, `paid`, `claimed`); default To pay. `?create=1` opens the New invoice dialog. Interim until P4.9 (#2212): `?create=1` opens today's create modal (or the Paperless picker), `kind=offer` presets status `quotation`, `?companyId=` pre-fills the company; the page then removes these keys (replace). |
+| `/budget/invoices` | `/budget/invoices` | kept | Money | member | none | — | `q`, `sortBy`, `sortOrder`, `page`, `pageSize`, filters, `status`, `create`, `kind`, `companyId`, `openOnly` | Money › Invoices (h1 'Invoices'): **offers and invoices in one list** (§2.0 #3) with status chips To pay · Offers · Paid · Submitted · All and paging. `?status=` keeps the stored values (`pending`, `quotation`, `paid`, `claimed`); default To pay. `?create=1` opens the New invoice dialog. Interim until P4.9 (#2212): `?create=1` opens today's create modal (or the Paperless picker), `kind=offer` presets status `quotation`, `?companyId=` pre-fills the company; the page then removes these keys (replace). `openOnly=true` (open-items mode, oldest due first) is carried since #2230: Home's Still to pay tile links to `routeUrl('invoices', undefined, { openOnly: 'true' })` until P4.6 serves the `?openOnly=true` → `?status=pending` query map (the To pay chip). |
 | `/budget/invoices/new/paperless` | `/budget/invoices/new/paperless` | kept | Money | member | paperless+ai | — | `documentId` | 'New from document' page (Paperless + AI). The document id moves from history state into ?documentId= so a reload works (fixes D-12). Conditional redirects below when an integration is off. |
 | `/budget/invoices/:id` | `/budget/invoices/:id` | kept | Money | member | none | — | `tab`, `payment` | One page for offers and invoices; converting an offer keeps id and URL. Breadcrumb Money › Invoices for both kinds. `?tab=cost\|payments\|history`. `?payment=<id>` scrolls to, focuses and highlights a progress payment, then is removed (`replace`) (#2223). |
 | `/budget/invoices/:id/auto-itemize/:documentId` | `/budget/invoices/:id/auto-itemize/:documentId` | kept | Money | member | paperless+ai | — | — | 'Split with AI' page (Paperless + AI only); URL kept, h1 renamed. Conditional redirect below when an integration is off. |
@@ -325,3 +326,4 @@ other value, is ignored: the Site diary opens and the URL is not rewritten.
 | 2026-10-19 | Pages kept (`/diary`) | #2225 (story 2.6). The Site diary list gains Filters (area, company) and the Unfinished row's "Show all" view; the row carried only `q`, `types`, `dateFrom`, `dateTo`. | `diary` carries `areaId`, `companyId` and `status` (`routeMap.ts` and `routemap.json` change in the #2225 PR); note updated to the `routemap.json` text. |
 | 2026-10-19 | New pages (`/areas/:id`) | #2225 review: the diary entry page's area chips are a second interim consumer of the planned `area` route (besides command-search area results), and the row did not list them. | Note lists both interim consumers to switch when `/areas/:id` is served. |
 | 2026-10-19 | Pages kept (`/photos`, `/photos/spot/:areaKey/:orientationKey`); New pages (`/areas/:id`) | #2226 (story 2.7, D-31). The spot-viewer row called `none/none` the 'No area · No orientation' spot, an ordinary spot series; D-31 and the story's AC make it the 'No area' group (every photo without an area, any orientation). The `/photos` row did not say where bulk tagging lives or where area row headers link, and the `/areas/:id` row did not list `AreaLink` as an interim consumer. | Notes match `routemap.json` (#2226): `none/none` is the 'No area' group, `none/<orientation>` stays valid; bulk Set tags lives in the 'No area' group; `AreaLink` added to the interim consumers. No path, stage or carries change. |
+| 2026-10-22 | Rollout stage, Interim targets, Section ownership, Pages kept (`/budget/invoices`) | #2230 (P3.3 Home). `/` was `interim` (redirect to `/project/overview`), `/project/overview` an interim page (the dashboard) and `/project` an interim redirect to it; `/budget/invoices` did not carry `openOnly`, which Home's Still to pay tile needs. | `home`, `dashboard` and `project` are `done` (`interim` removed) in `shared/src/routes/routeMap.ts`: `/` renders Home, `/project/overview` and `/project` redirect to `/` in one hop. The three interim-target rows are removed and a served note added. `invoices.carries` gains `openOnly` in `routeMap.ts` and `routemap.json`; the row notes it is interim until P4.6's query map. Counts 65 done, 12 interim, 13 planned. |

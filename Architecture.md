@@ -307,23 +307,21 @@ The integration is enabled when both variables are set. If either is missing, pr
 
 See [ADR-017: Chart Library](ADR-017-Chart-Library) for the chart library decision.
 
-**Dashboard architecture:**
-
-The dashboard (`/`) is the default landing page for authenticated users. It aggregates data from existing API endpoints into a grid of health cards. No dedicated dashboard data endpoint exists -- the client fetches data in parallel from existing endpoints (`GET /api/budget/overview`, `GET /api/timeline`, `GET /api/budget-sources`, `GET /api/subsidy-programs`, `GET /api/invoices?status=pending`) and renders each card independently.
-
-**Design rationale:**
-
-- **Client-side aggregation**: Each dashboard card fetches from an existing endpoint. This avoids introducing a new server-side aggregation endpoint that would couple all card data into a single request. Individual fetches enable parallel loading, independent error states per card, and reuse of existing API infrastructure.
-- **Recharts for charts**: SVG-based charting library (donut charts, bar charts) consistent with the existing custom SVG Gantt chart approach. See ADR-017.
-- **Card visibility**: Users can show/hide individual dashboard cards. Visibility state is persisted via the user preferences API (`dashboard.hiddenCards` preference key).
+**Dashboard architecture (retired by #2230):** the dashboard grid of health cards at `/project/overview`,
+with per-card client fetches and the `dashboard.hiddenCards` preference, was replaced by **Home** at `/`
+(see Key Architectural Patterns › Home). Home reads three server aggregates (`/api/home/*`, EPIC-21
+contract 24) plus `GET /api/attention`, so its figures equal the pages they link to by construction, which
+the card-per-endpoint design could not guarantee. The card components and the `dashboard` namespace are
+deleted; `dashboard.hiddenCards` rows remain in the database but are no longer read (migration 0048 mapped
+them once to `home.hiddenSections`).
 
 **User preferences architecture:**
 
-Per-user key-value storage for UI settings (theme, dashboard card visibility, future preferences). Stored in the `user_preferences` SQLite table with a `UNIQUE(user_id, key)` constraint for upsert semantics.
+Per-user key-value storage for UI settings (theme, locale, Home sections, "Not now" snoozes, table columns). Stored in the `user_preferences` SQLite table with a `UNIQUE(user_id, key)` constraint for upsert semantics.
 
-- **Key format**: Dot-notation namespacing (e.g., `dashboard.hiddenCards`, `theme`)
+- **Key format**: Dot-notation namespacing (e.g., `home.hiddenSections`, `theme`)
 - **Value format**: Opaque strings; complex values (arrays, objects) are JSON-encoded by the client
-- **Open schema**: The API accepts any string key without server-side validation, allowing the client to evolve preference keys without backend changes
+- **Open schema**: The API accepts any string key without server-side validation, allowing the client to evolve preference keys without backend changes. Exceptions (EPIC-21 contract 18): `attention.snoozed` and the four `home.*` keys are validated strictly on `PATCH` (`validateSnoozedPreferenceValue`, `validateHomePreferenceValue`)
 - **ThemeContext migration**: On first load, `ThemeContext` checks for a `theme` preference via the API. If none exists but `localStorage` has a legacy theme value, it migrates the value to the preferences API and clears `localStorage`.
 
 ### Multi-step wizard state: tier factories
@@ -473,9 +471,10 @@ A new locale adds its `addressForm` entry together with its term forms.
 client/src/i18n/
   index.ts              # i18next initialization
   en/                   # One JSON file per namespace
-    common.json, auth.json, dashboard.json, workItems.json,
+    common.json, auth.json, home.json, workItems.json,
     householdItems.json, budget.json, schedule.json, diary.json,
-    documents.json, settings.json, errors.json
+    documents.json, settings.json, errors.json, areas.json,
+    history.json, photos.json, photoViewer.json, photoAnnotator.json
   de/                   # Same structure
 ```
 
@@ -660,8 +659,8 @@ hard-codes a parent, a section name or a path.
   suppression. `undefined` (or an absent key) keeps meaning "still loading". Only the draft diary edit
   page uses `null`: a draft continues the create flow and has no entry page yet, so its trail is "Site
   diary" and its h1 is "New diary entry". The current page is never an item (the h1 says it). **Views** (a
-  NavConfig section main route or a `views[]` route, incl. the interim aliases `dashboard` → Home and
-  `vendors` → Companies) show neither a trail nor Back. Non-view pages render
+  NavConfig section main route or a `views[]` route, incl. the interim alias `vendors` → Companies; the
+  former `dashboard` alias is a redirect to Home since #2230) show neither a trail nor Back. Non-view pages render
   `<PageBreadcrumbs objectNames={…}>` (`client/src/navigation/`) first, in **every** state (loading,
   error, not-found), since the parents do not depend on the object.
 - **Placement**: pages built on `PageLayout` pass `breadcrumbs={<PageBreadcrumbs />}`; the slot renders
@@ -1454,7 +1453,7 @@ attention count come from **one** server computation (HTTP surface:
   `listOpenPayments`, and a constant number of bulk queries (tasks, invoices and offers, purchases, grants,
   defects, drafts, areas) — never per row. The rules are pure: `services/shared/attentionRules.ts`
   (`computeAttention`: no database, no clock — `today` and `now` come in), `services/shared/holdsUp.ts`
-  (`buildScheduleIndex`, `computeHoldsUp`, `summarizeHoldsUp`, `isFoldedLateStart`) and
+  (`buildScheduleIndex`, `computeHoldsUp`, `summarizeHoldsUp`, `heldUpCauseOf`, `isFoldedLateStart`) and
   `services/shared/attentionLinks.ts` (`attentionLinkOf`). "Not now" lives in
   `services/attentionSnoozeService.ts` (lenient read, strict PATCH validation, transactional
   `snooze` / `unsnooze`); routes in `routes/attention.ts`.
@@ -1467,7 +1466,9 @@ attention count come from **one** server computation (HTTP surface:
 - **One holds-up definition.** `computeHoldsUp` (breadth-first over successor edges, not entering finished
   nodes, passing through unreached milestone gates; counts unfinished work items only) is the **only**
   "holds up" count. The task page (story 5.2) and the Reschedule preview (story 5.3, contract 3) call it;
-  no surface counts its own.
+  no surface counts its own. Its converse, **"held up by"**, is `heldUpCauseOf` (#2230): the unfinished
+  direct predecessor that is late or held up (latest projected end, ties by id). N2 folding
+  (`isFoldedLateStart`) and Home's "Waits for" line both call it.
 - **Critical line.** The former Critical Path card's rule (earliest-ending unfinished task on
   `projection.criticalPath`, ties going to the first in stored order, `ORDER BY rowid`; levels overdue /
   critical < 7 / warning ≤ 14 / on track) moves to the server, so Home and the schedule give the same
@@ -1495,6 +1496,81 @@ attention count come from **one** server computation (HTTP surface:
 - **Not now is per user.** Rows are household-wide; snoozes are the caller's `attention.snoozed`
   preference (contract 18), pruned on every write to at most 500 keys and 16 KB (earliest-ending evicted,
   never the new entry), read leniently.
+
+### Home (#2230)
+
+Home (`/`, route id `home`, `client/src/pages/HomePage/`) answers "What needs me?". It replaced the
+dashboard grid (`/project/overview` and `/project` are now one-hop redirects to `/`; Route Map). The page
+uses `PageLayout maxWidth="column"` (one 880 px reading column, left aligned) with the h1 "Home", the
+subtitle "‹house› · ‹long date›" (date from the device's local day) and a page ⋯ menu: **Customize…**
+and **What moved where** (`HOME_HELP_URL`, a docs-site page opened in a new tab; there is no in-app help
+route).
+
+**Section order and data sources.** Each section loads on its own (`useLoadOnce` / `useAttention`) with
+its own Skeleton, EmptyState and `SectionError` (FormError plus Retry), so one failing section never
+blanks the page:
+
+| # | Section (`HOME_SECTION_IDS`) | Data | Hideable / collapsible |
+| --- | --- | --- | --- |
+| — | Where are you? (below 1024 px only) | `listDiaryEntries({ automatic: false, pageSize: 10 })`: the last log (item 0, draft or saved) and up to 5 recent area chips (`photoAreas` in entry order, de-duplicated by id); links are `quickLogHref('photo', { areaId })`. An area photographed only on older entries is not offered. | no |
+| 1 | `needs-attention` | `GET /api/attention` `rows` (contract 1), first 8 then "Show all (n)"; the catch-up dialog when `catchUp` is set | **never hidden** |
+| 2 | `tidy-up` | the same response's `tidyUp` | hideable; the only collapsible section |
+| 3 | `this-week` | `criticalLine` from `GET /api/attention`, then `GET /api/home/week` (contract 24) grouped by day: 7 days, then "Next 14 days" on demand; "Open schedule" → `scheduleGantt` | hideable |
+| 4 | `pulse` | `GET /api/home/pulse`: Left to spend, Still to pay, Progress (three `StatTile`s) | hideable |
+| 5 | `latest-from-site` | `listDiaryEntries({ status: 'saved', automatic: false, pageSize: 3 })` | hideable |
+
+Footer: a History link. **Set-up mode:** while `GET /api/home/setup` says `coreComplete: false` and the
+user has not skipped it (`home.setupDismissed`), the checklist replaces sections 1–5; steps 6–8 are listed
+but never keep Home in set-up mode. If the setup request fails, Home shows the sections. Preferences
+(`home.hiddenSections`, `home.collapsedSections`, `home.movedNoticeSeen`, `home.setupDismissed`; contract
+18) are read leniently through `useHomePreferences` and written with the strict server validation; the
+legacy `dashboard.hiddenCards` is no longer read (migration 0048 mapped it once).
+
+**One definition per figure** (no Home-local rule):
+
+- **Late, held up, critical** come only from the projection (contract 4) — via the attention rows and the
+  week items' `schedule`. The week items drop any subject that already has an attention row
+  (`lib/home/agenda.ts`, `dropAttentionRepeats`; N2 group members count), so a record shows once.
+- **"Waits for ‹task›"** on a held-up start or end is `heldUpBy`, from `heldUpCauseOf`
+  (`server/src/services/shared/holdsUp.ts`). N2 folding is `isFoldedLateStart` = `heldUpCauseOf(…) !==
+  null`, so folding and "Waits for" are one rule.
+- **Money** comes only from the money service: the Pulse tiles show `MoneySummary.leftToSpend`,
+  `stillToPay` and `stillToPayCount` verbatim (Money service rule above). Still to pay equals the Invoices
+  "Open payable" card by construction.
+- **Progress** counts are `listWorkItems` `pagination.totalItems` for no status / `completed` /
+  `in_progress` — the Tasks list's own query.
+- **Links** of rows and week items are route ids from `attentionLinkOf`; the client calls `routeUrl()`.
+
+**Interim targets** (each switched by the story named, in one place):
+
+| Link | Today | Until |
+| --- | --- | --- |
+| Reschedule (N1, N2 action) | `` `${routeUrl('workItem', { id })}#constraints` `` — the task page's Constraints section, focused by `useSectionHashFocus(TASK_SECTION_ANCHORS)` (`pages/WorkItemDetailPage/taskAnchors.ts`) | story 5.2 (task Timing tab) |
+| Left to spend with no verdict ("needs setup") | `routeUrl('budgetSources')` | story 4.10 (route `financing`) |
+| Left to spend with a verdict | `routeUrl('budgetOverview')`, which still shows the legacy "Remaining budget" | story 4.5 (Money › Overview headline) |
+| Still to pay | `routeUrl('invoices', undefined, { openOnly: 'true' })` (open items, oldest due first; `openOnly` is in the route's `carries`) | story 4.6 ("To pay" chip; the planned query map `?openOnly=true` → `?status=pending`) |
+
+**Shared components introduced or extended** (Component Reuse Policy in CLAUDE.md):
+
+- **`AttentionList`** (`components/AttentionList/`): the attention rows (`AttentionRowView`) with their
+  status actions and Undo, "Not now" with Undo (`DELETE /api/attention/not-now/:key`), N2 group
+  disclosure, the focus rule when a row leaves, Discard via `useDiscardDraft` (`capture/`, shared with
+  `DiaryUnfinished`) and "Show all". It owns no data (`useAttention()` does). Used by Needs attention,
+  Tidy up and the catch-up dialog; the shell bell (story 3.4) reuses it. Row wording is in
+  `common:attention.*`; sentences come from one exhaustive switch over `params.rule` with literal keys.
+- **`StatTile`** (`components/StatTile/`): a linked figure tile (label, figure, optional `figureLabel` for a
+  non-text figure, detail).
+- **`FeedRow variant="object"`**: an object row (severity border, badges and key figure, kind word, title
+  link, context, sentence, notes, actions, nested children) — attention rows and week items.
+- **`FeedGroup`** gains `headingLevel`, `headingRef`, `collapse`, `list={false}` (non-list body) and `busy`.
+- **`FilterChipGroup variant="navigate"`** (chips that are links), **`PageLayout`** `maxWidth="column"` and
+  `subtitle`, and the Badge maps `attentionTier`, `criticalLine`, `budgetVerdict`, `criticalSignal`
+  (`useStatusBadgeVariants`).
+
+Page wording is in the `home` namespace; the `dashboard` namespace, `DashboardPage` and the ten dashboard card
+component folders (`DashboardCard`, `BudgetSummaryCard`, `BudgetHealthIndicator`, `SourceUtilizationCard`,
+`InvoicePipelineCard`, `SubsidyPipelineCard`, `TimelineStatusCards`, `MiniGanttCard`, `QuickActionsCard`,
+`RecentDiaryCard`) are deleted. Their content moved to Home sections or Money pages (capmap PLT-047…070).
 
 ### Areas & Trades (Structured Dimensions)
 
@@ -1745,7 +1821,7 @@ at the end. Its architecture:
 | [ADR-039: One Money Service](ADR-039-One-Money-Service) | **Server implemented in #2228** (see Key Architectural Patterns › Money service). One server module computes every money figure; "Left to spend" with range and the **strict verdict** (Over budget whenever the figure is below zero, no "Tight"); grants as a capped percentage of explicitly listed items; a closed money-label registry |
 | [ADR-040: System Events](ADR-040-System-Events) | Events stay in `diary_entries` but carry versioned parameters in `metadata`, are de-duplicated at write time (incl. A→B→A inside the Undo window), render client-side in the UI language, leave the diary for History; a data-only backfill; exact repeats collapse on display; nothing is deleted |
 | [Route Map](Route-Map) | Every current URL and where it lands |
-| [API Contract › EPIC-21](API-Contract#epic-21-ux-restructure-planned-contracts) | The plan's 18 contracts plus 2a and 19 (delete impact, added by #2209), each marked with its plan story and security-review need |
+| [API Contract › EPIC-21](API-Contract#epic-21-ux-restructure-planned-contracts) | The plan's 18 contracts plus 2a and 19–24 (added by the stories that needed them, e.g. 24 Home aggregates by #2230), each marked with its plan story and security-review need |
 
 Constraints that hold for the whole epic: **no schema change** (owner decision Q3; ADR-040 and contract
 18 add data-only migrations), **no real household data** in the repository, issues, PRs or this wiki
@@ -1828,3 +1904,4 @@ in place.
 | 2026-10-20 | Key Architectural Patterns › new Attention service section; Money service (per-record figures bullet) | #2229 (story 3.2). The page had no attention service, and the Money service section listed no per-record "not yet split" or per-due-date open payments, which the attention rules need. ADR-040 §1 said system events appear "when actionable, as one attention row". | New section: modules (`attentionService` reads; pure `attentionRules`, `holdsUp`, `attentionLinks`), one projection and one money run per request, contract 4's `isLate` as the one Late definition, `computeHoldsUp` as the one holds-up definition that stories 5.2 and 5.3 must call, the critical-line rule (the former Critical Path card), no UI words from the server, links as route ids with the interim targets kept in `attentionLinkOf`, facts not blame, and system events never as rows (ADR-040 Deviation Log). Money service bullet lists `notYetSplitByInvoice` and `listOpenPayments`. Documented as built. |
 | 2026-10-22 | Key Architectural Patterns › Attention service (Critical line; new Deliveries bullet) | #2229 changed after the 2026-10-20 pass: the critical line's tie-break is the first task in stored order (`ORDER BY rowid`), as in the former card, not id ascending as implied; N10 became date-based and no longer reads `household_items.is_late`. | Critical-line bullet names the tie-break; new bullet states N10 is derived from delivery dates. Contract 1 has the detail. Documented as built. |
 | 2026-10-22 | Key Architectural Patterns › Attention service (purchase Late bullet, Not now bullet) | #2229 review: the earlier 2026-10-22 bullet said N10 is date-based and never reads `is_late`; purchase Late is now defined once (`isPurchaseLate`) and stored by the reschedule. The Not-now bullet named only the 500-key cap. | Bullet replaced by "One purchase Late definition" (not arrived, no actual delivery date, and planned date (`latest_delivery_date ?? earliest_delivery_date`) before today — `isPurchaseLate`, `server/src/services/shared/purchaseLate.ts`); Not-now bullet names the 16 KB cap and that the new entry is never evicted. |
+| 2026-10-22 | Dashboard & User Preferences; Internationalization (file structure); Page identity (views); Attention service (modules, holds-up bullet); new Key Architectural Patterns › Home; UX Restructure (API Contract row) | #2230 (story 3.3). The page still described the dashboard grid at `/` with client-side per-card fetches and `dashboard.hiddenCards`, called the preference store fully open, listed a `dashboard` i18n namespace (and only 11 of today's 16 namespaces), named `dashboard` as an interim view alias, had no "held up by" function and no Home section, and said the EPIC-21 contracts were "18 plus 2a and 19". | Dashboard paragraph marked retired and pointed at Home; preference notes name the strict keys; namespace list updated (`home` replaces `dashboard`); the `dashboard` alias is now a redirect; new Home section documents section order and data sources, set-up mode, the one-definition rules (`heldUpCauseOf` shared with N2 folding, money only from the money service, progress from `listWorkItems`, links via `attentionLinkOf`), the interim targets (Reschedule → `#constraints` until 5.2, needs-setup → `budgetSources` until 4.10, Left to spend → Money › Overview until 4.5, Still to pay → `openOnly` until 4.6) and the shared components (`AttentionList`, `StatTile`, `FeedRow variant="object"`, `FeedGroup` props, `FilterChipGroup variant="navigate"`, `PageLayout` column/subtitle). Source of truth: `client/src/pages/HomePage/`, `server/src/services/homeService.ts`. |

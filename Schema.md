@@ -1924,13 +1924,13 @@ Legacy `expected_delivery_date` values are migrated to `earliest_delivery_date` 
 
 ### `user_preferences`
 
-Stores per-user UI preferences as key-value pairs. Used for dashboard customization (e.g., hidden cards, theme selection) and any future user-specific settings.
+Stores per-user UI preferences as key-value pairs. Used for Home customization (hidden and collapsed sections), "Not now" snoozes, theme and locale selection, and any future user-specific settings.
 
 | Column       | Type    | Constraints                                     | Description                                       |
 | ------------ | ------- | ----------------------------------------------- | ------------------------------------------------- |
 | `id`         | INTEGER | PRIMARY KEY AUTOINCREMENT                       | Auto-incrementing integer ID                      |
 | `user_id`    | TEXT    | NOT NULL REFERENCES users(id) ON DELETE CASCADE | Owning user                                       |
-| `key`        | TEXT    | NOT NULL                                        | Preference key (e.g., `dashboard.hiddenCards`)    |
+| `key`        | TEXT    | NOT NULL                                        | Preference key (e.g., `home.hiddenSections`)      |
 | `value`      | TEXT    | NOT NULL                                        | Preference value (JSON-encoded for complex types) |
 | `created_at` | TEXT    | NOT NULL                                        | ISO 8601 timestamp, set on insert                 |
 | `updated_at` | TEXT    | NOT NULL                                        | ISO 8601 timestamp, updated on every modification |
@@ -1962,9 +1962,48 @@ Stores per-user UI preferences as key-value pairs. Used for dashboard customizat
 | --- | --- | --- | --- |
 | `attention.snoozed` (#2229) | object `{ "<attention row key>": "YYYY-MM-DD" }` — the date a "Not now" ends (exclusive: the row is hidden while today < date) | ≤ 500 entries, ≤ 16 KB (16 × 1024 UTF-16 code units); keys match `ATTENTION_ROW_KEY_PATTERN`, values are real dates | `POST`/`DELETE /api/attention/not-now…` (prune ended entries, then evict the earliest-ending (ties by key) until at most 500 keys and 16 KB, whichever is reached first, never the new entry; delete the row when empty; one transaction) and `PATCH /api/users/me/preferences` (strict validation, no pruning) |
 
-No structural change and no migration: the key uses the existing key-value row (API Contract › EPIC-21
-contracts 1 and 18). Reads by the attention service are lenient — an unparsable value or bad entries are
-ignored, never an error.
+| `home.hiddenSections` (#2230) | array of hideable Home section ids, `tidy-up` · `this-week` · `pulse` · `latest-from-site` (never `needs-attention`) | ≤ 1024 characters; members from the tuple, no repeats; `[]` allowed | the client (Home › ⋯ › Customize) via `PATCH /api/users/me/preferences`; seeded once by migration 0048 |
+| `home.collapsedSections` (#2230) | array of collapsed section ids: `tidy-up` only | as above | the client (Tidy up toggle) via `PATCH` |
+| `home.movedNoticeSeen` (#2230) | `true` | exactly `true`, ≤ 1024 characters | the client (notice dismissed) via `PATCH` |
+| `home.setupDismissed` (#2230) | `true` | exactly `true`, ≤ 1024 characters | the client ("Skip setup") via `PATCH` |
+
+No structural change: every key uses the existing key-value row (API Contract › EPIC-21 contracts 1 and
+18). Reads are lenient — the attention service ignores an unparsable `attention.snoozed` value or bad
+entries, and the client reads the `home.*` arrays with `parseHomeSectionIds` (unparsable → `[]`, unknown
+or repeated members dropped) — never an error. Strict validation applies to `PATCH` only
+(`validateSnoozedPreferenceValue`, `validateHomePreferenceValue`; `400 VALIDATION_ERROR` with
+`details: { key, reason }`).
+
+**Legacy key:** `dashboard.hiddenCards` (JSON array of old dashboard card ids) is no longer read or written
+by the application since #2230; existing rows are kept.
+
+#### Migration File (0048 -- Home Hidden Sections, data only)
+
+`server/src/db/migrations/0048_home_hidden_sections.sql` (issue #2230). No DDL on application tables: it
+uses a temporary table `home_hidden_calc` (created, filled and dropped inside the migration) and inserts
+`user_preferences` rows.
+
+- **Who:** every user with a `dashboard.hiddenCards` row whose value is valid JSON of type array
+  (`CASE WHEN json_valid(value) THEN json_type(value) = 'array' ELSE 0 END`, so `json_each` never sees
+  malformed text) and with **no** `home.hiddenSections` row.
+- **Mapping** (a section is hidden only when **every** old card mapped into it was hidden; text members
+  only, repeats ignored):
+
+  | `home.hiddenSections` member | Old card ids (all hidden) |
+  | --- | --- |
+  | `this-week` | `upcoming-milestones`, `critical-path`, `mini-gantt` |
+  | `pulse` | `budget-summary`, `work-item-progress`, `invoice-pipeline` |
+  | `latest-from-site` | `recent-diary` |
+
+  `needs-attention` and `tidy-up` are never hidden; `source-utilization`, `subsidy-pipeline` and
+  `quick-actions` map to nothing.
+- **Write:** one row `('home.hiddenSections', value)` per user, only when at least one section is hidden.
+  `value` is the JSON array in `HOME_HIDEABLE_SECTION_IDS` order, written as `JSON.stringify` would
+  (e.g. `["this-week","pulse"]`); `created_at` = `updated_at` = `strftime('%Y-%m-%dT%H:%M:%fZ','now')`,
+  the format the preferences service writes.
+- **Non-destructive and idempotent:** `dashboard.hiddenCards` is never changed or deleted; a second run
+  inserts nothing (users with a `home.hiddenSections` row are skipped), and a user's own later choice is
+  never overwritten.
 
 ### `app_settings`
 
@@ -3104,3 +3143,4 @@ ALTER TABLE photos ADD COLUMN annotated_at TEXT;
 | 2026-10-19 | `diary_entries` (Metadata JSON shapes › Automatic entries) | #2224 (story 2.5): the History page links a bank-report submission to its funding source, but no event stored the source id. | Added the optional snapshot `status_changed.budgetSourceId` (bank-report events only, written by `markInvoicesClaimed`); canonical key order now `…, depositId, batchId, budgetSourceId, revertOf`. No DDL change, no migration. |
 | 2026-10-20 | `user_preferences` (new "Known keys with a server-validated value" table) | #2229 (story 3.2): the `attention.snoozed` preference key gains a server-defined value shape and limits that the page did not record. | Added the key's value shape, limits and writers. No DDL change, no migration. |
 | 2026-10-22 | `household_items.is_late` (column table, notes); `user_preferences` (`attention.snoozed` writers) | #2229 review: `is_late` was documented as "actual delivery after target"; the reschedule now stores `isPurchaseLate` (not arrived, no actual delivery date, and planned date (`latest_delivery_date ?? earliest_delivery_date`) before today — `isPurchaseLate`, `server/src/services/shared/purchaseLate.ts`). The snooze writers were documented with the 500-key cap only. | Column and notes updated (no DDL change; migration 0015's historical description left as written); snooze writers name the 16 KB cap and that the new entry is never evicted. |
+| 2026-10-22 | `user_preferences` (description, `key` example, known keys table, new legacy-key note, new Migration 0048) | #2230 (story 3.3, Home). The table was described as dashboard storage with `dashboard.hiddenCards` as its example key; the known-keys table listed only `attention.snoozed`; and the planned card → section migration (EPIC-21 contract 18) was undocumented. | Description and example name the Home keys; the known-keys table adds `home.hiddenSections`, `home.collapsedSections`, `home.movedNoticeSeen` and `home.setupDismissed` with their limits and writers; `dashboard.hiddenCards` is marked legacy (kept, not read); new section documents data-only migration 0048 (who, card → section map, value format, timestamps, non-destructive and idempotent). No structural change. Source of truth: `server/src/db/migrations/0048_home_hidden_sections.sql`, `shared/src/lib/homePreferences.ts`. |
