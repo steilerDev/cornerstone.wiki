@@ -1648,7 +1648,8 @@ Financing keep their own grammar.
   the pure helpers `objectListUrl.ts`, `grouping.ts`, `groupOpenState.ts` and `searchingAllNote.ts`. Group by and Sort are `OverflowMenu` `choice` groups (`menuitemradio`); an
   unavailable option is `ariaDisabled` with its reason as `description`. The host supplies everything
   page-specific through props: `fetchPage`, `title(item)` (`{ text, to, isUserText? }`),
-  `renderSecondary` (area and company chips), `columns`, `renderStatus`, `renderCommand` (table only,
+  `renderSecondary` (area and company chips under the title, table surface only; a card row has
+  exactly two lines, so cards carry those chips in `facts`), `columns`, `renderStatus`, `renderCommand` (table only,
   never primary), `rowMenu`, exactly three `facts` for the two-line card row, `expandable` child rows,
   `bulkActions` (children of `SelectionActionBar`, at most 3, never primary; omitted = no checkboxes),
   `summary` (footer sum row), `searchingAll` and `scopeTotal`. The template owns no page data.
@@ -1713,9 +1714,8 @@ Financing keep their own grammar.
   non-empty group exists (open when it is the only one); toggles are kept per list and group option in
   `sessionStorage` (`objectList:${listKey}:${group}`), restored on Back, never stored per user.
 - **Selection** (only with `bulkActions`): keys of loaded rows. Both surfaces have a select-all: the
-  table's header checkbox (`TriStateCheckbox hideLabel`, named `labels.selectAll`) and, on the card
-  surface, a visible "Select all" in the note row (hidden by the container query on the table
-  surface). They and the group checkboxes cover the loaded rows they contain, collapsed groups included, and the
+  table's header checkbox (`TriStateCheckbox hideLabel`, named `labels.selectAll`) and, only while the
+  list is narrow (`useContainerWide` false, the card surface), a visible "Select all" in the note row. They and the group checkboxes cover the loaded rows they contain, collapsed groups included, and the
   selection is pruned when rows leave. `SelectionActionBar` (`announce={false}`) shows "n selected", or
   "n selected, r more not loaded" while `hasMore`. **Esc** clears the selection when the event target is
   inside the list and the key was not already handled (`isEscapeHandled`; portaled menus bubble through
@@ -1759,19 +1759,24 @@ Financing keep their own grammar.
   their description, Move up / Move down `ariaDisabled`), so a filtered order is never saved; no match
   shows `EmptyState` "No ‹items› match." with Clear search; the match count is announced 500 ms after the
   last keystroke.
-- **Per-list defaults** (PO ruling on #2234; the binding input of the adopter stories):
+- **Per-list defaults** (PO ruling on #2234 as corrected by the PO on 2026-10-22, and the adopter
+  stories' ACs: Invoices #2238 AC1/AC9, Tasks #2245 AC1/AC4/AC8–AC10, Purchases / Milestones /
+  Companies #2246 AC1/AC2/AC5–AC6; the adopter stories' ACs win where they differ):
 
-  | List | Group by (default) | Other Group by options | Status chips | Starting chip |
-  | --- | --- | --- | --- | --- |
-  | Tasks | Time window: Late, This week, Next 2 weeks, Later, Done (Late first, Done collapsed); `server: true` | None, Status, Area, Company | Not started · In progress · Done | none |
-  | Purchases | None | Status, Area, Company | Planned · Ordered · Delivery scheduled · Delivered | none |
-  | Invoices | None | Status, Company | To pay · Offers · Paid · Submitted, plus All | To pay (oldest first, overdue first, as MNY-055) |
-  | Milestones | None | Status | Upcoming · Reached | none |
-  | Companies | None (flat A–Z) | Trade | trade chips (no status) | none |
+  | List | Group by (default) | Other Group by options | Starts collapsed | Status chips | Starting chip |
+  | --- | --- | --- | --- | --- | --- |
+  | Tasks | Time window: Late, This week, Next 2 weeks, Later, Done; `server: true`, never disabled | None, Status, Area, Company | Done (only while another group has rows) | Not started · In progress · Done | none |
+  | Purchases | Status | None, Area, Company | Delivered (only while another group has rows) | Planned · Ordered · Delivery scheduled · Delivered | none |
+  | Invoices | None | Status, Company | — | To pay · Offers · Paid · Submitted, plus All | To pay (oldest first, overdue first, as MNY-055) |
+  | Milestones | None | Status | — | Upcoming · Reached | none |
+  | Companies | None (flat A–Z) | Trade | — | trade chips (no status) | none |
 
-  Chip words are glossary status words, used verbatim. Every list header has one primary ("New ‹object›")
-  plus ⋯; Companies' Trades moves from its header into ⋯ › Trades (`?trades=1`, 2 clicks) when P5.2
-  puts Companies on the template.
+  "Starts collapsed" is the group option's `done` flag: such a group starts open when it is the only
+  non-empty group (e.g. the Done chip pressed). Only Invoices has a starting chip, so "Searching all"
+  appears nowhere else. Chip words are glossary status words, used verbatim. Every list header has one
+  primary ("New ‹object›") plus ⋯; Companies' Trades moves from its header into ⋯ › Trades
+  (`?trades=1`, 2 clicks) when P5.2 puts Companies on the template (#2246 AC5, which also updates the
+  capmap Trades entries).
 
 ### Undo snapshots and delete impact (#2209)
 
@@ -2364,3 +2369,4 @@ in place.
 | 2026-10-22 | Internationalization (new user-content language paragraph); Frontend Conventions › Sidebar from NavConfig (No tab rows), App shell and top bar (`Sheet`), Grammar foundations (StatusMenu `className`, unlink with Undo), new Detail template subsection; Undo snapshots | #2233 (P4.1). The No tab rows bullet said `SubNav` stays, without consumers, until the `ObjectTabs` story extends it and relaxes the guard. #2233 deleted `SubNav` instead: `ObjectTabs` is a new ARIA tabs component, and keeping both would be a parallel implementation. The page had no rule for the language of user-typed text, and `Sheet` had no side variant. | Decision change: `SubNav` and `EditableField` deleted; the guard now flags any `SubNav` import. Documented the five template components (the one-primary rule and `PrimaryControl`, the fact kinds, the `?tab=` rules with the first tab as the no-param state, `SectionCard` + `SectionCardScope`, `useDocumentsPanel` and the interim `DocumentsPanelButton`), the print rules, `Sheet variant="side"` and `focusTitleOnOpen`, StatusMenu `className`, the `useUserText` rule and the document-link Undo snapshot. Source of truth: `client/src/components/{ObjectHeader,SummaryStrip,ObjectTabs,SectionCard,DocumentsPanel}/`, `client/src/components/Modal/Sheet.tsx`, `client/src/hooks/useUserText.ts`. |
 | 2026-10-22 | Frontend Conventions › Detail template (`DocumentsPanel`) | PR #2330 architect review. The section gave `useDocumentsPanel` an `options?` argument and said a pending panel has a fact with an empty value. The shipped hook takes `(entityType, entityId)` (the row name goes to `DocumentsPanelButton`'s `contextName`), returns `fact: null` while pending, and ignores `open()` until the mode is resolved. | Wiki outdated, corrected to the code. Source of truth: `client/src/components/DocumentsPanel/useDocumentsPanel.tsx`. |
 | 2026-10-22 | Frontend Conventions › new Object list section; Command search (`data-page-search` fields) | #2234 (P4.2). The page had no list template: each list page composed `DataTable` with numbered pages and a page-size select, its own chips and its own Filters surface. | New Object list section: parts, the two surfaces switched by a container query, URL-state rules (replace, absent = default, unknown values removed, `page`/`pageSize` dropped), load-all up to 100 then infinite scroll, the heading count, searching all (with `GET /api/invoices` `chipCounts`), the grouping rule (client grouping off above 100 rows; the `server: true` contract for Tasks' Time window, P5.1), selection, Esc, focus and announcement rules, the no-DataTable-imports baseline rule, `ObjectListFiltersPanel` (adopted by the Site diary), the `ReferenceList` search from 8 rows, and the PO's per-list defaults for the adopter stories (P4.6, P5.1, P5.2). The `/` paragraph lists the `ObjectList` field. |
+| 2026-10-22 | Frontend Conventions › Object list (per-list defaults table; Parts › `renderSecondary`; Selection) | PR #2331 review. The per-list table copied the PO's first #2234 table, which the PO corrected: Purchases' default Group by is Status (not None) with Delivered collapsed while other groups have rows, and Tasks has no starting chip with only Done collapsed. The section also said `renderSecondary` renders on both surfaces and that the note-row "Select all" is hidden by a container query. | Table rebuilt from the corrected ruling and cross-checked against #2238 AC1/AC9, #2245 AC1/AC4/AC8–AC10 and #2246 AC1/AC2/AC5–AC6 (new "Starts collapsed" column). `renderSecondary` is table-only (cards carry chips in `facts`); the note-row "Select all" is rendered only while the list is narrow (`useContainerWide` false). |
