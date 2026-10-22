@@ -844,8 +844,10 @@ no drawer, no floating menu button and no overlay.
     `refreshStale(ATTENTION_STALE_MS)` (60 s): it refetches only when the last request **started** 60 s
     or more ago. Home's mount calls `refreshStale(HOME_ATTENTION_STALE_MS)` (2 s), so Home stays as fresh
     as before while the provider's first load and a route-change refresh are not repeated. The provider
-    stamps the request time in its wrapped `refresh`, `retry` and `setIncludeSnoozed` and in a mount
-    effect (never `Date.now()` during render). The constants and `NEEDS_ATTENTION_LIMIT` (8) live in
+    stamps the request time in its wrapped `refresh`, `retry` and `setIncludeSnoozed` and, for the
+    first load, in a mount **layout** effect (never `Date.now()` during render). A layout effect runs
+    before every passive effect of the commit, so Home's mount-time `refreshStale` (a child's passive
+    effect, which runs before the provider's) already sees the stamp; a passive stamp loaded twice. The constants and `NEEDS_ATTENTION_LIMIT` (8) live in
     `attention/attentionContext.ts`, so the shell never imports a page file. `AppShell` renders only
     under `AuthGuard`, so nothing is fetched while signed out.
   - **Bell** (`components/TopBar/AttentionBell.tsx`, desktop top bar only; there is no bell below
@@ -859,7 +861,7 @@ no drawer, no floating menu button and no overlay.
     "Show all (n)") and a sticky footer link **Open Home** (`btnSecondary`, never primary). The popover
     has no catch-up "Review all" line. Clicking the bell while open closes it.
   - **Bell focus rules**: Escape returns focus to the bell. An outside press returns focus to the bell
-    only when focus would otherwise be lost (`document.activeElement` is `body` or null), so it never
+    only when focus would otherwise be lost (`document.activeElement` is `body`), so it never
     steals focus from the control the user just pressed. A row's link closes the panel (`onNavigate`)
     and the target page takes focus as usual. **Open Home** on Home navigates with `replace` and, after
     the route dismiss, focuses Home's Needs-attention h2 (`homeHeadingRef`); from any other page it is a
