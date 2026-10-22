@@ -1472,8 +1472,10 @@ attention count come from **one** server computation (HTTP surface:
   `projection.criticalPath`, ties going to the first in stored order, `ORDER BY rowid`; levels overdue /
   critical < 7 / warning ≤ 14 / on track) moves to the server, so Home and the schedule give the same
   answer.
-- **Deliveries are date-based.** N10 derives late (expected delivery = target ?? earliest, before today)
-  and due (target or earliest within 7 days) from the dates; it never reads the stored `is_late` flag.
+- **One purchase Late definition.** `isPurchaseLate` (`services/shared/purchaseLate.ts`): not arrived, no
+  actual delivery date, and planned date (`latest_delivery_date ?? earliest_delivery_date`) before today.
+  The daily reschedule stores it in `household_items.is_late`, and the Purchases badge, the timeline
+  (`timelineService`) and Home's N10 all use it; N10 adds "due" (any delivery date within 7 days).
 - **Money figures from the money service only.** Open payments (N4–N6) come from `listOpenPayments`
   (`computeOpenPaymentItems`, the per-due-date split of Still to pay), Ready to submit (N8) and
   over-allocation (S1) from `MoneySummary.sources[]`, Not yet split (H2) from
@@ -1491,7 +1493,8 @@ attention count come from **one** server computation (HTTP surface:
   field saying who should act. Client wording (story 3.3) shows the company as an attribute
   ("· Company A"), never as the subject of a verb.
 - **Not now is per user.** Rows are household-wide; snoozes are the caller's `attention.snoozed`
-  preference (contract 18), pruned and capped at 500 keys on every write, read leniently.
+  preference (contract 18), pruned on every write to at most 500 keys and 16 KB (earliest-ending evicted,
+  never the new entry), read leniently.
 
 ### Areas & Trades (Structured Dimensions)
 
@@ -1824,3 +1827,4 @@ in place.
 | 2026-10-20 | Key Architectural Patterns › Money service (Shared helpers bullet) | #2228 review round 2: the bullet said `getSourceReport` shares `combineSourceContributions`; it shares that function's parts (merge, per-invoice rounding, total) plus the Rail A filter and Rail B loader. | Bullet names the shared parts. No behaviour change. |
 | 2026-10-20 | Key Architectural Patterns › new Attention service section; Money service (per-record figures bullet) | #2229 (story 3.2). The page had no attention service, and the Money service section listed no per-record "not yet split" or per-due-date open payments, which the attention rules need. ADR-040 §1 said system events appear "when actionable, as one attention row". | New section: modules (`attentionService` reads; pure `attentionRules`, `holdsUp`, `attentionLinks`), one projection and one money run per request, contract 4's `isLate` as the one Late definition, `computeHoldsUp` as the one holds-up definition that stories 5.2 and 5.3 must call, the critical-line rule (the former Critical Path card), no UI words from the server, links as route ids with the interim targets kept in `attentionLinkOf`, facts not blame, and system events never as rows (ADR-040 Deviation Log). Money service bullet lists `notYetSplitByInvoice` and `listOpenPayments`. Documented as built. |
 | 2026-10-22 | Key Architectural Patterns › Attention service (Critical line; new Deliveries bullet) | #2229 changed after the 2026-10-20 pass: the critical line's tie-break is the first task in stored order (`ORDER BY rowid`), as in the former card, not id ascending as implied; N10 became date-based and no longer reads `household_items.is_late`. | Critical-line bullet names the tie-break; new bullet states N10 is derived from delivery dates. Contract 1 has the detail. Documented as built. |
+| 2026-10-22 | Key Architectural Patterns › Attention service (purchase Late bullet, Not now bullet) | #2229 review: the earlier 2026-10-22 bullet said N10 is date-based and never reads `is_late`; purchase Late is now defined once (`isPurchaseLate`) and stored by the reschedule. The Not-now bullet named only the 500-key cap. | Bullet replaced by "One purchase Late definition" (not arrived, no actual delivery date, and planned date (`latest_delivery_date ?? earliest_delivery_date`) before today — `isPurchaseLate`, `server/src/services/shared/purchaseLate.ts`); Not-now bullet names the 16 KB cap and that the new entry is never evicted. |

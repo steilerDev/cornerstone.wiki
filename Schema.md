@@ -1546,7 +1546,7 @@ Main entity table for household items and furniture.
 | `latest_delivery_date`   | TEXT    | nullable                                                                                  | User-editable latest delivery constraint (YYYY-MM-DD); used by scheduler as hard deadline                    |
 | `target_delivery_date`   | TEXT    | nullable                                                                                  | Computed target delivery date (YYYY-MM-DD); set by scheduling engine to balance dependencies and constraints |
 | `actual_delivery_date`   | TEXT    | nullable                                                                                  | Actual delivery (YYYY-MM-DD)                                                                                 |
-| `is_late`                | INTEGER | NOT NULL DEFAULT 0                                                                        | Flag (0=on-time, 1=late); set when actual_delivery_date exceeds target_delivery_date                         |
+| `is_late`                | INTEGER | NOT NULL DEFAULT 0                                                                        | Flag (0=on-time, 1=late); written by the daily reschedule from `isPurchaseLate`: not arrived, no actual delivery date, and `latest_delivery_date ?? earliest_delivery_date` before today (#2229) |
 | `created_by`             | TEXT    | FK -> users(id) ON DELETE SET NULL                                                        | Creating user                                                                                                |
 | `created_at`             | TEXT    | NOT NULL                                                                                  | ISO 8601 timestamp                                                                                           |
 | `updated_at`             | TEXT    | NOT NULL                                                                                  | ISO 8601 timestamp                                                                                           |
@@ -1582,7 +1582,7 @@ Main entity table for household items and furniture.
 - **Delivery date redesign (Migration 0015)**: `expected_delivery_date` was replaced with a three-part model:
   - `earliest_delivery_date` and `latest_delivery_date` are user-editable delivery constraints (e.g., "I want this by end of April, but not before March 15")
   - `target_delivery_date` is computed by the scheduling engine to balance dependency chains with user constraints
-  - `is_late` flag indicates if `actual_delivery_date` exceeded `target_delivery_date`
+  - `is_late` flag: the purchase is past its planned date (`isPurchaseLate`, #2229 — see the column table)
   - This enables the Gantt timeline to visualize household item delivery dates and detect late items alongside work items and milestones
 
 ### `household_item_tags`
@@ -1960,7 +1960,7 @@ Stores per-user UI preferences as key-value pairs. Used for dashboard customizat
 
 | Key | Value (JSON in `value`) | Limits | Written by |
 | --- | --- | --- | --- |
-| `attention.snoozed` (#2229) | object `{ "<attention row key>": "YYYY-MM-DD" }` — the date a "Not now" ends (exclusive: the row is hidden while today < date) | ≤ 500 entries, ≤ 16 KB (16 × 1024 UTF-16 code units); keys match `ATTENTION_ROW_KEY_PATTERN`, values are real dates | `POST`/`DELETE /api/attention/not-now…` (prune ended entries, evict earliest-ending beyond 500, delete the row when empty, one transaction) and `PATCH /api/users/me/preferences` (strict validation, no pruning) |
+| `attention.snoozed` (#2229) | object `{ "<attention row key>": "YYYY-MM-DD" }` — the date a "Not now" ends (exclusive: the row is hidden while today < date) | ≤ 500 entries, ≤ 16 KB (16 × 1024 UTF-16 code units); keys match `ATTENTION_ROW_KEY_PATTERN`, values are real dates | `POST`/`DELETE /api/attention/not-now…` (prune ended entries, then evict the earliest-ending (ties by key) until at most 500 keys and 16 KB, whichever is reached first, never the new entry; delete the row when empty; one transaction) and `PATCH /api/users/me/preferences` (strict validation, no pruning) |
 
 No structural change and no migration: the key uses the existing key-value row (API Contract › EPIC-21
 contracts 1 and 18). Reads by the attention service are lenient — an unparsable value or bad entries are
@@ -3103,3 +3103,4 @@ ALTER TABLE photos ADD COLUMN annotated_at TEXT;
 | 2026-10-19 | `diary_entries` (Metadata JSON shapes › Automatic entries) | #2223 implementation spec: the UX wording needs amounts and the offer/invoice distinction, and R2 compares metadata as JSON text, so key order matters. | Added the optional snapshot fields `amount`, `depositEntryType`, `invoiceStatus`, `legacy.depositId`, and the canonical key order. No DDL change. |
 | 2026-10-19 | `diary_entries` (Metadata JSON shapes › Automatic entries) | #2224 (story 2.5): the History page links a bank-report submission to its funding source, but no event stored the source id. | Added the optional snapshot `status_changed.budgetSourceId` (bank-report events only, written by `markInvoicesClaimed`); canonical key order now `…, depositId, batchId, budgetSourceId, revertOf`. No DDL change, no migration. |
 | 2026-10-20 | `user_preferences` (new "Known keys with a server-validated value" table) | #2229 (story 3.2): the `attention.snoozed` preference key gains a server-defined value shape and limits that the page did not record. | Added the key's value shape, limits and writers. No DDL change, no migration. |
+| 2026-10-22 | `household_items.is_late` (column table, notes); `user_preferences` (`attention.snoozed` writers) | #2229 review: `is_late` was documented as "actual delivery after target"; the reschedule now stores `isPurchaseLate` (not arrived, no actual delivery date, and planned date (`latest_delivery_date ?? earliest_delivery_date`) before today — `isPurchaseLate`, `server/src/services/shared/purchaseLate.ts`). The snooze writers were documented with the 500-key cap only. | Column and notes updated (no DDL change; migration 0015's historical description left as written); snooze writers name the 16 KB cap and that the new entry is never evicted. |
