@@ -4833,6 +4833,7 @@ Returns a paginated list of all invoices across all vendors. Supports filtering 
 **Notes:**
 
 - The `summary` field is always the **global** unfiltered summary across all invoices, regardless of the current filter or search parameters. This provides consistent dashboard-level totals. This also applies to `summary.openPayable` and `summary.refundsDue` (Story #2046) — they do not change when `openOnly` or any other filter is applied.
+- **`summary.claimable` is Ready to submit (#2232):** the money service's `getReadyToSubmit(db)`, i.e. `{ count: money.readyToSubmit.count, totalAmount: money.readyToSubmit.amount }` of `GET /api/budget/overview` (EPIC-21 contract 2, rule 9): the bank report's draw-down set over `bank_loan` / `credit_line` sources, `count` = distinct invoices. Own-funds and unfunded invoices never count. Global, like the rest of `summary`. `summary.quotationCoveredByDeposits` is unchanged (`computeQuotationCoveredByDeposits`).
 - `summary.overdue` includes pending invoices with a `dueDate` before today (local time). This is a subset of `summary.pending` and helps highlight invoices requiring immediate attention.
 - Results are sorted by `date` descending by default (newest invoices first). **Exception**: when `openOnly=true` and `sortBy` is omitted, results are instead sorted **ascending by earliest open due date** — the minimum of the invoice's own `dueDate` (when the invoice is `pending`) and the `dueDate`s of its `pending` deposits. Invoices with no dated open item sort last. Passing an explicit `sortBy` overrides this and behaves as usual.
 - The `q` parameter matches the invoice number, the company (vendor) name, or the invoice description (notes) using case-insensitive substring matching; `%`, `_` and `\` match literally.
@@ -6886,17 +6887,7 @@ Returns an aggregated timeline view combining work items (with dates, dependenci
 
 **Auth required**: Yes
 
-**Query parameters:**
-
-| Parameter     | Type   | Required | Validation                                                                                                       |
-| ------------- | ------ | -------- | ---------------------------------------------------------------------------------------------------------------- |
-| `from`        | string | No       | ISO 8601 date (YYYY-MM-DD). Filters to work items overlapping this start date.                                   |
-| `to`          | string | No       | ISO 8601 date (YYYY-MM-DD). Filters to work items overlapping this end date. Must be >= `from` if both provided. |
-| `milestoneId` | number | No       | Milestone ID. Filters to work items linked to this milestone (plus their inter-dependencies).                    |
-
-When `from`/`to` are provided, only work items whose date range overlaps `[from, to]` are returned (i.e., `startDate <= to AND endDate >= from`). Work items with only one date set are included if that date falls within the range. Dependencies are filtered to only those between returned work items. Milestones are filtered to those with at least one linked work item in the result set (or all milestones if no date filter is applied). The critical path is recomputed over the full dataset regardless of filters (since filtering could break the path).
-
-When `milestoneId` is provided, only work items linked to that milestone are returned, along with dependencies between those work items. The specified milestone is always included in the `milestones` array. Cannot be combined with `from`/`to`.
+**Query parameters:** none. The endpoint always returns the whole timeline (see Notes).
 
 **Response** (200 OK):
 
@@ -6962,6 +6953,12 @@ When `milestoneId` is provided, only work items linked to that milestone are ret
   "dateRange": {
     "earliest": "2026-03-01",
     "latest": "2026-12-15"
+  },
+  "holdsUp": {
+    "workItems": {
+      "a1b2c3d4-e5f6-7890-abcd-ef1234567890": { "count": 2, "startingWithin14Days": 1 }
+    },
+    "milestones": { "1": { "count": 0, "startingWithin14Days": 0 } }
   }
 }
 ```
@@ -6976,7 +6973,16 @@ interface TimelineResponse {
   householdItems: TimelineHouseholdItem[];
   criticalPath: string[]; // Work item IDs on the critical path
   dateRange: TimelineDateRange | null; // null when no work items have dates
+  holdsUp?: TimelineHoldsUp; // Always sent by the server (#2232); optional in the type only so older mocks stay valid
 }
+
+/** Holds-up counts from `computeHoldsUp` (EPIC-21 contract 1, the one definition), per timeline subject (#2232). */
+interface TimelineHoldsUp {
+  workItems: Record<string, AttentionHoldsUp>; // keyed by work item id; one entry per item in `workItems` (zero counts included)
+  milestones: Record<string, AttentionHoldsUp>; // keyed by milestone id as a string; one entry per item in `milestones`
+}
+
+// AttentionHoldsUp (shared/src/types/attention.ts): { count: number; startingWithin14Days: number }
 
 interface TimelineWorkItem {
   id: string;
@@ -7052,15 +7058,15 @@ interface HouseholdItemDepRef {
 
 | HTTP Status | Error Code         | When                                                                                                                            |
 | ----------- | ------------------ | ------------------------------------------------------------------------------------------------------------------------------- |
-| 400         | `VALIDATION_ERROR` | Invalid query parameters (bad date format, `from` > `to`, non-existent `milestoneId`, combining `milestoneId` with `from`/`to`) |
 | 401         | `UNAUTHORIZED`     | No valid session                                                                                                                |
 
 **Notes:**
 
-- Without query parameters, the timeline endpoint returns ALL work items that have a stored or forecast date (`startDate`, `endDate`, `projectedStartDate` or `projectedEndDate` non-null), ALL dependencies, ALL milestones, and the current critical path.
-- The critical path is always computed over the full dataset using the CPM algorithm (same as `POST /api/schedule` but read-only). For the small dataset sizes expected (<200 items), this is performant. Filtering parameters affect which items are returned but not the critical path calculation.
+- The timeline endpoint returns ALL work items that have a stored or forecast date (`startDate`, `endDate`, `projectedStartDate` or `projectedEndDate` non-null), ALL dependencies, ALL milestones, and the current critical path.
+- The critical path is always computed over the full dataset using the CPM algorithm (same as `POST /api/schedule` but read-only). For the small dataset sizes expected (<200 items), this is performant.
 - `startDate`/`endDate` are the stored **planned** dates and are no longer replaced for not-started items (D-38). Forecast dates, `isLate`, `lateDays` and `isHeldUp` come from the one read-time projection (engine run without and with the today floor; contract 4, #2199). The critical path and milestone `projectedDate`/`isLate`/`isEarly` use the forecast run.
 - `dateRange` is computed from the returned work items over planned and forecast dates. If no work items have dates set, `dateRange` is `null`.
+- **`holdsUp` (#2232)** is `computeHoldsUp` (EPIC-21 contract 1, "Holds up") for every returned work item (node id = work item id) and every returned milestone (node id = `MILESTONE_NODE_PREFIX` + id), run on the same schedule graph, the same `today` (`todayUtc()`) and the same projection as the rest of the response. It is the "Holds up n tasks" figure of the Schedule and Calendar tooltips and equals the `holdsUp` of the subject's `GET /api/attention` row. It counts every unfinished task that moves if the subject slips (chains and milestone gates included), so it can differ from the number of direct successors in `dependencies`.
 - This endpoint does not include budget information -- it is purpose-built for the Gantt chart and calendar views. Use `GET /api/work-items/:id` for full work item details including budgets.
 - The `householdItems` array contains household items with their computed delivery dates (`earliestDeliveryDate`, `latestDeliveryDate`) and dependency references. Household items are zero-duration CPM nodes positioned on the timeline based on their predecessor work items and milestones. The `isLate` flag is the one purchase Late definition, `isPurchaseLate` (`server/src/services/shared/purchaseLate.ts`, #2229): not arrived, no actual delivery date, and the planned date (`latestDeliveryDate ?? earliestDeliveryDate`) is before today. The daily reschedule stores it in `household_items.is_late`; flooring `targetDeliveryDate` to today no longer sets it.
 
@@ -12210,6 +12216,7 @@ completed tasks or reached milestones, passing through unreached milestone nodes
 not started whose planned start (`start_date ?? projectedStartDate`) is on or before T+14 (past starts
 included). A group uses `summarizeHoldsUp` on the union of its members' sets. **The task page (story 5.2)
 and the Reschedule preview (story 5.3, contract 3) must call `computeHoldsUp`; no surface counts its own.**
+Callers today: the attention rows and `GET /api/timeline` `holdsUp` (#2232, the Schedule and Calendar tooltips).
 
 **Held up by** — `heldUpCauseOf(index, workItemId, projection)` (same module, #2230) returns the unfinished
 direct predecessor (a real predecessor, or a contributor of an unreached milestone gate) that is late or held
@@ -12505,7 +12512,7 @@ shortened, so they do not add up to the totals):
 | 8 | `paid`, `stillToPay`, `notYetPaid` | Over all invoices with their progress payments: `paid` = paid + claimed of `aggregateInvoiceStatusBreakdown` (residual of paid/claimed records; paid/claimed progress payments on any record, offers included; received refunds negative). `stillToPay` = `computeOpenAmounts(…).openPayable` (the Invoices summary / company balance helper; `claimed` never counts). `stillToPayCount` (#2230) = the offers' plus the invoices' `openPayable.count` (records with an open amount; the two sets are disjoint), so it equals `GET /api/invoices` `summary.openPayable.count` (the Invoices "Open payable" card) by construction. It is on `MoneySummary` only, not on `records.*`. `notYetPaid = expectedCost − paid` per scenario. |
 | 8 | `records` | `offers` = records with status `quotation`, `invoices` = `pending`/`paid`/`claimed`: count, Σ amount, and the same two helpers on that subset. `offers.remainingOnOffer` = Σ `max(0, amount − Σ non-refund progress payments)`. Invariant: offers + invoices = project `paid` and `stillToPay`. These are the "by record type" figures. |
 | 9 | `sources[]` | Every source, any status, ordered by name, id. `allocated` = Σ expected line cost with that `budget_source_id` (equals the funding source's `usedAmount`); `unallocated = max(0, amount − allocated)`; `overAllocated = max(0, allocated − amount)` (standing condition S1). `paid` / `submitted` = today's Rail A / Rail B claimed + unclaimed / claimed (discretionary rails for own funds). `readyToSubmit` only for `bank_loan` / `credit_line`: exactly the bank report's draw-down set (`getDrawDownSet`, statuses `pending`/`paid`, per-invoice rounding, zero rows dropped); `count` = invoice rows. Every other type is `{ count: 0, amount: 0 }`. |
-| 9 | `readyToSubmit` (project) | `count` = distinct invoices across the loan / credit-line sets; `amount` = Σ source amounts. |
+| 9 | `readyToSubmit` (project) | `count` = distinct invoices across the loan / credit-line sets; `amount` = Σ source amounts. Computed once by `getReadyToSubmit(db)` (#2232), which also feeds `sources[].readyToSubmit` and `GET /api/invoices` `summary.claimable`. |
 | 10 | `byType` | The "by item type" figures: `work_items` (orphan lines included) and `household_items`. Invariant: Σ `byType.expectedCost` + `notYetSplit.amount` = `expectedCost`. |
 | 10 | `byArea` | One entry per area with at least one line in its subtree (an area counts its own items' lines and all descendants'), depth-first tree order by `sort_order`, `name`, `id`; then an `areaId: null` entry (items without an area, orphan lines) when it has lines. Σ root areas + null entry = Σ `byType`. **No `paid` per area.** |
 | 11 | Breakdown filter | `breakdown.money` is always the unfiltered project run (identical to the overview's `money`). The legacy breakdown grant fields come from a second run over the lines that survive `deselectedSources`. |
@@ -14084,3 +14091,5 @@ in place.
 | 2026-10-22 | EPIC-21 status sentence and index (rows 18, 24); contract 1 (N4 example, open-payment items, new "Held up by"); contract 2 (`MoneySummary`, example, rule 8); contract 18 (rewritten); new contract 24; User Preferences (`PreferenceKey`, notes, PATCH errors) | #2230 (story 3.3, Home). Contract 18 listed `needs-attention` as a valid `home.hiddenSections` member, gave only a generic "under 16 KB" rule for the planned keys, named no collapse, notice or set-up keys, and left the card → section map open. Attention rows N4–N6 carried only `companyName`, so Mark paid could not build `PATCH /api/vendors/:vendorId/invoices/:id`; `MoneySummary` had no count of records still to pay; no endpoint returned the next weeks' dated items, the Pulse figures or the set-up state; and the N2 folding rule had no function that named the predecessor. | Contract 18 documents the four `home.*` keys as built: section tuples (`needs-attention` is not hideable, only `tidy-up` collapses), `validateHomePreferenceValue` (1024 characters, `details.reason` `too_large` · `not_json` · `not_array` · `bad_section` · `duplicate` · `not_true`) and migration 0048 with its card → section map. Contract 24 documents `GET /api/home/week`, `/pulse` and `/setup` (shapes, item rules, order, admin-only steps, 401/500). Contract 1 gains `params.companyId` on N4–N6 and `heldUpCauseOf` (folding and Home's "Waits for" share it); contract 2 gains `stillToPayCount` (= Invoices `openPayable.count`). `dashboard.hiddenCards` is marked legacy. Source of truth: `shared/src/lib/homePreferences.ts`, `shared/src/types/home.ts`, `server/src/services/homeService.ts`, `server/src/db/migrations/0048_home_hidden_sections.sql`. |
 | 2026-10-22 | EPIC-21 contract 24 (`GET /api/home/week` Items table) | #2230 review (PR #2327): the `starts` and `ends` rows said only "shown start/end lies in range", but `homeService.getHomeWeek` also requires a stored `start_date` (starts) or `end_date` (ends), as its tests assert. | Both rows name the stored-date condition, and a note explains it (the projection gives an undated side today's date). No code change. |
 | 2026-10-22 | EPIC-21 contract 18 (Home keys table, validation rules) | #2230 review (PR #2327): the boolean keys had two rules. The server accepted any value that JSON-parses to `true` (e.g. `" true"`), and the client read only the exact string `true`. | The server now accepts exactly the strings `true` or `false` for `home.movedNoticeSeen` and `home.setupDismissed`, after the 1024-character check, with no JSON parsing. Anything else is `400` with reason `not_boolean` (renamed from `not_true`). `not_json` applies to the array keys only. The keys table, the rules table and the read note are updated. Source of truth: `shared/src/lib/homePreferences.ts`. |
+| 2026-10-22 | `GET /api/timeline` (query parameters, example, `TimelineResponse`, new `TimelineHoldsUp`, errors, Notes); EPIC-21 contract 1 (Holds up, callers) | #2232 (story 3.5, consistency test). The Schedule and Calendar tooltips labelled a client count of **direct** successors (finished ones included, milestone gates excluded; the milestone tooltip counted the tasks requiring it directly) "Holds up", while Home's attention rows show `computeHoldsUp` under the same words. The timeline response carried no holds-up figure, so the client had nothing else to show. | `GET /api/timeline` now returns `holdsUp` (`TimelineHoldsUp`: per work item and milestone, from `computeHoldsUp` on the request's one graph, `today` and projection); the tooltips read it. Contract 1 lists the timeline as a caller of the one definition. Optional in the shared type only for older test mocks. Also corrected while verifying: the section documented `from` / `to` / `milestoneId` query parameters, their filtering rules and a 400 `VALIDATION_ERROR`, but the route (`routes/timeline.ts`) takes no query parameters and `getTimeline(db)` always returns the whole timeline; the parameters, filter notes and the 400 row are removed. |
+| 2026-10-22 | `GET /api/invoices` (`summary.claimable` note); EPIC-21 contract 2 (rule 9, project `readyToSubmit`) | #2232 (story 3.5). `summary.claimable` (the Invoices "Ready to submit" card) came from `aggregateClaimableBreakdown`: the residual of **every** pending or paid invoice except discretionary deposits, a second definition of Ready to submit next to the money service's draw-down set over `bank_loan` / `credit_line` sources (ADR-039 §5). Any pending invoice funded by own funds, or by nothing, made the Invoices card differ from Home's "ready to submit" rows. The page never said where the field came from. | `summary.claimable` = `getReadyToSubmit(db)`, the extracted money-service function that also feeds `money.readyToSubmit` and `sources[].readyToSubmit`. `aggregateClaimableBreakdown` lost its claimable half and is now `computeQuotationCoveredByDeposits` (unchanged quotation coverage). Field names and shape unchanged. |

@@ -1524,8 +1524,11 @@ Every money figure the UI shows comes from **one** server computation (ADR-039; 
 - **Scenarios.** Range figures are `MoneyRange { expected, best, worst }`; the fields name scenarios, not
   an order. Grant shares may have `best > worst` (ADR-039 §2), and legacy `min*` / `max*` grant fields map
   to best / worst.
-- **Shared helpers, not copies.** Ready to submit is the bank report's draw-down set
-  (`sourceReportService.getDrawDownSet`, which shares `REPORT_TYPE_STATUSES`, the Rail A filter, the
+- **Shared helpers, not copies.** Ready to submit is the bank report's draw-down set, computed once by
+  `getReadyToSubmit(db)` (`moneyService.ts`, #2232: project total, distinct invoice count and a `bySource`
+  map over the `bank_loan` / `credit_line` sources), which feeds `money.readyToSubmit`,
+  `sources[].readyToSubmit` and the Invoices `summary.claimable`. Each source's set is
+  `sourceReportService.getDrawDownSet`, which shares `REPORT_TYPE_STATUSES`, the Rail A filter, the
   Rail B loader and the merge / per-invoice rounding / total helpers with `getSourceReport`). Still to pay is
   `computeOpenAmounts` (`services/shared/depositAggregateUtils.ts`), the helper behind the Invoices
   summary and the company balance; Paid is `aggregateInvoiceStatusBreakdown`. Per-source Paid and
@@ -1567,7 +1570,8 @@ attention count come from **one** server computation (HTTP surface:
   (`graph.milestones`) and use the projection's milestone `isLate`.
 - **One holds-up definition.** `computeHoldsUp` (breadth-first over successor edges, not entering finished
   nodes, passing through unreached milestone gates; counts unfinished work items only) is the **only**
-  "holds up" count. The task page (story 5.2) and the Reschedule preview (story 5.3, contract 3) call it;
+  "holds up" count. The attention rows and `GET /api/timeline` `holdsUp` (#2232, the Schedule and Calendar
+  tooltips) call it today; the task page (story 5.2) and the Reschedule preview (story 5.3, contract 3) will;
   no surface counts its own. Its converse, **"held up by"**, is `heldUpCauseOf` (#2230): the unfinished
   direct predecessor that is late or held up (latest projected end, ties by id). N2 folding
   (`isFoldedLateStart`) and Home's "Waits for" line both call it.
@@ -1657,7 +1661,7 @@ options).
 | --- | --- | --- |
 | Reschedule (N1, N2 action) | `` `${routeUrl('workItem', { id })}#constraints` `` — the task page's Constraints section, focused by `useSectionHashFocus(TASK_SECTION_ANCHORS)` (`pages/WorkItemDetailPage/taskAnchors.ts`) | story 5.2 (task Timing tab) |
 | Left to spend with no verdict ("needs setup") | `routeUrl('budgetSources')` | story 4.10 (route `financing`) |
-| Left to spend with a verdict | `routeUrl('budgetOverview')`, which still shows the legacy "Remaining budget" | story 4.5 (Money › Overview headline) |
+| Left to spend with a verdict | `routeUrl('budgetOverview')`, whose interim "Left to spend" row (#2232, `CostBreakdownTable`) shows the same `money.leftToSpend` figure and verdict chip | story 4.5 (Money › Overview headline) |
 | Still to pay | `routeUrl('invoices', undefined, { openOnly: 'true' })` (open items, oldest due first; `openOnly` is in the route's `carries`) | story 4.6 ("To pay" chip; the planned query map `?openOnly=true` → `?status=pending`) |
 
 **Shared components introduced or extended** (Component Reuse Policy in CLAUDE.md):
@@ -1682,6 +1686,46 @@ Page wording is in the `home` namespace; the `dashboard` namespace, `DashboardPa
 component folders (`DashboardCard`, `BudgetSummaryCard`, `BudgetHealthIndicator`, `SourceUtilizationCard`,
 `InvoicePipelineCard`, `SubsidyPipelineCard`, `TimelineStatusCards`, `MiniGanttCard`, `QuickActionsCard`,
 `RecentDiaryCard`) are deleted. Their content moved to Home sections or Money pages (capmap PLT-047…070).
+
+### Figure consistency (#2232)
+
+Principle 5, "one answer per question": a figure with the same label shows the same number on every
+screen (ADR-039 §7). Story 3.5 tests this at two levels and leaves a contract that later stories extend.
+
+- **Closed figure list.** `client/src/types/figureKind.ts`: `FigureKind` = `left-to-spend` ·
+  `still-to-pay` · `paid` · `ready-to-submit` · `holds-up`. Adding a kind is an architecture change.
+- **Marker rule.** Every UI element that shows one of these figures carries `data-figure="<kind>"`, on
+  the element whose text is **only** the formatted figure (for `holds-up`: the "Holds up n tasks"
+  sentence, whose first number is the count). Nothing else uses the attribute. `StatTile` takes it as
+  `figureKind`. Today: Home Pulse, Money › Overview (the interim Left to spend row), Invoices summary
+  (Still to pay, Ready to submit), the company page (both Outstanding Balance amounts), the attention
+  rows (`AttentionRowView`) and the Schedule / Calendar tooltips (`GanttTooltip`).
+- **Server level.** `server/src/services/moneyService.fixture.test.ts` (`describeConsistency`) runs the
+  money service and every money consumer on the synthetic fixture (Home Pulse, Invoices summary
+  including `claimable`, attention N8 rows, company balances, the bank report);
+  `server/src/routes/figures.consistency.test.ts` asserts `GET /api/timeline` `holdsUp` equals the
+  attention rows' `holdsUp` for the same subject.
+- **Rendered level.** The registry `e2e/fixtures/figureSurfaces.ts` lists every surface:
+  `PROJECT_SURFACES` (project figures, read through `[data-figure]` inside the surface's container,
+  never by position), `SUBJECT_SURFACES` (per company or per task), `LEFT_SCREENS` and
+  `PENDING_SURFACES` (screens a later story builds). `e2e/tests/consistency/figure-consistency.spec.ts`
+  asserts every registered reader equals the API value, that a screen shows at most one `left-to-spend`
+  figure and no former label of it (the glossary's `formerly` forms), and that no pending surface's
+  route is already `done` in the route map.
+- **Guard.** `client/src/types/figureKind.test.ts` scans non-test `client/src/**/*.tsx` for
+  `data-figure=` / `figureKind=` and fails when the set of files differs from its literal list, or a
+  literal kind is outside `FigureKind`. The failure tells the author to register the surface first.
+- **Contract for later stories (AC3).** A story that adds or rebuilds a figure surface (Money › Overview
+  4.5, Invoices 4.6, Financing 4.10, company page 4.12, task page 5.2, Reschedule preview 5.3, or any new
+  one) marks it, moves its `PENDING_SURFACES` entry into the registry (or adds one), adds its file to the
+  guard list and keeps the consistency spec green, in the same PR. A new endpoint returning such a figure
+  adds an assertion to the matching server consistency block. The rule is in CLAUDE.md (UX Restructure
+  Rules) and the implementation checklist.
+- **Interim Money row.** Until 4.5 builds the Money headline, `CostBreakdownTable` replaces the legacy
+  "Remaining Budget" pair (before and after payback, computed in the client from retired cost fields over
+  all sources) with one "Left to spend" row from `money.leftToSpend`: Home's rule (en dash and "No figure
+  yet" for a null verdict, else the figure and the `budgetVerdict` chip). It ignores perspective, cost
+  basis and the source filter, and reads "Whole project" while a filter is active.
 
 ### Areas & Trades (Structured Dimensions)
 
@@ -2019,3 +2063,4 @@ in place.
 | 2026-10-22 | Frontend Conventions › Grammar foundations (new bullet: toasts above dialogs, Undo in the Tab cycle) | #2230 review: the page said only the topmost dialog handles Tab and that popovers (`--z-modal` + 100) sit above every dialog; it did not say where toasts stack or whether a toast's Undo is reachable by keyboard while a dialog is open. #2230 raised `--z-toast` to 1200 and made `useFocusTrap` include `[data-toast-container]` buttons. | New bullet documents the toast layer (1200, above dialogs and popovers) and the trap's toast-inclusive, try-and-verify Tab stepping (skip elements that refuse focus; unlisted non-body focus left to the browser; body → first/last). Source of truth: `client/src/components/Modal/useFocusTrap.ts`, `client/src/styles/tokens.css`, `client/src/components/Toast/Toast.tsx`. |
 | 2026-10-22 | Frontend Conventions › Grammar foundations (toasts above dialogs, Undo in the Tab cycle) | #2230 review (PR #2327): the earlier bullet described a trap that stepped every Tab through its own list. That gave each radio of a group its own Tab stop and skipped natively focusable elements outside the selector. The trap was changed. | Bullet rewritten as built: Tab inside the dialog is native; the trap steps in only at the joins (last/first stop ↔ toast buttons, wrap when no toast, `body` → first/last); an edge radio group counts as one stop; targets that refuse focus are skipped. Source of truth: `client/src/components/Modal/useFocusTrap.ts`. |
 | 2026-10-22 | App shell and top bar (intro, Structure, Bottom bar, `useFocusTrap`; new Attention state and bell bullet); Page identity › Title options; Frontend Conventions › Grammar foundations (Dialog stacking; new `AnchoredPanel` options and nesting bullet); Key Architectural Patterns › Home | #2231 (story 3.4). The page described the bell as an inert placeholder, `homeBadge` as unwired and Home as owning `useAttention()`. `AnchoredPanel` was a popover-only panel that closed on any press outside it (including a nested status menu, a stacked dialog and the Undo toast), and its Escape also closed a trapping host. There was no title prefix, and Title options did not list the `overlay` option that #2212 added (ObjectForm). | One shell attention state (`AttentionProvider` / `useShellAttention`, refresh policy, count rule), the desktop bell and its focus rules, `CountBadge` on the Home slot, `useDocumentTitle` `overlay` (documented late) and `prefix` (Home only; `RouteTitleFallback` unchanged, with the reason), `AnchoredPanel` `placement` / `layer="dialog"` / outside-press exclusions (except a container that holds the panel anchor) / capture-phase nested Escape with `markEscapeHandled`. Source of truth: `client/src/attention/`, `components/TopBar/AttentionBell.tsx`, `components/Badge/CountBadge.tsx`, `components/Modal/AnchoredPanel.tsx`, `useFocusTrap.ts`, `hooks/useDocumentTitle.ts`. |
+| 2026-10-22 | Key Architectural Patterns › new Figure consistency section; Money service (Shared helpers); Attention service (One holds-up definition); Home (Interim targets) | #2232 (story 3.5). The page had no rule for keeping figures equal across screens beyond the server consistency test. The Money service section did not mention that the Invoices `summary.claimable` was a separate Ready-to-submit computation, the Attention section named only future callers of `computeHoldsUp` while the Schedule tooltips counted their own "Holds up", and Home's Left to spend link led to a page that showed a different figure under its former name. | New section: the closed `FigureKind` list, the `data-figure` marker rule, the server and rendered consistency tests, the guard test, and the contract that later surfaces register themselves (AC3). Money service: `getReadyToSubmit(db)` feeds `summary.claimable` too. Attention: the timeline is a caller. Home: the link target now shows the same figure (interim row). |

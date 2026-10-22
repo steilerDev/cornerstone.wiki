@@ -230,8 +230,19 @@ several areas (O6). Their UI answers are in the plan §7.6.
   per-item payback endpoints, the Purchases `subsidyReduction`, each source's `allocated` against its
   `usedAmount`, Ready to submit against the bank report, and Still to pay against the Invoices summary
   and the company balances.
-- A consistency test (plan story 3.5) renders Home, Money, Financing, a company page and the Invoices
-  footer and asserts equal figures for equal labels.
+- A consistency test (plan story 3.5, **implemented** in #2232) renders the figure surfaces and asserts
+  equal figures for equal labels (Architecture › Figure consistency). Built: every figure element carries
+  `data-figure="<kind>"` (closed list `client/src/types/figureKind.ts`); the E2E registry
+  `e2e/fixtures/figureSurfaces.ts` reads Home Pulse, Money › Overview, the Invoices summary and a company
+  page and compares them with `money` (and the company balance) from the API; a screen shows at most one
+  Left to spend figure and none of its former labels. Financing, the Invoices "To pay" footer and the
+  Money headline do not exist yet; they are `PENDING_SURFACES` that stories 4.5, 4.6, 4.10 and 4.12
+  register in their own PRs. The server consistency block gained Home Pulse, Invoices `claimable` and
+  the attention N8 rows.
+- Two definitions found by 3.5 were unified in #2232: Money › Overview's legacy "Remaining Budget" pair
+  is replaced by one interim Left to spend row from `money.leftToSpend` (until 4.5), and the Invoices
+  "Ready to submit" card (`summary.claimable`) now comes from `getReadyToSubmit(db)`, the same function
+  as `money.readyToSubmit` (§5).
 
 ## Consequences
 
@@ -276,3 +287,4 @@ several areas (O6). Their UI answers are in the plan §7.6.
 | 2026-10-19 | §5 | Contract 2 listed `paid` per area. | Dropped: Paid is a whole-record figure and cannot be attributed to an area. Story 5.7's area summary defines it if needed. |
 | 2026-10-19 | §5 (Paid, Not yet paid) | Paid said "on records not fully paid"; Not yet paid said "per line". | Paid = `aggregateInvoiceStatusBreakdown` paid + claimed (progress payments on any record, offers included; received refunds negative). Not yet paid = Expected cost − Paid per scenario. |
 | 2026-10-20 | §5 (Ready to submit) | #2228 review round 2: the page named `combineSourceContributions` as the combiner both the bank report and the draw-down set call; the report calls its two steps instead. | Named the shared helpers precisely: `railALineFilter`, `loadRailBRows`, `mergeContributions`, `roundContributions`, `sumRoundedAmounts`. `getDrawDownSet` goes through `combineSourceContributions`; `getSourceReport` uses the same steps directly because it also needs the line-level Rail A contributions. No behaviour change. |
+| 2026-10-22 | §5 (Ready to submit), §7 | #2232 (story 3.5): Ready to submit had a second definition. `GET /api/invoices` `summary.claimable`, shown as the Invoices "Ready to submit" card, counted every pending or paid invoice's residual except discretionary deposits, not the draw-down set over loan and credit-line sources. Money › Overview also still showed the former name of Left to spend ("Remaining Budget", two client-computed values over all sources, any status). §7 named Financing and an Invoices footer, which are not built yet. | `getReadyToSubmit(db)` in `moneyService.ts` is the one computation for `money.readyToSubmit`, `sources[].readyToSubmit` and `summary.claimable`. Money › Overview shows one interim Left to spend row from the money service. §7 records what 3.5 built and which surfaces are registered as pending for 4.5, 4.6, 4.10 and 4.12. |
