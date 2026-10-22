@@ -1981,7 +1981,12 @@ Dated 2026-10-22. Where the implementation differs from the visual spec (comment
 - (H6) The Pulse progress fill is `color: var(--color-primary)` with `background-color: currentcolor`: same colour, and it stays visible in forced-colors mode.
 - (H7) Links whose final home is not built yet are interim and carry marker comments (Left to spend without a source, Still to pay, Reschedule).
 - (H8) Where-chip accessible names are the visible area path, not "Log in ‹path›": the repo rule is that an accessible name starts with its visible text.
-- (H9) Round-1 review requirements (verify in the PR): the set-up success glyph uses `--color-bg-primary` (white on emerald-400 was 1.92:1 in dark mode); the amber attention badge uses a new `--color-warning-badge-text` (orange-700 on the row fill was 4.42:1); the text-button recipe is one shared `.btnText`; the moved-notice dismiss is neutral, not danger red; an unreadable set-up step is announced "Not checked:", not "To do:".
+- (H9) Round-1 review fixes, verified against `tokens.css` and `shared.module.css`:
+  - **New tokens.** Primitive `--color-orange-800` (`#9a3412`) and semantic `--color-warning-badge-text` (light `--color-orange-800`, dark `--color-orange-300`), used only by the amber attention badge (`Badge` `.attentionAmber`, over `--color-warning-badge-bg`). Orange-700 on the light badge over a `--color-bg-secondary` row was 4.40:1 and failed AA. Measured text on the composited badge fill: light 6.21:1 on a `--color-bg-secondary` row (6.49:1 on `--color-bg-primary`); dark 5.32:1 on a `--color-bg-secondary` row (6.09:1 on `--color-bg-primary`). All at least 4.5:1.
+  - **Shared `.btnText`** (`shared.module.css`): the one text-style button (no border or fill, `--color-text-secondary`, `--font-size-sm`, medium weight, `--radius-md`, `min-height: var(--touch-target-min)` so a 44px target, `--shadow-focus` on `:focus-visible`). Hover turns text to `--color-text-primary` and underlines it, but not while `aria-disabled="true"`; the disabled state is `opacity: 0.5` with `cursor: not-allowed`. Used by `AttentionRowView` (Not now, Show again), `AttentionSection` and `SetupChecklist`. No local text-button recipes.
+  - **Set-up step glyph.** `.stepGlyphDone` is `--color-bg-primary` on `--color-success` with a `--color-success` border: 5.48:1 light, 7.61:1 dark (white on emerald-400 was 1.92:1 in dark).
+  - **Moved-notice dismiss.** `.noticeClose` composes the shared `.btnIcon` (neutral, not danger red), 44px minimum.
+  - An unreadable set-up step is announced "Not checked:", not "To do:".
 
 ### Deviation Log: RapidCamera (#2227)
 
