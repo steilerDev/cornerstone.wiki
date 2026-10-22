@@ -13661,8 +13661,8 @@ keys only; other keys keep today's free-form behaviour):
 | --- | --- | --- |
 | `home.hiddenSections` | array of `HOME_HIDEABLE_SECTION_IDS`: `tidy-up` · `this-week` · `pulse` · `latest-from-site` — **implemented (#2230)** | 3.3 |
 | `home.collapsedSections` | array of `HOME_COLLAPSIBLE_SECTION_IDS`: `tidy-up` only — **implemented (#2230)** | 3.3 |
-| `home.movedNoticeSeen` | `true` (the "what moved where" notice was dismissed) — **implemented (#2230)** | 3.3 |
-| `home.setupDismissed` | `true` (set-up mode was skipped with "Skip setup") — **implemented (#2230)** | 3.3 |
+| `home.movedNoticeSeen` | `"true"` or `"false"` (`"true"` once the "what moved where" notice was dismissed) — **implemented (#2230)** | 3.3 |
+| `home.setupDismissed` | `"true"` or `"false"` (`"true"` once set-up mode was skipped with "Skip setup") — **implemented (#2230)** | 3.3 |
 | `attention.snoozed` | object `{ "<row key>": "YYYY-MM-DD" }` (snoozed **until**, exclusive) — **implemented (#2229)** | 3.2 |
 | `table.<pageKey>.columns` | unchanged key; column ids renamed where columns are renamed | 5.1 (planned) |
 
@@ -13676,17 +13676,18 @@ PLT-049), so there is no "every section hidden" state. Only Tidy up collapses. A
 | Rule | `reason` |
 | --- | --- |
 | `value` longer than 1024 characters (`HOME_PREFERENCE_MAX_LENGTH`) | `too_large` |
-| `value` does not parse as JSON | `not_json` |
+| Boolean keys (`home.movedNoticeSeen`, `home.setupDismissed`): `value` is not exactly the string `true` or `false` (no JSON parsing, so `" true"`, `"\"true\""`, `1` and `TRUE` are rejected) | `not_boolean` |
+| Array keys: `value` does not parse as JSON | `not_json` |
 | Array keys: the parsed value is not an array | `not_array` |
 | Array keys: a member that is not a string in the key's tuple (e.g. `needs-attention` in `home.hiddenSections`, `pulse` in `home.collapsedSections`) | `bad_section` |
 | Array keys: a repeated member | `duplicate` |
-| Boolean keys: the parsed value is not exactly `true` (`false`, `"true"`, `1` are rejected) | `not_true` |
 
 An empty array is valid (nothing hidden / nothing collapsed). Errors are `400 VALIDATION_ERROR` with
 `details: { key, reason }`, e.g. `{ "key": "home.hiddenSections", "reason": "bad_section" }`. To clear a key
 the client calls `DELETE /api/users/me/preferences/<key>` (unchanged). Reads are lenient on the client
 (`parseHomeSectionIds`: unparsable or non-array → `[]`, unknown and repeated members dropped, result in
-tuple order), so a row written before the validation existed never breaks Home.
+tuple order), so a row written before the validation existed never breaks Home; a boolean key counts as set
+only when its value is exactly `true`, the same string the server accepts.
 
 **`attention.snoozed` (implemented, #2229).** Written normally by `POST /api/attention/not-now` and
 `DELETE /api/attention/not-now/:key` (contract 1), which prune entries with `until <= today` and then
@@ -14082,3 +14083,4 @@ in place.
 | 2026-10-22 | Timeline notes (`householdItems` array, `isLate`) | #2229 review (PR #2326): the Timeline notes still described the old flag ("the computed earliest delivery date is in the past and was floored to today"), contradicting `TimelineHouseholdItem.isLate` and contract 1 N10. | Note reworded to `isPurchaseLate` (not arrived, no actual delivery date, planned date `latestDeliveryDate ?? earliestDeliveryDate` before today), stored by the daily reschedule; flooring no longer sets the flag. No schema change. |
 | 2026-10-22 | EPIC-21 status sentence and index (rows 18, 24); contract 1 (N4 example, open-payment items, new "Held up by"); contract 2 (`MoneySummary`, example, rule 8); contract 18 (rewritten); new contract 24; User Preferences (`PreferenceKey`, notes, PATCH errors) | #2230 (story 3.3, Home). Contract 18 listed `needs-attention` as a valid `home.hiddenSections` member, gave only a generic "under 16 KB" rule for the planned keys, named no collapse, notice or set-up keys, and left the card → section map open. Attention rows N4–N6 carried only `companyName`, so Mark paid could not build `PATCH /api/vendors/:vendorId/invoices/:id`; `MoneySummary` had no count of records still to pay; no endpoint returned the next weeks' dated items, the Pulse figures or the set-up state; and the N2 folding rule had no function that named the predecessor. | Contract 18 documents the four `home.*` keys as built: section tuples (`needs-attention` is not hideable, only `tidy-up` collapses), `validateHomePreferenceValue` (1024 characters, `details.reason` `too_large` · `not_json` · `not_array` · `bad_section` · `duplicate` · `not_true`) and migration 0048 with its card → section map. Contract 24 documents `GET /api/home/week`, `/pulse` and `/setup` (shapes, item rules, order, admin-only steps, 401/500). Contract 1 gains `params.companyId` on N4–N6 and `heldUpCauseOf` (folding and Home's "Waits for" share it); contract 2 gains `stillToPayCount` (= Invoices `openPayable.count`). `dashboard.hiddenCards` is marked legacy. Source of truth: `shared/src/lib/homePreferences.ts`, `shared/src/types/home.ts`, `server/src/services/homeService.ts`, `server/src/db/migrations/0048_home_hidden_sections.sql`. |
 | 2026-10-22 | EPIC-21 contract 24 (`GET /api/home/week` Items table) | #2230 review (PR #2327): the `starts` and `ends` rows said only "shown start/end lies in range", but `homeService.getHomeWeek` also requires a stored `start_date` (starts) or `end_date` (ends), as its tests assert. | Both rows name the stored-date condition, and a note explains it (the projection gives an undated side today's date). No code change. |
+| 2026-10-22 | EPIC-21 contract 18 (Home keys table, validation rules) | #2230 review (PR #2327): the boolean keys had two rules. The server accepted any value that JSON-parses to `true` (e.g. `" true"`), and the client read only the exact string `true`. | The server now accepts exactly the strings `true` or `false` for `home.movedNoticeSeen` and `home.setupDismissed`, after the 1024-character check, with no JSON parsing. Anything else is `400` with reason `not_boolean` (renamed from `not_true`). `not_json` applies to the array keys only. The keys table, the rules table and the read note are updated. Source of truth: `shared/src/lib/homePreferences.ts`. |

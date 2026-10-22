@@ -1369,13 +1369,21 @@ UndoToast, ConfirmDialog):
 - **Toasts above dialogs; Undo in the Tab cycle (#2230).** The toast container sits at `--z-toast`
   (1200), above every dialog (`--z-modal` + 2 per level) and every popover (`--z-modal` + 100 = 1100), so
   an Undo toast raised from inside a dialog (e.g. Not now in the catch-up dialog) stays visible and
-  clickable. `useFocusTrap` adds the focusable elements of `[data-toast-container]` (Undo, dismiss) to the
-  **topmost** dialog's Tab cycle, after the dialog's own. Because the toast portal can sit before or after
-  the dialog in the DOM, the trap steps through that list itself with **try-and-verify**: it focuses the
-  next (Shift+Tab: previous) candidate, checks that `document.activeElement` changed to it, and calls
-  `preventDefault` only on success; a candidate that refuses focus (hidden at this width) is skipped, so
-  Tab never stalls. Focus on an element the list does not contain (a popover, a `tabindex="-1"` heading)
-  is left to the browser; focus on `body` moves to the first (Shift+Tab: last) element.
+  clickable. The **topmost** dialog's `useFocusTrap` adds the focusable elements of
+  `[data-toast-container]` (Undo, dismiss) to its Tab cycle, but it **leaves Tab inside the dialog to the
+  browser** (radio groups stay one stop, arrow keys move within them, natively focusable elements such as
+  `<summary>` keep their place) and **steps in only at the joins**:
+  - Tab on the dialog's last stop goes to the first toast button, or wraps to the dialog's first stop when
+    no toast is shown; Shift+Tab on the first stop goes to the last toast button, or wraps to the last stop.
+  - On a toast button, Tab and Shift+Tab step between the toast buttons; past either end they return into
+    the dialog (Tab: its first stop, Shift+Tab: its last).
+  - Focus on `body` moves to the first stop (Shift+Tab: the last).
+  - A radio group at the dialog's edge counts as one stop (its checked radio, else its first), so Tab from
+    any radio of the last group leaves the dialog at the right place.
+  - Each target is tried and verified (`focus()`, then `document.activeElement` checked); one that refuses
+    focus (hidden at this width) is skipped, and `preventDefault` is called only on success, so Tab never
+    stalls. Focus outside both the dialog and the toast region (a portaled popover) is left to the browser.
+  Escape and the topmost-only rule are unchanged.
 - **`AnchoredPanel` and SearchPicker (#2225).** A `mousedown` inside a SearchPicker dropdown (portaled
   to `body`, marked `data-search-picker-dropdown`) is not an outside press, so picking an option in a
   picker inside the panel (the Site diary Filters' area and company fields) does not close the panel
@@ -1916,3 +1924,4 @@ in place.
 | 2026-10-22 | Key Architectural Patterns › Attention service (purchase Late bullet, Not now bullet) | #2229 review: the earlier 2026-10-22 bullet said N10 is date-based and never reads `is_late`; purchase Late is now defined once (`isPurchaseLate`) and stored by the reschedule. The Not-now bullet named only the 500-key cap. | Bullet replaced by "One purchase Late definition" (not arrived, no actual delivery date, and planned date (`latest_delivery_date ?? earliest_delivery_date`) before today — `isPurchaseLate`, `server/src/services/shared/purchaseLate.ts`); Not-now bullet names the 16 KB cap and that the new entry is never evicted. |
 | 2026-10-22 | Dashboard & User Preferences; Internationalization (file structure); Page identity (views); Attention service (modules, holds-up bullet); new Key Architectural Patterns › Home; UX Restructure (API Contract row) | #2230 (story 3.3). The page still described the dashboard grid at `/` with client-side per-card fetches and `dashboard.hiddenCards`, called the preference store fully open, listed a `dashboard` i18n namespace (and only 11 of today's 16 namespaces), named `dashboard` as an interim view alias, had no "held up by" function and no Home section, and said the EPIC-21 contracts were "18 plus 2a and 19". | Dashboard paragraph marked retired and pointed at Home; preference notes name the strict keys; namespace list updated (`home` replaces `dashboard`); the `dashboard` alias is now a redirect; new Home section documents section order and data sources, set-up mode, the one-definition rules (`heldUpCauseOf` shared with N2 folding, money only from the money service, progress from `listWorkItems`, links via `attentionLinkOf`), the interim targets (Reschedule → `#constraints` until 5.2, needs-setup → `budgetSources` until 4.10, Left to spend → Money › Overview until 4.5, Still to pay → `openOnly` until 4.6) and the shared components (`AttentionList`, `StatTile`, `FeedRow variant="object"`, `FeedGroup` props, `FilterChipGroup variant="navigate"`, `PageLayout` column/subtitle). Source of truth: `client/src/pages/HomePage/`, `server/src/services/homeService.ts`. |
 | 2026-10-22 | Frontend Conventions › Grammar foundations (new bullet: toasts above dialogs, Undo in the Tab cycle) | #2230 review: the page said only the topmost dialog handles Tab and that popovers (`--z-modal` + 100) sit above every dialog; it did not say where toasts stack or whether a toast's Undo is reachable by keyboard while a dialog is open. #2230 raised `--z-toast` to 1200 and made `useFocusTrap` include `[data-toast-container]` buttons. | New bullet documents the toast layer (1200, above dialogs and popovers) and the trap's toast-inclusive, try-and-verify Tab stepping (skip elements that refuse focus; unlisted non-body focus left to the browser; body → first/last). Source of truth: `client/src/components/Modal/useFocusTrap.ts`, `client/src/styles/tokens.css`, `client/src/components/Toast/Toast.tsx`. |
+| 2026-10-22 | Frontend Conventions › Grammar foundations (toasts above dialogs, Undo in the Tab cycle) | #2230 review (PR #2327): the earlier bullet described a trap that stepped every Tab through its own list. That gave each radio of a group its own Tab stop and skipped natively focusable elements outside the selector. The trap was changed. | Bullet rewritten as built: Tab inside the dialog is native; the trap steps in only at the joins (last/first stop ↔ toast buttons, wrap when no toast, `body` → first/last); an edge radio group counts as one stop; targets that refuse focus are skipped. Source of truth: `client/src/components/Modal/useFocusTrap.ts`. |
