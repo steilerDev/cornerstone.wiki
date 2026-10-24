@@ -2876,8 +2876,12 @@ Creates a new budget line for a work item. The `createdBy` is automatically set 
 | `plannedAmount`    | number         | Yes      | Must be >= 0                                                                                 |
 | `confidence`       | string         | No       | One of: `own_estimate`, `professional_estimate`, `quote`, `invoice`. Default: `own_estimate` |
 | `budgetCategoryId` | string \| null | No       | Must be a valid budget category UUID if provided                                             |
-| `budgetSourceId`   | string \| null | No       | Must be a valid budget source UUID if provided                                               |
+| `budgetSourceId`   | string         | Yes      | Must be a valid budget source UUID                                                           |
 | `vendorId`         | string \| null | No       | Must be a valid vendor UUID if provided                                                      |
+| `quantity`         | number \| null | No       | >= 0                                                                                         |
+| `unit`             | string \| null | No       | Max 100 characters                                                                           |
+| `unitPrice`        | number \| null | No       | >= 0                                                                                         |
+| `includesVat`      | boolean        | No       | Default `true` (`plannedAmount` is gross); `false` = net, VAT added at `VAT_RATE`            |
 
 **Response** (201 Created):
 
@@ -2927,7 +2931,7 @@ Creates a new budget line for a work item. The `createdBy` is automatically set 
 
 | HTTP Status | Error Code         | When                                                                                                                                          |
 | ----------- | ------------------ | --------------------------------------------------------------------------------------------------------------------------------------------- |
-| 400         | `VALIDATION_ERROR` | Missing plannedAmount, negative amount, invalid confidence value, non-existent budgetCategoryId/budgetSourceId/vendorId, description too long |
+| 400         | `VALIDATION_ERROR` | Missing plannedAmount or budgetSourceId, negative amount, invalid confidence value, non-existent budgetCategoryId/budgetSourceId/vendorId, description too long |
 | 401         | `UNAUTHORIZED`     | No valid session                                                                                                                              |
 | 404         | `NOT_FOUND`        | Work item ID does not exist                                                                                                                   |
 
@@ -8679,8 +8683,12 @@ Creates a new budget line for a household item. The `createdBy` is automatically
 | `plannedAmount`    | number         | Yes      | Must be >= 0                                                                                 |
 | `confidence`       | string         | No       | One of: `own_estimate`, `professional_estimate`, `quote`, `invoice`. Default: `own_estimate` |
 | `budgetCategoryId` | string \| null | No       | Ignored -- automatically set to `bc-household-items`                                         |
-| `budgetSourceId`   | string \| null | No       | Must be a valid budget source UUID if provided                                               |
+| `budgetSourceId`   | string         | Yes      | Must be a valid budget source UUID                                                           |
 | `vendorId`         | string \| null | No       | Must be a valid vendor UUID if provided                                                      |
+| `quantity`         | number \| null | No       | >= 0                                                                                         |
+| `unit`             | string \| null | No       | Max 100 characters                                                                           |
+| `unitPrice`        | number \| null | No       | >= 0                                                                                         |
+| `includesVat`      | boolean        | No       | Default `true` (`plannedAmount` is gross); `false` = net, VAT added at `VAT_RATE`            |
 
 **Response** (201 Created):
 
@@ -8702,7 +8710,7 @@ Creates a new budget line for a household item. The `createdBy` is automatically
 | ----------- | ------------------ | -------------------------------------------------- |
 | 400         | `VALIDATION_ERROR` | Invalid or missing fields                          |
 | 401         | `UNAUTHORIZED`     | No valid session                                   |
-| 404         | `NOT_FOUND`        | Household item, budget source, or vendor not found |
+| 404         | `NOT_FOUND`        | Household item not found (a non-existent budget source or vendor is `400 VALIDATION_ERROR`) |
 
 ---
 
@@ -10443,6 +10451,168 @@ After successful assignment:
 | 401         | `UNAUTHORIZED`                 | No valid session                                                 |
 | 404         | `NOT_FOUND`                    | Budget line ID or target item ID does not exist                  |
 | 409         | `BUDGET_LINE_ALREADY_ASSIGNED` | Budget line is already assigned to a work item or household item |
+
+---
+
+#### `POST /api/budget-lines/batch`
+
+Creates up to 200 cost lines on tasks (work items) and purchases (household items) and, with `invoiceId`, links each of
+them to one offer or invoice. It can also link existing, unlinked cost lines to that offer or invoice. Every entry is
+processed in order inside **one database transaction**: when any entry fails, nothing is written (no row in
+`work_item_budgets`, `household_item_budgets` or `invoice_budget_lines`). Added in #2235 (P4.3, the cost-line grid and
+the cost-line form on offer and invoice pages). No schema change.
+
+It replaces the two-step client flow (`POST /api/work-items/:workItemId/budgets` or
+`POST /api/household-items/:householdItemId/budgets`, then `POST /api/invoices/:invoiceId/budget-lines`) for
+multi-line saves. That flow was not atomic and could leave a stray unlinked estimate. The single-line endpoints stay
+unchanged.
+
+**Auth required**: Yes (member and admin)
+
+**Request body** (types in `shared/src/types/budgetLineBatch.ts`):
+
+```typescript
+/** A new cost line on a task or purchase. */
+interface BatchBudgetLineCreate extends CreateBudgetLineRequest {
+  kind: 'create';
+  targetType: 'work_item' | 'household_item';
+  targetId: string;
+  budgetSourceId: string; // required (the create service requires it, see Deviation Log 2026-10-24)
+}
+
+/** Link an existing, unlinked cost line to the batch's offer or invoice (requires invoiceId). */
+interface BatchBudgetLineLink {
+  kind: 'link';
+  budgetLineType: 'work_item' | 'household_item';
+  budgetLineId: string;
+  itemizedAmount: number; // gross amount of this line on the offer or invoice, > 0
+}
+
+type BatchBudgetLineInput = BatchBudgetLineCreate | BatchBudgetLineLink;
+
+interface BatchCreateBudgetLinesRequest {
+  invoiceId?: string; // the offer or invoice every entry is linked to
+  lines: BatchBudgetLineInput[]; // 1..200, processed in order
+}
+```
+
+```json
+{
+  "invoiceId": "inv-1",
+  "lines": [
+    {
+      "kind": "create",
+      "targetType": "work_item",
+      "targetId": "wi-1",
+      "description": "Screed, ground floor",
+      "plannedAmount": 1200.0,
+      "quantity": 80,
+      "unit": "m2",
+      "unitPrice": 15.0,
+      "includesVat": false,
+      "confidence": "quote",
+      "budgetSourceId": "bs-discretionary"
+    },
+    {
+      "kind": "link",
+      "budgetLineType": "household_item",
+      "budgetLineId": "hib-7",
+      "itemizedAmount": 250.0
+    }
+  ]
+}
+```
+
+Entry fields:
+
+| Field              | Kind     | Type           | Required | Validation                                                                                      |
+| ------------------ | -------- | -------------- | -------- | ----------------------------------------------------------------------------------------------- |
+| `kind`             | both     | string         | Yes      | `create` or `link` (the discriminator)                                                          |
+| `targetType`       | `create` | string         | Yes      | `work_item` or `household_item`                                                                 |
+| `targetId`         | `create` | string         | Yes      | Min length 1; an existing task or purchase (else `404`)                                         |
+| `plannedAmount`    | `create` | number         | Yes      | >= 0                                                                                            |
+| `budgetSourceId`   | `create` | string         | Yes      | Min length 1; an existing funding source (else `400`)                                           |
+| `description`      | `create` | string \| null | No       | Max 500 characters                                                                              |
+| `confidence`       | `create` | string         | No       | `own_estimate` (default), `professional_estimate`, `quote`, `invoice`                           |
+| `budgetCategoryId` | `create` | string \| null | No       | An existing cost category (else `400`); ignored for `household_item` (always `bc-household-items`) |
+| `vendorId`         | `create` | string \| null | No       | An existing company (else `400`)                                                                |
+| `quantity`         | `create` | number \| null | No       | >= 0                                                                                            |
+| `unit`             | `create` | string \| null | No       | Max 100 characters                                                                              |
+| `unitPrice`        | `create` | number \| null | No       | >= 0                                                                                            |
+| `includesVat`      | `create` | boolean        | No       | Default `true` (gross)                                                |
+| `budgetLineType`   | `link`   | string         | Yes      | `work_item` or `household_item`                                                                 |
+| `budgetLineId`     | `link`   | string         | Yes      | Min length 1; an existing cost line of that type (else `404`)                                   |
+| `itemizedAmount`   | `link`   | number         | Yes      | > 0                                                                                             |
+
+`invoiceId` (string, min length 1) is optional; `lines` holds 1 to 200 entries.
+
+**Behavior:**
+
+1. With `invoiceId`, the offer or invoice is loaded first (`404 NOT_FOUND`, without `details.index`, when missing). A
+   `link` entry without `invoiceId` is `400 VALIDATION_ERROR`.
+2. A `create` entry creates the line through the same create service as the single-line endpoints (same defaults and
+   validation; household lines keep the `bc-household-items` category). With `invoiceId` the new line is then linked
+   with **itemized amount = its gross amount**, `round2(effectivePlannedAmount(line, VAT_RATE))`: a net line
+   (`includesVat: false`) of `100.00` at `VAT_RATE=0.19` is itemized at `119.00`. A computed itemized amount of `0`
+   is `400 VALIDATION_ERROR`, because an offer or invoice link must be > 0. Without `invoiceId`, nothing is linked.
+3. A `link` entry links an existing line through the same link service as `POST /api/invoices/:invoiceId/budget-lines`
+   (exclusive linking, itemized-sum check).
+4. The itemized-sum check runs per entry against the running total. Every itemized amount is > 0, so the batch passes
+   exactly when its final total does not exceed the invoice amount, whatever the entry order.
+5. No diary or system events are written beyond what the reused services write (none today). No Undo token is
+   returned.
+6. Schema notes: the house AJV options apply, so a property outside the entry's field list is **stripped, not
+   rejected**, and fields of the other kind on an entry (e.g. `plannedAmount` on a `link` entry) are ignored. The item
+   schema is one flat object with `if`/`then`/`else` on `kind` for the required fields. It is never a `oneOf` of two
+   `additionalProperties: false` shapes: with `removeAdditional`, the first branch strips the second branch's fields
+   before the second branch is tried, so every `link` entry would fail.
+
+**Response** (201 Created):
+
+```typescript
+interface BatchCreatedBudgetLine {
+  index: number; // position in the request's lines
+  budgetLineId: string; // the created line, or the linked existing line
+  budgetLineType: 'work_item' | 'household_item';
+  invoiceBudgetLineId: string | null; // null without invoiceId
+}
+
+interface BatchCreateBudgetLinesResponse {
+  lines: BatchCreatedBudgetLine[]; // same order and length as the request's lines
+  // Invoice amount minus all itemized amounts after the batch, computed as
+  // GET /api/invoices/:invoiceId/budget-lines does; null without invoiceId.
+  remainingAmount: number | null;
+}
+```
+
+```json
+{
+  "lines": [
+    { "index": 0, "budgetLineId": "b-new-1", "budgetLineType": "work_item", "invoiceBudgetLineId": "ibl-11" },
+    { "index": 1, "budgetLineId": "hib-7", "budgetLineType": "household_item", "invoiceBudgetLineId": "ibl-12" }
+  ],
+  "remainingAmount": 978.0
+}
+```
+
+The response carries ids only; the client reloads the host's cost lines after a successful batch.
+
+**Error responses:**
+
+An error raised while processing an entry carries `details.index`, the 0-based position of the failing entry in
+`lines`, merged into any details the reused service sets; code and status are the reused service's. Schema errors use
+the standard AJV shape `details.fields[]` with `path` `/lines/<i>/<field>`. A missing required field reports `path`
+`/lines/<i>` with `params.missingProperty`, and the `if`/`then` failure adds a second entry for the same `/lines/<i>`.
+AJV stops at the first failing entry, so a schema error names one entry only.
+
+| HTTP Status | Error Code                     | When                                                                                                                                                                                                                                                                | `details`              |
+| ----------- | ------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------- |
+| 400         | `VALIDATION_ERROR`             | Schema: `lines` empty or over 200, unknown `kind`, a required field missing, a value out of range. Service: a `link` entry without `invoiceId`, a computed itemized amount of 0, a non-existent funding source, cost category or company, or a line already linked to this same invoice (including the same line twice in one batch) | `fields[]` or `index`  |
+| 400         | `ITEMIZED_SUM_EXCEEDS_INVOICE` | Linking this entry would push the sum of itemized amounts over the invoice amount                                                                                                                                                                                  | `index`                |
+| 401         | `UNAUTHORIZED`                 | No valid session                                                                                                                                                                                                                                                    | none                   |
+| 404         | `NOT_FOUND`                    | `invoiceId` does not exist (no `index`); an entry's `targetId` or `budgetLineId` does not exist                                                                                                                                                                     | `index` (entries only) |
+| 409         | `BUDGET_LINE_ALREADY_LINKED`   | A `link` entry's line is already linked to a different offer or invoice                                                                                                                                                                                            | `index`                |
+| 413         | `PAYLOAD_TOO_LARGE`            | Body over Fastify's default 1 MiB limit (200 entries stay far below it)                                                                                                                                                                                            | none                   |
 
 ---
 
@@ -14165,3 +14335,4 @@ in place.
 | 2026-10-22 | `GET /api/invoices` (`summary.claimable` note); EPIC-21 contract 2 (rule 9, project `readyToSubmit`) | #2232 (story 3.5). `summary.claimable` (the Invoices "Ready to submit" card) came from `aggregateClaimableBreakdown`: the residual of **every** pending or paid invoice except discretionary deposits, a second definition of Ready to submit next to the money service's draw-down set over `bank_loan` / `credit_line` sources (ADR-039 §5). Any pending invoice funded by own funds, or by nothing, made the Invoices card differ from Home's "ready to submit" rows. The page never said where the field came from. | `summary.claimable` = `getReadyToSubmit(db)`, the extracted money-service function that also feeds `money.readyToSubmit` and `sources[].readyToSubmit`. `aggregateClaimableBreakdown` lost its claimable half and is now `computeQuotationCoveredByDeposits` (unchanged quotation coverage). Field names and shape unchanged. |
 | 2026-10-22 | `DELETE /api/document-links/:id`; EPIC-21 contract 11 (new Document link snapshots, `UNDO_SUBJECT_TYPES`, Delete snapshots intro, overview row 11); EPIC-08 Overview | #2233 (P4.1, PO ruling 6). The Documents panel's Unlink applies at once with an Undo toast (JRN-083), but `DELETE /api/document-links/:id` answered `204` with nothing to restore. The EPIC-08 overview also still listed only three linkable record types, although funding sources and grants have been linkable for a long time, and the delete listed no `401`. | Decision change: the delete answers `200 { undo }` (`DeleteDocumentLinkResponse`) through the restore snapshot kind of #2218; `UNDO_SUBJECT_TYPES` gains `document_link`. Restore re-inserts the row with its original id, type and creation time, nulls a deleted author, and answers `409` when the record is gone, the document was re-linked, or the id is taken. Cascade deletes issue no token. Overview corrected to all five types and the shared `DOCUMENT_LINK_ENTITY_TYPES` tuple; `401` row added. Source of truth: `shared/src/types/document.ts`, `server/src/routes/documentLinks.ts`, `server/src/services/documentLinkService.ts`. |
 | 2026-10-22 | `GET /api/invoices` (`status` query row, example, new `chipCounts` note) | #2234 (P4.2, Object list). The `status` row listed only `pending` · `paid` · `claimed`, but the route's query schema (`routes/standaloneInvoices.ts`) has long accepted `quotation` as well. The response had no per-chip counts, so the Invoices list could not show "Searching all · n more in ‹Chip›" or "Invoices (n of m)". | `status` row corrected to include `quotation` (wiki was behind; no code change for it). Decision change: the response gains `chipCounts` (`matching`, `outsideToPay`, `totals`; shared type `InvoiceChipCounts`), always present, with the chip predicates table; `toPay` reuses the one `openOnly` predicate. Source of truth: `shared/src/types/invoice.ts`, `server/src/services/invoiceService.ts` (`openItemCondition`, `countInvoiceChips`). |
+| 2026-10-24 | `POST /api/work-items/:workItemId/budgets` and `POST /api/household-items/:householdItemId/budgets` (request tables, error tables); `POST /api/budget-lines/batch` (new) | #2235 (P4.3, Cost lines). Both create tables listed `budgetSourceId` as optional, but the create service has required it since #788 (`budgetServiceFactory.create` throws `400 VALIDATION_ERROR` "budgetSourceId is required"). They also omitted `quantity`, `unit`, `unitPrice` and `includesVat`, which both route schemas accept. The household error table listed a missing budget source or vendor as `404`; `validators.ts` throws `400 VALIDATION_ERROR` for both. | Wiki outdated, code right. `budgetSourceId` marked required, the four unit-pricing rows added (`includesVat` defaults to `true`), the 400/404 rows corrected. New section `POST /api/budget-lines/batch` added (architect sign-off of spec D2/E2): a `kind` discriminator instead of an untagged union, because a `oneOf` of two `additionalProperties: false` shapes breaks under Fastify's `removeAdditional`; `budgetSourceId` required on create entries for the same #788 reason (the spec's "discretionary source fallback" does not exist server-side; the client preselects it). No schema change. |
