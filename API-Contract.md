@@ -2763,7 +2763,7 @@ Removes a dependency from a work item.
 | `id`            | string | Successor work item UUID   |
 | `predecessorId` | string | Predecessor work item UUID |
 
-**Response** (200 OK): `{ "undo": UndoToken }` (`UndoableDeleteResponse`, #2236; was `204 No Content`). Undo re-inserts the dependency and reschedules (contract 11 › [Relation unlink snapshots](#relation-unlink-snapshots-restore-kind--planned-2236-p44-)).
+**Response** (200 OK): `{ "undo": UndoToken }` (`UndoableDeleteResponse`, #2236; was `204 No Content`). Undo re-inserts the dependency and reschedules (contract 11 › [Relation unlink snapshots](#relation-unlink-snapshots-restore-kind--implemented-2236-p44-)).
 
 **Error responses:**
 
@@ -3831,7 +3831,7 @@ Deletes a contact person.
 
 **Response** (200 OK): `{ "undo": UndoToken }` (`UndoableDeleteResponse`, #2236; was `204`). Undo
 re-inserts the contact with its id and timestamps (contract 11 ›
-[Relation unlink snapshots](#relation-unlink-snapshots-restore-kind--planned-2236-p44-)).
+[Relation unlink snapshots](#relation-unlink-snapshots-restore-kind--implemented-2236-p44-)).
 
 | HTTP Status | Error Code     | When                      |
 | ----------- | -------------- | ------------------------- |
@@ -4765,7 +4765,7 @@ Deletes a deposit. Deletions are never checked against the invoice amount or the
 | `invoiceId` | string | Invoice UUID |
 | `depositId` | string | Deposit UUID |
 
-**Response** (200 OK): `{ "undo": UndoToken }` (`UndoableDeleteResponse`, #2236; was `204 No Content`). Undo re-inserts the deposit; the vendor-scoped twin behaves identically (contract 11 › [Relation unlink snapshots](#relation-unlink-snapshots-restore-kind--planned-2236-p44-)).
+**Response** (200 OK): `{ "undo": UndoToken }` (`UndoableDeleteResponse`, #2236; was `204 No Content`). Undo re-inserts the deposit; the vendor-scoped twin behaves identically (contract 11 › [Relation unlink snapshots](#relation-unlink-snapshots-restore-kind--implemented-2236-p44-)).
 
 **Error responses:**
 
@@ -4785,7 +4785,7 @@ The same deposit operations are also available under vendor scope for consistenc
 - `PATCH  /api/vendors/:vendorId/invoices/:invoiceId/deposits/:depositId`
 - `DELETE /api/vendors/:vendorId/invoices/:invoiceId/deposits/:depositId`
 
-These endpoints follow the exact same specifications as their `/api/invoices` counterparts. The only difference is the URL path includes `vendorId` for consistency with vendor-scoped invoice operations. Both URL prefixes are equivalent and served by identical handlers.
+These endpoints follow the exact same specifications as their `/api/invoices` counterparts and are served by the same handlers. The vendor prefix additionally enforces `:vendorId` (#2236): when `:invoiceId` exists but belongs to another vendor, every vendor-scoped deposit route answers `404 NOT_FOUND` ("Invoice not found") before the handler runs. An unknown invoice answers the handler's own `404`, as on the `/api/invoices` prefix.
 
 ---
 
@@ -6577,7 +6577,7 @@ Unlinks a work item from a milestone.
 | `id`         | integer | Milestone integer ID |
 | `workItemId` | string  | Work item UUID       |
 
-**Response** (200 OK): `{ "undo": UndoToken }` (`UndoableDeleteResponse`, #2236; was `204 No Content`). Undo re-inserts the link and reschedules. The delete now runs `autoReschedule` (#2236) (contract 11 › [Relation unlink snapshots](#relation-unlink-snapshots-restore-kind--planned-2236-p44-)).
+**Response** (200 OK): `{ "undo": UndoToken }` (`UndoableDeleteResponse`, #2236; was `204 No Content`). Undo re-inserts the link and reschedules. The delete now runs `autoReschedule` (#2236) (contract 11 › [Relation unlink snapshots](#relation-unlink-snapshots-restore-kind--implemented-2236-p44-)).
 
 **Error responses:**
 
@@ -6639,7 +6639,7 @@ Removes a work item from the milestone's dependents.
 
 **Path parameters:** as for `POST /api/milestones/:id/dependents/:workItemId`.
 
-**Response** (200 OK): `{ "undo": UndoToken }` (`UndoableDeleteResponse`, #2236; was `204 No Content`). Undo re-inserts the dependency and reschedules (contract 11 › [Relation unlink snapshots](#relation-unlink-snapshots-restore-kind--planned-2236-p44-)).
+**Response** (200 OK): `{ "undo": UndoToken }` (`UndoableDeleteResponse`, #2236; was `204 No Content`). Undo re-inserts the dependency and reschedules (contract 11 › [Relation unlink snapshots](#relation-unlink-snapshots-restore-kind--implemented-2236-p44-)).
 
 **Error responses:**
 
@@ -6778,7 +6778,7 @@ Removes the work item's dependency on the milestone.
 
 **Path parameters:** as for the `POST` above.
 
-**Response** (200 OK): `{ "undo": UndoToken }` (`UndoableDeleteResponse`, #2236; was `204 No Content`). Undo re-inserts the dependency and reschedules (contract 11 › [Relation unlink snapshots](#relation-unlink-snapshots-restore-kind--planned-2236-p44-)).
+**Response** (200 OK): `{ "undo": UndoToken }` (`UndoableDeleteResponse`, #2236; was `204 No Content`). Undo re-inserts the dependency and reschedules (contract 11 › [Relation unlink snapshots](#relation-unlink-snapshots-restore-kind--implemented-2236-p44-)).
 
 **Error responses:**
 
@@ -6822,7 +6822,7 @@ Unlinks the work item from the milestone.
 
 **Path parameters:** as for `POST .../milestones/required/:milestoneId`.
 
-**Response** (200 OK): `{ "undo": UndoToken }` (`UndoableDeleteResponse`, #2236; was `204 No Content`). Undo re-inserts the link and reschedules (contract 11 › [Relation unlink snapshots](#relation-unlink-snapshots-restore-kind--planned-2236-p44-)).
+**Response** (200 OK): `{ "undo": UndoToken }` (`UndoableDeleteResponse`, #2236; was `204 No Content`). Undo re-inserts the link and reschedules (contract 11 › [Relation unlink snapshots](#relation-unlink-snapshots-restore-kind--implemented-2236-p44-)).
 
 **Error responses:**
 
@@ -8976,7 +8976,7 @@ Removes a dependency from a household item.
 | `predecessorType` | string | `work_item` or `milestone`     |
 | `predecessorId`   | string | Work item UUID or milestone ID |
 
-**Response** (200 OK): `{ "undo": UndoToken }` (`UndoableDeleteResponse`, #2236; was `204 No Content`). Undo re-inserts the dependency and reschedules (contract 11 › [Relation unlink snapshots](#relation-unlink-snapshots-restore-kind--planned-2236-p44-)).
+**Response** (200 OK): `{ "undo": UndoToken }` (`UndoableDeleteResponse`, #2236; was `204 No Content`). Undo re-inserts the dependency and reschedules (contract 11 › [Relation unlink snapshots](#relation-unlink-snapshots-restore-kind--implemented-2236-p44-)).
 
 **Error responses:**
 
@@ -9018,7 +9018,7 @@ Response `201 { "subsidy": SubsidyProgram }`.
 Removes a subsidy program link from a work item.
 
 **Response** (200 OK): `{ "undo": UndoToken }` (`UndoableDeleteResponse`, #2236; was `204`). Undo
-re-inserts the link (contract 11 › [Relation unlink snapshots](#relation-unlink-snapshots-restore-kind--planned-2236-p44-)).
+re-inserts the link (contract 11 › [Relation unlink snapshots](#relation-unlink-snapshots-restore-kind--implemented-2236-p44-)).
 
 | HTTP Status | Error Code     | When                                          |
 | ----------- | -------------- | --------------------------------------------- |
@@ -9130,7 +9130,7 @@ Removes a subsidy program link from a household item.
 | `householdItemId`  | string | Household item UUID  |
 | `subsidyProgramId` | string | Subsidy program UUID |
 
-**Response** (200 OK): `{ "undo": UndoToken }` (`UndoableDeleteResponse`, #2236; was `204 No Content`). Undo re-inserts the link (contract 11 › [Relation unlink snapshots](#relation-unlink-snapshots-restore-kind--planned-2236-p44-)).
+**Response** (200 OK): `{ "undo": UndoToken }` (`UndoableDeleteResponse`, #2236; was `204 No Content`). Undo re-inserts the link (contract 11 › [Relation unlink snapshots](#relation-unlink-snapshots-restore-kind--implemented-2236-p44-)).
 
 **Error responses:**
 
@@ -10052,7 +10052,7 @@ Removes a budget line link from an invoice. This unlinks the budget line -- it d
 | `invoiceId` | string | Invoice UUID             |
 | `id`        | string | Invoice budget line UUID |
 
-**Response** (200 OK): `{ "undo": UndoToken }` (`UndoableDeleteResponse`, #2236; was `204 No Content`). Undo re-inserts the link with its itemized amount (contract 11 › [Relation unlink snapshots](#relation-unlink-snapshots-restore-kind--planned-2236-p44-)).
+**Response** (200 OK): `{ "undo": UndoToken }` (`UndoableDeleteResponse`, #2236; was `204 No Content`). Undo re-inserts the link with its itemized amount (contract 11 › [Relation unlink snapshots](#relation-unlink-snapshots-restore-kind--implemented-2236-p44-)).
 
 **Error responses:**
 
@@ -13727,7 +13727,7 @@ above. No `discard` callback is passed (no files are involved).
 - **Server shape.** `photoService.updatePhotoTags` returns the snapshot and `photoService.restorePhotoTags`
   (typed on `UndoTransaction`) is the restore callback; both routes pass it to `issueRestoreToken`.
 
-#### Relation unlink snapshots (restore kind) — Planned (#2236, P4.4) 🔒
+#### Relation unlink snapshots (restore kind) — Implemented (#2236, P4.4) 🔒
 
 Twelve relation DELETE routes answer **`200 { "undo": UndoToken }`** (`UndoableDeleteResponse`) on every
 successful delete instead of `204` (#2236). RelatedList and the cost-line table remove a relation at once
@@ -13773,8 +13773,10 @@ stale. Both now call `autoReschedule(db)` after the write, like row 4.
   status, `entry_type`, `budget_source_id`, itemized amount). No table references `invoice_deposits`,
   `vendor_contacts` or `invoice_budget_lines`, so the row is the whole snapshot. The existing `404`
   messages and validation of each route stay; a failed delete issues no token.
-- **Rescheduling on delete is unchanged**: rows 1–6 run `autoReschedule` after the delete transaction, as
-  before.
+- **Rescheduling on delete**: rows 1–6 still reschedule after the delete transaction, but in the route,
+  after the Undo token is issued (`autoRescheduleLogged`). A failing reschedule is logged and the route
+  still answers `200 { undo }`: the row is already gone and the token is the only way back (before #2236
+  this answered `500`). The next schedule write recomputes the dates.
 - **`POST /api/undo/:token`**, after the lookup step above (the token is consumed by `200` and `409` alike):
   1. **Conflict check**, per table, through `tx`. Any hit → `409 CONFLICT`,
      `details: { "changed": [<subject>] }`, nothing restored. The rules are those the matching add route
@@ -13807,7 +13809,8 @@ stale. Both now call `autoReschedule(db)` after the write, like row 4.
   relation row, so the schedule computed without it must be recomputed; `afterRestore` does that.
 - **Response schema.** Each of the twelve routes declares
   `response: { 200: { type: 'object', required: ['undo'], properties: { undo: { type: 'object', required: ['token', 'expiresAt'], properties: { token: { type: 'string' }, expiresAt: { type: 'string' } } } } } }`
-  (as `DELETE /api/document-links/:id`), so the serializer cannot drop `undo`.
+  through the shared `undoableDeleteResponse` (`server/src/routes/undoResponseSchema.ts`), so the
+  serializer cannot drop `undo`. Any route that starts answering `{ undo }` spreads it into its `schema`.
 - **Server shape.** Per table, `deleteXWithSnapshot(db, …)` (read + delete in one transaction, existing
   `404`s) returns the row and `restoreDeletedX(tx: UndoTransaction, row)` is the restore callback, in the
   service that owns the table (`milestone_work_items` and `work_item_milestone_deps` each get **one**
@@ -14520,3 +14523,4 @@ in place.
 | 2026-10-22 | `GET /api/invoices` (`status` query row, example, new `chipCounts` note) | #2234 (P4.2, Object list). The `status` row listed only `pending` · `paid` · `claimed`, but the route's query schema (`routes/standaloneInvoices.ts`) has long accepted `quotation` as well. The response had no per-chip counts, so the Invoices list could not show "Searching all · n more in ‹Chip›" or "Invoices (n of m)". | `status` row corrected to include `quotation` (wiki was behind; no code change for it). Decision change: the response gains `chipCounts` (`matching`, `outsideToPay`, `totals`; shared type `InvoiceChipCounts`), always present, with the chip predicates table; `toPay` reuses the one `openOnly` predicate. Source of truth: `shared/src/types/invoice.ts`, `server/src/services/invoiceService.ts` (`openItemCondition`, `countInvoiceChips`). |
 | 2026-10-24 | `POST /api/work-items/:workItemId/budgets` and `POST /api/household-items/:householdItemId/budgets` (request tables, error tables); `POST /api/budget-lines/batch` (new) | #2235 (P4.3, Cost lines). Both create tables listed `budgetSourceId` as optional, but the create service has required it since #788 (`budgetServiceFactory.create` throws `400 VALIDATION_ERROR` "budgetSourceId is required"). They also omitted `quantity`, `unit`, `unitPrice` and `includesVat`, which both route schemas accept. The household error table listed a missing budget source or vendor as `404`; `validators.ts` throws `400 VALIDATION_ERROR` for both. | Wiki outdated, code right. `budgetSourceId` marked required, the four unit-pricing rows added (`includesVat` defaults to `true`), the 400/404 rows corrected. New section `POST /api/budget-lines/batch` added (architect sign-off of spec D2/E2): a `kind` discriminator instead of an untagged union, because a `oneOf` of two `additionalProperties: false` shapes breaks under Fastify's `removeAdditional`; `budgetSourceId` required on create entries for the same #788 reason (the spec's "discretionary source fallback" does not exist server-side; the client preselects it). No schema change. |
 | 2026-10-24 | EPIC-21 contract 11 (shared types, rule 4, Delete snapshots intro, new Relation unlink snapshots); twelve relation DELETE sections; `POST /api/milestones/:id/work-items`; new Work Item Subsidy Link Endpoints and Vendor Contact Endpoints | #2236 (P4.4) design. Two route families were never documented: `GET`/`POST`/`DELETE /api/work-items/:workItemId/subsidies…` and `GET`/`POST`/`PATCH`/`DELETE /api/vendors/:vendorId/contacts…`. `milestoneService.linkWorkItem` / `unlinkWorkItem` (milestone page) never ran `autoReschedule`, while their `workItemMilestoneService` twins on the task page do and the engine reads `milestone_work_items`, so linking from the milestone page left the schedule stale. | Both families documented from the routes and services (`server/src/routes/workItemSubsidies.ts`, `vendorContacts.ts`). Code to be fixed in #2236: the milestone-page link and unlink reschedule. Contract change (decision, not drift): the twelve relation DELETEs answer `200 { undo }` instead of `204`, restores refuse with `409 CONFLICT` under the add routes' rules, and rows 1–6 recompute the schedule through the new `afterRestore` hook (exception to rule 4). Mirrored on the Architecture page's Deviation Log. |
+| 2026-10-24 | EPIC-21 contract 11 › Relation unlink snapshots (heading, Response schema, rescheduling on delete); Vendor-Scoped Deposit Endpoints | #2236 (P4.4) review. The section was still marked Planned after it was built. Its Response schema bullet named `DELETE /api/document-links/:id` as the model, but that route declares no response schema. "Rescheduling on delete is unchanged" no longer held: the six schedule DELETEs reschedule in the route after issuing the token, and a reschedule failure answers `200 { undo }` instead of `500`. The vendor-scoped deposit section said both prefixes are equivalent, but the vendor prefix ignored `:vendorId`, so an invoice of another vendor was reachable; #2236 added a scope check. | Code is the source of truth (`routes/undoResponseSchema.ts`, `services/schedulingEngine.ts` `autoRescheduleLogged`, the `preHandler` in `routes/invoiceDeposits.ts`). Heading set to Implemented and its anchors updated. The schema bullet now points at `undoableDeleteResponse`, and the rescheduling bullet describes the post-token, logged reschedule. The vendor section documents the `404` for an invoice of another vendor. |
