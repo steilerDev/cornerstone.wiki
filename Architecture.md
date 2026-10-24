@@ -1134,7 +1134,10 @@ links, reloads, the legacy redirects and the E2E entry points keep working.
   (`ObjectFormSchema`: `id`, translated `title`, `fields`, `initialValues`, `addAnother?`, `prefill?`
   mapping pre-fill keys to fields, `validate`, `submit` returning `{ id, href, label }`,
   `addedMessage?`). Field kinds `text`, `textarea`, `number`, `date`, `url`, `select`, `custom`; the
-  field `name` is the DOM id, so existing E2E locators stay valid. Essential fields first, the rest
+  field `name` is the DOM id, so existing E2E locators stay valid. A field with `visibleWhen(values)` is
+  rendered only while it returns true; a hidden field takes no part in focus, "More details" or errors
+  (its value stays). A `custom` field with `group: true` renders a `fieldset` with a `legend` (radio
+  groups), and every custom render context carries the step's `values` (#2235, Cost lines). Essential fields first, the rest
   behind a "More details" disclosure; Cancel before Save; Save is always enabled and errors show on the
   attempt (first invalid field focused). A `400 VALIDATION_ERROR` maps `details.fields[].path` to fields
   and shows our own "Check this value." text, never the server message; anything else shows a
@@ -1777,6 +1780,105 @@ Financing keep their own grammar.
   primary ("New ‹object›") plus ⋯; Companies' Trades moves from its header into ⋯ › Trades
   (`?trades=1`, 2 clicks) when P5.2 puts Companies on the template (#2246 AC5, which also updates the
   capmap Trades entries).
+
+#### Cost lines (#2235, EPIC-21)
+
+One set of components renders and edits cost lines (`work_item_budgets` / `household_item_budgets` rows,
+optionally linked to one offer or invoice through `invoice_budget_lines`) on every host. They replace the
+retired `budget/BudgetSection`, `BudgetLineCard`, `BudgetLineForm`, `EditBudgetLineModal`, `InvoiceGroup`,
+`InvoiceLinkModal`, `InvoiceDetailPage/InvoiceBudgetLinesSection`, `autoItemize/AutoItemizeLineCard`,
+`AutoItemizeLineList`, `BudgetLinePickerModal`, `MergingLineCard` and the hooks `useBudgetSection` /
+`useBudgetLinePicker`, all deleted. No other cost-line list, form or multi-line editor exists, and nothing
+under `CostLineTable/` or `CostLineForm/` imports `DataTable.tsx` or its parts (only
+`DataTable/dataTableTestId.ts`, as in Object list).
+
+- **Parts.** `client/src/components/CostLineTable/` (barrel `index.ts`): `CostLinesSection` (the host
+  section and every flow), `CostLineTable` (the read-only list), `CostLineStateChip`, `NetAmountTip`, the
+  pure `costLineState.ts` / `costLineRows.ts` / `costLineDocumentKind.ts`, and the hooks
+  `useInvoiceCostLines` (a document host's lines, `remainingAmount`, funding sources) and
+  `useCostLineMutations`. `client/src/components/CostLineForm/`: `CostLineForm` (single line),
+  `LinkInvoiceForm` (row ⋯ Link to invoice; offers and invoices), `CostLineGridDialog` + `CostLineGrid` /
+  `CostLineGridRow` (many lines), `PastePreviewDialog`, `CostLineTargetPicker`, `AutoItemizeLines` (the
+  grid as used by both Split with AI pages), and the pure `costLineValues.ts`, `costLineGridModel.ts`,
+  `pasteRows.ts` and `gridKeyboard.ts`.
+- **Hosts.** `CostLinesSection` takes `host: CostLineHost`: `{ kind: 'work_item' | 'household_item', id,
+  label }` (an **item host**; the page passes its own `lines` and reloads them in `onChanged`, because it
+  keeps them for its cost overview) or `{ kind: 'invoice', id, label, status, amount, vendorId }` (a
+  **document host**, an offer when `status` is `quotation`; the section loads its own lines through
+  `useInvoiceCostLines` and calls `onChanged` after reloading). Hosts today: the task page, the purchase
+  page and the invoice page, where the section sits on the page directly until the detail template (P4.7,
+  P5.4, P5.5) puts it on the Cost tab. P5.7's area Cost section must use `CostLineTable mode="item"`.
+- **Derived state (no API field).** A line links to at most one offer or invoice, so its state comes from
+  the link status alone (`deriveCostLineState`, tuple `COST_LINE_STATES`): no link → Estimate,
+  `quotation` → Offered, `pending` → Invoiced, `paid` → Paid, `claimed` → Submitted. It never depends on
+  the line's Basis (`confidence`). `CostLineStateChip` colours it through
+  `useStatusBadgeVariants().costLine` (the invoice chip colours, so an Offered line looks like its offer)
+  and adds the Basis and margin as muted text on an Estimate. The chip is a status word, never a
+  `data-figure`.
+- **Amount rule (gross shown, net in the tip).** Every amount in the list is gross. An unlinked line shows
+  its planned gross (`costLineGross` = `effectivePlannedAmount` rounded to cents: a net line gets
+  `VAT_RATE` added). A linked line shows its **itemized amount at face value** (ADR-039 §2). When a linked
+  line's planned gross differs from it by at least 0.01, the row shows the muted fact "Estimate ‹planned
+  gross›" and leaves out quantity × unit price. Net (`costLineNet`: the stored amount of a line entered net,
+  otherwise gross ÷ (1 + rate)) and the rate are in `NetAmountTip`, a real button (hover, focus and tap
+  open it, Escape closes it; `Tooltip` gained `toggleOnClick` and `align` for it).
+- **`CostLineTable`.** `mode="item"`: groups Estimates first, then one group per offer or invoice (by
+  date, then number) with company and group total; columns Status · Description · Quantity × unit price ·
+  Gross · ⋯. `mode="document"`: one group in server order, plus Entered as and Belongs to (the task or
+  purchase, or "Not assigned" for an orphan line), and a footer: the remaining amount (`remainingState`)
+  reads "Not yet split · ‹amount›" from 1.00 up with a Split button (opens the grid in split mode), or
+  "Lines are ‹amount› over" from −0.01 down. Table and cards are both mounted and switched by the list's own
+  width, so row test ids go through `dataTableTestId`; `focusVisibleSplit` picks the visible Split copy for
+  focus return.
+- **Row actions** (row ⋯). Unlinked: Edit, Duplicate, Link to invoice (item hosts), Delete.
+  Linked: Assign (orphan lines on a document host), Edit, Duplicate, Remove from invoice (document host) or
+  Unlink (item host). Delete, Remove and Unlink confirm with `ConfirmDialog` on both hosts (Delete keeps
+  the `409` blocked state); Undo for saved lines arrives with P4.4. One dialog is open at a time, focus
+  returns to the ⋯ that opened it, and one `role="status"` announces the result.
+- **`CostLineForm`** is an `ObjectForm` (Dialog routes, above) for create, edit and assign; the grid is
+  the many-lines path. Pricing (unit price × quantity or a direct amount) and Entered as (Net is the
+  default) drive which amount fields show, through ObjectForm's `visibleWhen(values)`; the radio groups are
+  `custom` fields with `group: true` (a `fieldset` with a `legend`), and their render context carries
+  `values`. Edit payloads send only dirty fields; the amount fields go together when any of them changed,
+  and a linked line sends `itemizedAmount = gross` and never `confidence`. Basis is a select on an
+  Estimate and read-only text ("Offer" or "Invoice") once linked. A new line on a document host is saved
+  through `POST /api/budget-lines/batch` with one entry (`confidence` `quote` on an offer, `invoice`
+  otherwise); "use an existing cost line" links it through `POST /api/invoices/:invoiceId/budget-lines`.
+- **`CostLineGridDialog`** ("Add lines (grid)", and Split from Not yet split): `Modal` from 768 px,
+  full-screen `Sheet` below, footer Cancel then the one Save, with the status line ("n lines, m rows need
+  attention"). An "Entered as for all" control sets Net or Gross on every row. Rows keep raw text; exactly one blank row trails the last one. Optional columns per host
+  (`CostLineGridOptions`): Belongs to with "Assign all to" (document hosts; required unless Assign all
+  to is set), category, funding source, Include and selection (Split with AI). Removing an unsaved row
+  is immediate with a client-side Undo toast; a dirty Cancel or Escape asks to discard.
+- **Grid keyboard** (`gridKeyIntent`, pure). Enter / Shift+Enter move down / up in the column; ↑ / ↓ only
+  in single-line inputs; ← / → stay with the caret; pickers and selects keep their native keys;
+  Ctrl/⌘+D duplicates the row; Ctrl/⌘+Backspace removes an empty row; Ctrl/⌘+S and Ctrl/⌘+Enter save;
+  Escape (outside an open picker) runs the discard guard.
+- **Paste** (`pasteRows.ts`, pure). A paste with a tab or line break is a table: one leading header row
+  and empty rows are dropped, at most 200 rows (`MAX_PASTE_ROWS`; a longer paste is refused with "Paste at most 200 rows at a time."). Columns map by
+  position (4 columns: Description, Quantity, Unit, Unit price; 2: Description, Amount); another count,
+  or a cell that needs a decision, opens `PastePreviewDialog` to map columns first. Numbers parse with the
+  resolved locale (`de` `1.234,56`, `en` `1,234.56`; with both separators the last one is the decimal
+  point). A number that reads differently under the other convention (e.g. `1.234`) is accepted by the
+  locale rule and flagged "Check this number: it can be read two ways." on that cell. Pasted rows replace a blank start row or go
+  after it. A blank Quantity is a line without unit pricing (`quantity`/`unit`/`unitPrice` null,
+  `plannedAmount` = the price cell).
+- **Batch save.** Save validates every row (`validateGridRows`); an invalid grid shows all errors and
+  focuses the first invalid cell, with no request. A valid grid sends **one**
+  `POST /api/budget-lines/batch` (`buildBatch`): `invoiceId` on a document host, a `create` entry per row
+  (target = the row's Belongs to, else Assign all to, else the item host; funding source = the row's or
+  the discretionary source; `confidence` from the document status), or a `link` entry for a row that uses
+  an existing cost line (`itemizedAmount` = its gross). The server links created lines at their gross, all
+  or nothing (API Contract › `POST /api/budget-lines/batch`). On failure `mapServerErrors` places
+  `/lines/<i>/<field>` and `details.index` errors on their rows with our own text, and a `FormError`
+  banner speaks for anything it cannot place; the rows stay.
+- **Document preview.** With Paperless configured and reachable and at least one linked document, the
+  dialog previews the most recently linked one through `AutoItemizePdfPreview`, beside the grid from
+  1024 px and in a side `Sheet` below. Hosts pass nothing (`useDocumentLinks` +
+  `getSharedPaperlessStatus`).
+- **Split with AI.** `AutoItemizePage` and `PaperlessInvoiceReviewPage` render `AutoItemizeLines`: the same
+  `CostLineGrid` with Include, merge selection, category, funding source and Belongs to, the Merge bar
+  and the total with its variance. Their save paths are unchanged (`useAutoItemizeLines`).
 
 ### Undo snapshots and delete impact (#2209)
 

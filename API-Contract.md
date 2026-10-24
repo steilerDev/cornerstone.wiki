@@ -10563,7 +10563,9 @@ Entry fields:
    returned.
 6. Schema notes: the house AJV options apply, so a property outside the entry's field list is **stripped, not
    rejected**, and fields of the other kind on an entry (e.g. `plannedAmount` on a `link` entry) are ignored. The item
-   schema is one flat object with `if`/`then`/`else` on `kind` for the required fields. It is never a `oneOf` of two
+   schema is one flat object with an `allOf` of two parts: first an `enum` check on `kind` (so an unknown `kind`
+   reports `/lines/<i>/kind`, not a missing-field error of the `else` branch), then `if`/`then`/`else` on `kind` for
+   the required fields. It is never a `oneOf` of two
    `additionalProperties: false` shapes: with `removeAdditional`, the first branch strips the second branch's fields
    before the second branch is tried, so every `link` entry would fail.
 
@@ -10603,11 +10605,12 @@ An error raised while processing an entry carries `details.index`, the 0-based p
 `lines`, merged into any details the reused service sets; code and status are the reused service's. Schema errors use
 the standard AJV shape `details.fields[]` with `path` `/lines/<i>/<field>`. A missing required field reports `path`
 `/lines/<i>` with `params.missingProperty`, and the `if`/`then` failure adds a second entry for the same `/lines/<i>`.
-AJV stops at the first failing entry, so a schema error names one entry only.
+An unknown `kind` reports `path` `/lines/<i>/kind` (`params.allowedValues`). AJV stops at the first failing entry, so
+a schema error names one entry only.
 
 | HTTP Status | Error Code                     | When                                                                                                                                                                                                                                                                | `details`              |
 | ----------- | ------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------- |
-| 400         | `VALIDATION_ERROR`             | Schema: `lines` empty or over 200, unknown `kind`, a required field missing, a value out of range. Service: a `link` entry without `invoiceId`, a computed itemized amount of 0, a non-existent funding source, cost category or company, or a line already linked to this same invoice (including the same line twice in one batch) | `fields[]` or `index`  |
+| 400         | `VALIDATION_ERROR`             | Schema: `lines` empty or over 200, unknown `kind` (`/lines/<i>/kind`), a required field missing, a value out of range. Service: a `link` entry without `invoiceId`, a computed itemized amount of 0, a non-existent funding source, cost category or company, or a line already linked to this same invoice (including the same line twice in one batch) | `fields[]` or `index`  |
 | 400         | `ITEMIZED_SUM_EXCEEDS_INVOICE` | Linking this entry would push the sum of itemized amounts over the invoice amount                                                                                                                                                                                  | `index`                |
 | 401         | `UNAUTHORIZED`                 | No valid session                                                                                                                                                                                                                                                    | none                   |
 | 404         | `NOT_FOUND`                    | `invoiceId` does not exist (no `index`); an entry's `targetId` or `budgetLineId` does not exist                                                                                                                                                                     | `index` (entries only) |
