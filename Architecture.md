@@ -1214,8 +1214,8 @@ links, reloads, the legacy redirects and the E2E entry points keep working.
   the inline create form, scrolled into view with its first field focused. These open in place, so
   Cancel stays on that list. Companies left this list in #2213: `?create=1` on `/companies` (old links)
   is replaced (`replace`) by `/companies/new`, which opens in deep-link mode over the list.
-- **Create from a picker (`CompanyCreateProvider`, #2213)**: a company picker (`SearchPicker` with a
-  `createAction`, `show: 'noExactMatch'`, row "New company ‹text›") may sit on a page or inside a
+- **Create from a picker (`CompanyCreateProvider`, #2213)**: a company picker (`EntityPicker` `kind`
+  `company` or `who` since #2236, a `SearchPicker` `createAction` underneath, `show: 'noExactMatch'`, row "New company ‹text›") may sit on a page or inside a
   `Modal` that is not an ObjectForm, so it cannot use the ObjectForm child step or a dialog route
   without leaving its page. `CompanyCreateProvider` (rendered once by `App.tsx`, around `<Routes>` and
   `<ObjectFormRoutes />`) exposes `RequestCompanyCreate(name) → Promise<CompanyOption | null>` through
@@ -1224,11 +1224,13 @@ links, reloads, the legacy redirects and the E2E entry points keep working.
   Save or `null` on Cancel; it never navigates. One request at a time (a second resolves `null` at
   once), and a host `Modal` passes `dismissible={!isCreating}` so dialogs never stack under it. It is
   not a screen and adds no route. Without the provider (unit tests) pickers show no create row.
-- **Create a tag from a chip (`TagCreateProvider`, #2221)**: the capture screen's Area and Orientation
-  chips (`TagChips`) open "New area" / "New orientation" in place. `TagCreateProvider` (rendered once by
+- **Create a tag from a chip or picker (`TagCreateProvider`, #2221, #2236)**: the capture screen's Area and
+  Orientation chips (`TagChips`) open "New area" / "New orientation" in place, and `EntityPicker`'s create
+  row does the same for `area`, `orientation`, `trade` ("New trade") and `category` ("New purchase
+  category"; #2236 added both kinds and the optional `name` that pre-fills the Name field). `TagCreateProvider` (rendered once by
   `App.tsx`, beside `CompanyCreateProvider`) exposes `RequestTagCreate(kind, returnFocus) → Promise<{ id,
-  name } | null>` through `TagCreateContext`; pages reach it with `useTagCreate()`, a hook that imports only
-  the context. The provider renders the area or orientation `ObjectForm` with no URL change and never
+  name } | null>` through `TagCreateContext` (#2236: `RequestTagCreate(kind, returnFocus, name?)`); pages reach it with `useTagCreate()`, a hook that imports only
+  the context. The provider renders the area, orientation, trade or purchase-category `ObjectForm` with no URL change and never
   navigates; one request at a time, and a request whose page is left resolves `null`. Because only
   `App.tsx` imports the provider, `ObjectForm` stays out of the capture page's import closure, so the
   pattern baseline counts no extra primary button there.
@@ -1798,9 +1800,11 @@ under `CostLineTable/` or `CostLineForm/` imports `DataTable.tsx` or its parts (
   `useInvoiceCostLines` (a document host's lines, `remainingAmount`, funding sources) and
   `useCostLineMutations`. `client/src/components/CostLineForm/`: `CostLineForm` (single line),
   `LinkInvoiceForm` (row ⋯ Link to offer or invoice), `CostLineGridDialog` + `CostLineGrid` /
-  `CostLineGridRow` (many lines), `PastePreviewDialog`, `CostLineTargetPicker`, `AutoItemizeLines` (the
+  `CostLineGridRow` (many lines), `PastePreviewDialog`, `AutoItemizeLines` (the
   grid as used by both Split with AI pages), and the pure `costLineValues.ts`, `costLineGridModel.ts`,
-  `pasteRows.ts` and `gridKeyboard.ts`.
+  `pasteRows.ts` and `gridKeyboard.ts`. Belongs to and Assign all to are `EntityPicker kind="taskOrPurchase"`,
+  the company field `kind="company"` (#2236 retired `CostLineTargetPicker` and `CostLineCompanyPicker`).
+- **Header.** `RelatedListHeader` (#2236): "Cost lines (n)" with Add cost line and Add lines (grid).
 - **Hosts.** `CostLinesSection` takes `host: CostLineHost`: `{ kind: 'work_item' | 'household_item', id,
   label }` (an **item host**; the page passes its own `lines` and reloads them in `onChanged`, because it
   keeps them for its cost overview) or `{ kind: 'invoice', id, label, status, amount, vendorId }` (a
@@ -1832,9 +1836,13 @@ under `CostLineTable/` or `CostLineForm/` imports `DataTable.tsx` or its parts (
   focus return.
 - **Row actions** (row ⋯). Unlinked: Edit, Duplicate, Link to offer or invoice (item hosts), Delete.
   Linked: Assign (orphan lines on a document host), Edit, Duplicate, Remove from offer / Remove from invoice
-  (document host, by document kind: `costLineRemoveFromDocument` union key set) or Unlink (item host). Delete, Remove and Unlink confirm with `ConfirmDialog` on both hosts (Delete keeps
-  the `409` blocked state); Undo for saved lines arrives with P4.4. One dialog is open at a time, focus
-  returns to the ⋯ that opened it, and one `role="status"` announces the result.
+  (document host, by document kind: `costLineRemoveFromDocument` union key set) or Unlink (item host).
+  Unlink and Remove apply at once with an Undo toast (#2236): both call
+  `DELETE /api/invoices/:invoiceId/budget-lines/:id`, which returns `{ undo }`, and Undo restores the link
+  and reloads. Delete keeps its `ConfirmDialog` (with the `409` blocked state). Focus after Unlink, Remove,
+  Delete and Undo follows `useRelatedListFocus` (Entity picker and related lists, below); the section's
+  `role="status"` announces only saves, and the toast announces Unlink and Remove. One dialog is open at a
+  time, and focus returns to the ⋯ that opened it.
 - **`CostLineForm`** is an `ObjectForm` (Dialog routes, above) for create, edit and assign; the grid is
   the many-lines path. Pricing (unit price × quantity or a direct amount) and Entered as (Net is the
   default) drive which amount fields show, through ObjectForm's `visibleWhen(values)`; the radio groups are
@@ -1880,6 +1888,94 @@ under `CostLineTable/` or `CostLineForm/` imports `DataTable.tsx` or its parts (
 - **Split with AI.** `AutoItemizePage` and `PaperlessInvoiceReviewPage` render `AutoItemizeLines`: the same
   `CostLineGrid` with Include, merge selection, category, funding source and Belongs to, the Merge bar
   and the total with its variance. Their save paths are unchanged (`useAutoItemizeLines`).
+
+#### Entity picker and related lists (#2236, EPIC-21)
+
+One picker selects every entity, and one list renders simple one-line relations. Both sit on existing
+primitives (`SearchPicker`, `OverflowMenu`, the Undo toast); neither is a parallel implementation.
+
+- **`SearchPicker` stays the primitive.** Filters and non-entity choices use it directly (`EntityFilter`,
+  `DiaryFilters`, `HistoryObjectFilter`, `MassMoveModal`'s funding source, `LinkInvoiceForm`'s offer or
+  invoice, `InvoicePaperlessPickerModal`'s correspondent). It keeps roving focus on `role="option"`
+  buttons (no `role="combobox"`, no `aria-activedescendant`, no result-count live region; changing input
+  roles would break every `getByRole('textbox')` query). #2236 added four optional props, all additive:
+  `groupBy(item) → { id, label }` (results render in `role="group"` blocks with a heading, in order of
+  first appearance), `renderOptionLabel(item)` (replaces an option's visible title, e.g. an area path),
+  `getOptionAriaLabel(item)` (for titles that do not read well, e.g. the path as "Ground floor, Kitchen")
+  and `getSelectedSuffix(item | null)` (muted text after the selected title). The input, the selection
+  chip and the clear button's hit area are `--touch-target-min` (44 px) everywhere. `getStatusBorderColor`
+  is gone: its only consumer was `WorkItemPicker`, and its inline colour style broke the token rule. A
+  task option shows its status as a word (`trailing`), never a colour.
+- **`EntityPicker` (`components/EntityPicker/`).** `kind` is one of `ENTITY_PICKER_KINDS`:
+
+  | Kind             | Options from                                                                                                         | Option rows                                       |
+  | ---------------- | -------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------- |
+  | `company`        | `searchCompanies` (server)                                                                                            | name, trade                                       |
+  | `who`            | companies (server), then the host's `users` filtered on the client (deactivated users left out)                     | two groups, Companies then Household members      |
+  | `area`           | `GET /api/search?types=area` from 2 characters; shorter queries filter the host's `areas` (whole tree when empty)   | area path (`AreaBreadcrumb`), path as aria-label  |
+  | `orientation`    | `fetchOrientations({ search })` (server)                                                                              | name, description                                 |
+  | `trade`          | `fetchTrades` once, filtered on the client                                                                            | translated name                                   |
+  | `category`       | `fetchHouseholdItemCategories` once, filtered on the client                                                           | translated name                                   |
+  | `task`           | `listWorkItems({ q, pageSize: 15 })`                                                                                  | title, area path, status word                     |
+  | `taskOrPurchase` | `GET /api/search?types=work_item,household_item` from 2 characters                                                    | title, "Task" / "Purchase" · area path            |
+
+  Trades and categories filter on the client because their built-in rows are shown translated: a server
+  `LIKE` cannot match the German name of a built-in trade. Matching folds case and accents
+  (`foldSearchText`) and checks both the translated and the stored name. `excludeIds`, `noneLabel` (the
+  special option with value `''`, e.g. "No area") and `specialOptions` work for every kind.
+- **Who encoding.** A Who value is one string: `company:<vendorId>`, `member:<userId>` or `''`
+  (`encodeWho` / `decodeWho` / `whoKindOf`). The selected title carries the muted kind ("Company" /
+  "Household member") through `getSelectedSuffix`. Hosts decode before they write the API's
+  `assignedVendorId` / `assignedUserId` pair; the API is unchanged.
+- **Create modes** (`create`). `'auto'` (default) adds the "New ‹kind› ‹text›" row: company and who
+  through `CompanyCreateProvider`, area, orientation, trade and category through `TagCreateProvider`
+  (`request(kind, returnFocus, name)`, the typed text pre-fills Name); the task kinds have none. `'off'`
+  hides it. A function `(query) → Promise<EntityOption | null>` replaces the provider (an ObjectForm child
+  step resolves `null` after opening the child), and an object `{ getLabel, onCreate, show?,
+  showWhenEmpty? }` is a host-defined row (the Paperless review page's "New company ‹extracted name›").
+  A host inside a `Modal` passes `dismissible={!creating}` from `onCreatingChange`, so dialogs never stack
+  under the create form.
+- **`EntityPickerDialog`.** An `EntityPicker` in pick mode inside a `Modal` (from 768 px) or a bottom
+  `Sheet`; a pick (or a create) calls `onPick` and closes. It replaces the capture screen's company dialog
+  and the TagChips "Other…" dialogs.
+- **Retired.** `AreaPicker`, `AssignmentPicker`, `OrientationPicker`, `TradePicker`, `WorkItemPicker`,
+  `CostLineForm/CostLineCompanyPicker`, `CostLineForm/CostLineTargetPicker`,
+  `diary/CaptureScreen/CompanyPickerDialog` and `photos/TagChips/TagPickerDialog` are deleted, and every
+  consumer uses `EntityPicker`. The hand-built company `SearchPicker`s of the purchase form, purchase edit
+  page, invoice create and edit modals, signature capture and the Paperless review page moved too. Not
+  moved here (their page stories rebuild them): `MilestoneDetailPage`'s two link pickers (P5.6), the
+  purchase page's predecessor picker (P5.5), the task page's milestone selects and the
+  `DependencySentenceBuilder` UI (P5.4; only its inner `WorkItemPicker` became `kind="task"`).
+- **`RelatedList` (`components/RelatedList/`).** The one list of simple one-line relations: dependencies,
+  milestones, offers and invoices, payments, contact persons, covered items.
+  - **Anatomy.** `RelatedListHeader`: the h2 (or h3) "‹Title› (n)" (the count is left out while loading or
+    after a load error) and one secondary action, `kind: 'button'` (`onActivate(opener)`) or
+    `kind: 'picker'` (`renderPicker({ close })` renders inline under the header; Escape closes it and
+    focus returns to the opener). A disabled action is `aria-disabled` with its reason as the
+    description. The empty state repeats the action. Rows: one stretched title link (`NavAnchor` with the
+    host's origin state, user text), status `Badge`s from `useStatusBadgeVariants`, a muted facts line,
+    a right-aligned amount (the host adds `data-figure` when it is a registry figure), an Edit icon only
+    when the relation has attributes (`onEdit`), and a row ⋯ with the host's `menuItems` then Remove.
+    Over `collapsedLimit` rows (default 10) the rest sits behind "Show all (n)", which focuses the first
+    revealed row.
+  - **Remove with Undo.** Remove applies at once: the host's `onRemove(row)` calls the relation DELETE,
+    reloads its rows and resolves with the server's `UndoToken`; the list shows the Undo toast, and Undo
+    posts the token (`POST /api/undo/:token`) and calls `onRestored`. There is no `ConfirmDialog` for a
+    relation. A failed remove shows a `FormError`.
+  - **No second status.** RelatedList renders no `role="status"`; the toast region is the one
+    announcement.
+  - **Focus** (`useRelatedListFocus`, shared with `CostLinesSection`). After Remove: the next row's ⋯, else
+    the previous row's, else the action or the empty state's button, else the heading. After Undo: the
+    restored row's ⋯, only while focus is inside the list or on the body. Focus never drops to the body.
+  - **Adoption.** This story builds RelatedList and makes every relation DELETE return `{ undo }` (API
+    Contract › contract 11 › Relation delete snapshots). The page stories adopt it on their object pages:
+    P4.7 (invoice payments), P4.10 (grant covered items), P4.12 (company contact persons, replacing
+    `VendorContacts`), P5.4 (task dependencies and milestones, retiring `DependencySentenceBuilder`), P5.5
+    (purchase dependencies) and P5.6 (milestone links). Until then those pages keep their current
+    relation UI and ignore the new `{ undo }` body.
+  - **`CostLinesSection` exception.** Cost lines are a money table, so `CostLinesSection` does not render
+    `RelatedList`; it uses `RelatedListHeader` and `useRelatedListFocus` and the same Remove-with-Undo rule
+    (Cost lines, above).
 
 ### Undo snapshots and delete impact (#2209)
 
@@ -2481,3 +2577,4 @@ in place.
 | 2026-10-22 | Frontend Conventions › new Object list section; Command search (`data-page-search` fields) | #2234 (P4.2). The page had no list template: each list page composed `DataTable` with numbered pages and a page-size select, its own chips and its own Filters surface. | New Object list section: parts, the two surfaces switched by a container query, URL-state rules (replace, absent = default, unknown values removed, `page`/`pageSize` dropped), load-all up to 100 then infinite scroll, the heading count, searching all (with `GET /api/invoices` `chipCounts`), the grouping rule (client grouping off above 100 rows; the `server: true` contract for Tasks' Time window, P5.1), selection, Esc, focus and announcement rules, the no-DataTable-imports baseline rule, `ObjectListFiltersPanel` (adopted by the Site diary), the `ReferenceList` search from 8 rows, and the PO's per-list defaults for the adopter stories (P4.6, P5.1, P5.2). The `/` paragraph lists the `ObjectList` field. |
 | 2026-10-22 | Frontend Conventions › Object list (per-list defaults table; Parts › `renderSecondary`; Selection) | PR #2331 review. The per-list table copied the PO's first #2234 table, which the PO corrected: Purchases' default Group by is Status (not None) with Delivered collapsed while other groups have rows, and Tasks has no starting chip with only Done collapsed. The section also said `renderSecondary` renders on both surfaces and that the note-row "Select all" is hidden by a container query. | Table rebuilt from the corrected ruling and cross-checked against #2238 AC1/AC9, #2245 AC1/AC4/AC8–AC10 and #2246 AC1/AC2/AC5–AC6 (new "Starts collapsed" column). `renderSecondary` is table-only (cards carry chips in `facts`); the note-row "Select all" is rendered only while the list is narrow (`useContainerWide` false). |
 | 2026-10-24 | Undo snapshots and delete impact | #2236 (P4.4) design: relation deletes become undoable. The bullet listed only area, photo and document-link delete snapshots and said Undo never reschedules. | Added the twelve relation DELETE routes, `UndoableDeleteResponse` and the `afterRestore` hook with its rescheduling exception. API contract 11 › Relation unlink snapshots holds the per-route table. Mirrors the API Contract Deviation Log row of the same date. |
+| 2026-10-24 | Frontend Conventions › Create from a picker, Create a tag from a chip; Cost lines (Parts, new Header bullet, Row actions); Entity picker and related lists (new) | #2236 (P4.4). Cost lines said Delete, Remove and Unlink all confirm with `ConfirmDialog` and that "Undo for saved lines arrives with P4.4", and listed `CostLineTargetPicker` as a part. The two provider bullets named `SearchPicker` as the company picker and listed only the area and orientation tag kinds. Nothing described the entity picker, the SearchPicker extension or the related list. | Decision delivered, not drift. Row actions rewritten (Unlink and Remove apply at once with Undo, Delete keeps `ConfirmDialog`, focus from `useRelatedListFocus`); `CostLineTargetPicker` replaced by `EntityPicker`; Header bullet added; provider bullets updated (EntityPicker, trade and category kinds, `name` pre-fill). New subsection documents the SearchPicker props and 44 px rule, `EntityPicker` kinds and search sources, Who encoding, create modes, `EntityPickerDialog`, the nine retired pickers, and `RelatedList` anatomy, Undo, focus and the adopting page stories. Source of truth: `client/src/components/EntityPicker/`, `client/src/components/RelatedList/`, `client/src/components/SearchPicker/SearchPicker.tsx`, `client/src/components/CostLineTable/CostLinesSection.tsx`. |
