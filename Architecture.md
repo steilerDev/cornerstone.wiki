@@ -1797,7 +1797,7 @@ under `CostLineTable/` or `CostLineForm/` imports `DataTable.tsx` or its parts (
   pure `costLineState.ts` / `costLineRows.ts` / `costLineDocumentKind.ts`, and the hooks
   `useInvoiceCostLines` (a document host's lines, `remainingAmount`, funding sources) and
   `useCostLineMutations`. `client/src/components/CostLineForm/`: `CostLineForm` (single line),
-  `LinkInvoiceForm` (row ⋯ Link to invoice; offers and invoices), `CostLineGridDialog` + `CostLineGrid` /
+  `LinkInvoiceForm` (row ⋯ Link to offer or invoice), `CostLineGridDialog` + `CostLineGrid` /
   `CostLineGridRow` (many lines), `PastePreviewDialog`, `CostLineTargetPicker`, `AutoItemizeLines` (the
   grid as used by both Split with AI pages), and the pure `costLineValues.ts`, `costLineGridModel.ts`,
   `pasteRows.ts` and `gridKeyboard.ts`.
@@ -1830,9 +1830,9 @@ under `CostLineTable/` or `CostLineForm/` imports `DataTable.tsx` or its parts (
   "Lines are ‹amount› over" from −0.01 down. Table and cards are both mounted and switched by the list's own
   width, so row test ids go through `dataTableTestId`; `focusVisibleSplit` picks the visible Split copy for
   focus return.
-- **Row actions** (row ⋯). Unlinked: Edit, Duplicate, Link to invoice (item hosts), Delete.
-  Linked: Assign (orphan lines on a document host), Edit, Duplicate, Remove from invoice (document host) or
-  Unlink (item host). Delete, Remove and Unlink confirm with `ConfirmDialog` on both hosts (Delete keeps
+- **Row actions** (row ⋯). Unlinked: Edit, Duplicate, Link to offer or invoice (item hosts), Delete.
+  Linked: Assign (orphan lines on a document host), Edit, Duplicate, Remove from offer / Remove from invoice
+  (document host, by document kind: `costLineRemoveFromDocument` union key set) or Unlink (item host). Delete, Remove and Unlink confirm with `ConfirmDialog` on both hosts (Delete keeps
   the `409` blocked state); Undo for saved lines arrives with P4.4. One dialog is open at a time, focus
   returns to the ⋯ that opened it, and one `role="status"` announces the result.
 - **`CostLineForm`** is an `ObjectForm` (Dialog routes, above) for create, edit and assign; the grid is
@@ -1868,7 +1868,8 @@ under `CostLineTable/` or `CostLineForm/` imports `DataTable.tsx` or its parts (
   `POST /api/budget-lines/batch` (`buildBatch`): `invoiceId` on a document host, a `create` entry per row
   (target = the row's Belongs to, else Assign all to, else the item host; funding source = the row's or
   the discretionary source; `confidence` from the document status), or a `link` entry for a row that uses
-  an existing cost line (`itemizedAmount` = its gross). The server links created lines at their gross, all
+  an existing cost line (`itemizedAmount` = its gross). A row without a resolvable target never reaches
+  `buildBatch` (validation requires one); if it does, `buildBatch` throws rather than dropping the row. The server links created lines at their gross, all
   or nothing (API Contract › `POST /api/budget-lines/batch`). On failure `mapServerErrors` places
   `/lines/<i>/<field>` and `details.index` errors on their rows with our own text, and a `FormError`
   banner speaks for anything it cannot place; the rows stay.
