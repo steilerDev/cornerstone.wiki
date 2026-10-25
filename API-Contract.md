@@ -3888,7 +3888,7 @@ interface InvoiceResponse {
   remainingAmount: number; // amount - SUM(budgetLines[].itemizedAmount)
   deposits: InvoiceDeposit[]; // ordered by dueDate ASC, createdAt ASC
   finalPaymentAmount: number; // amount - SUM(deposits[].amount), >= 0
-  openAmount?: number; // Story #2046: only present on GET /api/invoices rows when openOnly=true
+  openAmount?: number; // Always present on GET /api/invoices rows (InvoiceListRow, #2238); absent on detail and vendor-list responses
   createdBy: UserSummary | null;
   createdAt: string; // ISO 8601
   updatedAt: string; // ISO 8601
@@ -3903,7 +3903,7 @@ interface InvoiceResponse {
 
 **Notes on `deposits` and `finalPaymentAmount`:**
 
-- `deposits` is ordered by `dueDate` ascending, then `createdAt` ascending. In list responses (`GET /api/vendors/:vendorId/invoices`), this field is always an empty array. On `GET /api/invoices`, it is also always an empty array **except** when `openOnly=true` (Story #2046), in which case it is populated with the invoice's full deposit list (not filtered to pending — see the `openOnly` note above). In all cases `finalPaymentAmount` is refund-aware (computed from the full deposits data) regardless of whether `deposits` itself is populated.
+- `deposits` is ordered by `dueDate` ascending, then `createdAt` ascending. In list responses (`GET /api/vendors/:vendorId/invoices`), this field is always an empty array. On `GET /api/invoices` it is **always** populated with the invoice's full progress-payment list (deposits and refunds, every status), on every chip and filter (#2238; before #2238 only when `openOnly=true`). In all cases `finalPaymentAmount` is refund-aware (computed from the full deposits data) regardless of whether `deposits` itself is populated.
 - `finalPaymentAmount` is computed server-side: `invoice.amount - Σ(deposit-type entries) - Σ(refund-type entries where status is paid or claimed)`. It represents the amount still awaiting payment after all deposit installments and received refunds. With no refund entries, this is identical to the pre-refund formula. `openAmount` (Story #2046, see the `openOnly` note above) is a separate, additive figure — it is not a replacement for `finalPaymentAmount`.
 
 **Notes on invoice status:**
@@ -4816,9 +4816,14 @@ Returns a paginated list of all invoices across all vendors. Supports filtering 
 | `dateTo`      | string (YYYY-MM-DD)                                           | --      | --          | Filter: latest invoice date (inclusive)                                                                                                            |
 | `dueDateFrom` | string (YYYY-MM-DD)                                           | --      | --          | Filter: earliest due date (inclusive)                                                                                                              |
 | `dueDateTo`   | string (YYYY-MM-DD)                                           | --      | --          | Filter: latest due date (inclusive)                                                                                                                |
-| `sortBy`      | `date` \| `amount` \| `status` \| `vendor_name` \| `due_date` | `date`  | --          | Sort field. See note below on `openOnly`'s default ordering.                                                                                       |
+| `sortBy`      | `date` \| `amount` \| `status` \| `vendor_name` \| `due_date` \| `invoice_number` | `date`  | --          | Sort field (shared tuple `INVOICE_LIST_SORTS`). `invoice_number` added in #2238. See the ordering notes below. |
 | `sortOrder`   | `asc` \| `desc`                                               | `desc`  | --          | Sort direction                                                                                                                                     |
 | `openOnly`    | boolean                                                       | `false` | --          | Story #2046: return only open items — invoices with `status = 'pending'` or at least one deposit with `status = 'pending'` (of either `entryType`) |
+| `notYetSplit` | boolean                                                       | `false` | --          | #2238: only records whose row `notYetSplit` is true (the money service's Not yet split rule, see the row fields note) |
+| `withoutDocument` | boolean                                                   | `false` | --          | #2238: only records with no `document_links` row (`entity_type = 'invoice'`) |
+| `refundsDue`  | boolean                                                       | `false` | --          | #2238: only records with at least one `refund` entry with `status = 'pending'` (the set counted by `summary.refundsDue`) |
+| `due`         | boolean                                                       | `false` | --          | #2238: only records with a payable that is overdue or due within 7 days (see the `due` note) |
+| `ids`         | string (comma-separated invoice ids)                          | --      | Max 4000 chars; at most 100 ids | #2238: narrow the **rows** to these ids (row refresh after a change). See the `ids` note |
 
 **Response** (200 OK):
 
@@ -4848,6 +4853,12 @@ Returns a paginated list of all invoices across all vendors. Supports filtering 
         }
       ],
       "remainingAmount": 0,
+      "deposits": [],
+      "finalPaymentAmount": 2500.0,
+      "openAmount": 2500.0,
+      "paid": 0.0,
+      "remainingOnOffer": null,
+      "notYetSplit": false,
       "createdBy": {
         "id": "550e8400-e29b-41d4-a716-446655440000",
         "displayName": "Admin User",
@@ -4881,7 +4892,41 @@ Returns a paginated list of all invoices across all vendors. Supports filtering 
     "matching": { "toPay": 3, "offers": 2, "paid": 9, "submitted": 1, "all": 14 },
     "outsideToPay": { "offers": 1, "paid": 9, "submitted": 1, "all": 11 },
     "totals": { "toPay": 5, "offers": 4, "paid": 30, "submitted": 7, "all": 44 }
+  },
+  "listTotals": {
+    "openPayable": { "count": 5, "totalAmount": 25310.0 },
+    "offers": { "count": 0, "amount": 0.0, "paid": 0.0, "stillToPay": 0.0, "remainingOnOffer": 0.0 }
   }
+}
+```
+
+Shared types (`shared/src/types/invoice.ts`, #2238):
+
+```ts
+export const INVOICE_LIST_SORTS = ['date', 'amount', 'status', 'vendor_name', 'due_date', 'invoice_number'] as const;
+export type InvoiceListSort = (typeof INVOICE_LIST_SORTS)[number];
+
+/** A row of GET /api/invoices: every list-only field is always present. */
+export interface InvoiceListRow extends Invoice {
+  openAmount: number;               // required here (optional on Invoice)
+  paid: number;                     // the money service's Paid for this record
+  remainingOnOffer: number | null;  // quotations only; null for every other status
+  notYetSplit: boolean;             // the money service's Not yet split rule
+}
+
+/** Totals over every row matching the request (all pages); `ids` never narrows them. */
+export interface InvoiceListTotals {
+  readonly openPayable: InvoiceStatusSummary; // computeOpenAmounts(matching rows).openPayable
+  readonly offers: MoneyOfferTotals;          // toOfferTotals(computePayments(matching rows).offers)
+}
+
+export interface InvoiceListPaginatedResponse {
+  invoices: InvoiceListRow[];
+  pagination: PaginationMeta;
+  summary: InvoiceStatusBreakdown;
+  filterMeta?: FilterMeta;
+  chipCounts: InvoiceChipCounts;
+  listTotals: InvoiceListTotals;
 }
 ```
 
@@ -4901,9 +4946,9 @@ Returns a paginated list of all invoices across all vendors. Supports filtering 
   | `submitted` | `status = 'claimed'`                                                                                              |
   | `all`       | every row                                                                                                         |
 
-  - `matching`: counts over the rows that match **every list condition except `status` and `openOnly`**
-    (`q`, `vendorId`, `dateFrom`/`dateTo`, `dueDateFrom`/`dueDateTo`, `amountMin`/`amountMax`). So
-    `status=paid` does not change `chipCounts`.
+  - `matching`: counts over the rows that match **every list condition except `status`, `openOnly` and `ids`**
+    (`q`, `vendorId`, `dateFrom`/`dateTo`, `dueDateFrom`/`dueDateTo`, `amountMin`/`amountMax`, and since
+    #2238 `notYetSplit`, `withoutDocument`, `refundsDue`, `due`). So `status=paid` does not change `chipCounts`.
   - `outsideToPay`: of `matching`, the rows **not** in `toPay`, per chip (`offers`, `paid`, `submitted`,
     `all`). It feeds the list note "Searching all · n more in ‹Chip›" (a search with no explicit chip on
     a list whose starting chip is To pay; wiki Architecture › Object list).
@@ -4916,18 +4961,72 @@ Returns a paginated list of all invoices across all vendors. Supports filtering 
 - **`summary.claimable` is Ready to submit (#2232):** the money service's `getReadyToSubmit(db)`, i.e. `{ count: money.readyToSubmit.count, totalAmount: money.readyToSubmit.amount }` of `GET /api/budget/overview` (EPIC-21 contract 2, rule 9): the bank report's draw-down set over `bank_loan` / `credit_line` sources, `count` = distinct invoices. Own-funds and unfunded invoices never count. Global, like the rest of `summary`. `summary.quotationCoveredByDeposits` is unchanged (`computeQuotationCoveredByDeposits`).
 - `summary.overdue` includes pending invoices with a `dueDate` before today (local time). This is a subset of `summary.pending` and helps highlight invoices requiring immediate attention.
 - Results are sorted by `date` descending by default (newest invoices first). **Exception**: when `openOnly=true` and `sortBy` is omitted, results are instead sorted **ascending by earliest open due date** — the minimum of the invoice's own `dueDate` (when the invoice is `pending`) and the `dueDate`s of its `pending` deposits. Invoices with no dated open item sort last. Passing an explicit `sortBy` overrides this and behaves as usual.
+- **Ordering is total (#2238).** Every order ends with `id` ascending as the tiebreaker, so batched loading (`page` 1, 2, …) never repeats or skips a row. `due_date` and `invoice_number` sort `NULL` last in **both** directions (`<col> IS NULL` ascending first, then the column in the requested direction). `status` stays accepted for old callers; the Invoices page no longer offers it (Group by › Status replaces it).
 - The `q` parameter matches the invoice number, the company (vendor) name, or the invoice description (notes) using case-insensitive substring matching; `%`, `_` and `\` match literally.
-- **Story #2046 — `openOnly`:** when `true`, only invoices that are themselves `pending` or that carry at least one `pending` deposit (either `entryType`) are returned. Pagination (`totalItems`/`totalPages`) counts invoices only — deposits never consume page capacity. On these responses only, each invoice's `deposits` array is populated (see the note on `deposits` above) and each invoice carries an additional `openAmount` field:
+- **Story #2046 — `openOnly`:** when `true`, only invoices that are themselves `pending` or that carry at least one `pending` deposit (either `entryType`) are returned. Pagination (`totalItems`/`totalPages`) counts invoices only — deposits never consume page capacity. Since #2238 every response (not only `openOnly`) populates `deposits` and carries `openAmount`; the rules below apply to every row:
   - `openAmount` = `(status === 'pending' ? max(0, amount − Σ deposit-type entries of any status) : 0) + Σ (pending deposit-type entries)`. Pending refunds are excluded from `openAmount` — they are reported separately via `summary.refundsDue`.
   - `summary.openPayable` = `{ count, totalAmount }` over **all** invoices (not just the current page/filter): `totalAmount` is the sum of every invoice's `openAmount`, `count` is the number of invoices with `openAmount > 0`. This total is computed from the exact same per-invoice figures returned in `openAmount` — summing `invoices[].openAmount` across every page of an `openOnly=true` result set, **with no other filters applied**, reproduces `summary.openPayable.totalAmount` exactly. If `q`, `vendorId`, or a date/amount range filter narrows the visible invoices, the summed `openAmount` values are only a subset and will not equal the (always global/filter-independent) `summary.openPayable.totalAmount`.
   - `summary.refundsDue` = `{ count, totalAmount }`: `totalAmount` is the sum of pending refund-type deposit amounts (positive), `count` is the number of invoices carrying at least one pending refund. Refunds are never netted into `openPayable`.
   - A `quotation` invoice with a pending deposit is returned (its pending deposit is an open item), but the invoice's own amount contributes nothing to `openAmount` or `openPayable`.
+- **Row fields (#2238, `InvoiceListRow`).** Every row of every response carries, besides the `Invoice` shape:
+  - `deposits`: the full progress-payment list (see the `deposits` note above);
+  - `openAmount`: the `openOnly` formula above (refunds excluded), from `computeOpenAmounts` over all
+    invoices, so Σ `openAmount` over every row of every page of an unfiltered request equals
+    `summary.openPayable.totalAmount`;
+  - `paid`: **the money service's Paid for this one record** (EPIC-21 contract 2, rule 8): the `paid` +
+    `claimed` parts of `aggregateInvoiceStatusBreakdown` over this record's rows (the residual of a
+    paid/claimed record, paid/claimed progress payments on any record, received refunds negative).
+    Σ `paid` over every row of an unfiltered request equals `money.paid`. The server runs the same
+    helper the money service runs, on one record's rows; there is no second formula;
+  - `remainingOnOffer`: for `status = 'quotation'` only, `max(0, amount − Σ deposit-type entries of any
+    status)`, the money engine's per-offer term of `records.offers.remainingOnOffer` (glossary
+    "Remaining on offer"); `null` for every other status;
+  - `notYetSplit`: `toCents(amount) − Σ toCents(itemized_amount) >= NOT_YET_SPLIT_MIN_CENTS` (100),
+    the money engine's Not yet split rule (`moneyEngine.ts`, step 2; the constant is exported and used
+    there too) with the itemized cents from `loadInvoiceLinks`. The count of `true` rows over all
+    invoices equals `money.notYetSplit.recordCount`.
+- **`listTotals` (#2238, `InvoiceListTotals`), always present.** Totals over **every row matching the
+  request** — all conditions including `status`, `openOnly` and the four flags, over all pages, but
+  **never narrowed by `ids`**. They are computed by running the money helpers on the matching records'
+  rows (no second formula):
+  - `openPayable` = `computeOpenAmounts(matching rows).openPayable` (`count` = rows with `openAmount > 0`).
+    With no condition, or with `openOnly=true` and no other condition, it equals
+    `summary.openPayable` and therefore `money.stillToPay` / `money.stillToPayCount` exactly (every row
+    with `openAmount > 0` is in the To pay set; the rest add 0);
+  - `offers` = `toOfferTotals(computePayments(matching rows).offers)`, the `MoneyOfferTotals` shape
+    (`count`, `amount` = offered, `paid`, `stillToPay`, `remainingOnOffer`). With `status=quotation`
+    and no other condition it equals `money.records.offers` exactly.
+  - **Figure rule.** Only the unfiltered values are figures. The Invoices page marks its To pay footer
+    `data-figure="still-to-pay"` only on the To pay chip with no search and no filter
+    (wiki Architecture › Figure consistency); any narrowed `listTotals` value is a part of a figure and
+    carries no marker. The Offers summary is a part (its Paid is the offers' share of Paid) and carries
+    no marker either.
+- **`due` (#2238).** A record matches when (a) its own `status = 'pending'` and `due_date <=` today + 7
+  days, or (b) it has a `deposit`-type entry with `status = 'pending'` and `due_date <=` today + 7 days.
+  No lower bound, so overdue payables match. Refunds never match. Today is `date('now', 'localtime')`,
+  the same basis as `summary.overdue`; the 7-day window is `PAYMENT_DUE_WINDOW_DAYS` (attention rule N5,
+  equal to the client's `dueFlag()` `DUE_SOON_DAYS`), bound as a parameter. Otherwise the record's own
+  status does not matter, so an offer with a pending progress payment due soon matches.
+- **`notYetSplit`, `withoutDocument`, `refundsDue` (#2238)** are id-set / `NOT EXISTS` / `EXISTS`
+  conditions on the same query; `notYetSplit` binds its id set as one JSON parameter
+  (`invoices.id IN (SELECT value FROM json_each(?))`), never one parameter per id. `false` or absent =
+  no condition (the flags only ever narrow).
+- **`ids` (#2238).** Split on `,`, trimmed, empty entries dropped. Only the rows and `pagination` are
+  narrowed; `summary`, `filterMeta`, `chipCounts` and `listTotals` ignore `ids`. With at least one
+  usable id, `page`/`pageSize` are ignored: every matching row among the ids is returned in the normal
+  order, and `pagination` is `{ page: 1, pageSize: 100, totalItems: n, totalPages: n > 0 ? 1 : 0 }`.
+  An id that does not exist or does not match the other conditions is simply absent (the client reads
+  that as "no longer in this list"). No usable id after trimming = parameter ignored. More than 100
+  usable ids = `400 VALIDATION_ERROR` (never silently truncated; a client holding more keys refetches
+  the list instead).
+- **Unknown query parameters are stripped**, not rejected (`additionalProperties: false` with AJV
+  `removeAdditional`); the 400s below come from type, enum, range and the `ids` count only.
 
 **Error responses:**
 
 | HTTP Status | Error Code         | When                                                             |
 | ----------- | ------------------ | ---------------------------------------------------------------- |
-| 400         | `VALIDATION_ERROR` | Invalid query parameters (page < 1, pageSize out of range, etc.) |
+| 400         | `VALIDATION_ERROR` | Invalid query parameters (page < 1, pageSize out of range, an unknown `sortBy`, more than 100 `ids`, etc.) |
 | 401         | `UNAUTHORIZED`     | No valid session                                                 |
 
 ---
@@ -14429,3 +14528,4 @@ in place.
 | 2026-10-25 | EPIC-21 contract 25 (rules 6–8) | #2237 phase 0 left By funding source Paid spreading a tagged progress payment over all lines of its record, unlike the funding-source pages (Rail B). The routes had no response schema decision on record, and a repeated `deselectedSources` reached `.split` as an array (500). | Owner decision: tagged payments go to the record's lines of the tagged source (ADR-039 §5 steps 4–6); rule 6 states the split, the unmatched case and the remaining differences. Rule 7: `loadDepositRows` selects the tag. New rule 8: no response schemas (shape pinned by shared types and route tests); a querystring schema for `deselectedSources`. |
 | 2026-10-25 | Budget Overview Response Shape and Endpoint, Budget Breakdown Response Shape and Endpoint (trimmed); EPIC-21 contract 25 (Implemented, errors), status banner and table row; contract 2 (HTTP surface bullets, example, rules rows 10 and 11) | #2237 (P4.5) implemented. The legacy sections still documented the fourteen overview cost fields and the old area-tree breakdown, which the code no longer returns; contract 2 still said the breakdown returns `breakdown.money` and that `overview` keeps its legacy fields; contract 25 listed no `400` although rule 8 declares one. | Code is the source: the overview sections now describe `{ overview: { subsidySummary }, money }` only (grant notes kept); the breakdown sections point to contract 25, the one shape; contract 25 is marked Implemented with `400 VALIDATION_ERROR` in its errors; contract 2 says `BreakdownMoney` is Home's per-item read and no longer part of the breakdown response. |
 | 2026-10-25 | EPIC-21 contract 25 (rules 2–4) | #2237 server QA: with `deselectedSources`, `total.paid` / `total.stillToPay` follow the visible rows and differ from the project Paid; the text and a code comment ("never depend on the filter") read as contradicting that. | Intended. Rule 2: per-line attribution is filter-independent, `total` drops the excluded shares. Rule 3: Not yet split stays when every source is deselected. Rule 4: Σ rows + Not yet split = `total` filtered or not; a filtered `total` is not the project figure; headline and facts are never filtered. |
+| 2026-10-25 | `GET /api/invoices` (query table, example, shared types, row fields, `listTotals`, `due`, flags, `ids`, ordering notes); Invoice Response Shape (`openAmount`); Notes on `deposits` | #2238 (P4.6) phase 0. The Invoices list moves to batched loading with server-side filters: rows had `deposits` and `openAmount` only with `openOnly=true`, there was no Not yet split / Without document / Refunds due / Due filter, no row refresh by id, no totals over the filtered set, and the default order had no unique tiebreaker (batches could repeat or skip rows). `chipCounts` already carried `all` (#2234); the date and amount filters already existed server-side (the client never sent them). | Decision change: four flag filters, `ids`, `sortBy=invoice_number`, NULLs last and an `id` tiebreaker on every order; rows always carry `deposits`, `openAmount`, `paid`, `remainingOnOffer`, `notYetSplit`; new `listTotals` built with the money helpers (`computeOpenAmounts`, `computePayments`), so the unfiltered values equal `money.stillToPay` / `money.records.offers` by construction. The dev spec's `progressPaid` (paid/claimed progress payments only, refunds excluded) and unclamped `offered − paid` were replaced by the money service's per-record Paid and Remaining on offer, so a label means one number (principle 5). No schema change. |
