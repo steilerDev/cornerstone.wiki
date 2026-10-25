@@ -1762,7 +1762,9 @@ Financing keep their own grammar.
   `diary-filters-*` ids. No second Filters implementation. Since #2237 the Money breakdown's
   funding-source filter uses it too, with `labels.title` (panel / sheet name when it differs from the
   button), `buttonSuffix` (replaces the active-count bubble, e.g. "n of N") and `panelFooter` (Clear and
-  Done under the anchored panel's fields, as in the sheet).
+  Done under the anchored panel's fields, as in the sheet). `activeCount` is optional (default 0), and
+  `labels.buttonActive` is optional; a host passes it only together with an `activeCount`, since it names
+  the button only while the count is above 0 (the Money breakdown passes neither).
 - **`ReferenceList` search** (AC9; Settings › Project setup › cost categories, purchase categories, photo
   orientations): a search field appears from **8 rows** (`REFERENCE_LIST_SEARCH_MIN_ROWS`, and stays
   while a query is typed) and matches name and description through `foldSearchText`. It is local state,
