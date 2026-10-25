@@ -6,8 +6,8 @@ Accepted (2026-10-08); **implemented** for the server in
 [#2228](https://github.com/steilerDev/cornerstone/issues/2228) (plan story 3.1, EPIC-21
 [#2190](https://github.com/steilerDev/cornerstone/issues/2190)); UI adoption in plan stories 3.3, 4.5, 4.6,
 4.10 and 4.12. Contract 2 of [API Contract › EPIC-21](API-Contract#epic-21-ux-restructure-planned-contracts)
-is its HTTP surface. The amendments made when it was implemented are in the sections below and in the
-Deviation Log.
+is its HTTP surface; contract 25 (#2237, story 4.5) is the breakdown's. The amendments made when it was
+implemented are in the sections below and in the Deviation Log.
 
 Owner decisions: Q4 with the **strict verdict** (§2.0 #23), grants as a percentage of explicitly
 eligible items (§2.0 #15, #22), Q3 (no schema change). Builds on
@@ -75,6 +75,14 @@ The legacy **cost** fields of the overview and breakdown (`minPlanned`, `maxPlan
 `costDisplay`) are different, retired figures. They are **not** re-derived from the service; they stay
 as they are until their last consumer moves and are then removed. Only the **grant-derived** legacy
 fields come from the service (see API Contract › Budget Overview and Budget Breakdown).
+
+**Removed in #2237 (story 4.5, amended 2026-10-25).** Money › Overview was the last consumer of both.
+`budgetBreakdownService.ts` is deleted: `GET /api/budget/breakdown` is assembled by
+`moneyService.getBudgetBreakdown` over the pure module `services/shared/moneyBreakdown.ts`
+(`attributePayments`, `computeBreakdown`), API Contract › EPIC-21 contract 25. The legacy cost fields of
+`GET /api/budget/overview` are removed; `overview` keeps only the grant-derived `subsidySummary` (last
+consumer `SubsidyProgramsPage`, until 4.10). With them goes the last ±5 % spread on offer-linked lines
+outside the engine: linked lines are face value everywhere (§2).
 
 ### 2. Definitions
 
@@ -211,9 +219,40 @@ the line-level Rail A contributions. Only `bank_loan` and
   record type (offers also Remaining on offer). The two record types add up to the project's Paid and
   Still to pay.
 
-**Per area** the service returns Expected cost, Expected grants and After grants, but **no Paid**:
-Paid is computed per whole record and cannot be attributed to an area (an invoice can span several).
-Story 5.7's area summary defines an area Paid if it needs one.
+**Paid and Still to pay per cost line (amended in #2237, story 4.5).** This replaces the earlier rule
+"per area the service returns Expected cost, Expected grants and After grants, but no Paid". Paid and
+Still to pay stay whole-record figures; the breakdown **attributes** them to the record's cost lines, so
+every breakdown row has them and every view adds up to the project's Paid and Still to pay exactly.
+`attributePayments` (pure, `services/shared/moneyBreakdown.ts`), over **all** records (offers and
+invoices, every status) and the same deposit rows `computePayments` reads:
+
+1. **Per record** `r`: `P_r = toCents(paid + claimed)` of `aggregateInvoiceStatusBreakdown` over `r`'s
+   rows (refunds make it negative), `O_r = toCents(computeOpenAmounts(rows).byInvoice.get(r))` (≥ 0).
+   The rows are grouped by record once, never filtered per record.
+2. **Reconcile to the project figure.** `computePayments` rounds per record type, not per record, so with
+   stored amounts finer than a cent Σ `P_r` can differ from `paidCents` by a few cents. The difference is
+   added to the record with the largest `|P_r|` (ties: record id ascending); the same for `O_r` against
+   `stillToPayCents`. With cent-exact amounts the difference is 0.
+3. **Weights:** each link of `r` weighs its itemized amount in cents (`max(0, …)`); the record's
+   not-yet-split remainder weighs `notYetSplitByInvoice.get(r)` from the engine (present only when
+   ≥ 1.00, over-itemized records have none). A record with neither gets the single weight
+   "Not yet split" 1. Weights that are all 0 split equally (`largestRemainderSplit`).
+4. **Split** `|P_r|` with `largestRemainderSplit` (cents, ties by key ascending) and re-apply the sign;
+   split `O_r` the same way. The "Not yet split" key is a constant that cannot collide with a line id.
+
+Invariant: Σ line shares + the Not yet split share = `money.paid` (and `money.stillToPay`), in cents.
+**Not yet paid** per row = its expected cost − its Paid, per scenario; it can be below 0 when a record's
+payments exceed its counted cost (overpayment, or a remainder below 1.00, which is not in Expected cost),
+and is then shown as is. The source filter of the breakdown does not change the attribution; it drops the
+excluded lines' shares. Rows group lines (area › item › line, item type, cost category, funding source),
+and the record remainders with their shares form one **Not yet split** row in every view.
+
+Breakdown rows are **parts** of the project figures, not figure answers: they carry no `data-figure`
+marker (Architecture › Figure consistency); the server consistency test asserts their sums instead. The
+breakdown's **By funding source** rows are the lines a source funds (Expected cost = Allocated). Their
+Paid / Still to pay are those lines' attributed payments, which is a different question from the
+per-source Paid above (paid **from** a source: tagged progress payments count to the tagged source, own
+funds also takes unassigned lines and remainders).
 
 ### 6. No schema change (Q3)
 
@@ -243,6 +282,10 @@ several areas (O6). Their UI answers are in the plan §7.6.
   is replaced by one interim Left to spend row from `money.leftToSpend` (until 4.5), and the Invoices
   "Ready to submit" card (`summary.claimable`) now comes from `getReadyToSubmit(db)`, the same function
   as `money.readyToSubmit` (§5).
+- #2237 (story 4.5) extends the server consistency block with the breakdown (contract 25), read through
+  `GET /api/budget/breakdown`: unfiltered totals equal `money`, every view's rows plus Not yet split equal
+  the total, source rows equal `allocated`, offer-linked lines are face value, and a filtered request
+  changes only the excluded lines. The Money headline and facts join the rendered registry.
 
 ## Consequences
 
@@ -288,3 +331,5 @@ several areas (O6). Their UI answers are in the plan §7.6.
 | 2026-10-19 | §5 (Paid, Not yet paid) | Paid said "on records not fully paid"; Not yet paid said "per line". | Paid = `aggregateInvoiceStatusBreakdown` paid + claimed (progress payments on any record, offers included; received refunds negative). Not yet paid = Expected cost − Paid per scenario. |
 | 2026-10-20 | §5 (Ready to submit) | #2228 review round 2: the page named `combineSourceContributions` as the combiner both the bank report and the draw-down set call; the report calls its two steps instead. | Named the shared helpers precisely: `railALineFilter`, `loadRailBRows`, `mergeContributions`, `roundContributions`, `sumRoundedAmounts`. `getDrawDownSet` goes through `combineSourceContributions`; `getSourceReport` uses the same steps directly because it also needs the line-level Rail A contributions. No behaviour change. |
 | 2026-10-22 | §5 (Ready to submit), §7 | #2232 (story 3.5): Ready to submit had a second definition. `GET /api/invoices` `summary.claimable`, shown as the Invoices "Ready to submit" card, counted every pending or paid invoice's residual except discretionary deposits, not the draw-down set over loan and credit-line sources. Money › Overview also still showed the former name of Left to spend ("Remaining Budget", two client-computed values over all sources, any status). §7 named Financing and an Invoices footer, which are not built yet. | `getReadyToSubmit(db)` in `moneyService.ts` is the one computation for `money.readyToSubmit`, `sources[].readyToSubmit` and `summary.claimable`. Money › Overview shows one interim Left to spend row from the money service. §7 records what 3.5 built and which surfaces are registered as pending for 4.5, 4.6, 4.10 and 4.12. |
+| 2026-10-25 | §1 | §1 said the legacy breakdown and the legacy overview cost fields stay "until their last consumer moves", with no record of when; both still put a ±5 % spread on offer-linked lines (`quote` margin) that the engine dropped in #2228. | #2237 (story 4.5) moves Money › Overview, their last consumer. `budgetBreakdownService.ts` is deleted, `GET /api/budget/breakdown` is rebuilt on the money service (`moneyBreakdown.ts`, API Contract › EPIC-21 contract 25), and `overview` keeps only `subsidySummary`. |
+| 2026-10-25 | §5 (per area, no Paid) | §5 said Paid "cannot be attributed to an area (an invoice can span several)". The breakdown's payment basis (All · Paid · Not yet paid) and its Paid / Still to pay columns need a Paid per row that adds up to `money.paid`. The legacy breakdown had attributed Paid per line (`itemized × paid fraction`), but with float sums that did not reconcile with the project figure. | Amended: each record's Paid and Still to pay are split over its links by itemized amount, with its not-yet-split remainder as one more weight (largest remainder in cents, reconciled to `computePayments`), so every view adds up exactly. Rows are parts, not `data-figure` surfaces. By funding source rows are the lines a source funds, which is not the per-source Paid of the funding-source pages. |

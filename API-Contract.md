@@ -5772,6 +5772,11 @@ Deletes a subsidy program, its category links, its purchase links (`household_it
 
 ### Budget Overview Response Shape
 
+> **Replaced by [EPIC-21 contract 25](#25-breakdown-views-on-get-apibudgetbreakdown-get-apibudgetoverview-trimmed--specified-2237-story-45-) (#2237, story 4.5).**
+> `overview` keeps only `subsidySummary`; every other `BudgetOverview` field below (the legacy cost
+> fields, with their ±5 % offer spread) is removed when #2237 merges. This section describes the shape
+> until then and is reduced to `subsidySummary` in the same PR.
+
 The budget overview provides aggregated project-level budget data. All fields are **computed** (not stored in the database). The response is `{ overview: BudgetOverview; money: MoneySummary }`; `money` is the money service's figure set (ADR-039, [EPIC-21 contract 2](#2-money-service-fields--implemented-2228-story-31-)) and is what new UI reads. `overview` holds the legacy fields, kept until their last consumer moves.
 
 ```typescript
@@ -5898,6 +5903,12 @@ Returns aggregated project-level budget data for the dashboard. This endpoint co
 ---
 
 ### Budget Breakdown Response Shape
+
+> **Replaced by [EPIC-21 contract 25](#25-breakdown-views-on-get-apibudgetbreakdown-get-apibudgetoverview-trimmed--specified-2237-story-45-) (#2237, story 4.5).**
+> The shape below (`workItems` / `householdItems` area trees, `costDisplay`, `projected*`, `raw*`,
+> `actualCost`, `subsidyAdjustments`, `budgetSources`, `money`) is the legacy breakdown of
+> `budgetBreakdownService.ts`, which #2237 deletes. This section and the endpoint section below describe
+> it until that PR merges and are then removed.
 
 The budget breakdown provides an itemized cost breakdown grouped by hierarchical areas, with individual budget lines per item. Used by the expandable cost breakdown table on the budget dashboard.
 
@@ -12312,7 +12323,7 @@ interface BackupSchedulerStatusResponse {
 
 ## EPIC-21 (UX restructure): Planned contracts
 
-> **Status: Planned — EPIC-21 (UX restructure, [#2190](https://github.com/steilerDev/cornerstone/issues/2190)). Only the entries marked "Implemented" (1, 2, 4, 5, 6, 7, 9, 11, 17, 19, 20, 21, 22, 23, 24, the list-count part of 10, and the `attention.snoozed` and `home.*` keys and migration 0048 of 18) exist; entries marked "Specified" are designed for a story in progress; the rest do not exist yet.** Each entry
+> **Status: Planned — EPIC-21 (UX restructure, [#2190](https://github.com/steilerDev/cornerstone/issues/2190)). Only the entries marked "Implemented" (1, 2, 4, 5, 6, 7, 9, 11, 17, 19, 20, 21, 22, 23, 24, the list-count part of 10, and the `attention.snoozed` and `home.*` keys and migration 0048 of 18) exist; entries marked "Specified" (25) are designed for a story in progress; the rest do not exist yet.** Each entry
 > is replaced by its final, implemented specification in the story that ships it (and the "Planned" marker
 > removed). Story ids are the plan's ids (`plan/restructure`); the matching GitHub issue numbers are on
 > the EPIC-21 epic. Design records: [ADR-038](ADR-038-Information-Architecture-v2) (routes, navigation),
@@ -12354,6 +12365,7 @@ interface BackupSchedulerStatusResponse {
 | 22  | `lockedUntil` on `GET /api/users` (admin callers) — implemented (#2219), see [GET /api/users](#get-apiusers) | additive field | 1.12 | yes |
 | 23  | Site diary list fields and filters (`thumbnails`, `photoAreas`, `areaId`, `vendorId`, `GET /api/diary-entries/filter-options`) — implemented (#2225), see [Diary Endpoints](#diary-endpoints) | additive fields + new endpoint | 2.6 | yes |
 | 24  | `GET /api/home/week`, `/pulse`, `/setup` (Home aggregates) — implemented (#2230) | new endpoints | 3.3 | yes |
+| 25  | Breakdown views on `GET /api/budget/breakdown` (replaced shape) and the trimmed `GET /api/budget/overview` — specified (#2237) | changed response shapes | 4.5 | yes |
 
 Contract 2a is not in the plan's list of 18; it is the API half of §2.0 #15 ("a grant lists its eligible
 tasks and purchases", linked from the grant page) and is added here so story 4.10 has a contract.
@@ -12368,6 +12380,10 @@ change (Q3): every field is derived from `photos`, `areas`, `vendors` and the en
 Contract 24 is not in the plan's list either; story 3.3 (#2230) needs the dated items of the next three
 weeks, the Pulse figures and the set-up state, which no existing endpoint returns in one place. It reads
 only what contracts 1, 2 and 4 already compute (no schema change).
+Contract 25 is not in the plan's list either; story 4.5 (#2237) moves the breakdown onto the money service
+(its four views, payment basis and the face-value rule for offers need per-line figures the legacy
+breakdown did not have) and removes the legacy overview cost fields once their last consumer is gone
+(ADR-039 §1). It changes two existing response shapes instead of adding an endpoint; no schema change.
 
 ---
 
@@ -14400,6 +14416,232 @@ bound drizzle `sql` templates with no caller input.
 
 ---
 
+### 25. Breakdown views on `GET /api/budget/breakdown`; `GET /api/budget/overview` trimmed — Specified (#2237, story 4.5) 🔒
+
+The Money › Overview breakdown (By area · By type · By cost category · By funding source; payment basis
+All · Paid · Not yet paid; estimates Low · Expected · High; optional grants columns) is computed by the
+money service. Design record: [ADR-039](ADR-039-One-Money-Service) §1 and §5 (amended by #2237). This
+entry **replaces** [Budget Breakdown Response Shape](#budget-breakdown-response-shape) and the legacy
+fields of [Budget Overview Response Shape](#budget-overview-response-shape). No schema change.
+
+**Modules.** `server/src/services/shared/moneyBreakdown.ts` (pure: `attributePayments`,
+`computeBreakdown`), `moneyService.getBudgetBreakdown(db, vatRate, deselectedSources)` (reads and
+assembly), route `server/src/routes/budgetOverview.ts`, types `shared/src/types/budgetBreakdown.ts`.
+`server/src/services/budgetBreakdownService.ts` is deleted. **Auth:** session required
+(`401 UNAUTHORIZED`), member or admin alike; household-wide. **Errors:** `401`, `500 INTERNAL_ERROR`.
+**No UI words:** names are stored values (`name`, `translationKey`); "No area", "Unassigned", "Not yet
+split" and "Without a task" are worded by the client.
+
+#### `GET /api/budget/breakdown`
+
+**Query** (unchanged): `deselectedSources`, comma-separated funding source ids and/or `unassigned`
+(lines without a source). Items are trimmed, empty items dropped, unknown ids ignored. It never reaches
+SQL; the filter is applied in JS. The view, payment basis, estimate and grants settings are
+**client-only** (route `budgetOverview` carries `paymentStatus`, `deselectedSources`, `by`, `estimate`,
+`grants`). The server always returns every view in every scenario, so changing them never refetches.
+
+**Response 200 — `BudgetBreakdownResponse`:**
+
+```typescript
+import type { ConfidenceLevel } from './budget.js';
+import type { InvoiceStatus } from './invoice.js';
+import type { BudgetSourceType } from './budgetSource.js';
+import type { MoneyItemType, MoneyRange } from './money.js';
+
+export type BreakdownItemKind = 'work_item' | 'household_item';
+
+/** The money of one breakdown row (a line, an item, a group, Not yet split or the total). */
+export interface BreakdownFigures {
+  expectedCost: MoneyRange;
+  /** Counted (approved / received) grant shares; best > worst is possible (ADR-039 §2) */
+  expectedGrants: MoneyRange;
+  /** expectedCost − expectedGrants, per scenario */
+  afterGrants: MoneyRange;
+  /** Attributed Paid (ADR-039 §5 › Paid and Still to pay per cost line); same in every scenario */
+  paid: number;
+  /** Attributed Still to pay; same in every scenario */
+  stillToPay: number;
+  /** expectedCost − paid, per scenario; can be below 0 (rule 5) */
+  notYetPaid: MoneyRange;
+}
+
+export interface BreakdownLine {
+  id: string;
+  kind: BreakdownItemKind;
+  /** null = a task line without a task (orphan, ADR-030) */
+  itemId: string | null;
+  description: string | null;
+  confidence: ConfidenceLevel;
+  budgetCategoryId: string | null;
+  budgetSourceId: string | null;
+  /** Status of the linked offer or invoice (at most one link per line, unique index); null = not linked */
+  linkStatus: InvoiceStatus | null;
+  figures: BreakdownFigures;
+}
+
+export interface BreakdownItem {
+  kind: BreakdownItemKind;
+  id: string;
+  /** Task title or purchase name */
+  name: string;
+  /** null = no area, or an area that no longer exists */
+  areaId: string | null;
+  figures: BreakdownFigures;
+}
+
+/** An area with at least one included line in its subtree, rolled up over the subtree. */
+export interface BreakdownAreaRow {
+  areaId: string;
+  parentId: string | null;
+  name: string;
+  figures: BreakdownFigures;
+}
+
+export interface BreakdownCategoryRow {
+  /** null = lines without a cost category (or with an unknown one) */
+  budgetCategoryId: string | null;
+  name: string | null;
+  translationKey: string | null;
+  figures: BreakdownFigures;
+}
+
+export interface BreakdownSourceRow {
+  /** null = lines without a funding source (or with an unknown one): "Unassigned" */
+  budgetSourceId: string | null;
+  name: string | null;
+  figures: BreakdownFigures;
+}
+
+/** One entry of the funding-source filter; independent of the filter itself. */
+export interface BreakdownSourceOption {
+  id: string;
+  name: string;
+  sourceType: BudgetSourceType;
+}
+
+export interface BudgetBreakdown {
+  /** Every funding source (any status), name ASC, id ASC */
+  sourceOptions: BreakdownSourceOption[];
+  /** At least one line (before the filter) has no funding source */
+  hasUnassignedLines: boolean;
+  /** Included lines: item order (orphans last), then description (null last), then id */
+  lines: BreakdownLine[];
+  /** Tasks (title, id) then purchases (name, id) with at least one included line */
+  items: BreakdownItem[];
+  /** Depth-first (sort_order, name, id), as the engine's byArea; areas without lines omitted */
+  byArea: BreakdownAreaRow[];
+  /** Items with no or an unknown area, plus orphan lines; null when none */
+  noArea: BreakdownFigures | null;
+  /** Orphan task lines (no task); null when none. Part of noArea and of byType.work_items */
+  orphanLines: BreakdownFigures | null;
+  byType: Record<MoneyItemType, BreakdownFigures>;
+  /** Categories with lines (sort_order, name, id), then the null category last */
+  byCategory: BreakdownCategoryRow[];
+  /** Sources with lines (name, id), then the null source ("Unassigned") last */
+  bySource: BreakdownSourceRow[];
+  /** Records' unsplit remainders (≥ 1.00) and their payment shares; null when all zero */
+  notYetSplit: BreakdownFigures | null;
+  /** Σ lines + notYetSplit, every field */
+  total: BreakdownFigures;
+}
+
+export interface BudgetBreakdownResponse {
+  breakdown: BudgetBreakdown;
+}
+```
+
+Ordering compares with `<` / `>` (code-unit order, the engine's `compareKeys`), never `localeCompare`;
+the client may re-sort translated names. The response no longer carries `money: BreakdownMoney`
+(`getBreakdownMoney` stays for Home).
+
+**Rules:**
+
+1. **Engine runs.** Costs and grants come from `computeMoney` over the `loadMoneyInput` lines. With a
+   filter, a second run uses `includeLine` (the deleted service's rule: a line without a source is
+   excluded when `unassigned` is deselected, any other line when its source id is). Grants are
+   recomputed, capped and spread over the surviving lines, as before. Linked lines (offers included) are
+   **face value in every scenario** (ADR-039 §2; the ±5 % offer spread is gone, #2237 AC9).
+2. **Paid and Still to pay per line** follow ADR-039 §5 › Paid and Still to pay per cost line. They come
+   from the **unfiltered** attribution; a filter only drops the excluded lines' shares.
+3. **Not yet split** has cost = the engine's `notYetSplit.amountCents` in all three scenarios
+   (unaffected by the filter), grants 0, and the records' unsplit payment shares. It is `null` when cost,
+   Paid and Still to pay are all 0.
+4. **Every view partitions the lines.** A line has exactly one area (or No area), one type, one category
+   (or none) and one source (or Unassigned): a cost line cannot be split across funding sources
+   (`budget_source_id` is a single column). So for every view and every field, Σ top-level rows +
+   `notYetSplit` = `total`. Unfiltered, `total` equals `money` of `GET /api/budget/overview`
+   (`expectedCost`, `expectedGrants`, `afterGrants`, `notYetPaid` in all scenarios, `paid`,
+   `stillToPay`). `byType` and the area rows (cost, grants) equal `money.byType` / `money.byArea`, and a
+   source row's `expectedCost.expected` equals that source's `money.sources[].allocated`.
+5. **`notYetPaid` can be negative** on a row whose Paid exceeds its expected cost: an overpaid record, or
+   a record remainder below 1.00, which is not in Expected cost but whose payments go to its lines. It is
+   shown as is. Expected cost is never negative.
+6. **By funding source = the lines a source funds.** Its Paid / Still to pay are the attributed payments
+   of those lines. They are **not** the per-source Paid of the funding-source pages (Rail A / Rail B,
+   ADR-039 §5), which counts tagged progress payments to the tagged source and gives own funds the
+   unassigned lines and remainders.
+7. **Reads:** a fixed set of queries per request, never per item (ADR-039 §1): the `loadMoneyInput`
+   set, `loadDepositRows`, the invoice links once (with the record status, for `linkStatus`), line
+   descriptions, item names, categories and sources. All static `sql` templates.
+
+**Example** (synthetic, abbreviated; one task in one area, one offer-linked line, nothing filtered):
+
+```json
+{
+  "breakdown": {
+    "sourceOptions": [{ "id": "bs-a", "name": "Sample loan", "sourceType": "bank_loan" }],
+    "hasUnassignedLines": false,
+    "lines": [
+      {
+        "id": "l-1",
+        "kind": "work_item",
+        "itemId": "wi-1",
+        "description": "Sample line",
+        "confidence": "quote",
+        "budgetCategoryId": null,
+        "budgetSourceId": "bs-a",
+        "linkStatus": "quotation",
+        "figures": {
+          "expectedCost": { "expected": 1000, "best": 1000, "worst": 1000 },
+          "expectedGrants": { "expected": 0, "best": 0, "worst": 0 },
+          "afterGrants": { "expected": 1000, "best": 1000, "worst": 1000 },
+          "paid": 200,
+          "stillToPay": 0,
+          "notYetPaid": { "expected": 800, "best": 800, "worst": 800 }
+        }
+      }
+    ],
+    "items": [
+      { "kind": "work_item", "id": "wi-1", "name": "Sample task", "areaId": "ar-1", "figures": { "...": "as l-1" } }
+    ],
+    "byArea": [{ "areaId": "ar-1", "parentId": null, "name": "Sample area", "figures": { "...": "as l-1" } }],
+    "noArea": null,
+    "orphanLines": null,
+    "byType": { "work_items": { "...": "as l-1" }, "household_items": { "...": "zeros" } },
+    "byCategory": [
+      { "budgetCategoryId": null, "name": null, "translationKey": null, "figures": { "...": "as l-1" } }
+    ],
+    "bySource": [{ "budgetSourceId": "bs-a", "name": "Sample loan", "figures": { "...": "as l-1" } }],
+    "notYetSplit": null,
+    "total": { "...": "as l-1" }
+  }
+}
+```
+
+#### `GET /api/budget/overview` (trimmed)
+
+`{ overview: { subsidySummary }, money: MoneySummary }`. `overview` keeps **only** `subsidySummary`
+(`totalReductions`, `activeSubsidyCount`, `minTotalPayback`, `maxTotalPayback`,
+`oversubscribedSubsidies`; unchanged and grant-derived; last consumer `SubsidyProgramsPage` until 4.10).
+The fourteen legacy cost fields (`availableFunds`, `sourceCount`, `minPlanned`, `maxPlanned`,
+`actualCost`, `actualCostPaid`, `actualCostClaimed`, the five `remainingVs*` and the two
+`remainingVs*WithPayback`) are removed, and the ±5 % offer spread with them. New UI reads `money`.
+
+**Security:** read-only; data every member already reads; no user data; `deselectedSources` is matched
+in memory against loaded ids and never interpolated.
+
+---
+
 ## Deviation Log
 
 This log records where the page drifted from the implementation and how the drift was resolved. It
@@ -14524,3 +14766,4 @@ in place.
 | 2026-10-24 | `POST /api/work-items/:workItemId/budgets` and `POST /api/household-items/:householdItemId/budgets` (request tables, error tables); `POST /api/budget-lines/batch` (new) | #2235 (P4.3, Cost lines). Both create tables listed `budgetSourceId` as optional, but the create service has required it since #788 (`budgetServiceFactory.create` throws `400 VALIDATION_ERROR` "budgetSourceId is required"). They also omitted `quantity`, `unit`, `unitPrice` and `includesVat`, which both route schemas accept. The household error table listed a missing budget source or vendor as `404`; `validators.ts` throws `400 VALIDATION_ERROR` for both. | Wiki outdated, code right. `budgetSourceId` marked required, the four unit-pricing rows added (`includesVat` defaults to `true`), the 400/404 rows corrected. New section `POST /api/budget-lines/batch` added (architect sign-off of spec D2/E2): a `kind` discriminator instead of an untagged union, because a `oneOf` of two `additionalProperties: false` shapes breaks under Fastify's `removeAdditional`; `budgetSourceId` required on create entries for the same #788 reason (the spec's "discretionary source fallback" does not exist server-side; the client preselects it). No schema change. |
 | 2026-10-24 | EPIC-21 contract 11 (shared types, rule 4, Delete snapshots intro, new Relation unlink snapshots); twelve relation DELETE sections; `POST /api/milestones/:id/work-items`; new Work Item Subsidy Link Endpoints and Vendor Contact Endpoints | #2236 (P4.4) design. Two route families were never documented: `GET`/`POST`/`DELETE /api/work-items/:workItemId/subsidies…` and `GET`/`POST`/`PATCH`/`DELETE /api/vendors/:vendorId/contacts…`. `milestoneService.linkWorkItem` / `unlinkWorkItem` (milestone page) never ran `autoReschedule`, while their `workItemMilestoneService` twins on the task page do and the engine reads `milestone_work_items`, so linking from the milestone page left the schedule stale. | Both families documented from the routes and services (`server/src/routes/workItemSubsidies.ts`, `vendorContacts.ts`). Code to be fixed in #2236: the milestone-page link and unlink reschedule. Contract change (decision, not drift): the twelve relation DELETEs answer `200 { undo }` instead of `204`, restores refuse with `409 CONFLICT` under the add routes' rules, and rows 1–6 recompute the schedule through the new `afterRestore` hook (exception to rule 4). Mirrored on the Architecture page's Deviation Log. |
 | 2026-10-24 | EPIC-21 contract 11 › Relation unlink snapshots (heading, Response schema, rescheduling on delete); Vendor-Scoped Deposit Endpoints | #2236 (P4.4) review. The section was still marked Planned after it was built. Its Response schema bullet named `DELETE /api/document-links/:id` as the model, but that route declares no response schema. "Rescheduling on delete is unchanged" no longer held: the six schedule DELETEs reschedule in the route after issuing the token, and a reschedule failure answers `200 { undo }` instead of `500`. The vendor-scoped deposit section said both prefixes are equivalent, but the vendor prefix ignored `:vendorId`, so an invoice of another vendor was reachable; #2236 added a scope check. | Code is the source of truth (`routes/undoResponseSchema.ts`, `services/schedulingEngine.ts` `autoRescheduleLogged`, the `preHandler` in `routes/invoiceDeposits.ts`). Heading set to Implemented and its anchors updated. The schema bullet now points at `undoableDeleteResponse`, and the rescheduling bullet describes the post-token, logged reschedule. The vendor section documents the `404` for an invoice of another vendor. |
+| 2026-10-25 | Budget Overview Response Shape, Budget Breakdown Response Shape (banners); new EPIC-21 contract 25 and table row | #2237 (P4.5) design. The legacy breakdown (`budgetBreakdownService.ts`) and the legacy overview cost fields still applied a ±5 % spread to offer-linked lines (`quote` margin), while the money engine and the task and purchase pages show them at face value (ADR-039 §2). The breakdown also had no per-line Paid that adds up to the project's Paid, which the new payment basis needs. | Decision, not drift: contract 25 replaces the breakdown shape with money-service views (By area, type, cost category, funding source; Not yet split; total) and trims `overview` to `subsidySummary`. Per-line Paid and Still to pay follow the ADR-039 §5 amendment. The two legacy sections carry a "Replaced by contract 25" banner until #2237 merges and are then reduced or removed in the same PR. |
