@@ -5772,44 +5772,23 @@ Deletes a subsidy program, its category links, its purchase links (`household_it
 
 ### Budget Overview Response Shape
 
-> **Replaced by [EPIC-21 contract 25](#25-breakdown-views-on-get-apibudgetbreakdown-get-apibudgetoverview-trimmed--specified-2237-story-45-) (#2237, story 4.5).**
-> `overview` keeps only `subsidySummary`; every other `BudgetOverview` field below (the legacy cost
-> fields, with their ±5 % offer spread) is removed when #2237 merges. This section describes the shape
-> until then and is reduced to `subsidySummary` in the same PR.
+> **Trimmed by [EPIC-21 contract 25](#25-breakdown-views-on-get-apibudgetbreakdown-get-apibudgetoverview-trimmed--implemented-2237-story-45-) (#2237, story 4.5).**
+> The fourteen legacy cost fields (`availableFunds`, `sourceCount`, `minPlanned`, `maxPlanned`,
+> `actualCost*`, `remainingVs*`) and their ±5 % offer spread are removed. `overview` keeps only the
+> grant-derived `subsidySummary`.
 
-The budget overview provides aggregated project-level budget data. All fields are **computed** (not stored in the database). The response is `{ overview: BudgetOverview; money: MoneySummary }`; `money` is the money service's figure set (ADR-039, [EPIC-21 contract 2](#2-money-service-fields--implemented-2228-story-31-)) and is what new UI reads. `overview` holds the legacy fields, kept until their last consumer moves.
+The response is `{ overview: BudgetOverview; money: MoneySummary }`. All fields are **computed** (not
+stored). `money` is the money service's figure set (ADR-039, [EPIC-21 contract 2](#2-money-service-fields--implemented-2228-story-31-))
+and is what UI reads. `overview.subsidySummary` stays for its last consumer, `SubsidyProgramsPage`
+(until story 4.10). Types: `shared/src/types/budgetOverview.ts`.
 
 ```typescript
-type ConfidenceLevel = 'own_estimate' | 'professional_estimate' | 'quote' | 'invoice';
-
-// Margin factors: own_estimate=0.20, professional_estimate=0.10, quote=0.05, invoice=0.00
-const CONFIDENCE_MARGINS: Record<ConfidenceLevel, number>;
-
 interface BudgetOverviewResponse {
   overview: BudgetOverview;
   money: MoneySummary; // EPIC-21 contract 2 (#2228)
 }
 
 interface BudgetOverview {
-  availableFunds: number; // SUM(total_amount) of active budget sources
-  sourceCount: number; // Count of active budget sources
-
-  minPlanned: number; // legacy cost figure (unchanged by #2228)
-  maxPlanned: number; // legacy cost figure (unchanged by #2228)
-
-  actualCost: number; // Sum of itemized amounts from all linked invoices (any status, INCLUDING quotations)
-  actualCostPaid: number; // Paid/claimed invoices only (excludes quotations)
-  actualCostClaimed: number; // Claimed invoices only (subset of actualCostPaid)
-
-  remainingVsMinPlanned: number; // availableFunds - minPlanned
-  remainingVsMaxPlanned: number; // availableFunds - maxPlanned
-  remainingVsActualCost: number; // availableFunds - actualCost
-  remainingVsActualPaid: number; // availableFunds - actualCostPaid
-  remainingVsActualClaimed: number; // availableFunds - actualCostClaimed
-
-  remainingVsMinPlannedWithPayback: number; // availableFunds + minTotalPayback - minPlanned
-  remainingVsMaxPlannedWithPayback: number; // availableFunds + maxTotalPayback - maxPlanned
-
   subsidySummary: {
     totalReductions: number; // money.expectedGrants.expected
     activeSubsidyCount: number; // Count of non-rejected subsidy programs
@@ -5831,21 +5810,12 @@ interface OversubscribedSubsidy {
 }
 ```
 
-**Notes on the legacy cost fields:**
-
-- `minPlanned`, `maxPlanned`, `actualCost*` and the `remainingVs*` fields without payback are the pre-EPIC-21 figures. #2228 leaves them unchanged; they are removed when their last consumer moves (plan stories 3.3 and 4.5). They are **not** the money service's Expected cost.
-- Planned amounts of net lines (`includesVat: false`) are grossed up by `1 + VAT_RATE` (server config `vatRate`, default `0.19`, exposed by `GET /api/config`) before margins apply. Gross lines are used as stored.
-
 **Notes on subsidy (grant) figures** (derived from the money service since #2228, ADR-039 §3):
 
 - A grant counts only when its status is `approved` or `received`. `eligible` and `applied` grants are **possible**, not counted (`money.possibleGrants`); `rejected` grants are ignored everywhere. `activeSubsidyCount` still counts every non-rejected grant.
 - A grant applies to the lines of the work items **and household items** linked to it, narrowed by its categories (none = every line; otherwise the line's category is in the set, or the line has no category and the grant `includes_no_category_items`). A grant with no linked items pays 0.
 - Percentage grants pay `rate × min(eligible cost, maximum_amount)`. Legacy fixed grants are shown unchanged: per linked item, `reduction_value` is split equally over that item's eligible lines (largest remainder, ties by line id) and each part is capped at the line's cost in the scenario; the sum is the uncapped payout; `maximum_amount` (if set) caps the payout, spread over the lines weighted by their capped parts (largest remainder); a linked item with no eligible line pays 0.
-- `minTotalPayback` / `maxTotalPayback` are the **best / worst scenarios** (unlinked lines at the low / high end of their margin; linked lines at face value), not a min and a max of separate computations. `totalReductions` is the expected scenario. A grant is listed in `oversubscribedSubsidies` when its uncapped payout exceeds its payout in the worst scenario.
-
-**Notes on payback-adjusted remaining perspectives:**
-
-- `remainingVsMinPlannedWithPayback = availableFunds + minTotalPayback − minPlanned`, and the same for max. The formula is unchanged; the payback inputs now come from the money service. New UI uses `money.leftToSpend` instead.
+- `minTotalPayback` / `maxTotalPayback` are the **best / worst scenarios** (unlinked lines at the low / high end of their margin; linked lines, offers included, at face value), not a min and a max of separate computations. `totalReductions` is the expected scenario. A grant is listed in `oversubscribedSubsidies` when its uncapped payout exceeds its payout in the worst scenario.
 
 ---
 
@@ -5853,34 +5823,21 @@ interface OversubscribedSubsidy {
 
 #### `GET /api/budget/overview`
 
-Returns aggregated project-level budget data for the dashboard. This endpoint computes all values on-the-fly from the underlying tables (budget sources, budget lines, invoices, subsidy programs). The money service runs **once** per request and feeds both `money` and the grant-derived `overview` fields.
+Returns the project's money figures (`money`) and the grant summary (`overview`). The money service runs
+**once** per request and feeds both. No query parameters; no response schema (contract 25 rule 8).
 
-**Auth required**: Yes
+**Auth required**: Yes (admin and member)
 
-**Response** (200 OK):
+**Response** (200 OK; synthetic amounts):
 
 ```json
 {
   "overview": {
-    "availableFunds": 500000.0,
-    "sourceCount": 2,
-    "minPlanned": 280000.0,
-    "maxPlanned": 370000.0,
-    "actualCost": 85000.0,
-    "actualCostPaid": 70000.0,
-    "actualCostClaimed": 25000.0,
-    "remainingVsMinPlanned": 220000.0,
-    "remainingVsMaxPlanned": 130000.0,
-    "remainingVsActualCost": 415000.0,
-    "remainingVsActualPaid": 430000.0,
-    "remainingVsActualClaimed": 475000.0,
-    "remainingVsMinPlannedWithPayback": 235000.0,
-    "remainingVsMaxPlannedWithPayback": 147500.0,
     "subsidySummary": {
-      "totalReductions": 15000.0,
+      "totalReductions": 1500.0,
       "activeSubsidyCount": 2,
-      "minTotalPayback": 15000.0,
-      "maxTotalPayback": 17500.0,
+      "minTotalPayback": 1500.0,
+      "maxTotalPayback": 1750.0,
       "oversubscribedSubsidies": []
     }
   },
@@ -5896,347 +5853,28 @@ Returns aggregated project-level budget data for the dashboard. This endpoint co
 
 **Notes:**
 
-- Returns zero-valued fields when there is no budget data (no sources, no budget lines, no invoices). The response shape is always the same regardless of whether data exists.
-- The overview endpoint has no query parameters -- it always returns the full project-level summary.
-- `money` (since #2228) is the `MoneySummary` of [EPIC-21 contract 2](#2-money-service-fields--implemented-2228-story-31-); the full example is there. With no data it holds zeros, empty arrays and `leftToSpend.verdict: null`.
+- With no budget data the shape is the same: zeros, empty arrays and `money.leftToSpend.verdict: null`.
 
 ---
 
 ### Budget Breakdown Response Shape
 
-> **Replaced by [EPIC-21 contract 25](#25-breakdown-views-on-get-apibudgetbreakdown-get-apibudgetoverview-trimmed--specified-2237-story-45-) (#2237, story 4.5).**
-> The shape below (`workItems` / `householdItems` area trees, `costDisplay`, `projected*`, `raw*`,
-> `actualCost`, `subsidyAdjustments`, `budgetSources`, `money`) is the legacy breakdown of
-> `budgetBreakdownService.ts`, which #2237 deletes. This section and the endpoint section below describe
-> it until that PR merges and are then removed.
-
-The budget breakdown provides an itemized cost breakdown grouped by hierarchical areas, with individual budget lines per item. Used by the expandable cost breakdown table on the budget dashboard.
-
-```typescript
-type CostDisplay = 'actual' | 'projected' | 'mixed' | 'quoted';
-// - 'actual': all budget lines have invoices (display actualCost only)
-// - 'projected': no budget lines have invoices (display projectedMin–projectedMax range)
-// - 'mixed': some lines invoiced, some not (display both actual and projected)
-// - 'quoted': the item has quotation-linked lines (display projectedMin–projectedMax separately)
-
-interface BreakdownBudgetLine {
-  id: string;
-  description: string | null;
-  plannedAmount: number;
-  confidence: ConfidenceLevel; // 'own_estimate' | 'professional_estimate' | 'quote' | 'invoice'
-  actualCost: number;
-  actualCostPaid: number; // deposit-aware paid + claimed portion of actualCost; 0 for non-invoiced lines
-  actualCostPending: number; // actualCost - actualCostPaid; 0 for non-invoiced lines
-  hasInvoice: boolean;
-  isQuotation: boolean;
-  budgetSourceId: string | null;
-  origin: 'manual' | 'auto'; // how this budget line was created
-}
-
-interface BreakdownWorkItem {
-  workItemId: string;
-  title: string;
-  projectedMin: number; // legacy cost figure, minus subsidyPayback
-  projectedMax: number; // legacy cost figure, minus subsidyPayback
-  actualCost: number;
-  actualCostPaid: number;
-  actualCostPending: number;
-  subsidyPayback: number; // counted grant share, worst scenario (money engine, filtered run)
-  rawProjectedMin: number; // gross projected min (no subsidy deduction)
-  rawProjectedMax: number; // gross projected max (no subsidy deduction)
-  minSubsidyPayback: number; // counted grant share, best scenario (money engine, filtered run)
-  costDisplay: CostDisplay;
-  budgetLines: BreakdownBudgetLine[];
-}
-
-interface BreakdownHouseholdItem {
-  householdItemId: string;
-  name: string;
-  // same money fields as BreakdownWorkItem
-  projectedMin: number;
-  projectedMax: number;
-  actualCost: number;
-  actualCostPaid: number;
-  actualCostPending: number;
-  subsidyPayback: number;
-  rawProjectedMin: number;
-  rawProjectedMax: number;
-  minSubsidyPayback: number;
-  costDisplay: CostDisplay;
-  budgetLines: BreakdownBudgetLine[];
-}
-
-interface BreakdownArea<TItem> {
-  areaId: string | null; // null = synthetic "Unassigned" bucket
-  name: string;
-  parentId: string | null; // null = root node
-  color: string | null;
-  projectedMin: number; // rolled-up across subtree
-  projectedMax: number;
-  actualCost: number;
-  actualCostPaid: number;
-  actualCostPending: number;
-  subsidyPayback: number;
-  rawProjectedMin: number;
-  rawProjectedMax: number;
-  minSubsidyPayback: number;
-  items: TItem[]; // items directly assigned to this area (not descendants)
-  children: BreakdownArea<TItem>[]; // pre-pruned child nodes
-}
-
-interface BreakdownTotals {
-  projectedMin: number;
-  projectedMax: number;
-  actualCost: number;
-  actualCostPaid: number;
-  actualCostPending: number;
-  subsidyPayback: number;
-  rawProjectedMin: number;
-  rawProjectedMax: number;
-  minSubsidyPayback: number;
-}
-
-/** A capped grant of the filtered run (uncapped payout above its worst-scenario payout). */
-interface SubsidyAdjustment {
-  subsidyProgramId: string;
-  name: string;
-  maximumAmount: number;
-  maxPayout: number; // payout, worst scenario
-  minExcess: number; // max(0, uncapped best - payout best)
-  maxExcess: number; // uncapped worst - payout worst
-}
-
-interface BudgetSourceSummaryBreakdown {
-  id: string; // source id, or 'unassigned' for lines without a source
-  name: string;
-  totalAmount: number; // 0 for 'unassigned'
-  projectedMin: number; // UNFILTERED
-  projectedMax: number; // UNFILTERED
-  actualCost: number; // UNFILTERED
-  actualCostPaid: number; // UNFILTERED
-  actualCostPending: number; // UNFILTERED
-  subsidyPaybackMin: number; // Σ best-scenario counted line shares of the filtered run; 0 when deselected
-  subsidyPaybackMax: number; // Σ worst-scenario counted line shares of the filtered run; 0 when deselected
-}
-
-interface BudgetBreakdown {
-  workItems: {
-    areas: BreakdownArea<BreakdownWorkItem>[];
-    totals: BreakdownTotals;
-  };
-  householdItems: {
-    areas: BreakdownArea<BreakdownHouseholdItem>[];
-    totals: BreakdownTotals;
-  };
-  subsidyAdjustments: SubsidyAdjustment[];
-  budgetSources: BudgetSourceSummaryBreakdown[];
-  money: BreakdownMoney; // EPIC-21 contract 2 (#2228): unfiltered, keyed by item id
-}
-```
-
-**Notes on `costDisplay`:**
-
-- Determined per item based on its budget lines. If all lines have invoices, the cost is fully `'actual'`. If none have invoices, it is `'projected'`. If a mix exists, it is `'mixed'`; quotation-linked lines give `'quoted'`.
-- The frontend uses this field to decide which cost columns to render in the breakdown table.
-
-**Notes on grant fields** (`subsidyPayback`, `minSubsidyPayback`, `subsidyAdjustments`, `subsidyPaybackMin/Max`; from the money engine since #2228, rules as in [Budget Overview Response Shape](#budget-overview-response-shape)):
-
-- `subsidyPayback` is an item's share of the **counted** (`approved` / `received`) grants in the **worst** scenario, `minSubsidyPayback` in the **best** scenario. The names are legacy: they name scenarios, not an order. For an item under a capped grant the best-scenario share can be **larger** than the worst-scenario one (in the worst scenario the other items' costs grow too, so the capped payout is spread thinner), so `minSubsidyPayback > subsidyPayback` is possible.
-- Shares are pro rata over the grant's eligible lines (largest remainder in cents), so the item shares add up to the grant's payout.
-- `projectedMin` and `projectedMax` both subtract `subsidyPayback` (floored at 0), as before.
-- Area and total figures sum their items.
-- **Source filter.** `?deselectedSources=` (comma-separated source ids and/or `unassigned`) applies **before** aggregation and the grant engine: the engine runs again over the lines that survive the filter, so grants are recomputed, capped and spread on those lines. The grant fields above come from that filtered run. A deselected source's `subsidyPaybackMin/Max` is 0.
-- The legacy item rows list only lines of existing items; orphan work-item lines (ADR-030) appear only in `money.orphanLines`.
-
-**Notes on `money`** (`BreakdownMoney`, EPIC-21 contract 2):
-
-- `money` is always the **unfiltered** project run, identical to `money` on `GET /api/budget/overview`: `workItems` and `householdItems` map item ids to `{ expectedCost, expectedGrants, afterGrants }` (each a `MoneyRange`), plus `orphanLines` and `notYetSplit`. It does not change with `deselectedSources`, and it does not change any existing row type.
-
----
+> **Replaced by [EPIC-21 contract 25](#25-breakdown-views-on-get-apibudgetbreakdown-get-apibudgetoverview-trimmed--implemented-2237-story-45-) (#2237, story 4.5).**
+> The legacy shape (`workItems` / `householdItems` area trees, `costDisplay`, `projected*`, `raw*`,
+> `actualCost`, `subsidyAdjustments`, `budgetSources`, `money: BreakdownMoney`) and
+> `budgetBreakdownService.ts` are deleted. The response is now `{ breakdown: BudgetBreakdown }`
+> (`shared/src/types/budgetBreakdown.ts`): `lines`, `items`, `byArea`, `noArea`, `orphanLines`,
+> `byType`, `byCategory`, `bySource`, `notYetSplit` and `total`, each with `BreakdownFigures`
+> (Expected cost, Expected grants, After grants, Paid, Still to pay, Not yet paid), plus
+> `sourceOptions` and `hasUnassignedLines`. The shape, rules and example are in contract 25.
 
 ### Budget Breakdown Endpoint
 
 #### `GET /api/budget/breakdown`
 
-Returns an itemized cost breakdown of all work items and household items, grouped by hierarchical areas. Each item includes its individual budget lines with planned amounts, confidence levels, and actual costs.
-
-**Auth required**: Yes
-
-**Response** (200 OK):
-
-```json
-{
-  "breakdown": {
-    "workItems": {
-      "areas": [
-        {
-          "areaId": null,
-          "name": "Unassigned",
-          "parentId": null,
-          "color": null,
-          "projectedMin": 5000.0,
-          "projectedMax": 7000.0,
-          "actualCost": 0,
-          "subsidyPayback": 0,
-          "rawProjectedMin": 5500.0,
-          "rawProjectedMax": 6500.0,
-          "minSubsidyPayback": 0,
-          "items": [],
-          "children": []
-        },
-        {
-          "areaId": "area-foundation",
-          "name": "Foundation",
-          "parentId": null,
-          "color": "#3B82F6",
-          "projectedMin": 110000.0,
-          "projectedMax": 145000.0,
-          "actualCost": 45000.0,
-          "subsidyPayback": 5000.0,
-          "rawProjectedMin": 115000.0,
-          "rawProjectedMax": 150000.0,
-          "minSubsidyPayback": 4800.0,
-          "items": [
-            {
-              "workItemId": "wi-foundation",
-              "title": "Foundation Work",
-              "projectedMin": 80000.0,
-              "projectedMax": 105000.0,
-              "actualCost": 45000.0,
-              "subsidyPayback": 5000.0,
-              "rawProjectedMin": 85000.0,
-              "rawProjectedMax": 110000.0,
-              "minSubsidyPayback": 4800.0,
-              "costDisplay": "mixed",
-              "budgetLines": [
-                {
-                  "id": "bl-1",
-                  "description": "Concrete supply",
-                  "plannedAmount": 50000.0,
-                  "confidence": "invoice",
-                  "actualCost": 45000.0,
-                  "hasInvoice": true,
-                  "isQuotation": false,
-                  "budgetSourceId": "src-1"
-                },
-                {
-                  "id": "bl-2",
-                  "description": "Rebar and forms",
-                  "plannedAmount": 30000.0,
-                  "confidence": "professional_estimate",
-                  "actualCost": 0,
-                  "hasInvoice": false,
-                  "isQuotation": false,
-                  "budgetSourceId": null
-                }
-              ]
-            }
-          ],
-          "children": []
-        }
-      ],
-      "totals": {
-        "projectedMin": 115000.0,
-        "projectedMax": 152000.0,
-        "actualCost": 45000.0,
-        "subsidyPayback": 5000.0,
-        "rawProjectedMin": 120500.0,
-        "rawProjectedMax": 156500.0,
-        "minSubsidyPayback": 4800.0
-      }
-    },
-    "householdItems": {
-      "areas": [
-        {
-          "areaId": "area-kitchen",
-          "name": "Kitchen",
-          "parentId": null,
-          "color": "#10B981",
-          "projectedMin": 8000.0,
-          "projectedMax": 9600.0,
-          "actualCost": 3500.0,
-          "subsidyPayback": 0,
-          "rawProjectedMin": 8400.0,
-          "rawProjectedMax": 10080.0,
-          "minSubsidyPayback": 0,
-          "items": [
-            {
-              "householdItemId": "hi-dishwasher",
-              "name": "Dishwasher",
-              "projectedMin": 3500.0,
-              "projectedMax": 3500.0,
-              "actualCost": 3500.0,
-              "subsidyPayback": 0,
-              "rawProjectedMin": 3500.0,
-              "rawProjectedMax": 3500.0,
-              "minSubsidyPayback": 0,
-              "costDisplay": "actual",
-              "budgetLines": [
-                {
-                  "id": "hbl-1",
-                  "description": "Bosch dishwasher",
-                  "plannedAmount": 3200.0,
-                  "confidence": "invoice",
-                  "actualCost": 3500.0,
-                  "hasInvoice": true,
-                  "isQuotation": false,
-                  "budgetSourceId": "src-2"
-                }
-              ]
-            }
-          ],
-          "children": []
-        }
-      ],
-      "totals": {
-        "projectedMin": 8000.0,
-        "projectedMax": 9600.0,
-        "actualCost": 3500.0,
-        "subsidyPayback": 0,
-        "rawProjectedMin": 8400.0,
-        "rawProjectedMax": 10080.0,
-        "minSubsidyPayback": 0
-      }
-    },
-    "budgetSources": [
-      {
-        "id": "src-1",
-        "name": "Primary Bank Loan",
-        "totalAmount": 800000.0,
-        "projectedMin": 220000.0,
-        "projectedMax": 340000.0
-      },
-      {
-        "id": "src-2",
-        "name": "Home Improvement Grant",
-        "totalAmount": 50000.0,
-        "projectedMin": 3500.0,
-        "projectedMax": 3500.0
-      }
-    ]
-  }
-}
-```
-
-**Error responses:**
-
-| HTTP Status | Error Code     | When             |
-| ----------- | -------------- | ---------------- |
-| 401         | `UNAUTHORIZED` | No valid session |
-
-**Notes:**
-
-- Work items and household items are grouped in hierarchical areas. Root areas (where `parentId === null`) appear at the top level, with their children nested in the `children` array.
-- Each area node contains rolled-up totals across its entire subtree (all descendants' items).
-- Items in each area are directly assigned to that area only (not descendants).
-- A synthetic `"Unassigned"` area node (`areaId: null`) appears first when one or more items have no area assignment.
-- Empty-subtree areas (containing no items in the subtree) are pruned from the response.
-- Areas are sorted by `sortOrder ASC` then `name ASC` at each level.
-- Returns empty area arrays and zero totals when no budget data exists.
-- Query parameter `deselectedSources` (optional): comma-separated budget source ids and/or `unassigned`. The listed sources' lines are left out **before** aggregation and the grant engine (see Notes on grant fields above); `budgetSources[]` cost figures and `money` stay unfiltered. Missing or empty = no filter.
-- The example above predates `actualCostPaid` / `actualCostPending`, `subsidyAdjustments` and `money` (#2228); the response always carries them (see the shape above).
-- Each `BreakdownBudgetLine` includes a `budgetSourceId` (string or null) indicating its assigned budget source, an `origin` field ('manual' | 'auto') indicating how the line was created, and an `isQuotation` boolean flag. Lines with `budgetSourceId === null` are not assigned to any source.
-- The `budgetSources` array contains all budget sources that have at least one budget line assigned to them. Aggregate figures (`projectedMin` and `projectedMax`) represent the perspective-dependent cost range across all lines assigned to that source. The frontend computes `allocatedCost` at the active perspective and derives `remaining = totalAmount - allocatedCost`.
+See [EPIC-21 contract 25](#25-breakdown-views-on-get-apibudgetbreakdown-get-apibudgetoverview-trimmed--implemented-2237-story-45-).
+Query `deselectedSources` (comma-separated source ids and/or `unassigned`; a repeated parameter answers
+`400 VALIDATION_ERROR`). **Auth required**: Yes (admin and member). Errors: `400`, `401`.
 
 ---
 
@@ -12323,7 +11961,7 @@ interface BackupSchedulerStatusResponse {
 
 ## EPIC-21 (UX restructure): Planned contracts
 
-> **Status: Planned — EPIC-21 (UX restructure, [#2190](https://github.com/steilerDev/cornerstone/issues/2190)). Only the entries marked "Implemented" (1, 2, 4, 5, 6, 7, 9, 11, 17, 19, 20, 21, 22, 23, 24, the list-count part of 10, and the `attention.snoozed` and `home.*` keys and migration 0048 of 18) exist; entries marked "Specified" (25) are designed for a story in progress; the rest do not exist yet.** Each entry
+> **Status: Planned — EPIC-21 (UX restructure, [#2190](https://github.com/steilerDev/cornerstone/issues/2190)). Only the entries marked "Implemented" (1, 2, 4, 5, 6, 7, 9, 11, 17, 19, 20, 21, 22, 23, 24, 25, the list-count part of 10, and the `attention.snoozed` and `home.*` keys and migration 0048 of 18) exist; the rest do not exist yet.** Each entry
 > is replaced by its final, implemented specification in the story that ships it (and the "Planned" marker
 > removed). Story ids are the plan's ids (`plan/restructure`); the matching GitHub issue numbers are on
 > the EPIC-21 epic. Design records: [ADR-038](ADR-038-Information-Architecture-v2) (routes, navigation),
@@ -12365,7 +12003,7 @@ interface BackupSchedulerStatusResponse {
 | 22  | `lockedUntil` on `GET /api/users` (admin callers) — implemented (#2219), see [GET /api/users](#get-apiusers) | additive field | 1.12 | yes |
 | 23  | Site diary list fields and filters (`thumbnails`, `photoAreas`, `areaId`, `vendorId`, `GET /api/diary-entries/filter-options`) — implemented (#2225), see [Diary Endpoints](#diary-endpoints) | additive fields + new endpoint | 2.6 | yes |
 | 24  | `GET /api/home/week`, `/pulse`, `/setup` (Home aggregates) — implemented (#2230) | new endpoints | 3.3 | yes |
-| 25  | Breakdown views on `GET /api/budget/breakdown` (replaced shape) and the trimmed `GET /api/budget/overview` — specified (#2237) | changed response shapes | 4.5 | yes |
+| 25  | Breakdown views on `GET /api/budget/breakdown` (replaced shape) and the trimmed `GET /api/budget/overview` — implemented (#2237) | changed response shapes | 4.5 | yes |
 
 Contract 2a is not in the plan's list of 18; it is the API half of §2.0 #15 ("a grant lists its eligible
 tasks and purchases", linked from the grant page) and is added here so story 4.10 has a contract.
@@ -12612,11 +12250,12 @@ The money service (ADR-039, `server/src/services/moneyService.ts` over the pure 
 `server/src/services/shared/moneyEngine.ts`) computes every money figure once per request. Its HTTP
 surface is additive:
 
-- `GET /api/budget/overview` returns `{ overview, money }`: `money` is a `MoneySummary` (below). The
-  existing `overview` fields stay; their **grant-derived** fields now come from the money service (see
+- `GET /api/budget/overview` returns `{ overview, money }`: `money` is a `MoneySummary` (below). Since
+  #2237 `overview` holds only the grant-derived `subsidySummary` (see
   [Budget Overview Response Shape](#budget-overview-response-shape)).
-- `GET /api/budget/breakdown` returns `breakdown.money`, a `BreakdownMoney` (below), always unfiltered
-  (see [Budget Breakdown Response Shape](#budget-breakdown-response-shape)).
+- `BreakdownMoney` (below) is the unfiltered per-item money (`getBreakdownMoney`, read by Home). #2228
+  returned it as `breakdown.money`; #2237 removed it from `GET /api/budget/breakdown`, whose shape is
+  contract 25.
 - `GET /api/work-items/:workItemId/subsidy-payback` and `GET /api/household-items/:householdItemId/subsidy-payback`
   gain `counted`, `expectedPayback` and `expectedTotalPayback` and are computed by the engine.
 - `GET /api/household-items` (list and detail) `budgetSummary.subsidyReduction` is the item's counted
@@ -12746,7 +12385,7 @@ shortened, so they do not add up to the totals):
 
 ```json
 {
-  "overview": { "...legacy fields...": "see Budget Overview Response Shape" },
+  "overview": { "subsidySummary": { "...": "see Budget Overview Response Shape" } },
   "money": {
     "leftToSpend": { "expected": -1200, "best": 9000, "worst": -11000, "verdict": "over_budget" },
     "fundingTotal": 500000,
@@ -12831,8 +12470,8 @@ shortened, so they do not add up to the totals):
 | 9 | `sources[]` | Every source, any status, ordered by name, id. `allocated` = Σ expected line cost with that `budget_source_id` (equals the funding source's `usedAmount`); `unallocated = max(0, amount − allocated)`; `overAllocated = max(0, allocated − amount)` (standing condition S1). `paid` / `submitted` = today's Rail A / Rail B claimed + unclaimed / claimed (discretionary rails for own funds). `readyToSubmit` only for `bank_loan` / `credit_line`: exactly the bank report's draw-down set (`getDrawDownSet`, statuses `pending`/`paid`, per-invoice rounding, zero rows dropped); `count` = invoice rows. Every other type is `{ count: 0, amount: 0 }`. |
 | 9 | `readyToSubmit` (project) | `count` = distinct invoices across the loan / credit-line sets; `amount` = Σ source amounts. Computed once by `getReadyToSubmit(db)` (#2232), which also feeds `sources[].readyToSubmit` and `GET /api/invoices` `summary.claimable`. |
 | 10 | `byType` | The "by item type" figures: `work_items` (orphan lines included) and `household_items`. Invariant: Σ `byType.expectedCost` + `notYetSplit.amount` = `expectedCost`. |
-| 10 | `byArea` | One entry per area with at least one line in its subtree (an area counts its own items' lines and all descendants'), depth-first tree order by `sort_order`, `name`, `id`; then an `areaId: null` entry (items without an area, orphan lines) when it has lines. Σ root areas + null entry = Σ `byType`. **No `paid` per area.** |
-| 11 | Breakdown filter | `breakdown.money` is always the unfiltered project run (identical to the overview's `money`). The legacy breakdown grant fields come from a second run over the lines that survive `deselectedSources`. |
+| 10 | `byArea` | One entry per area with at least one line in its subtree (an area counts its own items' lines and all descendants'), depth-first tree order by `sort_order`, `name`, `id`; then an `areaId: null` entry (items without an area, orphan lines) when it has lines. Σ root areas + null entry = Σ `byType`. **No `paid` per area** here; per-line Paid and Still to pay are on the breakdown (contract 25, ADR-039 §5 as amended by #2237). |
+| 11 | Breakdown filter | `BreakdownMoney` is always the unfiltered project run (identical to the overview's `money`). Since #2237 the breakdown response no longer carries it; its filtered figures come from a second engine run over the lines that survive `deselectedSources` (contract 25 rule 1). |
 
 `BreakdownMoney` maps are keyed by item id; their values, plus `orphanLines` and `notYetSplit`, add up
 to `money.byType` and `money.expectedCost`.
@@ -14416,7 +14055,7 @@ bound drizzle `sql` templates with no caller input.
 
 ---
 
-### 25. Breakdown views on `GET /api/budget/breakdown`; `GET /api/budget/overview` trimmed — Specified (#2237, story 4.5) 🔒
+### 25. Breakdown views on `GET /api/budget/breakdown`; `GET /api/budget/overview` trimmed — Implemented (#2237, story 4.5) 🔒
 
 The Money › Overview breakdown (By area · By type · By cost category · By funding source; payment basis
 All · Paid · Not yet paid; estimates Low · Expected · High; optional grants columns) is computed by the
@@ -14428,7 +14067,8 @@ fields of [Budget Overview Response Shape](#budget-overview-response-shape). No 
 `computeBreakdown`), `moneyService.getBudgetBreakdown(db, vatRate, deselectedSources)` (reads and
 assembly), route `server/src/routes/budgetOverview.ts`, types `shared/src/types/budgetBreakdown.ts`.
 `server/src/services/budgetBreakdownService.ts` is deleted. **Auth:** session required
-(`401 UNAUTHORIZED`), member or admin alike; household-wide. **Errors:** `401`, `500 INTERNAL_ERROR`.
+(`401 UNAUTHORIZED`), member or admin alike; household-wide. **Errors:** `400 VALIDATION_ERROR` (breakdown: a repeated
+`deselectedSources`, rule 8), `401`, `500 INTERNAL_ERROR`.
 **No UI words:** names are stored values (`name`, `translationKey`); "No area", "Unassigned", "Not yet
 split" and "Without a task" are worded by the client.
 
@@ -14782,3 +14422,4 @@ in place.
 | 2026-10-24 | EPIC-21 contract 11 › Relation unlink snapshots (heading, Response schema, rescheduling on delete); Vendor-Scoped Deposit Endpoints | #2236 (P4.4) review. The section was still marked Planned after it was built. Its Response schema bullet named `DELETE /api/document-links/:id` as the model, but that route declares no response schema. "Rescheduling on delete is unchanged" no longer held: the six schedule DELETEs reschedule in the route after issuing the token, and a reschedule failure answers `200 { undo }` instead of `500`. The vendor-scoped deposit section said both prefixes are equivalent, but the vendor prefix ignored `:vendorId`, so an invoice of another vendor was reachable; #2236 added a scope check. | Code is the source of truth (`routes/undoResponseSchema.ts`, `services/schedulingEngine.ts` `autoRescheduleLogged`, the `preHandler` in `routes/invoiceDeposits.ts`). Heading set to Implemented and its anchors updated. The schema bullet now points at `undoableDeleteResponse`, and the rescheduling bullet describes the post-token, logged reschedule. The vendor section documents the `404` for an invoice of another vendor. |
 | 2026-10-25 | Budget Overview Response Shape, Budget Breakdown Response Shape (banners); new EPIC-21 contract 25 and table row | #2237 (P4.5) design. The legacy breakdown (`budgetBreakdownService.ts`) and the legacy overview cost fields still applied a ±5 % spread to offer-linked lines (`quote` margin), while the money engine and the task and purchase pages show them at face value (ADR-039 §2). The breakdown also had no per-line Paid that adds up to the project's Paid, which the new payment basis needs. | Decision, not drift: contract 25 replaces the breakdown shape with money-service views (By area, type, cost category, funding source; Not yet split; total) and trims `overview` to `subsidySummary`. Per-line Paid and Still to pay follow the ADR-039 §5 amendment. The two legacy sections carry a "Replaced by contract 25" banner until #2237 merges and are then reduced or removed in the same PR. |
 | 2026-10-25 | EPIC-21 contract 25 (rules 6–8) | #2237 phase 0 left By funding source Paid spreading a tagged progress payment over all lines of its record, unlike the funding-source pages (Rail B). The routes had no response schema decision on record, and a repeated `deselectedSources` reached `.split` as an array (500). | Owner decision: tagged payments go to the record's lines of the tagged source (ADR-039 §5 steps 4–6); rule 6 states the split, the unmatched case and the remaining differences. Rule 7: `loadDepositRows` selects the tag. New rule 8: no response schemas (shape pinned by shared types and route tests); a querystring schema for `deselectedSources`. |
+| 2026-10-25 | Budget Overview Response Shape and Endpoint, Budget Breakdown Response Shape and Endpoint (trimmed); EPIC-21 contract 25 (Implemented, errors), status banner and table row; contract 2 (HTTP surface bullets, example, rules rows 10 and 11) | #2237 (P4.5) implemented. The legacy sections still documented the fourteen overview cost fields and the old area-tree breakdown, which the code no longer returns; contract 2 still said the breakdown returns `breakdown.money` and that `overview` keeps its legacy fields; contract 25 listed no `400` although rule 8 declares one. | Code is the source: the overview sections now describe `{ overview: { subsidySummary }, money }` only (grant notes kept); the breakdown sections point to contract 25, the one shape; contract 25 is marked Implemented with `400 VALIDATION_ERROR` in its errors; contract 2 says `BreakdownMoney` is Home's per-item read and no longer part of the breakdown response. |

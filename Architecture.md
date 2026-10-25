@@ -1560,7 +1560,11 @@ layout, so #2233 tests only the structural rules).
   - `tab`: a same-page tab, a real anchor (`href` from `useObjectTabs().hrefFor`) whose plain left click
     calls `onActivate` instead of navigating (`isPlainLeftClick`); modified clicks behave as links;
   - `button`: opens a dialog (`aria-haspopup="dialog"`, `aria-expanded`, `buttonRef`), e.g. the Documents
-    fact.
+    fact;
+  - `static` (#2237): a plain value with no target (a `span`, named by the `dt`/`dd` pairing), e.g.
+    Money's Expected cost.
+
+  `columns` (#2237) is 4 (default) or 5: 5 columns from 1024 px, 3 from 768 px, 2 below (Money › Overview).
 - **`ObjectTabs`** (`client/src/components/ObjectTabs/`): ARIA tabs (`role="tablist"` named "‹Type›
   sections", roving `tabIndex`, Arrow keys wrap, Home/End, automatic activation). The ids are the tuple
   `OBJECT_TAB_IDS` (`overview`, `timing`, `work`, `cost`, `payments`, `diary`, `history`, in that canonical
@@ -1755,7 +1759,10 @@ Financing keep their own grammar.
   (`aria-haspopup="dialog"`, "Filters, n active"), an `AnchoredPanel` with a focus trap from 768 px and a
   bottom `Sheet` below with Clear (`btnText`) and Done (`btnSecondary`); the first field is focused on
   open; no primary. The Site diary's `DiaryFilters` renders its content inside it since #2234, keeping its
-  `diary-filters-*` ids. No second Filters implementation.
+  `diary-filters-*` ids. No second Filters implementation. Since #2237 the Money breakdown's
+  funding-source filter uses it too, with `labels.title` (panel / sheet name when it differs from the
+  button), `buttonSuffix` (replaces the active-count bubble, e.g. "n of N") and `panelFooter` (Clear and
+  Done under the anchored panel's fields, as in the sheet).
 - **`ReferenceList` search** (AC9; Settings › Project setup › cost categories, purchase categories, photo
   orientations): a search field appears from **8 rows** (`REFERENCE_LIST_SEARCH_MIN_ROWS`, and stays
   while a query is typed) and matches name and description through `foldSearchText`. It is local state,
@@ -2018,14 +2025,18 @@ Every money figure the UI shows comes from **one** server computation (ADR-039; 
 [API Contract › EPIC-21 contract 2](API-Contract#2-money-service-fields--implemented-2228-story-31-)).
 
 - **Two modules.** `server/src/services/shared/moneyEngine.ts` is the pure engine: no database access,
-  input in, figures out (`computeMoney`, `largestRemainderSplit`, `computePayments`).
+  input in, figures out (`computeMoney`, `largestRemainderSplit`, `computePayments`). Its pure companion
+  `server/src/services/shared/moneyBreakdown.ts` (#2237) builds the Money › Overview breakdown
+  (`attributePayments`, `computeBreakdown`; contract 25).
   `server/src/services/moneyService.ts` does the reads (`loadMoneyInput`: one query per table, never per
-  item, plus a constant number per funding source) and assembles the API shapes (`computeProjectMoney`,
-  `getBreakdownMoney`, `getItemGrantPayback`, `getExpectedGrantsByHouseholdItem`).
+  item, plus a constant number per funding source; `loadInvoiceLinks`, read once and shared by the
+  engine input and the breakdown) and assembles the API shapes (`computeProjectMoney`,
+  `getBreakdownMoney` (Home), `getBudgetBreakdown`, `getItemGrantPayback`,
+  `getExpectedGrantsByHouseholdItem`).
 - **One engine call per request.** A route that needs several shapes computes the project once and
-  derives them all from that result: `GET /api/budget/overview` passes the same result to the legacy
-  `overview` fields and to `money`. The breakdown runs the engine a second time only when a source filter
-  is set (`includeLine`); its `money` is always the unfiltered run.
+  derives them all from that result: `GET /api/budget/overview` passes the same result to
+  `overview.subsidySummary` and to `money`. The breakdown runs the engine a second time only when a
+  source filter is set (`includeLine`); payments are always attributed from the unfiltered run.
 - **Integer cents.** The engine converts every stored amount with `toCents()`
   (`services/shared/money.ts`), applies margins and rates with `Math.round` to whole cents, sums only
   integers, and converts back (`cents / 100`) at the output. No floating-point sums of amounts.
@@ -2054,9 +2065,16 @@ Every money figure the UI shows comes from **one** server computation (ADR-039; 
   `listOpenPayments(db)` → `computeOpenPaymentItems` (`depositAggregateUtils.ts`: one item per still-payable
   amount with its own due date, final or progress; per invoice the items sum to `computeOpenAmounts`, so
   all items sum to Still to pay).
-- **Legacy fields.** The pre-EPIC-21 cost fields of the overview and breakdown are not re-derived; they
-  stay as they are until their last consumer moves (plan stories 3.3, 4.5) and are then removed. Their
-  grant-derived fields already come from the service.
+- **Paid and Still to pay per cost line (#2237, ADR-039 §5).** `attributePayments` splits each
+  record's Paid (`aggregateInvoiceStatusBreakdown`) and Still to pay (`computeOpenAmounts`) over its
+  links by itemized cents, with the record's Not yet split remainder as one more weight (largest
+  remainder in cents, sign-safe); records are first reconciled so their cents sum to the project's Paid /
+  Still to pay exactly. Progress payments tagged to a funding source go to the record's lines of that
+  source only. So every breakdown view (area, type, cost category, funding source) adds up to the Paid
+  and Still to pay facts.
+- **Legacy fields removed (#2237).** `budgetBreakdownService.ts` and the fourteen legacy cost fields of
+  `GET /api/budget/overview` (with their ±5 % offer spread) are deleted; `overview` keeps only the
+  grant-derived `subsidySummary` for `SubsidyProgramsPage` (until story 4.10).
 
 ### Attention service (#2229)
 
@@ -2172,7 +2190,6 @@ options).
 | --- | --- | --- |
 | Reschedule (N1, N2 action) | `` `${routeUrl('workItem', { id })}#constraints` `` — the task page's Constraints section, focused by `useSectionHashFocus(TASK_SECTION_ANCHORS)` (`pages/WorkItemDetailPage/taskAnchors.ts`) | story 5.2 (task Timing tab) |
 | Left to spend with no verdict ("needs setup") | `routeUrl('budgetSources')` | story 4.10 (route `financing`) |
-| Left to spend with a verdict | `routeUrl('budgetOverview')`, whose interim "Left to spend" row (#2232, `CostBreakdownTable`) shows the same `money.leftToSpend` figure and verdict chip | story 4.5 (Money › Overview headline) |
 | Still to pay | `routeUrl('invoices', undefined, { openOnly: 'true' })` (open items, oldest due first; `openOnly` is in the route's `carries`) | story 4.6 ("To pay" chip; the planned query map `?openOnly=true` → `?status=pending`) |
 
 **Shared components introduced or extended** (Component Reuse Policy in CLAUDE.md):
@@ -2208,7 +2225,8 @@ screen (ADR-039 §7). Story 3.5 tests this at two levels and leaves a contract t
 - **Marker rule.** Every UI element that shows one of these figures carries `data-figure="<kind>"`, on
   the element whose text is **only** the formatted figure (for `holds-up`: the "Holds up n tasks"
   sentence, whose first number is the count). Nothing else uses the attribute. `StatTile` takes it as
-  `figureKind`. Today: Home Pulse, Money › Overview (the interim Left to spend row), Invoices summary
+  `figureKind`, and so does `MoneyFigure`. Today: Home Pulse, Money › Overview (the `MoneyFigure` headline,
+  Left to spend; the Paid and Still to pay facts of its `SummaryStrip`; #2237), Invoices summary
   (Still to pay, Ready to submit), the company page (both Outstanding Balance amounts), the attention
   rows (`AttentionRowView`) and the Schedule / Calendar tooltips (`GanttTooltip`).
 - **Server level.** `server/src/services/moneyService.fixture.test.ts` (`describeConsistency`) runs the
@@ -2226,17 +2244,59 @@ screen (ADR-039 §7). Story 3.5 tests this at two levels and leaves a contract t
 - **Guard.** `client/src/types/figureKind.test.ts` scans non-test `client/src/**/*.tsx` for
   `data-figure=` / `figureKind=` and fails when the set of files differs from its literal list, or a
   literal kind is outside `FigureKind`. The failure tells the author to register the surface first.
+- **Parts are not figures.** The Money breakdown's rows (area, item, cost line, type, cost category,
+  funding source, Not yet split) are parts of a figure, not answers to it, so they carry **no**
+  `data-figure`; `CostBreakdownTable` is not in the guard list. The server tests check that every view
+  adds up to the facts (API Contract › contract 25 rule 4).
 - **Contract for later stories (AC3).** A story that adds or rebuilds a figure surface (Money › Overview
-  4.5, Invoices 4.6, Financing 4.10, company page 4.12, task page 5.2, Reschedule preview 5.3, or any new
+  4.5, done in #2237; Invoices 4.6, Financing 4.10, company page 4.12, task page 5.2, Reschedule preview 5.3, or any new
   one) marks it, moves its `PENDING_SURFACES` entry into the registry (or adds one), adds its file to the
   guard list and keeps the consistency spec green, in the same PR. A new endpoint returning such a figure
   adds an assertion to the matching server consistency block. The rule is in CLAUDE.md (UX Restructure
   Rules) and the implementation checklist.
-- **Interim Money row.** Until 4.5 builds the Money headline, `CostBreakdownTable` replaces the legacy
-  "Remaining Budget" pair (before and after payback, computed in the client from retired cost fields over
-  all sources) with one "Left to spend" row from `money.leftToSpend`: Home's rule (en dash and "No figure
-  yet" for a null verdict, else the figure and the `budgetVerdict` chip). It ignores perspective, cost
-  basis and the source filter, and reads "Whole project" while a filter is active.
+- **Money headline (#2237).** The interim "Left to spend" row of #2232 is gone: Money › Overview shows
+  `money.leftToSpend` in its `MoneyFigure` headline with Home's rule (en dash and "No figure yet" for a
+  null verdict, else the figure and the `budgetVerdict` chip). The breakdown settings never change it; it
+  reads "Whole project" while a breakdown setting is active.
+
+### Money › Overview (#2237)
+
+Money › Overview (`/budget/overview`, route id `budgetOverview`, `client/src/pages/BudgetOverviewPage/`,
+h1 "Money") answers "Will the money last?". Its order: the **headline** (`MoneyFigure`: Left to spend,
+verdict, range worst … best, "How is this calculated?" with the capped grants), the **facts**
+(`SummaryStrip columns={5}`: Funding total, Expected cost and Expected grants as `static` facts, Paid →
+Invoices, Still to pay → Invoices `?openOnly=true`), the **funding rows** (`FundingSection`: "Allocated x
+of y" with a bar per source, over-allocation only) and the **breakdown** (`CostBreakdownTable`). The page ⋯
+holds Print (expands every breakdown row, `usePrintExpansion`, with a one-line settings summary) and
+"Budget overview for the bank" → `routeUrl('bankReport', undefined, { type: 'budget-overview' })`; the
+report wizard applies `?type=` once (`useReportTypePreset`). There is no Add menu (the New menu covers
+it, `createEntries.ts`).
+
+- **Data.** `GET /api/budget/overview` (`money`; `overview.subsidySummary` is not read here) and
+  `GET /api/budget/breakdown` (contract 25). Every figure is the money service's; the client only picks a
+  scenario and sums nothing it shows as a fact.
+- **Breakdown settings** live in the URL (`useBreakdownSettings`, `replace` writes, absent = default):
+  `?by=area|type|category|source`, `?paymentStatus=paid|outstanding` (Payment All / Paid / Not yet paid),
+  `?estimate=low|high` (Show estimates at; Expected is the default), `?grants=1` (Grants and After grants
+  columns) and `?deselectedSources=` (the funding-source filter). Only the last one refetches; the
+  others select from the one response (`breakdownSettings.ts`, `breakdownTree.ts`).
+- **Surfaces.** A table from 768 px of the card's own width (`@container`) and a drill-down list below,
+  both from one tree (area › task/purchase › cost line, plus "Without a task" and "Not yet split", so the
+  total equals the facts). Cost-line rows carry the shared cost-line state chip and the funding source.
+- **Funding-source filter** uses `ObjectListFiltersPanel` ("Funding source n of N" chip; at least one
+  source stays selected).
+
+**Shared components introduced or extended** (Component Reuse Policy in CLAUDE.md):
+
+- **`MoneyFigure`** (`components/MoneyFigure/`): the headline money figure card — label heading
+  (`headingLevel`, `labelSuffix`), the figure alone in its element (`figureKind` → `data-figure`,
+  `negative`, null → en dash named by `noFigureLabel`), `verdict` slot, `range`, `detail` and an optional
+  "How is this calculated?" disclosure (`explanation`). All text via props. Later used by Financing (4.10).
+- **`SummaryStrip`** gains `columns` (4 default, or 5) and the `static` fact kind (Detail template).
+- **`ObjectListFiltersPanel`** gains `labels.title`, `buttonSuffix` and `panelFooter` (Object list).
+- **`CostBreakdownTable`** (`components/CostBreakdownTable/`) is rebuilt on contract 25:
+  `BreakdownToolbar`, `BreakdownTableView`, `BreakdownDrillList`, `breakdownSettings.ts`,
+  `breakdownTree.ts`.
 
 ### Areas & Trades (Structured Dimensions)
 
@@ -2582,3 +2642,4 @@ in place.
 | 2026-10-24 | Undo snapshots and delete impact | #2236 (P4.4) design: relation deletes become undoable. The bullet listed only area, photo and document-link delete snapshots and said Undo never reschedules. | Added the twelve relation DELETE routes, `UndoableDeleteResponse` and the `afterRestore` hook with its rescheduling exception. API contract 11 › Relation unlink snapshots holds the per-route table. Mirrors the API Contract Deviation Log row of the same date. |
 | 2026-10-24 | Frontend Conventions › Create from a picker, Create a tag from a chip; Cost lines (Parts, new Header bullet, Row actions); Entity picker and related lists (new) | #2236 (P4.4). Cost lines said Delete, Remove and Unlink all confirm with `ConfirmDialog` and that "Undo for saved lines arrives with P4.4", and listed `CostLineTargetPicker` as a part. The two provider bullets named `SearchPicker` as the company picker and listed only the area and orientation tag kinds. Nothing described the entity picker, the SearchPicker extension or the related list. | Decision delivered, not drift. Row actions rewritten (Unlink and Remove apply at once with Undo, Delete keeps `ConfirmDialog`, focus from `useRelatedListFocus`); `CostLineTargetPicker` replaced by `EntityPicker`; Header bullet added; provider bullets updated (EntityPicker, trade and category kinds, `name` pre-fill). New subsection documents the SearchPicker props and 44 px rule, `EntityPicker` kinds and search sources, Who encoding, create modes, `EntityPickerDialog`, the nine retired pickers, and `RelatedList` anatomy, Undo, focus and the adopting page stories. Source of truth: `client/src/components/EntityPicker/`, `client/src/components/RelatedList/`, `client/src/components/SearchPicker/SearchPicker.tsx`, `client/src/components/CostLineTable/CostLinesSection.tsx`. |
 | 2026-10-24 | Undo snapshots and delete impact | #2236 (P4.4) review: the bullet did not say how a delete-side reschedule failure behaves or where the `{ undo }` response schema lives. | Added the post-token `autoRescheduleLogged` rule (failure logged, still `200 { undo }`) and the shared `undoableDeleteResponse` schema. Mirrors the API Contract Deviation Log row of the same date. |
+| 2026-10-25 | Money service (Two modules, One engine call, new Paid and Still to pay per cost line, Legacy fields removed); Figure consistency (marker list, Parts are not figures, Money headline); Home › Interim targets; new Money › Overview section; Detail template › `SummaryStrip`; Object list › `ObjectListFiltersPanel` | #2237 (P4.5) implemented. The page still described the legacy overview and breakdown fields as kept until 4.5, the interim Left to spend row of `CostBreakdownTable` as the Money figure surface, and Home's "Left to spend with a verdict" interim link; no section described the Money page, `MoneyFigure`, the `static` fact kind, `columns` or the new Filters panel props. | Code is the source: legacy fields and `budgetBreakdownService.ts` are recorded as removed; `moneyBreakdown.ts` and per-line payment attribution are in Money service; the headline and its Paid / Still to pay facts are the registered Money surface and breakdown rows carry no `data-figure`; the Home interim row is deleted (the link target is now the built headline); the Money › Overview section documents the page, its URL settings and the shared-component extensions. |
