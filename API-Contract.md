@@ -14576,13 +14576,27 @@ the client may re-sort translated names. The response no longer carries `money: 
 5. **`notYetPaid` can be negative** on a row whose Paid exceeds its expected cost: an overpaid record, or
    a record remainder below 1.00, which is not in Expected cost but whose payments go to its lines. It is
    shown as is. Expected cost is never negative.
-6. **By funding source = the lines a source funds.** Its Paid / Still to pay are the attributed payments
-   of those lines. They are **not** the per-source Paid of the funding-source pages (Rail A / Rail B,
-   ADR-039 §5), which counts tagged progress payments to the tagged source and gives own funds the
-   unassigned lines and remainders.
+6. **By funding source = the lines a source funds**, with tagged progress payments on the tagged
+   source's lines (owner decision, ADR-039 §5 steps 4–6). A payment tagged to source `s`
+   (`invoice_deposits.budget_source_id`) is split over its record's lines of `s` only, by itemized
+   cents (all 0 → equally); paid and claimed payments go to Paid (refunds negative), pending non-refund
+   payments to Still to pay. When the record has no line of `s`, the payment is split with the record's
+   untagged part over all its lines and its Not yet split remainder. The untagged part is the
+   reconciled record figure minus its matched tagged shares, so reconciliation and rounding never touch
+   a tagged share, and rule 4's sums are unchanged. Still different from the funding-source pages
+   (Rail A + Rail B): own funds there also takes the lines without a source (here **Unassigned**) and
+   every record remainder (here **Not yet split**, or the lines when below 1.00); an unmatched tagged
+   payment counts to its source there; over-itemized records and float rounding. With none of these, a
+   source row's Paid = that source's Paid + Submitted there.
 7. **Reads:** a fixed set of queries per request, never per item (ADR-039 §1): the `loadMoneyInput`
-   set, `loadDepositRows`, the invoice links once (with the record status, for `linkStatus`), line
-   descriptions, item names, categories and sources. All static `sql` templates.
+   set, `loadDepositRows` (which also selects each payment's `budget_source_id` for rule 6), the invoice
+   links once (with the record status, for `linkStatus`), line descriptions, item names, categories and
+   sources. All static `sql` templates.
+8. **No response schema** on either route, like the other money read routes: the shape is the shared
+   type, and the route tests pin it (`Object.keys` of `overview` and of the breakdown, sums per view).
+   A fast-json-stringify schema for this nested shape would silently drop any field it does not list.
+   The breakdown route declares a **querystring** schema, `deselectedSources: { type: 'string' }`, so a
+   repeated parameter answers `400 VALIDATION_ERROR` instead of reaching `.split` as an array.
 
 **Example** (synthetic, abbreviated; one task in one area, one offer-linked line, nothing filtered):
 
@@ -14767,3 +14781,4 @@ in place.
 | 2026-10-24 | EPIC-21 contract 11 (shared types, rule 4, Delete snapshots intro, new Relation unlink snapshots); twelve relation DELETE sections; `POST /api/milestones/:id/work-items`; new Work Item Subsidy Link Endpoints and Vendor Contact Endpoints | #2236 (P4.4) design. Two route families were never documented: `GET`/`POST`/`DELETE /api/work-items/:workItemId/subsidies…` and `GET`/`POST`/`PATCH`/`DELETE /api/vendors/:vendorId/contacts…`. `milestoneService.linkWorkItem` / `unlinkWorkItem` (milestone page) never ran `autoReschedule`, while their `workItemMilestoneService` twins on the task page do and the engine reads `milestone_work_items`, so linking from the milestone page left the schedule stale. | Both families documented from the routes and services (`server/src/routes/workItemSubsidies.ts`, `vendorContacts.ts`). Code to be fixed in #2236: the milestone-page link and unlink reschedule. Contract change (decision, not drift): the twelve relation DELETEs answer `200 { undo }` instead of `204`, restores refuse with `409 CONFLICT` under the add routes' rules, and rows 1–6 recompute the schedule through the new `afterRestore` hook (exception to rule 4). Mirrored on the Architecture page's Deviation Log. |
 | 2026-10-24 | EPIC-21 contract 11 › Relation unlink snapshots (heading, Response schema, rescheduling on delete); Vendor-Scoped Deposit Endpoints | #2236 (P4.4) review. The section was still marked Planned after it was built. Its Response schema bullet named `DELETE /api/document-links/:id` as the model, but that route declares no response schema. "Rescheduling on delete is unchanged" no longer held: the six schedule DELETEs reschedule in the route after issuing the token, and a reschedule failure answers `200 { undo }` instead of `500`. The vendor-scoped deposit section said both prefixes are equivalent, but the vendor prefix ignored `:vendorId`, so an invoice of another vendor was reachable; #2236 added a scope check. | Code is the source of truth (`routes/undoResponseSchema.ts`, `services/schedulingEngine.ts` `autoRescheduleLogged`, the `preHandler` in `routes/invoiceDeposits.ts`). Heading set to Implemented and its anchors updated. The schema bullet now points at `undoableDeleteResponse`, and the rescheduling bullet describes the post-token, logged reschedule. The vendor section documents the `404` for an invoice of another vendor. |
 | 2026-10-25 | Budget Overview Response Shape, Budget Breakdown Response Shape (banners); new EPIC-21 contract 25 and table row | #2237 (P4.5) design. The legacy breakdown (`budgetBreakdownService.ts`) and the legacy overview cost fields still applied a ±5 % spread to offer-linked lines (`quote` margin), while the money engine and the task and purchase pages show them at face value (ADR-039 §2). The breakdown also had no per-line Paid that adds up to the project's Paid, which the new payment basis needs. | Decision, not drift: contract 25 replaces the breakdown shape with money-service views (By area, type, cost category, funding source; Not yet split; total) and trims `overview` to `subsidySummary`. Per-line Paid and Still to pay follow the ADR-039 §5 amendment. The two legacy sections carry a "Replaced by contract 25" banner until #2237 merges and are then reduced or removed in the same PR. |
+| 2026-10-25 | EPIC-21 contract 25 (rules 6–8) | #2237 phase 0 left By funding source Paid spreading a tagged progress payment over all lines of its record, unlike the funding-source pages (Rail B). The routes had no response schema decision on record, and a repeated `deselectedSources` reached `.split` as an array (500). | Owner decision: tagged payments go to the record's lines of the tagged source (ADR-039 §5 steps 4–6); rule 6 states the split, the unmatched case and the remaining differences. Rule 7: `loadDepositRows` selects the tag. New rule 8: no response schemas (shape pinned by shared types and route tests); a querystring schema for `deselectedSources`. |

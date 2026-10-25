@@ -237,8 +237,29 @@ invoices, every status) and the same deposit rows `computePayments` reads:
    not-yet-split remainder weighs `notYetSplitByInvoice.get(r)` from the engine (present only when
    ≥ 1.00, over-itemized records have none). A record with neither gets the single weight
    "Not yet split" 1. Weights that are all 0 split equally (`largestRemainderSplit`).
-4. **Split** `|P_r|` with `largestRemainderSplit` (cents, ties by key ascending) and re-apply the sign;
-   split `O_r` the same way. The "Not yet split" key is a constant that cannot collide with a line id.
+4. **Tagged shares (owner decision #2237: align with tagged progress payments).** A progress payment
+   tagged to a funding source (`invoice_deposits.budget_source_id = s`) goes to `r`'s lines of that
+   source, as on the funding-source pages (Rail B), instead of being spread over all of `r`'s lines.
+   Per record `r` and tagged source `s`, each progress payment counted once (by id):
+   - `TP(r,s)` = Σ `toCents(amount)` of `r`'s payments tagged `s` with status `paid` or `claimed`,
+     refunds negative (the Rail B rule: `sumTaggedDepositContributions` with `{paid, claimed}`);
+   - `TO(r,s)` = Σ `toCents(amount)` of `r`'s payments tagged `s` with status `pending` and entry type
+     not `refund` (pending refunds are not in `O_r`, as in `computeOpenAmounts`).
+
+   `s` is **matched** on `r` when `r` has at least one link to a line whose `budget_source_id = s`
+   (the id compared as stored). For a matched `s`, `TP(r,s)` and `TO(r,s)` are split over **those
+   lines only**, weighted by their itemized cents (all 0 → equally), never to the remainder or to lines
+   of other sources. For an **unmatched** `s` (no line of that source on `r`) the payment is not set
+   aside: it stays in the untagged part (step 5) and is split like any other payment.
+5. **Untagged part:** `UP_r = P_r − Σ_matched TP(r,s)` and `UO_r = O_r − Σ_matched TO(r,s)`, split over
+   **all** weights of step 3 (links and remainder). Tagged shares are per-payment cents and `P_r` /
+   `O_r` are the reconciled figures (step 2), so the reconciliation difference and any sub-cent rounding
+   land in the untagged part, never in a tagged share. The Not yet split remainder takes part only in
+   the untagged split.
+6. **Split** every part (`TP`, `TO`, `UP`, `UO`) with `largestRemainderSplit` (cents, ties by key
+   ascending) on its absolute value, then re-apply the sign. Any part may be negative (refunds; `UO_r` by
+   a cent when step 2 reconciles a record down onto pending tagged payments). The "Not yet split" key is
+   a constant that cannot collide with a line id.
 
 Invariant: Σ line shares + the Not yet split share = `money.paid` (and `money.stillToPay`), in cents.
 **Not yet paid** per row = its expected cost − its Paid, per scenario; it can be below 0 when a record's
@@ -247,12 +268,32 @@ and is then shown as is. The source filter of the breakdown does not change the 
 excluded lines' shares. Rows group lines (area › item › line, item type, cost category, funding source),
 and the record remainders with their shares form one **Not yet split** row in every view.
 
+Per record, Σ tagged shares + the untagged part = `P_r` (and `O_r`), so the invariant above holds
+unchanged. Canonical fixture (the Rail A/B one): a paid record of 1,000.00, line A 600.00 (source A),
+line B 400.00 (source B), a paid progress payment of 150.00 tagged A. `TP(r,A)` = 150.00 → line A;
+`UP` = 850.00 → 510.00 / 340.00; line A 660.00, line B 340.00, the same as Rail A + Rail B.
+
 Breakdown rows are **parts** of the project figures, not figure answers: they carry no `data-figure`
 marker (Architecture › Figure consistency); the server consistency test asserts their sums instead. The
-breakdown's **By funding source** rows are the lines a source funds (Expected cost = Allocated). Their
-Paid / Still to pay are those lines' attributed payments, which is a different question from the
-per-source Paid above (paid **from** a source: tagged progress payments count to the tagged source, own
-funds also takes unassigned lines and remainders).
+breakdown's **By funding source** rows are the lines a source funds (Expected cost = Allocated); their
+Paid / Still to pay are those lines' attributed payments, tagged progress payments included (step 4).
+What still differs from the per-source figures of the funding-source pages (Rail A + Rail B, whose Paid
+and Submitted together are the breakdown's Paid):
+
+- **Own funds.** The pages give own funds the lines with no source, the lines assigned to it, every
+  record remainder above 0 and the payments tagged to it. The breakdown keeps lines with no source in
+  the **Unassigned** row and remainders ≥ 1.00 in **Not yet split**; a remainder below 1.00 has no
+  weight, so its payments go to the record's lines. The pages' own funds ≈ the breakdown's own-funds
+  row + Unassigned + Not yet split.
+- **Unmatched tagged payments.** Rail B counts a tagged payment to its source even when the record has
+  no line of that source; the breakdown spreads it with the untagged part (step 4), since a source row
+  only holds lines.
+- **Over-itemized records.** Rail A gives each line `itemized × fraction`, which can add up to more than
+  the record; the breakdown splits only what the record holds.
+- **Rounding.** The pages sum floats; the breakdown splits cents with largest remainder.
+
+With cent-exact amounts, every tagged payment matched, no remainder below 1.00, no over-itemized record
+and no line without a source, a source row's Paid equals that source's Paid + Submitted on its page.
 
 ### 6. No schema change (Q3)
 
@@ -333,3 +374,4 @@ several areas (O6). Their UI answers are in the plan §7.6.
 | 2026-10-22 | §5 (Ready to submit), §7 | #2232 (story 3.5): Ready to submit had a second definition. `GET /api/invoices` `summary.claimable`, shown as the Invoices "Ready to submit" card, counted every pending or paid invoice's residual except discretionary deposits, not the draw-down set over loan and credit-line sources. Money › Overview also still showed the former name of Left to spend ("Remaining Budget", two client-computed values over all sources, any status). §7 named Financing and an Invoices footer, which are not built yet. | `getReadyToSubmit(db)` in `moneyService.ts` is the one computation for `money.readyToSubmit`, `sources[].readyToSubmit` and `summary.claimable`. Money › Overview shows one interim Left to spend row from the money service. §7 records what 3.5 built and which surfaces are registered as pending for 4.5, 4.6, 4.10 and 4.12. |
 | 2026-10-25 | §1 | §1 said the legacy breakdown and the legacy overview cost fields stay "until their last consumer moves", with no record of when; both still put a ±5 % spread on offer-linked lines (`quote` margin) that the engine dropped in #2228. | #2237 (story 4.5) moves Money › Overview, their last consumer. `budgetBreakdownService.ts` is deleted, `GET /api/budget/breakdown` is rebuilt on the money service (`moneyBreakdown.ts`, API Contract › EPIC-21 contract 25), and `overview` keeps only `subsidySummary`. |
 | 2026-10-25 | §5 (per area, no Paid) | §5 said Paid "cannot be attributed to an area (an invoice can span several)". The breakdown's payment basis (All · Paid · Not yet paid) and its Paid / Still to pay columns need a Paid per row that adds up to `money.paid`. The legacy breakdown had attributed Paid per line (`itemized × paid fraction`), but with float sums that did not reconcile with the project figure. | Amended: each record's Paid and Still to pay are split over its links by itemized amount, with its not-yet-split remainder as one more weight (largest remainder in cents, reconciled to `computePayments`), so every view adds up exactly. Rows are parts, not `data-figure` surfaces. By funding source rows are the lines a source funds, which is not the per-source Paid of the funding-source pages. |
+| 2026-10-25 | §5 (per-line Paid, tagged progress payments) | #2237 phase 0 spread a tagged progress payment over all lines of its record, while the funding-source pages (Rail B) count it to the tagged source; escalated as a principle-5 question. | Owner chose to align with tagged payments. Steps 4–6: a tagged payment goes to the record's lines of its source (by itemized cents); with no such line it stays in the untagged split; reconciliation and rounding land in the untagged part. The remaining differences from the funding-source pages (own funds, unmatched tags, over-itemizing, rounding) are listed. Totals unchanged. Mirrored in API Contract › EPIC-21 contract 25 rule 6. |
