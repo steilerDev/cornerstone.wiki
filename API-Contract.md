@@ -14202,14 +14202,19 @@ the client may re-sort translated names. The response no longer carries `money: 
    recomputed, capped and spread over the surviving lines, as before. Linked lines (offers included) are
    **face value in every scenario** (ADR-039 §2; the ±5 % offer spread is gone, #2237 AC9).
 2. **Paid and Still to pay per line** follow ADR-039 §5 › Paid and Still to pay per cost line. They come
-   from the **unfiltered** attribution; a filter only drops the excluded lines' shares.
+   from the **unfiltered** attribution, so a line's own Paid and Still to pay never depend on the
+   filter; a filter only drops the excluded lines' shares from every row and from `total`.
 3. **Not yet split** has cost = the engine's `notYetSplit.amountCents` in all three scenarios
    (unaffected by the filter), grants 0, and the records' unsplit payment shares. It is `null` when cost,
-   Paid and Still to pay are all 0.
+   Paid and Still to pay are all 0. It is not tied to a funding source, so it stays even when every
+   source is deselected (then `total` = `notYetSplit`; the client keeps at least one source selected).
 4. **Every view partitions the lines.** A line has exactly one area (or No area), one type, one category
    (or none) and one source (or Unassigned): a cost line cannot be split across funding sources
    (`budget_source_id` is a single column). So for every view and every field, Σ top-level rows +
-   `notYetSplit` = `total`. Unfiltered, `total` equals `money` of `GET /api/budget/overview`
+   `notYetSplit` = `total`, filtered or not: with a filter, `total` (cost, grants, Paid, Still to pay)
+   covers only the surviving lines plus Not yet split and is **not** the project figure — the Money
+   headline and facts (Left to spend, Paid, Still to pay) come from the overview and are never
+   filtered. Unfiltered, `total` equals `money` of `GET /api/budget/overview`
    (`expectedCost`, `expectedGrants`, `afterGrants`, `notYetPaid` in all scenarios, `paid`,
    `stillToPay`). `byType` and the area rows (cost, grants) equal `money.byType` / `money.byArea`, and a
    source row's `expectedCost.expected` equals that source's `money.sources[].allocated`.
@@ -14423,3 +14428,4 @@ in place.
 | 2026-10-25 | Budget Overview Response Shape, Budget Breakdown Response Shape (banners); new EPIC-21 contract 25 and table row | #2237 (P4.5) design. The legacy breakdown (`budgetBreakdownService.ts`) and the legacy overview cost fields still applied a ±5 % spread to offer-linked lines (`quote` margin), while the money engine and the task and purchase pages show them at face value (ADR-039 §2). The breakdown also had no per-line Paid that adds up to the project's Paid, which the new payment basis needs. | Decision, not drift: contract 25 replaces the breakdown shape with money-service views (By area, type, cost category, funding source; Not yet split; total) and trims `overview` to `subsidySummary`. Per-line Paid and Still to pay follow the ADR-039 §5 amendment. The two legacy sections carry a "Replaced by contract 25" banner until #2237 merges and are then reduced or removed in the same PR. |
 | 2026-10-25 | EPIC-21 contract 25 (rules 6–8) | #2237 phase 0 left By funding source Paid spreading a tagged progress payment over all lines of its record, unlike the funding-source pages (Rail B). The routes had no response schema decision on record, and a repeated `deselectedSources` reached `.split` as an array (500). | Owner decision: tagged payments go to the record's lines of the tagged source (ADR-039 §5 steps 4–6); rule 6 states the split, the unmatched case and the remaining differences. Rule 7: `loadDepositRows` selects the tag. New rule 8: no response schemas (shape pinned by shared types and route tests); a querystring schema for `deselectedSources`. |
 | 2026-10-25 | Budget Overview Response Shape and Endpoint, Budget Breakdown Response Shape and Endpoint (trimmed); EPIC-21 contract 25 (Implemented, errors), status banner and table row; contract 2 (HTTP surface bullets, example, rules rows 10 and 11) | #2237 (P4.5) implemented. The legacy sections still documented the fourteen overview cost fields and the old area-tree breakdown, which the code no longer returns; contract 2 still said the breakdown returns `breakdown.money` and that `overview` keeps its legacy fields; contract 25 listed no `400` although rule 8 declares one. | Code is the source: the overview sections now describe `{ overview: { subsidySummary }, money }` only (grant notes kept); the breakdown sections point to contract 25, the one shape; contract 25 is marked Implemented with `400 VALIDATION_ERROR` in its errors; contract 2 says `BreakdownMoney` is Home's per-item read and no longer part of the breakdown response. |
+| 2026-10-25 | EPIC-21 contract 25 (rules 2–4) | #2237 server QA: with `deselectedSources`, `total.paid` / `total.stillToPay` follow the visible rows and differ from the project Paid; the text and a code comment ("never depend on the filter") read as contradicting that. | Intended. Rule 2: per-line attribution is filter-independent, `total` drops the excluded shares. Rule 3: Not yet split stays when every source is deselected. Rule 4: Σ rows + Not yet split = `total` filtered or not; a filtered `total` is not the project figure; headline and facts are never filtered. |
