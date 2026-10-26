@@ -1642,7 +1642,7 @@ One shared template for the five object lists: Tasks, Purchases, Invoices (offer
 list), Milestones and Companies (visual spec: Style Guide › Object list). #2234 builds it, proves it at
 component level and adopts two of its parts (`ObjectListFiltersPanel` in the Site diary, the
 `ReferenceList` search on Settings › Project setup). The list pages adopt the template in their own
-stories (Invoices P4.6 #2238, Tasks P5.1 #2245, Purchases / Companies / Milestones P5.2 #2246); each
+stories (Invoices P4.6 #2238, adopted, Tasks P5.1 #2245, Purchases / Companies / Milestones P5.2 #2246); each
 retires `DataTable` on its page, drops `page` / `pageSize` from its route's `carries` (`routeMap.ts` and
 `routemap.json` together) and asserts the browser-level behaviour. Site diary, Areas, Photos and
 Financing keep their own grammar.
@@ -1740,7 +1740,11 @@ Financing keep their own grammar.
 - **Columns.** ⋯ › Columns… (table layout only) opens a `Modal` with `ColumnSettingsList` (show/hide,
   reorder, reset; PLT-115), persisted per user by `useColumnPreferences(listKey, columns)` under
   `table.${listKey}.columns`, the key the page's `DataTable` used, so saved preferences carry over.
-  Title, status, command and ⋯ are not columns.
+  Title, status, command and ⋯ are not columns. **New-key rule (#2238):** a column missing from a stored
+  `order` was added after the user saved, so it follows its `defaultVisible` and is appended to the
+  order (in `columns` order); a key present in the order but absent from `visible` stays hidden. The
+  legacy plain-array value has no order, so it cannot tell a new key from a hidden one and is read as
+  before. `hiddenColumnKeys` (below) removes columns from one view without touching their preferences.
 - **Print** (PLT-016): the table surface at any width, all groups and child rows expanded; toolbar, note
   row, checkboxes, command and ⋯ cells, selection bar, footer and status region hidden.
 - **Pattern baseline: no DataTable imports.** The analyzer follows `import type` too, and the closure of
@@ -1766,6 +1770,41 @@ Financing keep their own grammar.
   `btnSecondary` too, while hosts without it keep the sheet's `btnText` Clear). `activeCount` is optional (default 0), and
   `labels.buttonActive` is optional; a host passes it only together with an `activeCount`, since it names
   the button only while the count is above 0 (the Money breakdown passes neither).
+- **Template extensions (#2238, additive; hosts that omit them are unchanged):**
+  - `chips.allLabel`: the label of the template's All chip (default `objectList.chips.all`), so a host
+    can add its count ("All (n)");
+  - `aboveList`: a host node between the toolbar and the results (Invoices' Offers summary);
+  - `note`: host text in the toolbar's note row (Invoices: "Showing only: …" for active Show only
+    flags), rendered after the template's own note;
+  - `hiddenColumnKeys`: column keys not shown on the current view: neither rendered nor listed in
+    Columns…, and their stored preferences are kept (reorder indexes resolve against the dialog's
+    list). Invoices hides the offer columns (Offered, Paid, Remaining on offer, Progress payments) except on the Offers
+    chip;
+  - `ObjectListFilterDef.fieldset` (`{ id, legend }`): consecutive defs with the same id render in one
+    `<fieldset>` with that legend, each control carrying its own visible label (Invoices' Show only
+    checkboxes);
+  - `expandable.renderChildTitle` / `renderChildStatus` / `renderChildCommand`: optional table-surface
+    cells of a child row (a progress payment's ordinal title, status chip and Mark paid), empty when
+    omitted; ⋯ stays empty.
+- **`StatusMenu` `nameSuffix` (#2238):** for the `action` and `button` appearances, screen-reader-only
+  context after the visible label (", ‹title›, ‹company›"), so a row's "Mark paid" has a unique
+  accessible name that still starts with the visible text (WCAG 2.5.3); `chip` ignores it. Tests match
+  the name with `^Mark paid`, never exactly.
+- **Invoices (#2238, first adopter).** `pages/InvoicesPage/` (`InvoicesPage`, `useInvoicesList`,
+  `useInvoiceRows`, `InvoiceListFilters`, `InvoiceMarkPaid`, `useInvoiceCreate` extracted from the old
+  page, `invoicesListUrl.ts`) over `GET /api/invoices`:
+  - chips To pay · Offers · Paid · Submitted · All with counts from `chipCounts`; the chip value is the
+    stored status (`pending`, `quotation`, `paid`, `claimed`; To pay sends `openOnly=true`);
+  - Filters panel: Company, Invoice date, Due date, Amount (range params `date`, `dueDate` as
+    `from:…,to:…`, `amount` as `min:…,max:…`), and Show only (`notYetSplit`, `withoutDocument`,
+    `refundsDue`, `due`, each written as `1` only when on); the server applies every filter, so totals,
+    counts and batches agree;
+  - Group by None / Status / Company (client); Sort Due date, Date, Amount, Company, Invoice number; the
+    To pay chip on the default sort sends no `sortBy` (earliest open due first);
+  - progress payments are child rows on every chip; row Mark paid and bulk Mark paid (invoices only)
+    with Undo; after a change the touched rows are re-read with `ids` (at most 100, else `refresh()`);
+  - footer and Offers summary as Figure consistency › Invoices surface; `DataTable` and the paging footer
+    are gone from the page.
 - **`ReferenceList` search** (AC9; Settings › Project setup › cost categories, purchase categories, photo
   orientations): a search field appears from **8 rows** (`REFERENCE_LIST_SEARCH_MIN_ROWS`, and stays
   while a query is typed) and matches name and description through `foldSearchText`. It is local state,
@@ -1782,7 +1821,7 @@ Financing keep their own grammar.
   | --- | --- | --- | --- | --- | --- |
   | Tasks | Time window: Late, This week, Next 2 weeks, Later, Done; `server: true`, never disabled | None, Status, Area, Company | Done (only while another group has rows) | Not started · In progress · Done | none |
   | Purchases | Status | None, Area, Company | Delivered (only while another group has rows) | Planned · Ordered · Delivery scheduled · Delivered | none |
-  | Invoices | None | Status, Company | — | To pay · Offers · Paid · Submitted, plus All | To pay (oldest first, overdue first, as MNY-055) |
+  | Invoices (built, #2238) | None | Status, Company | — | To pay · Offers · Paid · Submitted, plus All; URL values are the stored statuses `pending` · `quotation` · `paid` · `claimed` (`all`) | To pay (earliest open due first, overdue first, as MNY-055); Sort: Due date, Date, Amount, Company, Invoice number (no status sort: Group by Status) |
   | Milestones | None | Status | — | Upcoming · Reached | none |
   | Companies | None (flat A–Z) | Trade | — | trade chips (no status) | none |
 
@@ -2182,7 +2221,7 @@ options).
   null`, so folding and "Waits for" are one rule.
 - **Money** comes only from the money service: the Pulse tiles show `MoneySummary.leftToSpend`,
   `stillToPay` and `stillToPayCount` verbatim (Money service rule above). Still to pay equals the Invoices
-  "Open payable" card by construction.
+  To pay footer (the sum; #2238) by construction.
 - **Progress** counts are `listWorkItems` `pagination.totalItems` for no status / `completed` /
   `in_progress` — the Tasks list's own query.
 - **Links** of rows and week items are route ids from `attentionLinkOf`; the client calls `routeUrl()`.
@@ -2193,7 +2232,9 @@ options).
 | --- | --- | --- |
 | Reschedule (N1, N2 action) | `` `${routeUrl('workItem', { id })}#constraints` `` — the task page's Constraints section, focused by `useSectionHashFocus(TASK_SECTION_ANCHORS)` (`pages/WorkItemDetailPage/taskAnchors.ts`) | story 5.2 (task Timing tab) |
 | Left to spend with no verdict ("needs setup") | `routeUrl('budgetSources')` | story 4.10 (route `financing`) |
-| Still to pay | `routeUrl('invoices', undefined, { openOnly: 'true' })` (open items, oldest due first; `openOnly` is in the route's `carries`) | story 4.6 ("To pay" chip; the planned query map `?openOnly=true` → `?status=pending`) |
+
+The Still to pay tile links to `routeUrl('invoices')`, whose default chip is To pay (#2238; the interim
+`?openOnly=true` link is gone, and the page serves old `?openOnly=true` URLs with one replace).
 
 **Shared components introduced or extended** (Component Reuse Policy in CLAUDE.md):
 
@@ -2229,12 +2270,13 @@ screen (ADR-039 §7). Story 3.5 tests this at two levels and leaves a contract t
   the element whose text is **only** the formatted figure (for `holds-up`: the "Holds up n tasks"
   sentence, whose first number is the count). Nothing else uses the attribute. `StatTile` takes it as
   `figureKind`, and so does `MoneyFigure`. Today: Home Pulse, Money › Overview (the `MoneyFigure` headline,
-  Left to spend; the Paid and Still to pay facts of its `SummaryStrip`; #2237), Invoices summary
-  (Still to pay, Ready to submit), the company page (both Outstanding Balance amounts), the attention
+  Left to spend; the Paid and Still to pay facts of its `SummaryStrip`; #2237), Money › Invoices (the
+  To pay footer's Still to pay, marked only on the unfiltered To pay chip; #2238), the company page (both Outstanding Balance amounts), the attention
   rows (`AttentionRowView`) and the Schedule / Calendar tooltips (`GanttTooltip`).
 - **Server level.** `server/src/services/moneyService.fixture.test.ts` (`describeConsistency`) runs the
   money service and every money consumer on the synthetic fixture (Home Pulse, Invoices summary
-  including `claimable`, attention N8 rows, company balances, the bank report);
+  including `claimable`, the Invoices `listTotals` and per-row `paid` / `notYetSplit` (#2238), attention
+  N8 rows, company balances, the bank report);
   `server/src/routes/figures.consistency.test.ts` asserts `GET /api/timeline` `holdsUp` equals the
   attention rows' `holdsUp` for the same subject.
 - **Rendered level.** The registry `e2e/fixtures/figureSurfaces.ts` lists every surface:
@@ -2252,7 +2294,7 @@ screen (ADR-039 §7). Story 3.5 tests this at two levels and leaves a contract t
   `data-figure`; `CostBreakdownTable` is not in the guard list. The server tests check that every view
   adds up to the facts (API Contract › contract 25 rule 4).
 - **Contract for later stories (AC3).** A story that adds or rebuilds a figure surface (Money › Overview
-  4.5, done in #2237; Invoices 4.6, Financing 4.10, company page 4.12, task page 5.2, Reschedule preview 5.3, or any new
+  4.5, done in #2237; Invoices 4.6, done in #2238; Financing 4.10, company page 4.12, task page 5.2, Reschedule preview 5.3, or any new
   one) marks it, moves its `PENDING_SURFACES` entry into the registry (or adds one), adds its file to the
   guard list and keeps the consistency spec green, in the same PR. A new endpoint returning such a figure
   adds an assertion to the matching server consistency block. The rule is in CLAUDE.md (UX Restructure
@@ -2261,6 +2303,16 @@ screen (ADR-039 §7). Story 3.5 tests this at two levels and leaves a contract t
   `money.leftToSpend` in its `MoneyFigure` headline with Home's rule (en dash and "No figure yet" for a
   null verdict, else the figure and the `budgetVerdict` chip). The breakdown settings never change it; it
   reads "Whole project" while a breakdown setting is active.
+- **Invoices surface (#2238).** The Invoices stat cards are retired (D-30). The registered surface is
+  the **To pay footer**: on the To pay chip the list's `summary` row shows `listTotals.openPayable`
+  (`GET /api/invoices`, the matching rows on every page, built with `computeOpenAmounts`). With no search
+  and no filter it reads "Still to pay", carries `data-figure="still-to-pay"` and equals
+  `money.stillToPay` by construction; with a search or a filter it reads "Still to pay in this list" and
+  carries **no** marker (a part of the figure). The footer shows the sum only, no count. The
+  Offers summary (Offers chip, `SummaryStrip` over `listTotals.offers` = the money
+  service's offer figures over the matching rows) is a part too and carries no marker. **Ready to submit
+  is shown nowhere in the UI until Money › Financing (4.10)** builds it; the API keeps
+  `summary.claimable`, and Home's ready-to-submit attention rows (N8) are unchanged.
 
 ### Money › Overview (#2237)
 
@@ -2268,7 +2320,7 @@ Money › Overview (`/budget/overview`, route id `budgetOverview`, `client/src/p
 h1 "Money") answers "Will the money last?". Its order: the **headline** (`MoneyFigure`: Left to spend,
 verdict, range worst … best, "How is this calculated?" with the capped grants), the **facts**
 (`SummaryStrip columns={5}`: Funding total, Expected cost and Expected grants as `static` facts, Paid →
-Invoices, Still to pay → Invoices `?openOnly=true`), the **funding rows** (`FundingSection`: "Allocated x
+Invoices, Still to pay → Invoices, both `routeUrl('invoices')` whose default chip is To pay; #2238), the **funding rows** (`FundingSection`: "Allocated x
 of y" with a bar per source, over-allocation only) and the **breakdown** (`CostBreakdownTable`). The page ⋯
 holds Print (expands every breakdown row, `usePrintExpansion`, with a one-line settings summary) and
 "Budget overview for the bank" → `routeUrl('bankReport', undefined, { type: 'budget-overview' })`; the
@@ -2648,3 +2700,4 @@ in place.
 | 2026-10-25 | Money service (Two modules, One engine call, new Paid and Still to pay per cost line, Legacy fields removed); Figure consistency (marker list, Parts are not figures, Money headline); Home › Interim targets; new Money › Overview section; Detail template › `SummaryStrip`; Object list › `ObjectListFiltersPanel` | #2237 (P4.5) implemented. The page still described the legacy overview and breakdown fields as kept until 4.5, the interim Left to spend row of `CostBreakdownTable` as the Money figure surface, and Home's "Left to spend with a verdict" interim link; no section described the Money page, `MoneyFigure`, the `static` fact kind, `columns` or the new Filters panel props. | Code is the source: legacy fields and `budgetBreakdownService.ts` are recorded as removed; `moneyBreakdown.ts` and per-line payment attribution are in Money service; the headline and its Paid / Still to pay facts are the registered Money surface and breakdown rows carry no `data-figure`; the Home interim row is deleted (the link target is now the built headline); the Money › Overview section documents the page, its URL settings and the shared-component extensions. |
 | 2026-10-25 | Object list › `ObjectListFiltersPanel` | PR #2335 round-2 review: round 1 changed the wide panel footer's Clear from `btnText` to `btnSecondary`, but the bullet still said the footer matches the sheet, whose Clear stays `btnText`. | Bullet names the classes: the panel footer's Clear and Done are both `btnSecondary`; the sheet keeps Clear as `btnText`. Source of truth: `client/src/components/ObjectList/ObjectListFiltersPanel.tsx`. |
 | 2026-10-25 | Object list › `ObjectListFiltersPanel` | PR #2335 round-2 UX review: the sheet's Clear (`${p}-sheet-clear`) also becomes `btnSecondary`, but only for hosts that pass `panelFooter` (the Money funding-source filter); the bullet said the sheet keeps Clear as `btnText` for every host. | Bullet now states the rule: with `panelFooter`, Clear is `btnSecondary` in both the panel footer and the sheet; hosts without it (ObjectList, Site diary) keep the sheet's `btnText` Clear. Source of truth: `client/src/components/ObjectList/ObjectListFiltersPanel.tsx`. |
+| 2026-10-26 | Object list (intro, Columns new-key rule, new Template extensions, `StatusMenu` `nameSuffix` and Invoices bullets, per-list Invoices row); Figure consistency (marker list, server level, AC3 list, new Invoices surface bullet); Home (Money bullet, Interim targets: Still to pay row removed); Money › Overview (facts links) | #2238 (P4.6) implemented. The page still named the Invoices summary cards (Still to pay, Ready to submit) as a registered figure surface, Home's and Money's Still to pay links as the interim `?openOnly=true`, and Still to pay as equal to the Invoices "Open payable" card; the Object list section had no host above-list slot, note slot, per-view hidden columns, filter fieldsets, child status cells, All-chip label or rule for columns added after a saved layout, and `StatusMenu` had no accessible-name suffix. | Code is the source: the stat cards are retired (D-30) and the To pay footer is the Invoices surface (marked only on the unfiltered To pay chip; narrowed totals and the Offers summary are parts); Ready to submit is shown nowhere in the UI until 4.10; both links are `routeUrl('invoices')` and the page serves old `?openOnly=true` URLs with one replace; template extensions, the `useColumnPreferences` new-key rule (new keys follow `defaultVisible`) and `nameSuffix` documented; Invoices is the first adopter. Source of truth: `client/src/components/ObjectList/`, `client/src/hooks/useColumnPreferences.ts`, `client/src/components/StatusMenu/StatusMenu.tsx`, `client/src/pages/InvoicesPage/`. |
