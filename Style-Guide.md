@@ -2103,5 +2103,5 @@ Dated 2026-10-22. Where the implementation differs from the visual spec (comment
 
 ---
 
-_Last updated: Object list (#2234)
+_Last updated: Object list selection bar (#2238)_
 _Managed by the `ux-designer` agent_
