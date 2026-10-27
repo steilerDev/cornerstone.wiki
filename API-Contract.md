@@ -3986,7 +3986,7 @@ Returns all invoices for a vendor, sorted by `date` descending (newest first).
 
 #### `POST /api/vendors/:vendorId/invoices`
 
-Creates a new invoice for a vendor. The `createdBy` is automatically set to the authenticated user. Budget line linking is done separately via the `POST /api/invoices/:invoiceId/budget-lines` endpoint (EPIC-15).
+Creates a new invoice for a vendor. The `createdBy` is automatically set to the authenticated user. Optionally, in the same transaction, it creates one cost line for the full amount on a task or purchase (`costLine`) and links a Paperless document (`paperlessDocumentId`) (#2241). Further budget line linking is done via the `POST /api/invoices/:invoiceId/budget-lines` endpoint (EPIC-15).
 
 **Auth required**: Yes
 
@@ -4017,6 +4017,15 @@ Creates a new invoice for a vendor. The `createdBy` is automatically set to the 
 | `dueDate`       | string | No       | ISO 8601 calendar date (YYYY-MM-DD); impossible dates such as `2026-02-31` are rejected with `VALIDATION_ERROR`. Must be >= `date` if provided. |
 | `status`        | string | No       | One of: `pending`, `paid`, `claimed`, `quotation`. Default: `pending`                                                                           |
 | `notes`         | string | No       | Max 10000 characters                                                                                                                            |
+| `costLine`      | object | No       | `{ targetType: 'work_item' \| 'household_item', targetId: string }` (`targetId` min length 1). No other keys.                                  |
+| `paperlessDocumentId` | integer | No | >= 1. Links that Paperless-ngx document to the new invoice.                                                                                  |
+
+**Atomic cost line and document link (#2241):** the invoice, the cost line and the document link are written in one database transaction; if any step fails nothing is created.
+
+- `costLine` creates one new budget line on the task (`work_item`) or purchase (`household_item`): `plannedAmount` = invoice `amount`, `includesVat: true`, `confidence` `quote` for status `quotation` else `invoice`, `vendorId` = the path vendor, `budgetSourceId` = the discretionary source or `null` when none exists, no description. It is never matched to an existing line. The line is linked to the invoice with `itemizedAmount` = `amount`, so `remainingAmount` is `0` in the response.
+- `paperlessDocumentId` creates the document link with attachment type `quotation` for status `quotation`, else `invoice`.
+- The `invoice_created` diary event fires once, after the commit.
+- Unknown body properties are stripped, not rejected (`additionalProperties: false` under Fastify's `removeAdditional`).
 
 **Response** (201 Created):
 
@@ -4049,9 +4058,9 @@ Creates a new invoice for a vendor. The `createdBy` is automatically set to the 
 
 | HTTP Status | Error Code         | When                                                                                     |
 | ----------- | ------------------ | ---------------------------------------------------------------------------------------- |
-| 400         | `VALIDATION_ERROR` | Missing amount or date, amount <= 0, invalid date format, dueDate < date, invalid status |
+| 400         | `VALIDATION_ERROR` | Missing amount or date, amount <= 0, invalid date format, dueDate < date, invalid status, bad `costLine` or `paperlessDocumentId` |
 | 401         | `UNAUTHORIZED`     | No valid session                                                                         |
-| 404         | `NOT_FOUND`        | Vendor ID does not exist                                                                 |
+| 404         | `NOT_FOUND`        | Vendor ID does not exist, or the task or purchase in `costLine` does not exist (nothing is created) |
 
 ---
 
@@ -14554,3 +14563,4 @@ in place.
 | 2026-10-26 | Invoice Response Shape › Notes on `deposits` and `finalPaymentAmount` | PR #2339 architect review (#2238). The note said `deposits` is always an empty array on `GET /api/vendors/:vendorId/invoices`, but `listInvoices` maps every row through `toInvoice`, which loads the deposits, so the vendor list has always returned them; it also implied `deposits` could be unpopulated somewhere. | Code is the source: `deposits` is populated on every endpoint that returns an invoice (detail, the vendor list, and `GET /api/invoices` on every chip since #2238). No contract or code change. |
 | 2026-10-27 | `GET /api/invoices/:invoiceId` | #2239 (P4.7): the detail carried none of the per-record money figures that list rows have. | The detail now carries `openAmount`, `paid`, `remainingOnOffer` and `notYetSplit` (one helper with the list). |
 | 2026-10-27 | `GET /api/invoices` shared types (`InvoiceListRow`), row field `openAmount`; Invoice Response Shape (`openAmount?`) | #2239 PR review. `InvoiceListRow` was documented as `extends Invoice`, and `openAmount` as computed over all invoices and absent on detail responses. | Types now `InvoiceRecordMoney` / `InvoiceDetail` / `InvoiceListRow = InvoiceDetail`; `openAmount` is computed per record by `toRecordMoney` (sums unchanged) and is present on the detail. |
+| 2026-10-27 | `POST /api/vendors/:vendorId/invoices` | #2241 (P4.9). The endpoint created only the invoice; the New invoice dialog needs the cost line and the document link too, and two client calls would leave an invoice without its line on failure. | Contract change (decision): optional `costLine` and `paperlessDocumentId`, written with the invoice in one transaction (404 on an unknown target creates nothing). Shared type `CreateVendorInvoiceRequest`; `CreateInvoiceRequest` unchanged (the from-paperless endpoint embeds it). Source: `server/src/services/invoiceService.ts`, `server/src/routes/invoices.ts`. |
