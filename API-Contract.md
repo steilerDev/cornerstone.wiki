@@ -4022,7 +4022,7 @@ Creates a new invoice for a vendor. The `createdBy` is automatically set to the 
 
 **Atomic cost line and document link (#2241):** the invoice, the cost line and the document link are written in one database transaction; if any step fails nothing is created.
 
-- `costLine` creates one new budget line on the task (`work_item`) or purchase (`household_item`): `plannedAmount` = invoice `amount`, `includesVat: true`, `confidence` `quote` for status `quotation` else `invoice`, `vendorId` = the path vendor, `budgetSourceId` = the discretionary source or `null` when none exists, no description. It is never matched to an existing line. The line is linked to the invoice with `itemizedAmount` = `amount`, so `remainingAmount` is `0` in the response.
+- `costLine` creates one new budget line on the task (`work_item`) or purchase (`household_item`): `plannedAmount` = invoice `amount`, `includesVat: true`, `confidence` `quote` for status `quotation` else `invoice`, `vendorId` = the path vendor, `budgetSourceId` = the discretionary funding source (seeded by migration 0021, cannot be deleted, so it always exists), no description. It is never matched to an existing line. The line is linked to the invoice with `itemizedAmount` = `amount`, so `remainingAmount` is `0` in the response.
 - `paperlessDocumentId` creates the document link with attachment type `quotation` for status `quotation`, else `invoice`.
 - The `invoice_created` diary event fires once, after the commit.
 - Unknown body properties are stripped, not rejected (`additionalProperties: false` under Fastify's `removeAdditional`).
