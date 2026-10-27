@@ -1144,7 +1144,12 @@ links, reloads, the legacy redirects and the E2E entry points keep working.
   `FormError` banner through `translateApiError`. **Create from a picker**: a custom field's render
   context has `createChild({ schema, prefill, onCreated })`, which pushes a child step into the same
   dialog ("‹ Back to ‹parent›" in `headerStart`); the child's Save sets the parent field's value and pops
-  the step.
+  the step. **Extensions (#2241)**: a field's `hint` may be a function of the step's values (resolved per
+  render); a custom render context carries `setValues(values, announcement?)`, which merges several values in
+  one update (clears resolved errors, opens "More details" when a hidden field gets a value) and puts the
+  announcement in the form's one `role="status"` region; `number` fields take `step` and `inputMode`;
+  `mapError(code, values, details?)` receives the API error's `details`. The `gate` field stays unused (a
+  schema omits the field instead).
 - **`CreateMenu`** (`client/src/components/CreateMenu/`): the New menu. From 1024 px the top bar's
   "New ▾" (`CreateMenu`, an `OverflowMenu` with link rows); below 1024 px the ＋ slot opens `CreateSheet`
   (a `Sheet`, rows are `NavAnchor`s; from #2222 a "Log now" group sits above the rows, see **Log now
@@ -1201,16 +1206,16 @@ links, reloads, the legacy redirects and the E2E entry points keep working.
   it never makes the form dirty. Wired today: the company page provides `companyId`, the Schedule's
   Calendar view provides the visible date (today when shown, else the first day of the displayed month or
   week); the Gantt view provides no date; area pages arrive with story 1.11.
-- **Interim `?create=1` surfaces (`useCreateQuery`)**: until their ObjectForm schemas exist (Invoices
-  and Offers P4.9, Funding sources and Grants the Financing page), the New menu opens the
+- **Interim `?create=1` surfaces (`useCreateQuery`)**: until their ObjectForm schemas exist (Funding sources and Grants, the Financing page), the New menu opens the
   existing create UI on its list page. `useCreateQuery({ ready?, prefillKeys?, onOpen })`
   (`client/src/hooks/useCreateQuery.ts`) calls `onOpen({ kind, prefill })` once per `?create=1`
   occurrence, **on every URL change** (not only on mount, so New › Invoice works while already on
   Invoices) and only when `ready`, then removes `create`, `kind` and the declared pre-fill keys with
   `replace` (other parameters kept; no write when the URL is already clean). Pages using
   `useTableState` reserve those keys with the module-level constant `createReservedParams(prefillKeys)`.
-  Invoices: the create modal or the Paperless picker (unchanged gating), `kind=offer` presets status
-  `quotation`, `companyId` presets the company. Funding sources and Grants:
+  Invoices and Offers left this list in #2241: `?create=1` opens the New invoice / New offer `ObjectForm`
+  in place through `InvoiceCreateProvider` (`kind=offer` for an offer, pre-fill keys `companyId` and
+  `documentId`; the Paperless-off and AI-off redirects use the same URL). Funding sources and Grants:
   the inline create form, scrolled into view with its first field focused. These open in place, so
   Cancel stays on that list. Companies left this list in #2213: `?create=1` on `/companies` (old links)
   is replaced (`replace`) by `/companies/new`, which opens in deep-link mode over the list.
@@ -1224,6 +1229,18 @@ links, reloads, the legacy redirects and the E2E entry points keep working.
   Save or `null` on Cancel; it never navigates. One request at a time (a second resolves `null` at
   once), and a host `Modal` passes `dismissible={!isCreating}` so dialogs never stack under it. It is
   not a screen and adds no route. Without the provider (unit tests) pickers show no create row.
+- **New invoice / New offer (`InvoiceCreateProvider`, #2241)**: pages open the form in place with
+  `useOpenInvoiceForm()` (`client/src/objectForms/`, imports only the context, never `ObjectForm`) and an
+  `InvoiceCreateRequest` (`kind`, optional `company`, `item` (a task or purchase), `documentId`,
+  `originState`, `returnFocusRef`). The provider (rendered once by `App.tsx`, directly inside
+  `CompanyCreateProvider`) renders `ObjectForm` with `useInvoiceFormSchema({ mode: 'create' })`, one request
+  at a time, closed when the pathname changes. After Save it navigates to the new invoice (origin = the page
+  behind, or the request's `originState`) and focuses the page heading; Add another stays in the dialog.
+  The same schema with `mode: 'edit'` is the Edit details form (`InvoiceEditDialog`). An offer has no Status
+  field (sent as `quotation`); an invoice offers To pay, Paid and Submitted. "For task / purchase" and
+  "Start from a document" are sent in the create request, which the server writes in one transaction
+  (invoice, one cost line for the full amount, document link). "Start from a document" is `EntityPicker`
+  `kind="document"`; with the AI reader on, a link goes to the New from document page with `?documentId=`.
 - **Create a tag from a chip or picker (`TagCreateProvider`, #2221, #2236)**: the capture screen's Area and
   Orientation chips (`TagChips`) open "New area" / "New orientation" in place, and `EntityPicker`'s create
   row does the same for `area`, `orientation`, `trade` ("New trade") and `category` ("New purchase
@@ -1973,6 +1990,7 @@ primitives (`SearchPicker`, `OverflowMenu`, the Undo toast); neither is a parall
   | `category`       | `fetchHouseholdItemCategories` once, filtered on the client                                                           | translated name                                   |
   | `task`           | `listWorkItems({ q, pageSize: 15 })`                                                                                  | title, area path, status word                     |
   | `taskOrPurchase` | `GET /api/search?types=work_item,household_item` from 2 characters                                                    | title, "Task" / "Purchase" · area path            |
+  | `document`       | `listPaperlessDocuments` (server); documents already linked are not listed                                            | title, correspondent · date                       |
 
   Trades and categories filter on the client because their built-in rows are shown translated: a server
   `LIKE` cannot match the German name of a built-in trade. Matching folds case and accents
@@ -2709,3 +2727,4 @@ in place.
 | 2026-10-26 | Object list (intro, Columns new-key rule, new Template extensions, `StatusMenu` `nameSuffix` and Invoices bullets, per-list Invoices row); Figure consistency (marker list, server level, AC3 list, new Invoices surface bullet); Home (Money bullet, Interim targets: Still to pay row removed); Money › Overview (facts links) | #2238 (P4.6) implemented. The page still named the Invoices summary cards (Still to pay, Ready to submit) as a registered figure surface, Home's and Money's Still to pay links as the interim `?openOnly=true`, and Still to pay as equal to the Invoices "Open payable" card; the Object list section had no host above-list slot, note slot, per-view hidden columns, filter fieldsets, child status cells, All-chip label or rule for columns added after a saved layout, and `StatusMenu` had no accessible-name suffix. | Code is the source: the stat cards are retired (D-30) and the To pay footer is the Invoices surface (marked only on the unfiltered To pay chip; narrowed totals and the Offers summary are parts); Ready to submit is shown nowhere in the UI until 4.10; both links are `routeUrl('invoices')` and the page serves old `?openOnly=true` URLs with one replace; template extensions, the `useColumnPreferences` new-key rule (new keys follow `defaultVisible`) and `nameSuffix` documented; Invoices is the first adopter. Source of truth: `client/src/components/ObjectList/`, `client/src/hooks/useColumnPreferences.ts`, `client/src/components/StatusMenu/StatusMenu.tsx`, `client/src/pages/InvoicesPage/`. |
 | 2026-10-26 | Object list › Columns (New-key rule) | PR #2339 round 2 (#2238). The bullet applied the new-key rule to any stored `order`; `useColumnPreferences` applies it only when the stored order is non-empty, because with `order: []` every column would count as new and a hidden column would reappear. | Bullet narrowed: the rule needs a non-empty stored `order`; an empty one is read like the legacy plain array (stored `visible` authoritative, default order). Source of truth: `client/src/hooks/useColumnPreferences.ts`. |
 | 2026-10-27 | Shared object page › `ObjectHeader` (primary union) | PR #2341 review (#2240, P4.8). The `kind: 'link'` bullet said an offer's primary is **Convert to invoice** (the page's own link, P4.7). Since #2239 the offer's primary is Add progress payment and Convert is only ever the secondary (`invoiceHeaderActions.ts`); #2240 turned that secondary from a dialog button into a link to the Convert page. | Code is the source. Moved the offer case to the `kind: 'button'` bullet: primary Add progress payment; Convert to final invoice is the secondary `NavAnchor` (`.convertLink`, `btnSecondary`) to `routeUrl('invoiceConvert', { id })` = `/budget/invoices/:id/convert`. Source of truth: `client/src/pages/InvoiceDetailPage/InvoiceDetailPage.tsx`, `invoiceHeaderActions.ts`. |
+| 2026-10-27 | Frontend Conventions › ObjectForm, Interim `?create=1` surfaces, New invoice / New offer (new), Entity picker kinds | #2241 (P4.9). Invoices and Offers were listed as an interim `?create=1` surface opening a hand-built create modal or the Paperless picker modal; the ObjectForm bullet had no multi-value update, function hints or `mapError` details; the entity picker had no document kind. | Decision delivered, not drift. Invoices and Offers open the ObjectForm through `InvoiceCreateProvider` (`useOpenInvoiceForm`); ObjectForm gains function hints, `setValues`, `step`/`inputMode` and `mapError` details; `EntityPicker` gains `kind="document"`; `InvoicePaperlessPickerModal`, `InvoiceEditModal` and the VendorDetail create modal are retired. Source of truth: `client/src/objectForms/`, `client/src/components/ObjectForm/`, `client/src/components/EntityPicker/`. |
