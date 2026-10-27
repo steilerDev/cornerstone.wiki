@@ -575,8 +575,8 @@ One route source for client, server and E2E (#2201). Details and the staged roll
   (when Paperless is off) entries from the map's `stage`, `guard` and `gate`; it never copies them.
   **Interim views**: a view whose final home does not exist yet carries `interimUntil: <route id>` and is
   shown only while that route is **not** served — staging in the same spirit as the route map's
-  `interim`. Today: Money's Funding sources, Grants and Bank report carry `interimUntil: 'financing'`
-  (ADR-038 §1); the story that serves the named route deletes them from NavConfig. Interim views are not
+  `interim`. No interim view is left today: #2242 served `financing` and deleted Money's Funding sources,
+  Grants and Bank report views (ADR-038 §1); the mechanism stays for the story that needs it. The story that serves the named route deletes the views from NavConfig. Interim views are not
   views for page identity (`navLabelKeyForRoute` and `isNavView` skip them), so their pages keep their
   `PAGE_LABEL_KEYS` h1 and the "Money" breadcrumb.
   **Interim page content** follows the same rule outside NavConfig: content whose final home is a route
@@ -1206,8 +1206,8 @@ links, reloads, the legacy redirects and the E2E entry points keep working.
   it never makes the form dirty. Wired today: the company page provides `companyId`, the Schedule's
   Calendar view provides the visible date (today when shown, else the first day of the displayed month or
   week); the Gantt view provides no date; area pages arrive with story 1.11.
-- **Interim `?create=1` surfaces (`useCreateQuery`)**: until their ObjectForm schemas exist (Funding sources and Grants, the Financing page), the New menu opens the
-  existing create UI on its list page. `useCreateQuery({ ready?, prefillKeys?, onOpen })`
+- **Interim `?create=1` surfaces (`useCreateQuery`)**: until a page's ObjectForm schema exists, the New menu opens the
+  existing create UI on its list page (no page is interim today: Funding sources and Grants moved to `FinancingCreateProvider` in #2242, below). `useCreateQuery({ ready?, prefillKeys?, onOpen })`
   (`client/src/hooks/useCreateQuery.ts`) calls `onOpen({ kind, prefill })` once per `?create=1`
   occurrence, **on every URL change** (not only on mount, so New › Invoice works while already on
   Invoices) and only when `ready`, then removes `create`, `kind` and the declared pre-fill keys with
@@ -1408,7 +1408,9 @@ places ("Go to") through NavConfig and the glossary, client-side.
   `areas` was deleted by #2218, `History` → `history` by #2224) and drop out once that route is served, so a term never appears twice; the story that serves
   such a route deletes its extra and its `INTERIM_UNTIL` entry. A destination from NavConfig carries
   `labelKey` and is labelled `t(labelKey)`; any other uses the term's glossary form (`chip ?? singular`)
-  in the UI language.
+  in the UI language. #2242 added `TERM_EXTRAS` for Funding source and Grant (→ `financing`) and Bank
+  report (→ `bankReport`), and put Covered items into `TERMS_WITHOUT_DESTINATION` (shown on the grant
+  page, no list of its own).
 - **Requests** (`useCommandSearchQuery`): 250 ms trailing debounce (immediate for a pre-filled query,
   Retry and Show more); one `AbortController` per request, the previous one aborted; a response whose
   `query` differs from the current trimmed query is dropped, and stale responses are never
@@ -1647,8 +1649,8 @@ layout, so #2233 tests only the structural rules).
     the shared tuple `DOCUMENT_LINK_ENTITY_TYPES`.
   - **Interim trigger.** Pages not yet on the template render **`DocumentsPanelButton`** ("Documents
     (n)", a `btnSecondary` with `aria-haspopup="dialog"`) where the old documents section was: the task,
-    purchase and invoice/offer pages, and each Funding sources / Grants row (`contextName` adds the row's
-    name to the accessible name). It renders nothing for `pending` and `hidden`. A page that adopts
+    purchase and invoice/offer pages, and each Financing card (`contextName` adds the record's
+    name to the accessible name; #2242 retired the old Funding sources / Grants rows). It renders nothing for `pending` and `hidden`. A page that adopts
     `SummaryStrip` swaps it for `useDocumentsPanel().fact`. `LinkedDocumentsSection` (with its hand-rolled
     picker dialog and its `ConfirmDialog` unlink) is deleted.
 - **`PageLayout`** takes either `title` (its built-in title row) or a `header` node (e.g. `ObjectHeader`),
@@ -1656,6 +1658,45 @@ layout, so #2233 tests only the structural rules).
 - **Retired**: `SubNav` (no consumers; `ObjectTabs` is the tab component) and `EditableField` (the report
   editor keeps its edited dot, counter and reset-to-generated behaviour in a module-private `OverrideField`
   inside `ReportContentEditor.tsx`, with the same DOM and selectors).
+
+- **Adopters: funding source and grant pages (#2242, P4.10).** `pages/BudgetSourcesPage/FundingSourcePage.tsx`
+  (`/budget/financing/sources/:id`) and `pages/SubsidyProgramsPage/GrantPage.tsx`
+  (`/budget/financing/grants/:id`) are the third and fourth adopters of the template, after the invoice
+  page. Pure tables decide the header's one primary (D2): `fundingSourceHeaderActions.ts` gives bank
+  loans and credit lines **Prepare bank report** (a link with `sourceId`) and every other type the next
+  forward status move, then **Log** (`useLogPrimary()`); `grantHeaderActions.ts` gives the forward status
+  move, then Log. The status chip with Undo sits in the header status slot; Own funds has no Delete.
+  Each page loads `{ record, money }` through its own record hook (`useFundingSourceRecord`,
+  `useGrantRecord`: newest request wins, `refresh` bumps `revision`) and shows the money service's
+  figures only. The funding source's Cost tab reuses `SourceBudgetLinePanel` (area › item › line,
+  tri-state checkboxes beside plain headings, `SelectionActionBar`, a `ref` handle with
+  `focusFirstCheckbox()`) with `MassMoveModal` at page level. The grant's Work tab is `RelatedList`
+  "Covered items": the amount is the computed share (no Edit), Remove unlinks with Undo, and the picker
+  action is `EntityMultiPicker` with one atomic `POST /api/subsidy-programs/:id/items`. Their edit
+  cards are `SectionCard` forms (draft state, dirty diff, PATCH of the changed fields; a legacy fixed
+  grant edits "Fixed reduction" and keeps its type). Create goes through `FinancingCreateProvider`
+  (App root, `useOpenFinancingForm`, `?create=1&kind=source|grant`), which hosts `fundingSourceForm` and
+  `grantForm` (page-agnostic schemas).
+- **`ObjectHistorySection`** (`components/FeedRow/`): the History tab of an object page. Props:
+  `entityType` (`HistoryObjectType`, now incl. `budget_source`), `entityId`, `revision`, `labels`,
+  `testIdPrefix` (section id and `${prefix}-show-all`). It replaces the invoice page's own panel; the
+  server collapses bank-report submissions to one row per batch. The History page's `object=` filter
+  accepts `budget_source:<id>`.
+- **`EntityMultiPicker`** (`components/EntityPicker/`): several picks from one `EntityPicker` in add mode
+  (`clearOnSelect`, chosen ids excluded) with removable 44 px chips and its own `role="status"` count.
+  A special option (the grant's "No category") becomes a chip of its own. Used by the grant dialog, the
+  Eligibility card and the Work picker.
+- **`GrantChips`** (`components/Badge/`): the grant chip in the Tasks and Purchases title cells
+  (`ItemGrantChip` on list rows; rejected grants never sent): first chip "‹name› · ‹rate›", "+n" for more,
+  an `srOnly` sibling naming them all; chips are not links. A legacy fixed grant shows its amount.
+- **`DocumentsPanel`** gains `initialView` (`list` or `picker`, applied each time it opens);
+  `useDocumentsPanel` gains `openLink()` (full mode only); `DocumentsPanelButton` gains `linkAction`,
+  a "Link" button after the count that opens the picker (Financing cards).
+- **`fetchFailure` helper** (`client/src/lib/fetchFailure.ts`): load hooks keep a failure as data
+  (`toFetchFailure`) and build the text at render (`fetchFailureMessage`), so no fetch effect depends
+  on `t` and a locale change never refetches.
+- **Rate wording**: `formatRate` shows whole rates without decimals; a fixed rate is announced through an
+  `srOnly` "Fixed reduction " span before its badge (a plain span's `aria-label` is not announced).
 
 #### Object list (#2234, EPIC-21)
 
@@ -2191,9 +2232,9 @@ attention count come from **one** server computation (HTTP surface:
   `diary_entries` with `is_automatic = 1`, and never reads `photos`.
 - **Links via route ids.** Each row's `link` is `{ route, params, query }` with a route id from
   `ATTENTION_LINK_ROUTES` (`satisfies readonly ServedRouteId[]`, so a planned route fails to compile); the
-  client calls `routeUrl()`. Interim targets for planned routes (N11 → `budgetSubsidies` while `grant` is
-  planned, S1 → `budgetSources` while `fundingSource` is planned) live only in `attentionLinkOf`; the story
-  that serves those routes switches them there.
+  client calls `routeUrl()`. Interim targets for planned routes live only in `attentionLinkOf`; #2242
+  switched the last two there (N11 → `grant`, S1 → `financing`) and `ATTENTION_LINK_ROUTES` lists
+  `grant` and `financing` instead of `budgetSubsidies` / `budgetSources`.
 - **Facts, not blame.** Rows name records and their company as an attribute, never a user, and never a
   field saying who should act. Client wording (story 3.3) shows the company as an attribute
   ("· Company A"), never as the subject of a verb.
@@ -2258,7 +2299,7 @@ options).
 | Link | Today | Until |
 | --- | --- | --- |
 | Reschedule (N1, N2 action) | `` `${routeUrl('workItem', { id })}#constraints` `` — the task page's Constraints section, focused by `useSectionHashFocus(TASK_SECTION_ANCHORS)` (`pages/WorkItemDetailPage/taskAnchors.ts`) | story 5.2 (task Timing tab) |
-| Left to spend with no verdict ("needs setup") | `routeUrl('budgetSources')` | story 4.10 (route `financing`) |
+| Left to spend with no verdict ("needs setup") | `routeUrl('financing')` | none: switched by #2242 (story 4.10) |
 
 The Still to pay tile links to `routeUrl('invoices')`, whose default chip is To pay (#2238; the interim
 `?openOnly=true` link is gone, and the page serves old `?openOnly=true` URLs with one replace).
@@ -2299,7 +2340,11 @@ screen (ADR-039 §7). Story 3.5 tests this at two levels and leaves a contract t
   `figureKind`, and so does `MoneyFigure`. Today: Home Pulse, Money › Overview (the `MoneyFigure` headline,
   Left to spend; the Paid and Still to pay facts of its `SummaryStrip`; #2237), Money › Invoices (the
   To pay footer's Still to pay, marked only on the unfiltered To pay chip; #2238), the company page (both Outstanding Balance amounts), the attention
-  rows (`AttentionRowView`) and the Schedule / Calendar tooltips (`GanttTooltip`).
+  rows (`AttentionRowView`) and the Schedule / Calendar tooltips (`GanttTooltip`). #2242 registers Money ›
+  Financing: `FinancingSourceCard` carries `data-figure="paid"` on the Paid amount and
+  `data-figure="ready-to-submit"` on the Ready to submit amount (loan and credit-line cards only); the
+  count sits in a sibling span, never inside the marked one. The funding source page's strip marks its
+  Paid fact through a `figureKind` object literal, so `FundingSourcePage.tsx` is not in the guard list.
 - **Server level.** `server/src/services/moneyService.fixture.test.ts` (`describeConsistency`) runs the
   money service and every money consumer on the synthetic fixture (Home Pulse, Invoices summary
   including `claimable`, the Invoices `listTotals` and per-row `paid` / `notYetSplit` (#2238), attention
@@ -2321,7 +2366,7 @@ screen (ADR-039 §7). Story 3.5 tests this at two levels and leaves a contract t
   `data-figure`; `CostBreakdownTable` is not in the guard list. The server tests check that every view
   adds up to the facts (API Contract › contract 25 rule 4).
 - **Contract for later stories (AC3).** A story that adds or rebuilds a figure surface (Money › Overview
-  4.5, done in #2237; Invoices 4.6, done in #2238; Financing 4.10, company page 4.12, task page 5.2, Reschedule preview 5.3, or any new
+  4.5, done in #2237; Invoices 4.6, done in #2238; Financing 4.10 (done in #2242), company page 4.12, task page 5.2, Reschedule preview 5.3, or any new
   one) marks it, moves its `PENDING_SURFACES` entry into the registry (or adds one), adds its file to the
   guard list and keeps the consistency spec green, in the same PR. A new endpoint returning such a figure
   adds an assertion to the matching server consistency block. The rule is in CLAUDE.md (UX Restructure
@@ -2732,3 +2777,4 @@ in place.
 | 2026-10-27 | Shared object page › `ObjectHeader` (primary union) | PR #2341 review (#2240, P4.8). The `kind: 'link'` bullet said an offer's primary is **Convert to invoice** (the page's own link, P4.7). Since #2239 the offer's primary is Add progress payment and Convert is only ever the secondary (`invoiceHeaderActions.ts`); #2240 turned that secondary from a dialog button into a link to the Convert page. | Code is the source. Moved the offer case to the `kind: 'button'` bullet: primary Add progress payment; Convert to final invoice is the secondary `NavAnchor` (`.convertLink`, `btnSecondary`) to `routeUrl('invoiceConvert', { id })` = `/budget/invoices/:id/convert`. Source of truth: `client/src/pages/InvoiceDetailPage/InvoiceDetailPage.tsx`, `invoiceHeaderActions.ts`. |
 | 2026-10-27 | Frontend Conventions › ObjectForm, Interim `?create=1` surfaces, New invoice / New offer (new), Entity picker kinds | #2241 (P4.9). Invoices and Offers were listed as an interim `?create=1` surface opening a hand-built create modal or the Paperless picker modal; the ObjectForm bullet had no multi-value update, function hints or `mapError` details; the entity picker had no document kind. | Decision delivered, not drift. Invoices and Offers open the ObjectForm through `InvoiceCreateProvider` (`useOpenInvoiceForm`); ObjectForm gains function hints, `setValues`, `step`/`inputMode` and `mapError` details; `EntityPicker` gains `kind="document"`; `InvoicePaperlessPickerModal`, `InvoiceEditModal` and the VendorDetail create modal are retired. Source of truth: `client/src/objectForms/`, `client/src/components/ObjectForm/`, `client/src/components/EntityPicker/`. |
 | 2026-10-27 | Frontend Conventions › Entity picker and related lists (`SearchPicker` consumers, Retired) | PR #2342 architect review (#2241). The `SearchPicker` bullet still listed the deleted `InvoicePaperlessPickerModal`'s correspondent search as a live consumer; the Retired bullet did not name that modal (now guarded by `retiredPickers.test.ts`) and spoke of the invoice create and edit modals as if they still existed. | Code is the source: consumer removed; `invoices/InvoicePaperlessPickerModal` added to the Retired list (replaced by `EntityPicker` `kind="document"`); the invoice create and edit modals are described as replaced by the invoice `ObjectForm` (`InvoiceCreateProvider`, `InvoiceEditDialog`). Source of truth: `client/src/components/EntityPicker/retiredPickers.test.ts`, `client/src/objectForms/`. |
+| 2026-10-28 | Frontend Conventions › Route map/NavConfig (Interim views), Interim `?create=1` surfaces, Detail template (new adopters, `DocumentsPanel` interim trigger), Command search, Attention links, Home Interim targets, Figure consistency | #2242 (P4.10). The page listed Money's Funding sources, Grants and Bank report as interim NavConfig views, the Funding sources and Grants lists as interim `?create=1` surfaces, N11 / S1 and the "needs setup" tile as interim links to the old pages, and Financing as a pending figure surface. | Design change: `financing`, `fundingSource` and `grant` are served; the three interim views, `BudgetSourcesPage` and `SubsidyProgramsPage` are deleted (old URLs redirect in one hop). Updated each paragraph, added the funding source and grant page adopters (D2 tables), `ObjectHistorySection`, `EntityMultiPicker`, `GrantChips`, the `DocumentsPanel` `openLink` / `linkAction`, the `fetchFailure` helper and the Financing figure markers. Source of truth: `client/src/pages/BudgetSourcesPage/`, `client/src/pages/SubsidyProgramsPage/`, `client/src/navigation/`, `shared/src/routes/routeMap.ts`. |
