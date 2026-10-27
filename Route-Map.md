@@ -50,9 +50,9 @@ deletes `interim` in the same pull request.
 
 | Stage     | Count | Meaning                                                                                                  |
 | --------- | ----- | -------------------------------------------------------------------------------------------------------- |
-| `done`    | 67    | Served exactly as the tables below say                                                                   |
-| `interim` | 13    | Served today, not yet in final form: today's page still serves it, or a one-hop redirect to today's equivalent |
-| `planned` | 10    | Not served yet: 5 new pages, 2 repair redirects, 1 query map, 2 conditional redirects                    |
+| `done`    | 74    | Served exactly as the tables below say                                                                   |
+| `interim` | 11    | Served today, not yet in final form: today's page still serves it, or a one-hop redirect to today's equivalent |
+| `planned` | 5     | Not served yet: 2 new pages, 1 query map, 2 conditional redirects                                        |
 
 Planned query maps keep rendering today's page with the query intact until their story lands.
 A query map whose base path is a **page** is served by that page itself (`stage: 'interim'`,
@@ -64,8 +64,6 @@ link only to served route ids (`routeUrl()` rejects planned ones at compile time
 
 | Current URL | Final target | Served today | Removed by |
 | --- | --- | --- | --- |
-| `/budget/sources` | redirect → `/budget/financing#sources` | page | P4.10 Financing ([#2242](https://github.com/steilerDev/cornerstone/issues/2242)) |
-| `/budget/subsidies` | redirect → `/budget/financing#grants` | page | P4.10 Financing ([#2242](https://github.com/steilerDev/cornerstone/issues/2242)) |
 | `/project/household-items/:id/edit` | redirect → `/project/household-items/:id?edit=overview` | page | P5.5 Purchase page ([#2249](https://github.com/steilerDev/cornerstone/issues/2249)) |
 | `/household-items/:id/edit` | redirect → `/project/household-items/:id?edit=overview` | redirect → `/project/household-items/:id/edit` | P5.5 Purchase page ([#2249](https://github.com/steilerDev/cornerstone/issues/2249)) |
 
@@ -99,11 +97,7 @@ shows it once served. The two `/diary?filterMode=…` query maps are page-served
 `/settings` is `done` since P0.12 ([#2205](https://github.com/steilerDev/cornerstone/issues/2205)): it lands on Project setup
 (`/settings/manage`), the page the sidebar's Settings opens.
 
-The sidebar has an interim layer of its own for the same reason. Until Financing is served, Money shows
-**Funding sources**, **Grants** and **Bank report** as views (`/budget/sources`, `/budget/subsidies`,
-`/budget/reports`), each marked `interimUntil: 'financing'` in NavConfig. They disappear when `financing`
-is served, and P4.10 deletes them from NavConfig
-([Architecture › Sidebar](Architecture#sidebar-from-navconfig-epic-21-adr-038-1)).
+The sidebar's interim layer for Financing is gone: P4.10 ([#2242](https://github.com/steilerDev/cornerstone/issues/2242)) serves `financing` and removes the **Funding sources**, **Grants** and **Bank report** views (`/budget/sources`, `/budget/subsidies`, `/budget/reports`, each `interimUntil: 'financing'`) from NavConfig ([Architecture › Sidebar](Architecture#sidebar-from-navconfig-epic-21-adr-038-1)).
 
 ### Newly served in #2201
 
@@ -330,3 +324,4 @@ other value, is ignored: the Site diary opens and the URL is not rewritten.
 | 2026-10-27 | Rollout stage, New pages | #2240 (P4.8). `invoiceConvert` was `planned`; the counts also lagged the code by one interim/planned entry. | Stage `done` in `shared/src/routes/routeMap.ts` (`routemap.json` has no stage); counts 66/13/11. |
 | 2026-10-27 | Rollout stage, Conditional redirects (AI off) | #2241 (P4.9). The `/budget/invoices/new/paperless (AI off)` redirect was `planned` and its `to` ended in `&documentId=`, which `resolveRedirect` would turn into an empty `documentId`, wiping the incoming id. | Stage `done` and `to` `/budget/invoices?create=1` in `shared/src/routes/routeMap.ts` (`carries: ['*']` keeps `?documentId=`); `routemap.json` has only `to` and the note changed. Counts 67 done, 13 interim, 10 planned. The planned breakdown summed to 11; recounted from `routeMap.ts`: 5 new pages, 2 repair redirects, 1 query map (`/project/work-items/:id?depError=`), 2 conditional redirects. Also recounted against `routeMap.ts`: Query maps (Summary and section) 1 live, 9 page-served, 1 planned (was 8 and 2: `?openOnly=true` became page-served in #2230); New pages section 12 entries (was 11). Other counts (90 entries, 43 pages, 31 path redirects, 5 conditional redirects, 31 kept or moved) agree. |
 | 2026-10-27 | Pages kept or moved (`/budget/invoices`, Query carried), Conditional redirects (AI off) | #2241 architect review. `documentId` is a pre-fill key the Invoices page reads for the New invoice dialog (AC5), but the `invoices` entry did not carry it, and the AI-off note said "title, correspondent and date", disagreeing with `routemap.json`. | `invoices.carries` gains `documentId` in `shared/src/routes/routeMap.ts` and `plan/restructure/routemap.json` (as `companyId` did in #2212); Query carried column and the AI-off note updated (date, company and title). |
+| 2026-10-27 | Rollout stage, Interim targets, Sidebar interim layer | #2242 (P4.10). `financing`, `fundingSource` and `grant` were `planned`, `budgetSources` and `budgetSubsidies` `interim` (`interim: 'page'`), and the two repair redirects `/budget/financing/sources` and `/budget/financing/grants` `planned`. | Stage `done` for all seven in `shared/src/routes/routeMap.ts` (`routemap.json` has no stage); `interim` removed from the two redirects; their targets stay `#sources` and `#grants` (`resolveRedirect` lets a target hash win over the incoming one). Counts recounted with `grep -c "stage: '<s>'"`: 74 done, 11 interim, 5 planned (2 new pages `area` and `documents`, 1 query map, 2 conditional redirects). The two rows leave the Interim targets table and the three interim Money NavConfig views are removed with the story. Attention rows N11 and S1 now link to `grant` and `financing` (`ATTENTION_LINK_ROUTES`). Mirrored on the API Contract's Deviation Log. |

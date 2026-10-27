@@ -1232,6 +1232,8 @@ Returns a paginated, filterable, sortable list of work items.
 | `sortBy`           | string  | `created_at` | Sort field. One of: `title`, `status`, `start_date`, `end_date`, `created_at`, `updated_at`                                                                                                                                                                                                                                                                                                                 |
 | `sortOrder`        | string  | `desc`       | Sort direction: `asc` or `desc`                                                                                                                                                                                                                                                                                                                                                                             |
 
+**Grant chips (#2242):** every row carries `grants` (`ItemGrantChip[]`: `{ id, name, reductionType, rate }`): the grants linked to the task, rejected grants excluded, ordered by name then id, `[]` when none. One batched query per response. The field is optional in the shared type (`WorkItemSummary.grants?`): it is **always sent on GET list rows and absent from every other response** that returns a work item summary.
+
 **Response** (200 OK):
 
 ```json
@@ -5412,7 +5414,7 @@ The `createdBy` field is automatically set to the authenticated user's ID. The `
 
 #### `GET /api/budget-sources/:id`
 
-Returns a single budget source with computed allocation and drawdown fields.
+Returns a single budget source with computed allocation and drawdown fields, plus the money service's figures for it (`money`, #2242).
 
 **Auth required**: Yes
 
@@ -5422,7 +5424,9 @@ Returns a single budget source with computed allocation and drawdown fields.
 | --------- | ------ | ------------------ |
 | `id`      | string | Budget source UUID |
 
-**Response** (200 OK):
+**Response** (200 OK): `{ "budgetSource": BudgetSource, "money": MoneySourceFigures }` (`BudgetSourceDetailResponse`). `money` is the entry of `GET /api/budget/overview` `money.sources` with the same `id`, built by the same function (`buildSources`): `amount`, `allocated`, `unallocated`, `overAllocated`, `paid`, `submitted` and `readyToSubmit` (the bank report's draw-down set; `{ count: 0, amount: 0 }` for a source that is not a `bank_loan` / `credit_line`). The `budgetSource` object is unchanged and `money` is added next to it (the JSON below shows `budgetSource` only). The system funding source (`isDiscretionary`) is named **Own funds** (migration 0049 renamed the seeded "Discretionary Funding" row; a name the user chose is kept), and its delete error `DISCRETIONARY_SOURCE` carries the message "Own funds cannot be deleted" (the frontend translates the code).
+
+**Response body** (`budgetSource` only):
 
 ```json
 {
@@ -5807,17 +5811,66 @@ Lists all subsidy programs, sorted by name ascending. Not paginated.
 
 Creates a subsidy program. Request fields are those of `PATCH` below; `name`, `reductionType` and `reductionValue` are required, `applicationStatus` defaults to `eligible`, `includesNoCategoryItems` to `false`, and the other fields to `null` / no categories. `createdBy` is the requesting user.
 
+Optional `items` (`GrantItemRef[]`, `{ "type": "work_item" | "household_item", "id": string }`, at most 100): tasks and purchases to cover. The program, its category links and the item links are written in **one transaction**; an unknown item is a `404 NOT_FOUND` and no program row is created. `items` is optional on the API (the New grant dialog asks for at least one). Unknown keys inside an item are stripped, not rejected.
+
+The API keeps accepting `reductionType: 'fixed'` (legacy data, imports, test seeding); the UI never offers it for a new grant.
+
 **Response** (201 Created): `{ "subsidyProgram": SubsidyProgram }`
 
-**Error responses:** `400 VALIDATION_ERROR` (as for `PATCH`, plus a missing required field); `401 UNAUTHORIZED`.
+**Error responses:** `400 VALIDATION_ERROR` (as for `PATCH`, plus a missing required field, an `items` entry without `type` / `id`, a `type` outside the enum, more than 100 items); `401 UNAUTHORIZED`; `404 NOT_FOUND` (an item in `items` does not exist; nothing is created).
 
 ---
 
 #### `GET /api/subsidy-programs/:id`
 
-**Response** (200 OK): `{ "subsidyProgram": SubsidyProgram }`
+**Response** (200 OK): `{ "subsidyProgram": SubsidyProgram, "money": GrantMoney }` (`SubsidyProgramDetailResponse`, #2242).
+
+`GrantMoney` comes from the money service (the engine figures `GET /api/budget/overview` `money.grants` uses, built by `buildGrants`):
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `expected` | `MoneyRange` | the grant's payout in the three scenarios; the zero range for a `rejected` grant (the engine skips rejected grants) |
+| `eligibleCost` | `MoneyRange` | eligible cost the percentage applies to (after the cap); zero when rejected |
+| `capped` | boolean | the cap (`maximumAmount`) reduced the payout; `false` when rejected |
+| `counted` | boolean | `approved` or `received` (counts in the project totals); `false` when rejected |
+| `coveredItemCount` | integer | linked tasks plus linked purchases (`work_item_subsidies` + `household_item_subsidies`) |
 
 **Error responses:** `401 UNAUTHORIZED`; `404 NOT_FOUND` (no program with that id).
+
+---
+
+#### `GET /api/subsidy-programs/:id/items`
+
+The tasks and purchases the grant covers, with the grant's computed share of each (#2242).
+
+**Response** (200 OK): `{ "items": GrantCoveredItem[] }` (`GrantCoveredItemsResponse`):
+
+```json
+{
+  "items": [
+    { "type": "work_item", "id": "wi-1", "title": "Roof", "area": { "id": "a-1", "name": "Roof", "color": null, "ancestors": [] }, "covered": 1250 },
+    { "type": "household_item", "id": "hi-4", "title": "Heat pump", "area": null, "covered": 0 }
+  ]
+}
+```
+
+`covered` is the money engine's share of this grant for the item in the **expected** scenario (`itemTotals`, major units); `0` for a rejected grant. Order: tasks first, then purchases, each by title (case-insensitive), then id. `area` carries its ancestors as in list rows.
+
+**Error responses:** `401 UNAUTHORIZED`; `404 NOT_FOUND` (no program with that id).
+
+---
+
+#### `POST /api/subsidy-programs/:id/items`
+
+Links tasks and purchases to the grant (#2242; contract 2a).
+
+**Request:** `{ "items": GrantItemRef[] }` (`LinkGrantItemsRequest`): 1 to 100 entries of `{ "type": "work_item" | "household_item", "id": string (minLength 1) }`. Unknown keys inside an entry are stripped, not rejected.
+
+One transaction: the grant must exist and **every** item must exist; otherwise `404 NOT_FOUND` and nothing is linked. Pairs that are already linked are skipped (idempotent: repeating a request changes nothing). Duplicate entries in one request count once.
+
+**Response** (201 Created): the full `GrantCoveredItemsResponse` (as `GET /api/subsidy-programs/:id/items`), so the client replaces its list.
+
+**Error responses:** `400 VALIDATION_ERROR` (missing or empty `items`, more than 100, an entry without `type` / `id`, a `type` outside the enum); `401 UNAUTHORIZED`; `404 NOT_FOUND` (grant or an item). Removing a link keeps using `DELETE /api/work-items/:workItemId/subsidies/:subsidyProgramId` and `DELETE /api/household-items/:householdItemId/subsidies/:subsidyProgramId` (both `200 { undo }`).
 
 ---
 
@@ -5983,6 +6036,44 @@ Returns the project's money figures (`money`) and the grant summary (`overview`)
 **Notes:**
 
 - With no budget data the shape is the same: zeros, empty arrays and `money.leftToSpend.verdict: null`.
+
+---
+
+### Budget Financing Endpoint
+
+#### `GET /api/budget/financing`
+
+Money › Financing page (#2242): every funding source and every grant, with figures from the money service. No query parameters; no response schema.
+
+**Auth required**: Yes (admin and member)
+
+**Response** (200 OK; synthetic amounts):
+
+```json
+{
+  "sources": [
+    {
+      "id": "bs-1", "name": "Bank loan", "sourceType": "bank_loan", "status": "active",
+      "isDiscretionary": false, "amount": 200000, "allocated": 150000, "unallocated": 50000,
+      "overAllocated": 0, "paid": 40000, "submitted": 25000,
+      "readyToSubmit": { "count": 2, "amount": 15000 }, "interestRate": 3.5
+    }
+  ],
+  "grants": [
+    {
+      "id": "sp-1", "name": "Energy grant", "status": "applied", "reductionType": "percentage",
+      "rate": 20, "eligibleCostCap": 30000, "deadline": "2026-12-01", "coveredItemCount": 3,
+      "expected": { "expected": 4000, "best": 4000, "worst": 4000 }, "counted": false
+    }
+  ]
+}
+```
+
+- `sources` (`FinancingSource[]`): the `money.sources` entries of `GET /api/budget/overview` (same function, `buildSources`, same order: name, then id) plus `interestRate` (`number | null`, percent). The system source is included (named **Own funds**; `isDiscretionary: true`).
+- `grants` (`FinancingGrant[]`): **every** `subsidy_programs` row ordered by name, then id, **rejected included** (`status` is any of the five). `reductionType` / `rate` are the stored values (`rate` is a percent, or the amount of a legacy `fixed` grant). `eligibleCostCap` is `maximum_amount`, `deadline` is `application_deadline`. `coveredItemCount` counts linked tasks plus purchases. `expected` and `counted` are the engine's (`buildGrants`); a rejected grant has the zero range and `counted: false`.
+- Everything comes from one money-service run (`getFinancing`); no figure is computed in the route.
+
+**Error responses:** `401 UNAUTHORIZED`.
 
 ---
 
@@ -7953,6 +8044,8 @@ Returns a paginated, filterable, sortable list of household items.
 | `budgetLinesMax` | number | (none)       | Filter: maximum budget line count (inclusive)                                                                                                                                                                                                                                                                                                                                                               |
 | `sortBy`         | string | `created_at` | Sort field: `name`, `category`, `status`, `order_date`, `target_delivery_date`, `created_at`, `updated_at`                                                                                                                                                                                                                                                                                                  |
 | `sortOrder`      | string | `desc`       | Sort direction: `asc` or `desc`                                                                                                                                                                                                                                                                                                                                                                             |
+
+**Grant chips (#2242):** every row carries `grants` (`ItemGrantChip[]`: `{ id, name, reductionType, rate }`): the grants linked to the purchase, rejected grants excluded, ordered by name then id, `[]` when none. One batched query per response. The field is optional in the shared type (`HouseholdItemSummary.grants?`): it is **always sent on GET list rows and absent from every other response** that returns a household item summary.
 
 **Response** (200 OK):
 
@@ -12109,7 +12202,7 @@ interface BackupSchedulerStatusResponse {
 | --- | ---------------------------------------------------------------- | ----------------- | ----------------- | --- |
 | 1   | `GET /api/attention` + Not-now endpoints — implemented (#2229)   | new endpoints     | 3.2               | yes |
 | 2   | Money-service fields on `GET /api/budget/overview` and `/breakdown` — implemented (#2228) | additive fields | 3.1 | yes |
-| 2a  | `PUT /api/subsidy-programs/:id/items` (grant-side linking)       | new endpoint      | 4.10              | yes |
+| 2a  | `GET` / `POST /api/subsidy-programs/:id/items` (grant-side linking) — implemented (#2242) | new endpoints | 4.10 | yes |
 | 3   | `POST /api/schedule` with `overrides`                            | additive request  | 5.3               | yes |
 | 4   | Timeline and work-item lists: `isLate`, planned vs projected dates | additive fields + engine semantics | 0.8 | yes |
 | 5   | Diary entry rules — implemented (#2220), see [Diary Endpoints](#diary-endpoints) | changed validation + new lookup | 2.1 | yes |
@@ -12271,12 +12364,12 @@ itself).
 | **N8** Ready to submit | `ready` · amber | Funding source of type `bank_loan` or `credit_line` with `readyToSubmit.count > 0` and `.amount > 0` (the money service's figure, the bank report's draw-down set). One row per source. | null | `readyToSubmit.amount` | `prepare_bank_report` | `bankReport`, query `{ sourceId }` |
 | **N9** Offer due | `follow_up` · amber | An offer — an `invoices` row with `status = 'quotation'` (not converted) — with a due date `<= T+7` (past dates included). | due date | offer amount | `open`, `convert` | `invoice {id}` |
 | **N10** Delivery due or late | late: `late` · red; due: `due` · amber | Purchase not arrived and no actual delivery date. **Late** (red) = `isPurchaseLate` (`server/src/services/shared/purchaseLate.ts`), the one purchase Late definition: planned date `latest_delivery_date ?? earliest_delivery_date` < T. The daily reschedule stores the same predicate in `household_items.is_late`, so the Purchases badge, the timeline and Home agree. **Due** (amber) = not late and any of `target_delivery_date`, `earliest_delivery_date`, `latest_delivery_date` lies in T…T+7. `params.isLate` = late; `params.dueInDays` = row date − T (a number). | `latest ?? earliest ?? target` delivery date | null | `mark_delivered` | `householdItem {id}` |
-| **N11** Grant deadline | `follow_up` · amber | `application_status IN ('eligible','applied')` and `T <= application_deadline <= T+14` (a passed deadline is no row). | deadline | null | `open` | `budgetSubsidies` (interim while route `grant` is `planned`) |
+| **N11** Grant deadline | `follow_up` · amber | `application_status IN ('eligible','applied')` and `T <= application_deadline <= T+14` (a passed deadline is no row). | deadline | null | `open` | `grant` with `{ id: <program id> }` (#2242) |
 | **N12** Open defect | `follow_up` · amber | `entry_type = 'issue' AND status = 'saved' AND is_automatic = 0`, metadata `resolutionStatus` `open`, `in_progress` or missing (reported as `open`; read behind `json_valid`). | entry date | null | `open` | `diaryEntry {id}` |
 | **H1** Unfinished log | `tidy` · none | Draft entry, `is_automatic = 0`, `updated_at` more than 24 h before the instant `today` was taken from. | entry date | null | `continue`, `discard` | `diaryEntryEdit {id}` |
 | **H2** Not fully split | `tidy` · none | Invoice or offer (any status) whose unsplit remainder is at least 1.00 — the money engine's per-record "not yet split" (`MoneyResult.notYetSplitByInvoice`, cents). | invoice date | remainder | `split` | `invoice {id}` |
 | **H4** Ended, not marked done | `tidy` · none | `status = 'in_progress'` and `actual_end_date < T` (disjoint from N1). | actual end | null | `mark_done` | `workItem {id}` |
-| **S1** Over-allocated (standing) | — | `sources[i].overAllocated > 0`. | — | `overAllocated` | none | `budgetSources` (interim while `fundingSource` is `planned`) |
+| **S1** Over-allocated (standing) | — | `sources[i].overAllocated > 0`. | — | `overAllocated` | none | `financing` (#2242; the standing row sits on the Financing page, which lists every source) |
 
 **Not rows (by decision):** no `H3` and nothing about photos (`photos` is never read; §2.0 #24); no "over
 budget" row (Home's Pulse carries it); no grant-at-maximum row; `N7` does not exist; and **no system-event
@@ -12611,24 +12704,11 @@ queries per request (plus a constant number per funding source).
 
 ---
 
-### 2a. `PUT /api/subsidy-programs/:id/items` — Planned (story 4.10) 🔒
+### 2a. `GET` / `POST /api/subsidy-programs/:id/items` — Implemented (#2242, story 4.10) 🔒
 
-Sets the eligible items of a grant from the grant page (replaces the full set; idempotent).
+The grant page's covered items. The planned contract was a `PUT` that replaces the full set; the shipped design is an add-only `POST` plus a read (decision, see the Deviation Log): the grant page links more items through a multi-select and removes single links with the existing per-item `DELETE`s (which answer `200 { undo }`), so a replace-all would make a stale client silently unlink other people's items.
 
-**Request:**
-
-```json
-{ "workItemIds": ["wi-1", "wi-2"], "householdItemIds": ["hi-4"] }
-```
-
-Both arrays required (may be empty), unique ids, at most 500 each.
-
-**Response 200:** `{ "workItemIds": [...], "householdItemIds": [...], "expected": { "expected": 0, "best": 0, "worst": 0 } }`
-
-**Errors:** `400 VALIDATION_ERROR` (shape, duplicates, an id that does not exist — `details.missingWorkItemIds`,
-`details.missingHouseholdItemIds`); `404 NOT_FOUND` (grant). Runs in one transaction over
-`work_item_subsidies` / `household_item_subsidies`; the existing per-item endpoints
-(`/api/work-items/:id/subsidies`, `/api/household-items/:id/subsidies`) stay.
+Full specification: [`GET /api/subsidy-programs/:id/items` and `POST /api/subsidy-programs/:id/items`](#get-apisubsidy-programsiditems) in Subsidy Program Endpoints. In short: `GET` returns every covered task and purchase with its computed share (`covered`); `POST { items: [{ type, id }] }` (1 to 100) links in one transaction, is idempotent for pairs already linked, answers `404 NOT_FOUND` and links nothing when the grant or any item is unknown, and returns `201` with the full list. `POST /api/subsidy-programs` also takes optional `items`. The grant detail `GET /api/subsidy-programs/:id` returns `{ subsidyProgram, money }` and `GET /api/budget/financing` lists every grant with `coveredItemCount`.
 
 ---
 
@@ -13754,13 +13834,15 @@ every route):
 | --- | --- | --- |
 | `page`, `pageSize` | integer | ADR-012; `page` ≥ 1 (default 1), `pageSize` 1–100 (default 25) |
 | `type` | string (≤ 300 chars) | comma-separated `HISTORY_EVENT_TYPES`, in chip order: `work_item_status`, `invoice_status`, `payment`, `submission`, `subsidy_status`, `invoice_created`, `milestone_delay`, `budget_breach`, `auto_reschedule`. Values are trimmed, empty values dropped; several values are OR-ed. The seven stored types match `entry_type`. Two are **derived**: `payment` = an `invoice_status` event with `metadata.to = 'paid'` and no `metadata.batchId` (an invoice or a progress payment / refund marked Paid); `submission` = an `invoice_status` event with a `metadata.batchId` (a bank-report submission, W5). `invoice_status` still matches every invoice-status row, Payment and Submission rows included. Bank-report rows written before #2223 carry no `batchId` and stay plain `invoice_status` rows |
-| `entityType`, `entityId` | string | one object's history; **both or neither**. `entityType` is one of `HISTORY_OBJECT_TYPES` (`work_item`, `invoice`, `milestone`, `subsidy_program`); `entityId` 1–64 chars. Matches `source_entity_type` + `source_entity_id` |
+| `entityType`, `entityId` | string | one object's history; **both or neither**. `entityType` is one of `HISTORY_OBJECT_TYPES` (`work_item`, `invoice`, `milestone`, `subsidy_program`, `budget_source`); `entityId` 1–64 chars. Matches `source_entity_type` + `source_entity_id` |
 | `batchId` | string (1–64 chars) | the events of one bank-report batch (`metadata.batchId`) |
 | `dateFrom`, `dateTo` | `YYYY-MM-DD` | inclusive range on `entry_date` |
 | `q` | string (≤ 500 chars, `SEARCH_QUERY_RAW_MAX_LENGTH`) | folded contains match (`fold()`, as `GET /api/search`) over `title`, `body`, `metadata.subjectLabel` and `metadata.vendorName`; ignored when it folds to empty. v1 events store no English text, so the snapshot labels are what makes them findable |
 | `includeDiary` | boolean | also return people's **saved** site diary entries (drafts excluded, ADR-022). `type`, `entityType`/`entityId` and `batchId` filter system events only; `dateFrom`, `dateTo` and `q` apply to both |
 | `showHidden` | boolean | any user: R1 off (those rows carry `hidden: true`); R2 and batch collapse stay on. Same meaning as on `GET /api/diary-entries` |
 | `includeHidden` | boolean | admin only: raw rows for diagnostics — R1, R2 and batch collapse all off (R1 rows still carry `hidden: true`) |
+
+**`entityType=budget_source` (#2242):** a funding source's history is its bank-report submission batches, not events whose source entity is the source. The condition is `is_automatic AND entry_type = 'invoice_status' AND metadata.batchId IS NOT NULL AND metadata.budgetSourceId = :entityId` (parameterized). Batch collapse stays **on** for this entity (one row per batch, with `batch`); it stays off for the other entity types. `object` resolves the source name (`exists: false` once the source is deleted). No new event types: the submission batch rows are the bank-report events.
 
 All JSON reads of `metadata` are guarded by `json_valid` (a malformed row never fails the query).
 
@@ -14564,3 +14646,4 @@ in place.
 | 2026-10-27 | `GET /api/invoices/:invoiceId` | #2239 (P4.7): the detail carried none of the per-record money figures that list rows have. | The detail now carries `openAmount`, `paid`, `remainingOnOffer` and `notYetSplit` (one helper with the list). |
 | 2026-10-27 | `GET /api/invoices` shared types (`InvoiceListRow`), row field `openAmount`; Invoice Response Shape (`openAmount?`) | #2239 PR review. `InvoiceListRow` was documented as `extends Invoice`, and `openAmount` as computed over all invoices and absent on detail responses. | Types now `InvoiceRecordMoney` / `InvoiceDetail` / `InvoiceListRow = InvoiceDetail`; `openAmount` is computed per record by `toRecordMoney` (sums unchanged) and is present on the detail. |
 | 2026-10-27 | `POST /api/vendors/:vendorId/invoices` | #2241 (P4.9). The endpoint created only the invoice; the New invoice dialog needs the cost line and the document link too, and two client calls would leave an invoice without its line on failure. | Contract change (decision): optional `costLine` and `paperlessDocumentId`, written with the invoice in one transaction (404 on an unknown target creates nothing). Shared type `CreateVendorInvoiceRequest`; `CreateInvoiceRequest` unchanged (the from-paperless endpoint embeds it). Source: `server/src/services/invoiceService.ts`, `server/src/routes/invoices.ts`. |
+| 2026-10-27 | `GET /api/budget/financing` (new), `GET /api/budget-sources/:id`, `GET /api/subsidy-programs/:id` (+ `money`), `GET`/`POST /api/subsidy-programs/:id/items` (new), `POST /api/subsidy-programs` (`items`), `GET /api/work-items` and `GET /api/household-items` (`grants` per row), `GET /api/history` (`entityType=budget_source`), `GET /api/attention` (N11, S1 links); EPIC-21 contract 2a (rewritten) | #2242 (P4.10). The Financing, funding source and grant pages need registry figures (Paid, Ready to submit, the engine's grant payout, per-item shares) that only the money service has, and the planned contract 2a was a replace-all `PUT` with a body shape (`workItemIds` / `householdItemIds`) that does not fit a multi-select add or the per-item removal. Own funds: the seeded system source was still named "Discretionary Funding". | Contract 2a is now an add-only idempotent `POST` plus a `GET` (decision, not drift); the other endpoints are additive (`money`, `items`, `grants`, the `budget_source` history filter, the two attention links). `reductionType: 'fixed'` is still accepted by the API and never offered by the UI. Migration 0049 (data only, no schema change) renames the system source to "Own funds". Mirrored on the Route Map's Deviation Log. |
