@@ -5070,6 +5070,10 @@ Returns a single invoice by ID, regardless of which vendor it belongs to.
       }
     ],
     "remainingAmount": 0,
+    "openAmount": 2500.0,
+    "paid": 0,
+    "remainingOnOffer": null,
+    "notYetSplit": false,
     "createdBy": {
       "id": "550e8400-e29b-41d4-a716-446655440000",
       "displayName": "Admin User",
@@ -5080,6 +5084,17 @@ Returns a single invoice by ID, regardless of which vendor it belongs to.
   }
 }
 ```
+
+**Per-record money figures (#2239, `InvoiceDetail` = `Invoice` + `InvoiceRecordMoney`).** The detail carries the same four figures as a `GET /api/invoices` row, from one shared server helper (`toRecordMoney`) run on this record's rows. The detail of a record equals its `GET /api/invoices?ids=<id>` row on all four fields.
+
+| Field              | Type           | Description                                                                                                                                                   |
+| ------------------ | -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `openAmount`       | number         | Still to pay on this record (refunds excluded); same rule as the list row.                                                                                    |
+| `paid`             | number         | The money service's Paid for this one record (paid + claimed, refunds netted); same rule as the list row.                                                    |
+| `remainingOnOffer` | number \| null | Offers only (`status = 'quotation'`): `max(0, amount − Σ non-refund progress payments)`; `null` for every other status.                                       |
+| `notYetSplit`      | boolean        | The money engine's Not yet split rule for this record.                                                                                                        |
+
+`POST`, `PATCH` and convert responses are unchanged (`Invoice`, without these four fields); clients re-fetch the detail after a mutation.
 
 **Error responses:**
 
@@ -14531,3 +14546,4 @@ in place.
 | 2026-10-25 | `GET /api/invoices` (query table, example, shared types, row fields, `listTotals`, `due`, flags, `ids`, ordering notes); Invoice Response Shape (`openAmount`); Notes on `deposits` | #2238 (P4.6) phase 0. The Invoices list moves to batched loading with server-side filters: rows had `deposits` and `openAmount` only with `openOnly=true`, there was no Not yet split / Without document / Refunds due / Due filter, no row refresh by id, no totals over the filtered set, and the default order had no unique tiebreaker (batches could repeat or skip rows). `chipCounts` already carried `all` (#2234); the date and amount filters already existed server-side (the client never sent them). | Decision change: four flag filters, `ids`, `sortBy=invoice_number`, NULLs last and an `id` tiebreaker on every order; rows always carry `deposits`, `openAmount`, `paid`, `remainingOnOffer`, `notYetSplit`; new `listTotals` built with the money helpers (`computeOpenAmounts`, `computePayments`), so the unfiltered values equal `money.stillToPay` / `money.records.offers` by construction. The dev spec's `progressPaid` (paid/claimed progress payments only, refunds excluded) and unclamped `offered − paid` were replaced by the money service's per-record Paid and Remaining on offer, so a label means one number (principle 5). No schema change. |
 | 2026-10-26 | EPIC-21 contract 2 (rule 8 row); contract 24 (Pulse `stillToPay` row) | #2238 (P4.6) implemented. Both rows named the Invoices "Open payable" card as the figure Still to pay equals; #2238 retires the Invoices stat cards (D-30). | The rows now name `summary.openPayable` (API, unchanged) and the Invoices To pay footer (`listTotals.openPayable.totalAmount` on the unfiltered To pay chip, same `computeOpenAmounts` helper) as the UI surface. No contract change. |
 | 2026-10-26 | Invoice Response Shape › Notes on `deposits` and `finalPaymentAmount` | PR #2339 architect review (#2238). The note said `deposits` is always an empty array on `GET /api/vendors/:vendorId/invoices`, but `listInvoices` maps every row through `toInvoice`, which loads the deposits, so the vendor list has always returned them; it also implied `deposits` could be unpopulated somewhere. | Code is the source: `deposits` is populated on every endpoint that returns an invoice (detail, the vendor list, and `GET /api/invoices` on every chip since #2238). No contract or code change. |
+| 2026-10-27 | `GET /api/invoices/:invoiceId` | #2239 (P4.7): the detail carried none of the per-record money figures that list rows have. | The detail now carries `openAmount`, `paid`, `remainingOnOffer` and `notYetSplit` (one helper with the list). |
