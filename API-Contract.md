@@ -4399,15 +4399,17 @@ Mark invoices as claimed within a budget source scope, with source-scoped deposi
 
 ```json
 {
+  "batchId": "b7c2e0a4-5d1f-4a43-9a53-0c6f1d2e8a11",
   "claimedInvoiceIds": ["inv-1", "inv-2"],
   "claimedDepositIds": ["dep-1", "dep-3"]
 }
 ```
 
-| Field               | Type  | Description                                                  |
-| ------------------- | ----- | ------------------------------------------------------------ |
-| `claimedInvoiceIds` | array | Invoice UUIDs that were flipped from pending/paid to claimed |
-| `claimedDepositIds` | array | Deposit UUIDs that were flipped to claimed status            |
+| Field               | Type   | Description                                                                                                       |
+| ------------------- | ------ | ----------------------------------------------------------------------------------------------------------------- |
+| `batchId`           | string | UUID of the submission, carried by every system event of the call (#2243); the id `POST /api/source-reports/batches/:batchId/revert` takes |
+| `claimedInvoiceIds` | array  | Invoice UUIDs that were flipped from pending/paid to claimed                                                      |
+| `claimedDepositIds` | array  | Deposit UUIDs that were flipped to claimed status                                                                 |
 
 **Claimability Rules:**
 
@@ -7095,6 +7097,8 @@ All error codes are defined as an `ErrorCode` string literal union type in `@cor
 | `EMPTY_SELECTION`                   | 400         | Nothing selected                  | Budget-line move with no budget line IDs, or report-content generation with no invoices selected                                                                                                                                                    |
 | `STALE_OWNERSHIP`                   | 409         | Stale budget-line ownership       | Budget-line move where one or more IDs do not exist or no longer belong to the specified source                                                                                                                                                     |
 | `REORDER_SET_MISMATCH`             | 409         | Reference list changed            | Reference-list reorder (`PATCH …/reorder` on budget categories, household item categories, orientations, and one sibling group of areas, #2218) whose `ids` are not exactly the current set; `details.missingIds`, `details.unknownIds` |
+| `SUBMISSION_ALREADY_REVERTED`       | 409         | Submission already reverted       | `POST /api/source-reports/batches/:batchId/revert` when a revert batch already names the submission (#2243)                                                                                                                                         |
+| `SUBMISSION_CHANGED`                | 409         | Submission items changed          | Revert when any item of the submission is no longer `claimed` (or is gone); `details.items: [{ type: 'invoice' \| 'progress_payment', id, status }]` is for clients and tests only; nothing is written (#2243)                                      |
 | `INVOICES_NOT_CLAIMABLE`            | 409         | Invoices not claimable            | Source-report claim where one or more invoices are not in a claimable state; `details.invoiceIds` lists them                                                                                                                                        |
 | `PAPERLESS_NOT_CONFIGURED`          | 503         | Paperless-ngx not configured      | `/api/paperless/*` (except `/status`) and invoice auto-itemize when `PAPERLESS_URL`/`PAPERLESS_API_TOKEN` are not set                                                                                                                               |
 | `PAPERLESS_UNREACHABLE`             | 502         | Paperless-ngx unreachable         | Network failure connecting to the Paperless-ngx instance                                                                                                                                                                                            |
@@ -12214,7 +12218,7 @@ interface BackupSchedulerStatusResponse {
 | 11  | Status Undo by snapshot (`undo` token, `POST /api/undo/:token`) — implemented (#2209); area delete Undo implemented (#2218); photo delete Undo implemented (#2221); photo tag Undo implemented (#2226); document link delete Undo implemented (#2233) | additive + new | 1.3, 1.11 | yes |
 | 12  | `GET /api/diary-entries/related` (derived Site diary)            | new endpoint      | 4.12, 5.4, 5.5    | yes |
 | 13  | `GET /api/vendors/:id/relations`                                 | new endpoint      | 4.12              | yes |
-| 14  | `POST /api/source-reports/batches/:batchId/revert`               | new endpoint      | 4.11              | yes |
+| 14  | `POST /api/source-reports/batches/:batchId/revert`               | new endpoint (implemented #2243) | 4.11 | yes |
 | 15  | `GET /api/paperless/documents/:id/prefill`                       | new endpoint      | 4.9               | yes |
 | 16  | `expectedCost` on `GET /api/work-items`                          | additive field    | 5.1               | yes |
 | 17  | `GET /api/history` + event metadata + backfill migration — implemented (#2223, #2224) | new endpoint + data migration | 2.4, 2.5 | yes |
@@ -12361,7 +12365,7 @@ itself).
 | **N4** Payment overdue | `overdue` · red | An open-payment item (below) with `dueDate < T`. | due date | item amount | `mark_paid` | final → `invoice {id}`; progress → `invoice {id: invoiceId}`, query `{ payment: depositId }` |
 | **N5** Payment due soon | `due` · amber | Open-payment item with `T <= dueDate <= T+7`. | due date | item amount | `mark_paid` | as N4 |
 | **N6** Long unpaid | `due` · amber | Open-payment item of kind `final` on a `pending` invoice, no due date, `invoiceDate <= T−30`. | invoice date | item amount | `mark_paid` | `invoice {id}` |
-| **N8** Ready to submit | `ready` · amber | Funding source of type `bank_loan` or `credit_line` with `readyToSubmit.count > 0` and `.amount > 0` (the money service's figure, the bank report's draw-down set). One row per source. | null | `readyToSubmit.amount` | `prepare_bank_report` | `bankReport`, query `{ sourceId }` |
+| **N8** Ready to submit | `ready` · amber | Funding source of type `bank_loan` or `credit_line` with `readyToSubmit.count > 0` and `.amount > 0` (the money service's figure, the bank report's draw-down set). One row per source. | null | `readyToSubmit.amount` | `prepare_bank_report` | `bankReport`, query `{ type: 'claim', sourceId }` (#2243) |
 | **N9** Offer due | `follow_up` · amber | An offer — an `invoices` row with `status = 'quotation'` (not converted) — with a due date `<= T+7` (past dates included). | due date | offer amount | `open`, `convert` | `invoice {id}` |
 | **N10** Delivery due or late | late: `late` · red; due: `due` · amber | Purchase not arrived and no actual delivery date. **Late** (red) = `isPurchaseLate` (`server/src/services/shared/purchaseLate.ts`), the one purchase Late definition: planned date `latest_delivery_date ?? earliest_delivery_date` < T. The daily reschedule stores the same predicate in `household_items.is_late`, so the Purchases badge, the timeline and Home agree. **Due** (amber) = not late and any of `target_delivery_date`, `earliest_delivery_date`, `latest_delivery_date` lies in T…T+7. `params.isLate` = late; `params.dueInDays` = row date − T (a number). | `latest ?? earliest ?? target` delivery date | null | `mark_delivered` | `householdItem {id}` |
 | **N11** Grant deadline | `follow_up` · amber | `application_status IN ('eligible','applied')` and `T <= application_deadline <= T+14` (a passed deadline is no row). | deadline | null | `open` | `grant` with `{ id: <program id> }` (#2242) |
@@ -13761,22 +13765,39 @@ Money figures from the money service. **Errors:** `400 VALIDATION_ERROR`; `404 N
 
 ---
 
-### 14. `POST /api/source-reports/batches/:batchId/revert` — Planned (story 4.11) 🔒
+### 14. `POST /api/source-reports/batches/:batchId/revert` — Implemented (#2243 story 4.11) 🔒
 
-Reverts a bank-report submission: every invoice and deposit that `POST /api/source-reports/mark-claimed`
-moved to `claimed` returns to the status it had before.
+Reverts a bank-report submission: every invoice and progress payment that `POST /api/source-reports/mark-claimed`
+moved to `claimed` returns to the status it had before. Route `server/src/routes/sourceReports.ts`, service
+`sourceReportService.revertSubmission`. **Auth required**: yes (member or admin). No request body; `:batchId` is a
+string of 1 to 100 characters.
 
-- `POST /api/source-reports/mark-claimed` gains `batchId` (UUID) in its response; every system event of
+- `POST /api/source-reports/mark-claimed` returns `batchId` (UUID) in its response; every system event of
   that call carries `metadata.batchId` and `metadata.from` (ADR-040 W5).
-- The revert reads the batch's events to know each item's previous status (`pending` or `paid`). No schema.
+- The revert reads only that batch's own events (`entry_type = 'invoice_status'`, `metadata.to = 'claimed'`,
+  no `metadata.revertOf`) to know each item's previous status (`pending` or `paid`). No schema change.
+- Any submission batch can be reverted, not only the latest, as long as every item in it is still `claimed`.
 
-**Response 200:** `{ "batchId": "…", "restoredInvoiceIds": [...], "restoredDepositIds": [...] }`. The revert
-writes its own events (`claimed → pending|paid`, `metadata.revertOf = batchId`).
+**Response 200** (`RevertSubmissionResponse`): `{ "batchId": "…", "restoredInvoiceIds": [...], "restoredDepositIds": [...] }`.
+`batchId` is the revert's own id; ids are in event order.
 
-**Errors (all-or-nothing):** `404 NOT_FOUND` — no events carry this `batchId` (unknown batch, or a
-legacy batch submitted while `DIARY_AUTO_EVENTS=false`, or any batch submitted before #2223, which
-started writing `metadata.batchId`); `409 CONFLICT` — an item is no longer `claimed`, or the batch
-was already reverted (`details.items: [{ type, id, status }]`).
+**Behavior (one transaction, all or nothing):** each invoice returns to its previous status (`pending` or
+`paid`); each progress payment returns to its previous status with `claimedDate = null` (`paidDate` is untouched).
+Each item writes a system event `claimed → pending|paid` with its own new `metadata.batchId` (one per revert),
+the submission's `metadata.budgetSourceId` and `metadata.revertOf = <submission batchId>`. Progress-payment
+reverts to `pending` **write a row** (an exception to ADR-040's "→ paid / → claimed only"; see its Deviation Log).
+So a revert is one History row, shows on the funding source's History tab, and matches the Submission type chip.
+
+**Errors:**
+
+| Status | Code | When |
+| ------ | ---- | ---- |
+| 401 | `UNAUTHORIZED` | No valid session |
+| 404 | `NOT_FOUND` | No submission events carry this `batchId` (an unknown id, or the id of a revert batch) |
+| 409 | `SUBMISSION_ALREADY_REVERTED` | A revert batch already names this submission in `revertOf` |
+| 409 | `SUBMISSION_CHANGED` | An item is no longer `claimed`, no longer exists, or its event holds no valid previous status. `details.items: [{ type: 'invoice' \| 'progress_payment', id, status: string \| null }]` is for clients and tests; the UI never renders it |
+
+A 409 writes nothing (invoices, progress payments and `diary_entries` are unchanged).
 
 ---
 
@@ -13885,11 +13906,18 @@ All JSON reads of `metadata` are guarded by `json_valid` (a malformed row never 
         "invoiceLabels": ["0042", "0043"],
         "budgetSourceId": "src-1",
         "budgetSourceName": "Loan A",
-        "budgetSourceExists": true
+        "budgetSourceExists": true,
+        "kind": "submission",
+        "reverted": true,
+        "invoicesFrom": { "pending": 1, "paid": 1 },
+        "progressPaymentCount": 0
       }
+    },
+    {
+      "...": "a revert row, same shape, with batch: { batchId: 'batch-2', kind: 'revert', reverted: false, invoicesFrom: { pending: 1, paid: 1 }, progressPaymentCount: 0, ... }"
     }
   ],
-  "pagination": { "page": 1, "pageSize": 25, "totalItems": 1, "totalPages": 1 },
+  "pagination": { "page": 1, "pageSize": 25, "totalItems": 2, "totalPages": 1 },
   "hiddenCount": 0,
   "object": null
 }
@@ -13908,7 +13936,16 @@ All JSON reads of `metadata` are guarded by `json_valid` (a malformed row never 
     exists, else the event's snapshot `subjectLabel`; `null` for neither;
   - `budgetSourceId`: the first event's `metadata.budgetSourceId`, else `null`; `budgetSourceName` and
     `budgetSourceExists` from `budget_sources` (`budgetSourceExists: false` with a `null` name when the
-    source was deleted; both `null` when the batch names no source, i.e. written before #2224).
+    source was deleted; both `null` when the batch names no source, i.e. written before #2224);
+  - `kind` (#2243): `'revert'` when any event of the batch carries `metadata.revertOf` (a Revert submission),
+    else `'submission'`;
+  - `reverted`: for a submission, `true` when a revert batch names it in `revertOf` (one extra query per page);
+    always `false` on a revert row;
+  - `invoicesFrom: { pending, paid }`: distinct invoices (events without `depositId`) by their status before the
+    submission: the event's `from` on a submission row, its `to` on a revert row;
+  - `progressPaymentCount`: the progress-payment and refund events (with `depositId`) in the batch.
+  Revert rows carry the submission's `budgetSourceId`, so they show on the funding source's History tab, and they
+  match the `submission` type chip (they have a `batchId`).
 - **`hiddenCount`** (always present): the R1 rows after collapse that match the filters, as on the diary
   list.
 - **`object`** (`HistoryObjectRef | null`): set when `entityType`/`entityId` were given —
@@ -13929,8 +13966,8 @@ lists the members) and with `includeHidden`.
 `params`, `actor`, `legacyText`) is dropped. Each field already has a home in `DiaryEntrySummary`
 (`kind` = `isAutomatic`, `subject` = `sourceEntityType`/`Id`/`Title`/`Exists`, `params` = `metadata`,
 `actor` = `createdBy`, `legacyText` = `title`/`body` of legacy rows), and a second shape would need a
-second renderer for the same events. `revertible` is not returned; contract 14 (story 4.11) adds it
-together with the revert action.
+second renderer for the same events. `revertible` is not returned either (#2243): the client derives the Revert action from `batch.kind === 'submission'` and
+`!batch.reverted`.
 
 **Story 2.4 part (#2223):** event metadata v1 and the writer (Automatic System Event Creation above), the
 data-only backfill `0047` (ADR-040 §5), and the display rules R1/R2 in
@@ -14648,3 +14685,4 @@ in place.
 | 2026-10-27 | `POST /api/vendors/:vendorId/invoices` | #2241 (P4.9). The endpoint created only the invoice; the New invoice dialog needs the cost line and the document link too, and two client calls would leave an invoice without its line on failure. | Contract change (decision): optional `costLine` and `paperlessDocumentId`, written with the invoice in one transaction (404 on an unknown target creates nothing). Shared type `CreateVendorInvoiceRequest`; `CreateInvoiceRequest` unchanged (the from-paperless endpoint embeds it). Source: `server/src/services/invoiceService.ts`, `server/src/routes/invoices.ts`. |
 | 2026-10-27 | `GET /api/budget/financing` (new), `GET /api/budget-sources/:id`, `GET /api/subsidy-programs/:id` (+ `money`), `GET`/`POST /api/subsidy-programs/:id/items` (new), `POST /api/subsidy-programs` (`items`), `GET /api/work-items` and `GET /api/household-items` (`grants` per row), `GET /api/history` (`entityType=budget_source`), `GET /api/attention` (N11, S1 links); EPIC-21 contract 2a (rewritten) | #2242 (P4.10). The Financing, funding source and grant pages need registry figures (Paid, Ready to submit, the engine's grant payout, per-item shares) that only the money service has, and the planned contract 2a was a replace-all `PUT` with a body shape (`workItemIds` / `householdItemIds`) that does not fit a multi-select add or the per-item removal. Own funds: the seeded system source was still named "Discretionary Funding". | Contract 2a is now an add-only idempotent `POST` plus a `GET` (decision, not drift); the other endpoints are additive (`money`, `items`, `grants`, the `budget_source` history filter, the two attention links). `reductionType: 'fixed'` is still accepted by the API and never offered by the UI. Migration 0049 (data only, no schema change) renames the system source to "Own funds". Mirrored on the Route Map's Deviation Log. |
 | 2026-10-27 | Budget Source Endpoints (`isDiscretionary` type comment and note, create note, `DISCRETIONARY_SOURCE` delete note and example message), Error Codes (`DISCRETIONARY_SOURCE`) | #2242 architect review (PR #2343): these places still named the system source "Discretionary Funding", and the example error message was the pre-#2242 text, although migration 0049 renamed the source and `DiscretionarySourceError` now says "Own funds cannot be deleted". | Renamed to **Own funds** (the seeded name and migration 0049 are named where the field is defined); the example message is the server's current default. No contract change. Source: `server/src/db/migrations/0049_own_funds_name.sql`, `server/src/errors/AppError.ts`. |
+| 2026-10-27 | `POST /api/source-reports/mark-claimed` (response), EPIC-21 contract 14 (implemented), contract 17 (`batch`), Error Codes (2 new), Attention N8 (link), Automatic System Event Creation (`revertOf`) | #2243 (P4.11). Planned contract 14 had a single `409 CONFLICT` for both an already-reverted batch and a changed item, said a `404` also covered batches submitted with `DIARY_AUTO_EVENTS=false`, and did not say how a revert shows in History. The History row needs to know the submission kind, whether it was reverted and its counts; the N8 link must open the draw-down report. | Contract change (decision): two top-level codes `SUBMISSION_ALREADY_REVERTED` and `SUBMISSION_CHANGED` (`details.items` for clients and tests only); the `DIARY_AUTO_EVENTS` sentence is deleted (the variable no longer exists, the revert reads only the batch's events; unknown or revert ids are `404`). Revert events carry their own `batchId`, the submission's `budgetSourceId` and `revertOf`; progress-payment reverts to `pending` write a row (ADR-040 Deviation Log). `batch` gains `kind`, `reverted`, `invoicesFrom`, `progressPaymentCount` (additive). N8 link query gains `type: 'claim'`. |
