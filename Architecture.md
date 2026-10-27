@@ -1968,7 +1968,7 @@ primitives (`SearchPicker`, `OverflowMenu`, the Undo toast); neither is a parall
 
 - **`SearchPicker` stays the primitive.** Filters and non-entity choices use it directly (`EntityFilter`,
   `DiaryFilters`, `HistoryObjectFilter`, `MassMoveModal`'s funding source, `LinkInvoiceForm`'s offer or
-  invoice, `InvoicePaperlessPickerModal`'s correspondent). It keeps roving focus on `role="option"`
+  invoice). It keeps roving focus on `role="option"`
   buttons (no `role="combobox"`, no `aria-activedescendant`, no result-count live region; changing input
   roles would break every `getByRole('textbox')` query). #2236 added four optional props, all additive:
   `groupBy(item) → { id, label }` (results render in `role="group"` blocks with a heading, in order of
@@ -2013,9 +2013,12 @@ primitives (`SearchPicker`, `OverflowMenu`, the Undo toast); neither is a parall
   and the TagChips "Other…" dialogs.
 - **Retired.** `AreaPicker`, `AssignmentPicker`, `OrientationPicker`, `TradePicker`, `WorkItemPicker`,
   `CostLineForm/CostLineCompanyPicker`, `CostLineForm/CostLineTargetPicker`,
-  `diary/CaptureScreen/CompanyPickerDialog` and `photos/TagChips/TagPickerDialog` are deleted, and every
-  consumer uses `EntityPicker`. The hand-built company `SearchPicker`s of the purchase form, purchase edit
-  page, invoice create and edit modals, signature capture and the Paperless review page moved too. Not
+  `diary/CaptureScreen/CompanyPickerDialog`, `photos/TagChips/TagPickerDialog` and (#2241)
+  `invoices/InvoicePaperlessPickerModal` (replaced by `kind="document"`) are deleted, and every consumer
+  uses `EntityPicker`; `retiredPickers.test.ts` guards them. The hand-built company `SearchPicker`s of the
+  purchase form, purchase edit page, signature capture and the Paperless review page moved too, as did
+  those of the invoice create and edit modals, which #2241 then replaced with the invoice `ObjectForm`
+  (`InvoiceCreateProvider`, `InvoiceEditDialog`). Not
   moved here (their page stories rebuild them): `MilestoneDetailPage`'s two link pickers (P5.6), the
   purchase page's predecessor picker (P5.5), the task page's milestone selects and the
   `DependencySentenceBuilder` UI (P5.4; only its inner `WorkItemPicker` became `kind="task"`).
@@ -2728,3 +2731,4 @@ in place.
 | 2026-10-26 | Object list › Columns (New-key rule) | PR #2339 round 2 (#2238). The bullet applied the new-key rule to any stored `order`; `useColumnPreferences` applies it only when the stored order is non-empty, because with `order: []` every column would count as new and a hidden column would reappear. | Bullet narrowed: the rule needs a non-empty stored `order`; an empty one is read like the legacy plain array (stored `visible` authoritative, default order). Source of truth: `client/src/hooks/useColumnPreferences.ts`. |
 | 2026-10-27 | Shared object page › `ObjectHeader` (primary union) | PR #2341 review (#2240, P4.8). The `kind: 'link'` bullet said an offer's primary is **Convert to invoice** (the page's own link, P4.7). Since #2239 the offer's primary is Add progress payment and Convert is only ever the secondary (`invoiceHeaderActions.ts`); #2240 turned that secondary from a dialog button into a link to the Convert page. | Code is the source. Moved the offer case to the `kind: 'button'` bullet: primary Add progress payment; Convert to final invoice is the secondary `NavAnchor` (`.convertLink`, `btnSecondary`) to `routeUrl('invoiceConvert', { id })` = `/budget/invoices/:id/convert`. Source of truth: `client/src/pages/InvoiceDetailPage/InvoiceDetailPage.tsx`, `invoiceHeaderActions.ts`. |
 | 2026-10-27 | Frontend Conventions › ObjectForm, Interim `?create=1` surfaces, New invoice / New offer (new), Entity picker kinds | #2241 (P4.9). Invoices and Offers were listed as an interim `?create=1` surface opening a hand-built create modal or the Paperless picker modal; the ObjectForm bullet had no multi-value update, function hints or `mapError` details; the entity picker had no document kind. | Decision delivered, not drift. Invoices and Offers open the ObjectForm through `InvoiceCreateProvider` (`useOpenInvoiceForm`); ObjectForm gains function hints, `setValues`, `step`/`inputMode` and `mapError` details; `EntityPicker` gains `kind="document"`; `InvoicePaperlessPickerModal`, `InvoiceEditModal` and the VendorDetail create modal are retired. Source of truth: `client/src/objectForms/`, `client/src/components/ObjectForm/`, `client/src/components/EntityPicker/`. |
+| 2026-10-27 | Frontend Conventions › Entity picker and related lists (`SearchPicker` consumers, Retired) | PR #2342 architect review (#2241). The `SearchPicker` bullet still listed the deleted `InvoicePaperlessPickerModal`'s correspondent search as a live consumer; the Retired bullet did not name that modal (now guarded by `retiredPickers.test.ts`) and spoke of the invoice create and edit modals as if they still existed. | Code is the source: consumer removed; `invoices/InvoicePaperlessPickerModal` added to the Retired list (replaced by `EntityPicker` `kind="document"`); the invoice create and edit modals are described as replaced by the invoice `ObjectForm` (`InvoiceCreateProvider`, `InvoiceEditDialog`). Source of truth: `client/src/components/EntityPicker/retiredPickers.test.ts`, `client/src/objectForms/`. |
