@@ -5246,7 +5246,7 @@ interface BudgetSourceResponse {
   actualAvailableAmount: number; // Computed: totalAmount - claimedAmount (actual perspective)
   paidAmount: number; // Computed: aggregates per-deposit 'paid'+'claimed' (everything-non-pending) contributions (proportional split) + residual when parent invoice is 'paid'/'claimed'
   projectedAmount: number; // Computed: blended projection using confidence margins for non-invoiced lines
-  isDiscretionary: boolean; // true for the system-managed Discretionary Funding source
+  isDiscretionary: boolean; // true for the system-managed Own funds source
   interestRate: number | null;
   terms: string | null;
   notes: string | null;
@@ -5269,7 +5269,7 @@ interface BudgetSourceResponse {
 - For the own-funds source (`isDiscretionary: true`), `paidAmount` and `claimedAmount` (and so `unclaimedAmount`) include the lines **assigned to it by id** (`budget_source_id` = its id), plus lines without a source and invoice remainders. Before #2228 the lines assigned by id were left out (bug fix). The money service's `sources[].paid` / `submitted` use the same figures.
 - `actualAvailableAmount` is `totalAmount - claimedAmount`, showing how much of the source's funds remain after actual drawdowns.
 - `projectedAmount` is a blended projection: invoiced budget lines use actual cost, non-invoiced lines apply confidence margins to `planned_amount`. A net line (`includes_vat = 0`) has its planned amount grossed up by `1 + VAT_RATE` (server config `vatRate`, default `0.19`, exposed by `GET /api/config`) before the margin is applied, the same as the budget overview and breakdown.
-- `isDiscretionary` is `true` only for the system-managed "Discretionary Funding" source (seeded by migration 0021). This source captures invoice remainder amounts and budget lines with no assigned source. It cannot be deleted or have its `sourceType` changed.
+- `isDiscretionary` is `true` only for the system-managed **Own funds** source (seeded by migration 0021 as "Discretionary Funding", renamed by migration 0049, #2242). This source captures invoice remainder amounts and budget lines with no assigned source. It cannot be deleted or have its `sourceType` changed.
 
 **Deposit-aware aggregation:** When an invoice has deposits, each `invoice_budget_lines` row's contribution is split proportionally:
 
@@ -5370,7 +5370,7 @@ Creates a new budget source.
 | `contactAddress` | string \| null | No       | 0-500 characters; contact address (e.g., bank address) for Bank Report Wizard                 |
 | `status`         | string         | No       | One of: `active`, `exhausted`, `closed`. Default: `active`                                    |
 
-The `createdBy` field is automatically set to the authenticated user's ID. The `discretionary` source type is reserved for the system-seeded Discretionary Funding source and cannot be used in create requests.
+The `createdBy` field is automatically set to the authenticated user's ID. The `discretionary` source type is reserved for the system-seeded Own funds source and cannot be used in create requests.
 
 **Response** (201 Created):
 
@@ -5543,12 +5543,12 @@ Deletes a budget source. Fails with 409 Conflict if the source is referenced by 
 
 **Notes:**
 
-- The `DISCRETIONARY_SOURCE` error is returned when attempting to delete the system-managed Discretionary Funding source:
+- The `DISCRETIONARY_SOURCE` error is returned when attempting to delete the system-managed Own funds source:
   ```json
   {
     "error": {
       "code": "DISCRETIONARY_SOURCE",
-      "message": "The discretionary funding source cannot be deleted"
+      "message": "Own funds cannot be deleted"
     }
   }
   ```
@@ -7086,7 +7086,7 @@ All error codes are defined as an `ErrorCode` string literal union type in `@cor
 | `CATEGORY_IN_USE`                   | 409         | Budget category in use            | Budget category is referenced by work items or subsidy programs and cannot be deleted                                                                                                                                                               |
 | `VENDOR_IN_USE`                     | 409         | Vendor in use                     | Vendor has invoices or is referenced by budget lines and cannot be deleted                                                                                                                                                                          |
 | `BUDGET_SOURCE_IN_USE`              | 409         | Budget source in use              | Budget source is referenced by budget lines and cannot be deleted                                                                                                                                                                                   |
-| `DISCRETIONARY_SOURCE`              | 409         | Discretionary source is protected | Attempt to delete the Discretionary Funding budget source                                                                                                                                                                                           |
+| `DISCRETIONARY_SOURCE`              | 409         | Discretionary source is protected | Attempt to delete the Own funds budget source                                                                                                                                                                                                       |
 | `SUBSIDY_PROGRAM_IN_USE`            | 409         | Subsidy program in use            | Subsidy program is referenced by work items and cannot be deleted                                                                                                                                                                                   |
 | `BUDGET_LINE_IN_USE`                | 409         | Budget line in use                | Budget line has linked invoices and cannot be deleted                                                                                                                                                                                               |
 | `AREA_IN_USE`                       | 409         | Area in use                       | Area is still referenced and cannot be deleted                                                                                                                                                                                                      |
@@ -14647,3 +14647,4 @@ in place.
 | 2026-10-27 | `GET /api/invoices` shared types (`InvoiceListRow`), row field `openAmount`; Invoice Response Shape (`openAmount?`) | #2239 PR review. `InvoiceListRow` was documented as `extends Invoice`, and `openAmount` as computed over all invoices and absent on detail responses. | Types now `InvoiceRecordMoney` / `InvoiceDetail` / `InvoiceListRow = InvoiceDetail`; `openAmount` is computed per record by `toRecordMoney` (sums unchanged) and is present on the detail. |
 | 2026-10-27 | `POST /api/vendors/:vendorId/invoices` | #2241 (P4.9). The endpoint created only the invoice; the New invoice dialog needs the cost line and the document link too, and two client calls would leave an invoice without its line on failure. | Contract change (decision): optional `costLine` and `paperlessDocumentId`, written with the invoice in one transaction (404 on an unknown target creates nothing). Shared type `CreateVendorInvoiceRequest`; `CreateInvoiceRequest` unchanged (the from-paperless endpoint embeds it). Source: `server/src/services/invoiceService.ts`, `server/src/routes/invoices.ts`. |
 | 2026-10-27 | `GET /api/budget/financing` (new), `GET /api/budget-sources/:id`, `GET /api/subsidy-programs/:id` (+ `money`), `GET`/`POST /api/subsidy-programs/:id/items` (new), `POST /api/subsidy-programs` (`items`), `GET /api/work-items` and `GET /api/household-items` (`grants` per row), `GET /api/history` (`entityType=budget_source`), `GET /api/attention` (N11, S1 links); EPIC-21 contract 2a (rewritten) | #2242 (P4.10). The Financing, funding source and grant pages need registry figures (Paid, Ready to submit, the engine's grant payout, per-item shares) that only the money service has, and the planned contract 2a was a replace-all `PUT` with a body shape (`workItemIds` / `householdItemIds`) that does not fit a multi-select add or the per-item removal. Own funds: the seeded system source was still named "Discretionary Funding". | Contract 2a is now an add-only idempotent `POST` plus a `GET` (decision, not drift); the other endpoints are additive (`money`, `items`, `grants`, the `budget_source` history filter, the two attention links). `reductionType: 'fixed'` is still accepted by the API and never offered by the UI. Migration 0049 (data only, no schema change) renames the system source to "Own funds". Mirrored on the Route Map's Deviation Log. |
+| 2026-10-27 | Budget Source Endpoints (`isDiscretionary` type comment and note, create note, `DISCRETIONARY_SOURCE` delete note and example message), Error Codes (`DISCRETIONARY_SOURCE`) | #2242 architect review (PR #2343): these places still named the system source "Discretionary Funding", and the example error message was the pre-#2242 text, although migration 0049 renamed the source and `DiscretionarySourceError` now says "Own funds cannot be deleted". | Renamed to **Own funds** (the seeded name and migration 0049 are named where the field is defined); the example message is the server's current default. No contract change. Source: `server/src/db/migrations/0049_own_funds_name.sql`, `server/src/errors/AppError.ts`. |

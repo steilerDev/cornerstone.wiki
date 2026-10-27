@@ -661,7 +661,19 @@ Financing sources for the construction project (bank loans, credit lines, saving
 - **`interest_rate` as REAL**: Stored as a percentage value (e.g., 3.5 means 3.5%), not a fraction. This matches how users think about rates and avoids conversion errors.
 - **`total_amount` without `used_amount` or `claimed_amount`**: Both `usedAmount` (planned allocation: sum of linked budget lines' `planned_amount`) and `claimedAmount` (actual drawdown: sum of claimed invoices on linked budget lines) are computed at the API layer. Storing them would create data consistency risks. The API also exposes derived fields `availableAmount` (totalAmount - usedAmount) and `actualAvailableAmount` (totalAmount - claimedAmount) for the two perspectives (planned vs actual).
 - **No payment schedule table**: The requirements mention "Payment schedules to creditors" but for this scale (< 5 users), the `terms` and `notes` fields are sufficient to describe payment schedules. A dedicated payment schedule table would add significant complexity for minimal benefit.
-- **`is_discretionary` sentinel column**: The `is_discretionary` flag identifies the system-managed "Discretionary Funding" row (seeded by migration 0021 with id `discretionary-system`). This source captures invoice remainder amounts (invoice total minus sum of itemized budget line amounts) and budget lines with NULL `budget_source_id`. It cannot be deleted or have its `source_type` changed. Its `total_amount` is always 0 because all amounts are computed at the API layer. The `discretionary` source type is not available in create/update schemas -- only system-seeded.
+- **`is_discretionary` sentinel column**: The `is_discretionary` flag identifies the system-managed **Own funds** row (seeded by migration 0021 with id `discretionary-system` as "Discretionary Funding"; renamed to "Own funds" by migration 0049, see below; the user may rename it). This source captures invoice remainder amounts (invoice total minus sum of itemized budget line amounts) and budget lines with NULL `budget_source_id`. It cannot be deleted or have its `source_type` changed. Its `total_amount` is always 0 because all amounts are computed at the API layer. The `discretionary` source type is not available in create/update schemas -- only system-seeded.
+
+#### Migration File (0049 -- Own funds, data only)
+
+`server/src/db/migrations/0049_own_funds_name.sql` (issue #2242). No DDL: one `UPDATE` on `budget_sources`.
+
+- **Who:** the system source only, and only while it still has the seeded name:
+  `WHERE is_discretionary = 1 AND name = 'Discretionary Funding'`.
+- **Write:** `name = 'Own funds'`, `updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')`.
+- **Non-destructive and idempotent:** a system source the user renamed keeps its name, a regular source
+  that happens to be called "Discretionary Funding" is not touched, and a second run changes nothing.
+  The `discretionary` source type, the id `discretionary-system` and the delete protection
+  (`DISCRETIONARY_SOURCE`) are unchanged; the type label reads "Own funds" in the UI.
 
 ### `subsidy_programs`
 
@@ -2489,7 +2501,7 @@ PRAGMA foreign_keys = ON;
 
 1. Recreates `budget_sources` to add `is_discretionary` column and expand the `source_type` CHECK constraint to include `'discretionary'`
 2. Migrates existing rows with `is_discretionary = 0`
-3. Seeds the system "Discretionary Funding" row with a well-known id (`discretionary-system`)
+3. Seeds the system "Discretionary Funding" row (renamed "Own funds" by migration 0049) with a well-known id (`discretionary-system`)
 4. Uses `WHERE NOT EXISTS` guard to be idempotent
 
 ### Migration File (0044 -- Invoice Deposit Budget Source Link)
@@ -3145,3 +3157,4 @@ ALTER TABLE photos ADD COLUMN annotated_at TEXT;
 | 2026-10-22 | `household_items.is_late` (column table, notes); `user_preferences` (`attention.snoozed` writers) | #2229 review: `is_late` was documented as "actual delivery after target"; the reschedule now stores `isPurchaseLate` (not arrived, no actual delivery date, and planned date (`latest_delivery_date ?? earliest_delivery_date`) before today — `isPurchaseLate`, `server/src/services/shared/purchaseLate.ts`). The snooze writers were documented with the 500-key cap only. | Column and notes updated (no DDL change; migration 0015's historical description left as written); snooze writers name the 16 KB cap and that the new entry is never evicted. |
 | 2026-10-22 | `user_preferences` (description, `key` example, known keys table, new legacy-key note, new Migration 0048) | #2230 (story 3.3, Home). The table was described as dashboard storage with `dashboard.hiddenCards` as its example key; the known-keys table listed only `attention.snoozed`; and the planned card → section migration (EPIC-21 contract 18) was undocumented. | Description and example name the Home keys; the known-keys table adds `home.hiddenSections`, `home.collapsedSections`, `home.movedNoticeSeen` and `home.setupDismissed` with their limits and writers; `dashboard.hiddenCards` is marked legacy (kept, not read); new section documents data-only migration 0048 (who, card → section map, value format, timestamps, non-destructive and idempotent). No structural change. Source of truth: `server/src/db/migrations/0048_home_hidden_sections.sql`, `shared/src/lib/homePreferences.ts`. |
 | 2026-10-22 | `user_preferences` (known keys: `home.movedNoticeSeen`, `home.setupDismissed`) | #2230 review (PR #2327): the boolean keys were documented as "exactly `true`", and the server accepted any value that JSON-parses to `true`. | Both rows now read: exactly the string `true` or `false`, no JSON parsing, else reason `not_boolean`. No DDL change. |
+| 2026-10-27 | `budget_sources` (`is_discretionary` design note, new Migration 0049), Migration 0021 seed note | #2242 architect review (PR #2343): data-only migration 0049 renames the system source from "Discretionary Funding" to "Own funds", but the Schema page had no section for it and still described the row by its old name. | The design note names the row Own funds (seeded name and rename stated); new section documents migration 0049 (who, write, timestamps, non-destructive and idempotent), following the 0048 precedent. No structural change. Source of truth: `server/src/db/migrations/0049_own_funds_name.sql`. |
