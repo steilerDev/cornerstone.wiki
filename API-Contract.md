@@ -13770,7 +13770,8 @@ Money figures from the money service. **Errors:** `400 VALIDATION_ERROR`; `404 N
 Reverts a bank-report submission: every invoice and progress payment that `POST /api/source-reports/mark-claimed`
 moved to `claimed` returns to the status it had before. Route `server/src/routes/sourceReports.ts`, service
 `sourceReportService.revertSubmission`. **Auth required**: yes (member or admin). No request body; `:batchId` is a
-string of 1 to 100 characters.
+path segment. An id longer than 100 characters is answered `414` by the router (Fastify's `maxParamLength`) and
+nothing is written; an empty segment does not match the route.
 
 - `POST /api/source-reports/mark-claimed` returns `batchId` (UUID) in its response; every system event of
   that call carries `metadata.batchId` and `metadata.from` (ADR-040 W5).
