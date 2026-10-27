@@ -3888,7 +3888,7 @@ interface InvoiceResponse {
   remainingAmount: number; // amount - SUM(budgetLines[].itemizedAmount)
   deposits: InvoiceDeposit[]; // ordered by dueDate ASC, createdAt ASC
   finalPaymentAmount: number; // amount - SUM(deposits[].amount), >= 0
-  openAmount?: number; // Always present on GET /api/invoices rows (InvoiceListRow, #2238); absent on detail and vendor-list responses
+  openAmount?: number; // Always present on GET /api/invoices rows (InvoiceListRow, #2238); present on GET /api/invoices/:invoiceId (InvoiceDetail, #2239); absent on vendor-list responses
   createdBy: UserSummary | null;
   createdAt: string; // ISO 8601
   updatedAt: string; // ISO 8601
@@ -4906,13 +4906,19 @@ Shared types (`shared/src/types/invoice.ts`, #2238):
 export const INVOICE_LIST_SORTS = ['date', 'amount', 'status', 'vendor_name', 'due_date', 'invoice_number'] as const;
 export type InvoiceListSort = (typeof INVOICE_LIST_SORTS)[number];
 
-/** A row of GET /api/invoices: every list-only field is always present. */
-export interface InvoiceListRow extends Invoice {
-  openAmount: number;               // required here (optional on Invoice)
+/** The money service's figures for one record; identical on list rows and the detail. */
+export interface InvoiceRecordMoney {
+  openAmount: number;               // still to pay on this record (refunds excluded)
   paid: number;                     // the money service's Paid for this record
   remainingOnOffer: number | null;  // quotations only; null for every other status
   notYetSplit: boolean;             // the money service's Not yet split rule
 }
+
+/** GET /api/invoices/:invoiceId and every GET /api/invoices row (#2239). */
+export type InvoiceDetail = Omit<Invoice, 'openAmount'> & InvoiceRecordMoney;
+
+/** A row of GET /api/invoices: every list-only field is always present. */
+export type InvoiceListRow = InvoiceDetail;
 
 /** Totals over every row matching the request (all pages); `ids` never narrows them. */
 export interface InvoiceListTotals {
@@ -4970,8 +4976,8 @@ export interface InvoiceListPaginatedResponse {
   - A `quotation` invoice with a pending deposit is returned (its pending deposit is an open item), but the invoice's own amount contributes nothing to `openAmount` or `openPayable`.
 - **Row fields (#2238, `InvoiceListRow`).** Every row of every response carries, besides the `Invoice` shape:
   - `deposits`: the full progress-payment list (see the `deposits` note above);
-  - `openAmount`: the `openOnly` formula above (refunds excluded), from `computeOpenAmounts` over all
-    invoices, so Σ `openAmount` over every row of every page of an unfiltered request equals
+  - `openAmount`: the `openOnly` formula above (refunds excluded), from `computeOpenAmounts` per record
+    (`toRecordMoney`, shared with the detail; #2239), so Σ `openAmount` over every row of every page of an unfiltered request equals
     `summary.openPayable.totalAmount`;
   - `paid`: **the money service's Paid for this one record** (EPIC-21 contract 2, rule 8): the `paid` +
     `claimed` parts of `aggregateInvoiceStatusBreakdown` over this record's rows (the residual of a
@@ -14547,3 +14553,4 @@ in place.
 | 2026-10-26 | EPIC-21 contract 2 (rule 8 row); contract 24 (Pulse `stillToPay` row) | #2238 (P4.6) implemented. Both rows named the Invoices "Open payable" card as the figure Still to pay equals; #2238 retires the Invoices stat cards (D-30). | The rows now name `summary.openPayable` (API, unchanged) and the Invoices To pay footer (`listTotals.openPayable.totalAmount` on the unfiltered To pay chip, same `computeOpenAmounts` helper) as the UI surface. No contract change. |
 | 2026-10-26 | Invoice Response Shape › Notes on `deposits` and `finalPaymentAmount` | PR #2339 architect review (#2238). The note said `deposits` is always an empty array on `GET /api/vendors/:vendorId/invoices`, but `listInvoices` maps every row through `toInvoice`, which loads the deposits, so the vendor list has always returned them; it also implied `deposits` could be unpopulated somewhere. | Code is the source: `deposits` is populated on every endpoint that returns an invoice (detail, the vendor list, and `GET /api/invoices` on every chip since #2238). No contract or code change. |
 | 2026-10-27 | `GET /api/invoices/:invoiceId` | #2239 (P4.7): the detail carried none of the per-record money figures that list rows have. | The detail now carries `openAmount`, `paid`, `remainingOnOffer` and `notYetSplit` (one helper with the list). |
+| 2026-10-27 | `GET /api/invoices` shared types (`InvoiceListRow`), row field `openAmount`; Invoice Response Shape (`openAmount?`) | #2239 PR review. `InvoiceListRow` was documented as `extends Invoice`, and `openAmount` as computed over all invoices and absent on detail responses. | Types now `InvoiceRecordMoney` / `InvoiceDetail` / `InvoiceListRow = InvoiceDetail`; `openAmount` is computed per record by `toRecordMoney` (sums unchanged) and is present on the detail. |
