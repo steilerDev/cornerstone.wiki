@@ -369,7 +369,9 @@ The construction diary is a project-level documentation tool that combines manua
   newest first, from `GET /api/history`. Items are the diary list's `DiaryEntrySummary`, so the page
   renders them with the same `SystemEventFeedRow` and `renderSystemEvent` (one place for event wording); a
   bank-report submission arrives collapsed into one row with a `batch` summary, and its link row opens the
-  funding source's bank report. The client groups rows by day (system rows by the local day of
+  funding source page (`routeUrl('fundingSource', { id: batch.budgetSourceId })`, #2243; before #2243 it
+  opened the funding source's bank report). A Revert submission is its own collapsed row
+  (`batch.kind = 'revert'`), and a reverted submission row shows a Reverted badge. The client groups rows by day (system rows by the local day of
   `createdAt`, people's entries by `entryDate`) in `FeedGroup`s, and renders people's entries with
   `DiaryEntryFeedRow` (#2225). Filters live in the URL (`type`, `object`, `dateFrom`,
   `dateTo`, `q`, `include=diary`); "Show hidden" stays local state. The **object filter** searches
@@ -435,8 +437,14 @@ The construction diary is a project-level documentation tool that combines manua
     (`routeUrl('areas')`, marker comment naming P5.7), and its accessible name is the visible name plus a
     visually hidden ", open in Areas". Used by the Photos page area rows and both viewers' details.
 - **`FeedRow` `actions` slot** (#2224): an optional `actions?: ReactNode` rendered after the link row,
-  reserved for P4.11's "Revert submission" (contract 14). Omitted, it renders nothing (no empty wrapper);
-  no surface passes it yet.
+  used for "Revert submission" (contract 14, #2243). Omitted, it renders nothing (no empty wrapper).
+  One hook, `components/FeedRow/useRevertSubmission.tsx`, returns `renderRowActions(entry)` (the button
+  for a `batch.kind === 'submission'` row that is not `batch.reverted`, else nothing) and the one
+  `ConfirmDialog` the host renders. Its counts come from the row's `batch`, so there is no extra fetch.
+  Two hosts use it: the History page passes `actions={revert.renderRowActions(entry)}` to
+  `SystemEventFeedRow`, and the funding source page's History tab passes
+  `ObjectHistorySection renderRowActions` (new optional prop, forwarded as `actions`). After a revert,
+  or when a dialog that ended in a 409 closes, the host reloads its feed through `onChanged`.
 - **Immutability rules**: Manual entries are editable by any signed-in household member, and their author (`created_by`) never changes. The entry type can change until the entry is saved (#2220, ADR-022 §7 superseded). Automatic entries cannot be updated but can be deleted (#808). An entry with signatures locks only once saved (`isDiaryEntrySignatureLocked` in `@cornerstone/shared`, #2124): the update returns `403 IMMUTABLE_ENTRY` and its photo mutations also return `403 IMMUTABLE_ENTRY`. Drafts stay fully editable.
 - **PDF export**: Server-side PDF generation with embedded photos and signatures. Pure JavaScript library (no native dependencies).
 
@@ -1663,7 +1671,7 @@ layout, so #2233 tests only the structural rules).
   (`/budget/financing/sources/:id`) and `pages/SubsidyProgramsPage/GrantPage.tsx`
   (`/budget/financing/grants/:id`) are the third and fourth adopters of the template, after the invoice
   page. Pure tables decide the header's one primary (D2): `fundingSourceHeaderActions.ts` gives bank
-  loans and credit lines **Prepare bank report** (a link with `sourceId`) and every other type the next
+  loans and credit lines **Prepare bank report** (a link with `type=claim&sourceId`, #2243) and every other type the next
   forward status move, then **Log** (`useLogPrimary()`); `grantHeaderActions.ts` gives the forward status
   move, then Log. The status chip with Undo sits in the header status slot; Own funds has no Delete.
   Each page loads `{ record, money }` through its own record hook (`useFundingSourceRecord`,
@@ -2396,7 +2404,15 @@ Invoices, Still to pay → Invoices, both `routeUrl('invoices')` whose default c
 of y" with a bar per source, over-allocation only) and the **breakdown** (`CostBreakdownTable`). The page ⋯
 holds Print (expands every breakdown row, `usePrintExpansion`, with a one-line settings summary) and
 "Budget overview for the bank" → `routeUrl('bankReport', undefined, { type: 'budget-overview' })`; the
-report wizard applies `?type=` once (`useReportTypePreset`). There is no Add menu (the New menu covers
+report wizard applies the preset once (`useReportPreset`, #2243). The landing rule is the pure
+`resolveReportPreset`. Every in-app bank-report entry sends `type`:
+
+- a valid `type` with a known `sourceId` opens step 3;
+- with an unknown `sourceId` it opens step 2 with an error;
+- a `type` alone opens step 3 when exactly one bank loan or credit line is not `closed`, else step 2;
+- no valid `type` keeps step 1.
+
+There is no Add menu (the New menu covers
 it, `createEntries.ts`).
 
 - **Data.** `GET /api/budget/overview` (`money`; `overview.subsidySummary` is not read here) and
@@ -2778,3 +2794,4 @@ in place.
 | 2026-10-27 | Frontend Conventions › ObjectForm, Interim `?create=1` surfaces, New invoice / New offer (new), Entity picker kinds | #2241 (P4.9). Invoices and Offers were listed as an interim `?create=1` surface opening a hand-built create modal or the Paperless picker modal; the ObjectForm bullet had no multi-value update, function hints or `mapError` details; the entity picker had no document kind. | Decision delivered, not drift. Invoices and Offers open the ObjectForm through `InvoiceCreateProvider` (`useOpenInvoiceForm`); ObjectForm gains function hints, `setValues`, `step`/`inputMode` and `mapError` details; `EntityPicker` gains `kind="document"`; `InvoicePaperlessPickerModal`, `InvoiceEditModal` and the VendorDetail create modal are retired. Source of truth: `client/src/objectForms/`, `client/src/components/ObjectForm/`, `client/src/components/EntityPicker/`. |
 | 2026-10-27 | Frontend Conventions › Entity picker and related lists (`SearchPicker` consumers, Retired) | PR #2342 architect review (#2241). The `SearchPicker` bullet still listed the deleted `InvoicePaperlessPickerModal`'s correspondent search as a live consumer; the Retired bullet did not name that modal (now guarded by `retiredPickers.test.ts`) and spoke of the invoice create and edit modals as if they still existed. | Code is the source: consumer removed; `invoices/InvoicePaperlessPickerModal` added to the Retired list (replaced by `EntityPicker` `kind="document"`); the invoice create and edit modals are described as replaced by the invoice `ObjectForm` (`InvoiceCreateProvider`, `InvoiceEditDialog`). Source of truth: `client/src/components/EntityPicker/retiredPickers.test.ts`, `client/src/objectForms/`. |
 | 2026-10-28 | Frontend Conventions › Route map/NavConfig (Interim views), Interim `?create=1` surfaces, Detail template (new adopters, `DocumentsPanel` interim trigger), Command search, Attention links, Home Interim targets, Figure consistency | #2242 (P4.10). The page listed Money's Funding sources, Grants and Bank report as interim NavConfig views, the Funding sources and Grants lists as interim `?create=1` surfaces, N11 / S1 and the "needs setup" tile as interim links to the old pages, and Financing as a pending figure surface. | Design change: `financing`, `fundingSource` and `grant` are served; the three interim views, `BudgetSourcesPage` and `SubsidyProgramsPage` are deleted (old URLs redirect in one hop). Updated each paragraph, added the funding source and grant page adopters (D2 tables), `ObjectHistorySection`, `EntityMultiPicker`, `GrantChips`, the `DocumentsPanel` `openLink` / `linkAction`, the `fetchFailure` helper and the Financing figure markers. Source of truth: `client/src/pages/BudgetSourcesPage/`, `client/src/pages/SubsidyProgramsPage/`, `client/src/navigation/`, `shared/src/routes/routeMap.ts`. |
+| 2026-10-28 | History page (submission link row), FeedRow `actions` slot, Detail template adopters (funding source primary), Money overview (bank-report preset) | PR #2344 architect review (#2243, P4.11). The page still said a submission row opens the funding source's bank report, that no surface passes `actions`, that the funding source's Prepare bank report sends only `sourceId`, and that the wizard applies `?type=` through `useReportTypePreset`. That hook is deleted. | Corrected to the implementation. Submission rows link to the funding source page, and revert rows and the Reverted badge are described. `useRevertSubmission` and `ObjectHistorySection renderRowActions` are documented, with their two hosts. The primary sends `type=claim&sourceId`. `useReportPreset` / `resolveReportPreset` and the landing rule are named. Mirrors the ADR-040 #2243 row. No contract change. |
