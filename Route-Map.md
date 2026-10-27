@@ -38,7 +38,7 @@ Redirects are client-side, use `replace`, carry the query string, and never chai
 | Entries                                  | 90    |
 | Pages after the change                   | 43 (31 kept or moved incl. `/` and `*`, 12 new) |
 | Path redirects                           | 31    |
-| Query maps                               | 11 (1 live, 8 page-served, 2 planned) |
+| Query maps                               | 11 (1 live, 9 page-served, 1 planned) |
 | Conditional redirects                    | 5     |
 | Permanent URLs                           | 5 (`/project/work-items/:id`, `/project/household-items/:id`, `/project/milestones/:id`, `/budget/vendors/:id`, `/companies/:id`) |
 
@@ -175,7 +175,7 @@ conditional redirects stay planned (see ADR-038 Deviation Log).
 
 ### New pages
 
-11 entries.
+12 entries.
 
 | Current URL | After | Change | Section | Guard | Gate | Permanent | Query carried | Note |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -232,7 +232,7 @@ conditional redirects stay planned (see ADR-038 Deviation Log).
 
 ### Query maps
 
-11 entries: 1 live (`done`, #2202), 8 page-served (`interim`, `interim: 'page'`, #2215, #2224), 2 planned.
+11 entries: 1 live (`done`, #2202), 9 page-served (`interim`, `interim: 'page'`, #2215, #2224, #2230), 1 planned.
 
 **Query maps consume the keys they match.** The matched pair is removed from the carried query: the
 target of `/schedule?view=calendar` is `/schedule/calendar`, not `/schedule/calendar?view=calendar`.
@@ -328,4 +328,4 @@ other value, is ignored: the Site diary opens and the URL is not rewritten.
 | 2026-10-19 | Pages kept (`/photos`, `/photos/spot/:areaKey/:orientationKey`); New pages (`/areas/:id`) | #2226 (story 2.7, D-31). The spot-viewer row called `none/none` the 'No area · No orientation' spot, an ordinary spot series; D-31 and the story's AC make it the 'No area' group (every photo without an area, any orientation). The `/photos` row did not say where bulk tagging lives or where area row headers link, and the `/areas/:id` row did not list `AreaLink` as an interim consumer. | Notes match `routemap.json` (#2226): `none/none` is the 'No area' group, `none/<orientation>` stays valid; bulk Set tags lives in the 'No area' group; `AreaLink` added to the interim consumers. No path, stage or carries change. |
 | 2026-10-22 | Rollout stage, Interim targets, Section ownership, Pages kept (`/budget/invoices`) | #2230 (P3.3 Home). `/` was `interim` (redirect to `/project/overview`), `/project/overview` an interim page (the dashboard) and `/project` an interim redirect to it; `/budget/invoices` did not carry `openOnly`, which Home's Still to pay tile needs. | `home`, `dashboard` and `project` are `done` (`interim` removed) in `shared/src/routes/routeMap.ts`: `/` renders Home, `/project/overview` and `/project` redirect to `/` in one hop. The three interim-target rows are removed and a served note added. `invoices.carries` gains `openOnly` in `routeMap.ts` and `routemap.json`; the row notes it is interim until P4.6's query map. Counts 65 done, 12 interim, 13 planned. |
 | 2026-10-27 | Rollout stage, New pages | #2240 (P4.8). `invoiceConvert` was `planned`; the counts also lagged the code by one interim/planned entry. | Stage `done` in `shared/src/routes/routeMap.ts` (`routemap.json` has no stage); counts 66/13/11. |
-| 2026-10-27 | Rollout stage, Conditional redirects (AI off) | #2241 (P4.9). The `/budget/invoices/new/paperless (AI off)` redirect was `planned` and its `to` ended in `&documentId=`, which `resolveRedirect` would turn into an empty `documentId`, wiping the incoming id. | Stage `done` and `to` `/budget/invoices?create=1` in `shared/src/routes/routeMap.ts` (`carries: ['*']` keeps `?documentId=`); `routemap.json` has only `to` and the note changed. Counts 67 done, 13 interim, 10 planned. The planned breakdown summed to 11; recounted from `routeMap.ts`: 5 new pages, 2 repair redirects, 1 query map (`/project/work-items/:id?depError=`), 2 conditional redirects. |
+| 2026-10-27 | Rollout stage, Conditional redirects (AI off) | #2241 (P4.9). The `/budget/invoices/new/paperless (AI off)` redirect was `planned` and its `to` ended in `&documentId=`, which `resolveRedirect` would turn into an empty `documentId`, wiping the incoming id. | Stage `done` and `to` `/budget/invoices?create=1` in `shared/src/routes/routeMap.ts` (`carries: ['*']` keeps `?documentId=`); `routemap.json` has only `to` and the note changed. Counts 67 done, 13 interim, 10 planned. The planned breakdown summed to 11; recounted from `routeMap.ts`: 5 new pages, 2 repair redirects, 1 query map (`/project/work-items/:id?depError=`), 2 conditional redirects. Also recounted against `routeMap.ts`: Query maps (Summary and section) 1 live, 9 page-served, 1 planned (was 8 and 2: `?openOnly=true` became page-served in #2230); New pages section 12 entries (was 11). Other counts (90 entries, 43 pages, 31 path redirects, 5 conditional redirects, 31 kept or moved) agree. |
