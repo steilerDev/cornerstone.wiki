@@ -3462,14 +3462,23 @@ interface VendorResponse {
 ```typescript
 interface VendorDetailResponse extends VendorResponse {
   invoiceCount: number;
-  outstandingBalance: number;
+  contacts: VendorContact[]; // by createdAt, then id
+  stillToPay: number;
+  paid: number;
+  offers: { count: number; amount: number; paid: number; stillToPay: number; remainingOnOffer: number };
+  openTaskCount: number;
+  onSiteDays: number;
+  lastOnSite: string | null; // YYYY-MM-DD
 }
 ```
 
-**Notes on computed fields:**
+**Notes on computed fields (#2244):**
 
-- `invoiceCount` is the total number of invoices for this vendor (all statuses).
-- `outstandingBalance` is ADR-039 "Still to pay": pending invoices minus their non-refund progress payments, plus pending progress payments (also on offers). Paid and claimed (submitted) invoices never count. Uses the same helper as the Invoices page open-payable figure. Returns `0` if nothing is left to pay. (changed in #2194, D-06; previously summed `pending` + `claimed` invoice amounts)
+- `invoiceCount` is the total number of offers and invoices for this vendor (all statuses).
+- `stillToPay`, `paid` and `offers` come from one call of the money engine's `computePayments` over the company's own (invoices LEFT JOIN invoice_deposits) rows (ADR-039); the list rows carry the same three fields. `stillToPay`: pending records minus their non-refund progress payments, plus pending progress payments (also on offers); paid and submitted (`claimed`) never count; `0` if nothing is left. `paid`: paid + submitted, progress payments included, refunds netted. `offers` is `MoneyOfferTotals` (offers = status `quotation`).
+- `openTaskCount` is the number of work items assigned to the company whose status is not `completed`.
+- `onSiteDays` is the number of distinct dates of saved, manual `daily_log` entries whose `metadata.vendorId` names the company; `lastOnSite` is the latest of those dates (`null` when none).
+- **`outstandingBalance` is removed** (#2244); read `stillToPay`.
 
 ---
 
@@ -3493,7 +3502,7 @@ list (`/companies`, story 1.7, #2213) reads it.
 | `q`         | string  | (none)  | Folded search over the company and its contact persons (see **Search** below). At most 500 characters before trimming (`SEARCH_QUERY_RAW_MAX_LENGTH`), else `400 VALIDATION_ERROR` (#2213) |
 | `tradeIds`  | string  | (none)  | Comma-separated trade ids the client matched `q` against by translated name; ORed into the `q` match (see **Trade ids** below). Ignored without a non-empty `q` |
 | `tradeId`   | string  | (none)  | Filter by trade UUID. An unknown id is not an error; it matches no company. Combines with `q` (AND) |
-| `sortBy`    | string  | `name`  | Sort field. One of: `name`, `trade`, `last_on_site`, `created_at`, `updated_at`                   |
+| `sortBy`    | string  | `name`  | Sort field. One of: `name`, `trade`, `last_on_site`, `still_to_pay`, `created_at`, `updated_at`   |
 | `sortOrder` | string  | `asc`   | Sort direction: `asc` or `desc`                                                                   |
 
 **Search (`q`, #2213).** The list uses the same matcher as the `vendor` group of `GET /api/search`
@@ -3526,7 +3535,9 @@ as matching `q` when the text match above holds **or** `vendors.trade_id IN (tra
   and id) is harmless.
 
 **Sort.** `last_on_site` sorts by `lastOnSite`; companies without one come **last in both directions**.
-Every sort breaks ties by `name` ascending, then `id` ascending, so paging is stable.
+`still_to_pay` (#2244) sorts by `stillToPay`; it is computed **in memory** by the money engine
+(`computePayments`, the one Still-to-pay computation, ADR-039) for every company matching the filter, sorted,
+then paged. Every sort breaks ties by `name` ascending, then `id` ascending, so paging is stable.
 
 **Response** (200 OK):
 
@@ -3544,6 +3555,9 @@ Every sort breaks ties by `name` ascending, then `id` ascending, so paging is st
       "firstContactPhone": null,
       "contactCount": 2,
       "lastOnSite": "2026-02-18",
+      "stillToPay": 1200.0,
+      "paid": 3300.0,
+      "offers": { "count": 1, "amount": 3000.0, "paid": 1000.0, "stillToPay": 0, "remainingOnOffer": 2000.0 },
       "createdBy": {
         "id": "550e8400-e29b-41d4-a716-446655440000",
         "displayName": "Admin User",
@@ -3682,7 +3696,13 @@ Returns a single vendor with full details including computed invoice statistics.
       "email": "admin@example.com"
     },
     "invoiceCount": 3,
-    "outstandingBalance": 4500.0,
+    "contacts": [],
+    "stillToPay": 4500.0,
+    "paid": 0,
+    "offers": { "count": 0, "amount": 0, "paid": 0, "stillToPay": 0, "remainingOnOffer": 0 },
+    "openTaskCount": 2,
+    "onSiteDays": 4,
+    "lastOnSite": "2026-02-18",
     "createdAt": "2026-02-20T10:00:00.000Z",
     "updatedAt": "2026-02-20T10:00:00.000Z"
   }
@@ -3750,7 +3770,13 @@ Updates a vendor's information. All fields are optional; only provided fields ar
       "email": "admin@example.com"
     },
     "invoiceCount": 3,
-    "outstandingBalance": 4500.0,
+    "contacts": [],
+    "stillToPay": 4500.0,
+    "paid": 0,
+    "offers": { "count": 0, "amount": 0, "paid": 0, "stillToPay": 0, "remainingOnOffer": 0 },
+    "openTaskCount": 2,
+    "onSiteDays": 4,
+    "lastOnSite": "2026-02-18",
     "createdAt": "2026-02-20T10:00:00.000Z",
     "updatedAt": "2026-02-20T15:00:00.000Z"
   }
@@ -4183,7 +4209,7 @@ Deletes an invoice.
 
 **Notes:**
 
-- Deleting an invoice will update the vendor's computed `outstandingBalance` and `invoiceCount` fields (visible in subsequent `GET /api/vendors/:id` responses).
+- Deleting an invoice will update the vendor's computed `stillToPay`, `paid`, `offers` and `invoiceCount` fields (visible in subsequent `GET /api/vendors/:id` responses).
 - The invoice must belong to the specified vendor. If the invoice exists but belongs to a different vendor, a 404 is returned.
 
 ---
@@ -13053,29 +13079,26 @@ callback). `isDiaryRowSignatureLocked` moved from the route into `photoService` 
 
 ---
 
-### 8. Companies list fields — Planned (stories 1.7, 4.12) 🔒
+### 8. Companies list fields — Implemented (#2244 story 4.12) 🔒
 
 `GET /api/vendors` list items gain (additive; existing query parameters unchanged):
 
 | Field | Story | Meaning |
 | --- | --- | --- |
-| `contactCount` | 1.7 | **Specified** in Vendor Endpoints › `GET /api/vendors` (#2213) |
-| `lastOnSite` | 1.7 | **Specified** in Vendor Endpoints › `GET /api/vendors` (#2213): latest saved `daily_log` with `metadata.vendorId` |
-| `stillToPay` | 4.12 | ADR-039 "Still to pay" for the company's offers and invoices (`claimed` never counts). The same figure `VendorDetail.outstandingBalance` returns since #2194 (D-06 fixed there) |
-| `offers` | 4.12 | `{ "count": number, "amount": number, "remaining": number }` (Remaining on offer) |
-| `paid` | 4.12 | ADR-039 "Paid" for the company |
+| `contactCount` | 1.7 | Specified in Vendor Endpoints › `GET /api/vendors` (#2213) |
+| `lastOnSite` | 1.7 | Specified in Vendor Endpoints › `GET /api/vendors` (#2213): latest saved `daily_log` with `metadata.vendorId` |
+| `stillToPay` | 4.12 | **Implemented (#2244).** ADR-039 "Still to pay" for the company's offers and invoices (`claimed` never counts) |
+| `offers` | 4.12 | **Implemented (#2244).** `MoneyOfferTotals`: `{ count, amount, paid, stillToPay, remainingOnOffer }` |
+| `paid` | 4.12 | **Implemented (#2244).** ADR-039 "Paid" for the company |
 
-`sortBy` gains `last_on_site` (1.7, specified with the list) and `still_to_pay` (4.12).
+`sortBy` gains `last_on_site` (1.7) and `still_to_pay` (4.12, #2244; computed in memory by the money
+engine, ties by name, id).
 The planned `phoneDisplay` object is **dropped** (#2213): `firstContactPhone` (#2197) already carries the
-fallback number, and the client shows `phone`, else `firstContactPhone`. Contract 10's `vendorsHere`
-uses the same two fields. Story 1.7 also adds `vendorCount` to `GET /api/trades` and
-`POST /api/trades/:id/merge` (Trade Endpoints).
-The 1.7 fields (`contactCount`, `lastOnSite`) are **list-only**: `GET /api/vendors/:id` does not gain them
-(the Company page has the contacts themselves; its Site diary arrives with contract 12). Story 4.12 adds
-`stillToPay`, `offers` and `paid` to the list **and** to `GET /api/vendors/:id` (`VendorDetail`); there
-`outstandingBalance` (already ADR-039 "Still to pay" since #2194) stays as an alias of `stillToPay`,
-computed by the same `computeOpenAmounts` call, until the client stops reading it.
-**Errors:** unchanged.
+fallback number. Story 1.7 also adds `vendorCount` to `GET /api/trades` and `POST /api/trades/:id/merge`.
+`GET /api/vendors/:id` (`VendorDetail`) carries `stillToPay`, `paid`, `offers` (the same one
+`computePayments` call), plus `openTaskCount`, `onSiteDays` and `lastOnSite`. `outstandingBalance` is
+**removed** (#2244). `contacts` are ordered by `createdAt`, then `id` (matching the list's
+`firstContactPhone`). **Errors:** unchanged.
 
 ---
 
@@ -13740,28 +13763,37 @@ The `vendor` rule and the "photo tagged with the area or a descendant" test alre
 `vendorId` and `areaId` filters of `GET /api/diary-entries` (#2225, contract 23); this endpoint reuses
 those conditions instead of a second copy.
 
+**Note (#2244):** the `vendor` subject is served by `GET /api/diary-entries?vendorId=&automatic=false&status=saved` (#2244); the endpoint remains planned for 5.4/5.5.
+
 ---
 
-### 13. `GET /api/vendors/:id/relations` — Planned (story 4.12) 🔒
+### 13. `GET /api/vendors/:id/relations` — Implemented (#2244 story 4.12) 🔒
 
-Everything that names a company, for the company page's Work, Payments and Site diary tabs.
+What one company is attached to, for the company page's Work tab. Route `server/src/routes/vendors.ts`,
+service `server/src/services/vendorRelationsService.ts` (`getVendorRelations`), types
+`shared/src/types/vendorRelations.ts`. **Auth required**: yes (member or admin). No query parameters,
+no `sections` or `limit` (one company's relations are bounded), and no `invoices`, `diary` or `totals`
+sections: Payments uses `GET /api/invoices?vendorId=`, the Site diary uses contract 12's query, and the
+totals are on `VendorDetail`.
 
-**Query:** `sections` (optional, comma-separated, default all), `limit` per section (default 50, max 200).
+**Response 200** (`VendorRelationsResponse`), plain arrays:
 
 ```json
 {
-  "workItems": { "total": 4, "items": [{ "id": "wi-1", "title": "Task A", "status": "in_progress", "areaPath": ["Building"] }] },
-  "householdItems": { "total": 1, "items": [{ "id": "hi-1", "name": "Purchase A", "status": "planned" }] },
-  "invoices": { "total": 6, "items": [{ "id": "inv-1", "kind": "quotation", "number": "0042", "amount": 3000, "status": "quotation", "paid": 1000, "stillToPay": 0, "remainingOnOffer": 2000 }] },
-  "budgetLines": { "total": 3, "items": [{ "id": "bl-1", "description": "Line A", "parent": { "type": "work_item", "id": "wi-2", "label": "Task B" }, "expectedCost": 800 }] },
-  "diary": { "total": 9, "latestDate": "2026-09-29" },
-  "totals": { "paid": 5000, "stillToPay": 1200 }
+  "workItems": [{ "id": "wi-1", "title": "Task A", "status": "in_progress", "startDate": "2026-09-01", "endDate": "2026-09-30" }],
+  "householdItems": [{ "id": "hi-1", "name": "Purchase A", "status": "planned", "targetDeliveryDate": "2026-11-01", "actualDeliveryDate": null }],
+  "budgetLines": [{ "id": "bl-1", "description": "Line A", "plannedAmount": 800, "parent": { "type": "work_item", "id": "wi-2", "title": "Task B" } }]
 }
 ```
 
-Sources: `work_items.assigned_vendor_id`, `household_items.vendor_id`, `invoices.vendor_id`,
-`work_item_budgets.vendor_id`, `household_item_budgets.vendor_id`, and contract 12 for the diary count.
-Money figures from the money service. **Errors:** `400 VALIDATION_ERROR`; `404 NOT_FOUND`.
+`parent` is `null` for an orphan line (ADR-030). Sources: `work_items.assigned_vendor_id`,
+`household_items.vendor_id`, `work_item_budgets.vendor_id`, `household_item_budgets.vendor_id`.
+
+**Orderings:** `workItems`: completed last, then no end date last, then `endDate` ASC, `title` ASC, `id` ASC.
+`householdItems`: no `COALESCE(actualDeliveryDate, targetDeliveryDate)` last, then that date ASC, `name`, `id`.
+`budgetLines`: parent title ASC (orphans last), then `createdAt` ASC, `id` ASC.
+
+**Errors:** `401 UNAUTHORIZED`; `404 NOT_FOUND` (unknown company).
 
 ---
 
@@ -13856,7 +13888,7 @@ every route):
 | --- | --- | --- |
 | `page`, `pageSize` | integer | ADR-012; `page` ≥ 1 (default 1), `pageSize` 1–100 (default 25) |
 | `type` | string (≤ 300 chars) | comma-separated `HISTORY_EVENT_TYPES`, in chip order: `work_item_status`, `invoice_status`, `payment`, `submission`, `subsidy_status`, `invoice_created`, `milestone_delay`, `budget_breach`, `auto_reschedule`. Values are trimmed, empty values dropped; several values are OR-ed. The seven stored types match `entry_type`. Two are **derived**: `payment` = an `invoice_status` event with `metadata.to = 'paid'` and no `metadata.batchId` (an invoice or a progress payment / refund marked Paid); `submission` = an `invoice_status` event with a `metadata.batchId` (a bank-report submission, W5). `invoice_status` still matches every invoice-status row, Payment and Submission rows included. Bank-report rows written before #2223 carry no `batchId` and stay plain `invoice_status` rows |
-| `entityType`, `entityId` | string | one object's history; **both or neither**. `entityType` is one of `HISTORY_OBJECT_TYPES` (`work_item`, `invoice`, `milestone`, `subsidy_program`, `budget_source`); `entityId` 1–64 chars. Matches `source_entity_type` + `source_entity_id` |
+| `entityType`, `entityId` | string | one object's history; **both or neither**. `entityType` is one of `HISTORY_OBJECT_TYPES` (`work_item`, `invoice`, `milestone`, `subsidy_program`, `budget_source`, `vendor`); `entityId` 1–64 chars. Matches `source_entity_type` + `source_entity_id` |
 | `batchId` | string (1–64 chars) | the events of one bank-report batch (`metadata.batchId`) |
 | `dateFrom`, `dateTo` | `YYYY-MM-DD` | inclusive range on `entry_date` |
 | `q` | string (≤ 500 chars, `SEARCH_QUERY_RAW_MAX_LENGTH`) | folded contains match (`fold()`, as `GET /api/search`) over `title`, `body`, `metadata.subjectLabel` and `metadata.vendorName`; ignored when it folds to empty. v1 events store no English text, so the snapshot labels are what makes them findable |
@@ -13865,6 +13897,8 @@ every route):
 | `includeHidden` | boolean | admin only: raw rows for diagnostics — R1, R2 and batch collapse all off (R1 rows still carry `hidden: true`) |
 
 **`entityType=budget_source` (#2242):** a funding source's history is its bank-report submission batches, not events whose source entity is the source. The condition is `is_automatic AND entry_type = 'invoice_status' AND metadata.batchId IS NOT NULL AND metadata.budgetSourceId = :entityId` (parameterized). Batch collapse stays **on** for this entity (one row per batch, with `batch`); it stays off for the other entity types. `object` resolves the source name (`exists: false` once the source is deleted). No new event types: the submission batch rows are the bank-report events.
+
+**`entityType=vendor` (#2244):** a company's history is the events of its offers and invoices: `source_entity_type = 'invoice' AND (source_entity_id IN (SELECT id FROM invoices WHERE vendor_id = :entityId) OR metadata.vendorId = :entityId)` (parameterized). The second clause keeps `invoice_created` events of invoices deleted since. Batch collapse stays **off** for this entity (a bank-report batch spans companies, so a collapsed row would show other companies' totals). `object` resolves the company name (`exists: false` once deleted).
 
 All JSON reads of `metadata` are guarded by `json_valid` (a malformed row never fails the query).
 
@@ -14687,3 +14721,6 @@ in place.
 | 2026-10-27 | `GET /api/budget/financing` (new), `GET /api/budget-sources/:id`, `GET /api/subsidy-programs/:id` (+ `money`), `GET`/`POST /api/subsidy-programs/:id/items` (new), `POST /api/subsidy-programs` (`items`), `GET /api/work-items` and `GET /api/household-items` (`grants` per row), `GET /api/history` (`entityType=budget_source`), `GET /api/attention` (N11, S1 links); EPIC-21 contract 2a (rewritten) | #2242 (P4.10). The Financing, funding source and grant pages need registry figures (Paid, Ready to submit, the engine's grant payout, per-item shares) that only the money service has, and the planned contract 2a was a replace-all `PUT` with a body shape (`workItemIds` / `householdItemIds`) that does not fit a multi-select add or the per-item removal. Own funds: the seeded system source was still named "Discretionary Funding". | Contract 2a is now an add-only idempotent `POST` plus a `GET` (decision, not drift); the other endpoints are additive (`money`, `items`, `grants`, the `budget_source` history filter, the two attention links). `reductionType: 'fixed'` is still accepted by the API and never offered by the UI. Migration 0049 (data only, no schema change) renames the system source to "Own funds". Mirrored on the Route Map's Deviation Log. |
 | 2026-10-27 | Budget Source Endpoints (`isDiscretionary` type comment and note, create note, `DISCRETIONARY_SOURCE` delete note and example message), Error Codes (`DISCRETIONARY_SOURCE`) | #2242 architect review (PR #2343): these places still named the system source "Discretionary Funding", and the example error message was the pre-#2242 text, although migration 0049 renamed the source and `DiscretionarySourceError` now says "Own funds cannot be deleted". | Renamed to **Own funds** (the seeded name and migration 0049 are named where the field is defined); the example message is the server's current default. No contract change. Source: `server/src/db/migrations/0049_own_funds_name.sql`, `server/src/errors/AppError.ts`. |
 | 2026-10-27 | `POST /api/source-reports/mark-claimed` (response), EPIC-21 contract 14 (implemented), contract 17 (`batch`), Error Codes (2 new), Attention N8 (link), Automatic System Event Creation (`revertOf`) | #2243 (P4.11). Planned contract 14 had a single `409 CONFLICT` for both an already-reverted batch and a changed item, said a `404` also covered batches submitted with `DIARY_AUTO_EVENTS=false`, and did not say how a revert shows in History. The History row needs to know the submission kind, whether it was reverted and its counts; the N8 link must open the draw-down report. | Contract change (decision): two top-level codes `SUBMISSION_ALREADY_REVERTED` and `SUBMISSION_CHANGED` (`details.items` for clients and tests only); the `DIARY_AUTO_EVENTS` sentence is deleted (the variable no longer exists, the revert reads only the batch's events; unknown or revert ids are `404`). Revert events carry their own `batchId`, the submission's `budgetSourceId` and `revertOf`; progress-payment reverts to `pending` write a row (ADR-040 Deviation Log). `batch` gains `kind`, `reverted`, `invoicesFrom`, `progressPaymentCount` (additive). N8 link query gains `type: 'claim'`. |
+| 2026-10-28 | `GET /api/vendors`, `GET /api/vendors/:id`, `PATCH /api/vendors/:id`, Vendor Response Shapes (`outstandingBalance`), EPIC-21 contract 8 | #2244 (P4.12). Contract 8 planned `offers` as `{ count, amount, remaining }` and kept `outstandingBalance` as an alias of `stillToPay` "until the client stops reading it". | `offers` is `MoneyOfferTotals` (`{ count, amount, paid, stillToPay, remainingOnOffer }`, a superset: the Company page needs `paid`). `outstandingBalance` is removed from `VendorDetail`; the detail gains `stillToPay`, `paid`, `offers`, `openTaskCount`, `onSiteDays`, `lastOnSite`, all from one `computePayments` call (`getVendorStats` deleted). The list gains `stillToPay`, `paid`, `offers` and `sortBy=still_to_pay` (in memory, ties name, id). `contacts` order is `createdAt, id`. Source of truth: `server/src/services/vendorService.ts` (`loadVendorMoney`). |
+| 2026-10-28 | EPIC-21 contract 13 (`GET /api/vendors/:id/relations`) | #2244 (P4.12). Contract 13 planned `sections`/`limit` query parameters and `{ total, items }` sections, plus `invoices`, `diary` and `totals`. | Implemented as three plain arrays (`workItems`, `householdItems`, `budgetLines`), no query parameters: one company's relations are bounded, Payments uses `GET /api/invoices?vendorId=`, the diary count uses `GET /api/diary-entries`, and the totals are on `VendorDetail`. Source of truth: `server/src/services/vendorRelationsService.ts`. |
+| 2026-10-28 | EPIC-21 contract 12 (`GET /api/diary-entries/related`), `GET /api/history` (`entityType`) | #2244 (P4.12). Contract 12 listed the `vendor` subject as served by the new endpoint. `HISTORY_OBJECT_TYPES` had no company. | The Company page's Site diary uses the existing `GET /api/diary-entries?vendorId=&automatic=false&status=saved`; contract 12 remains planned for 5.4/5.5. `GET /api/history` accepts `entityType=vendor` (events of the company's offers and invoices, no batch collapse). Source of truth: `server/src/services/historyService.ts`. |
