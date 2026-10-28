@@ -38,7 +38,7 @@ Redirects are client-side, use `replace`, carry the query string, and never chai
 | Entries                                  | 90    |
 | Pages after the change                   | 43 (31 kept or moved incl. `/` and `*`, 12 new) |
 | Path redirects                           | 31    |
-| Query maps                               | 11 (1 live, 9 page-served, 1 planned) |
+| Query maps                               | 11 (1 live, 10 page-served) |
 | Conditional redirects                    | 5     |
 | Permanent URLs                           | 5 (`/project/work-items/:id`, `/project/household-items/:id`, `/project/milestones/:id`, `/budget/vendors/:id`, `/companies/:id`) |
 
@@ -51,8 +51,8 @@ deletes `interim` in the same pull request.
 | Stage     | Count | Meaning                                                                                                  |
 | --------- | ----- | -------------------------------------------------------------------------------------------------------- |
 | `done`    | 74    | Served exactly as the tables below say                                                                   |
-| `interim` | 11    | Served today, not yet in final form: today's page still serves it, or a one-hop redirect to today's equivalent |
-| `planned` | 5     | Not served yet: 2 new pages, 1 query map, 2 conditional redirects                                        |
+| `interim` | 12    | Served today, not yet in final form: today's page still serves it, or a one-hop redirect to today's equivalent |
+| `planned` | 4     | Not served yet: 2 new pages, 2 conditional redirects                                                     |
 
 Planned query maps keep rendering today's page with the query intact until their story lands.
 A query map whose base path is a **page** is served by that page itself (`stage: 'interim'`,
@@ -155,7 +155,7 @@ conditional redirects stay planned (see ADR-038 Deviation Log).
 | `/schedule/gantt` | `/schedule/gantt` | kept | Tasks | member | none | — | `filter`, `zoom`, `group` | Tasks › Schedule (h1 'Schedule'); a view under Tasks in the sidebar (no sidebar entry of its own, no tab row). `?filter=` kept. |
 | `/schedule/calendar` | `/schedule/calendar` | kept | Tasks | member | none | — | `calendarMode` | Tasks › Calendar (h1 'Calendar'). `?calendarMode=` kept. |
 | `/diary` | `/diary` | kept | Site diary | member | none | — | `q`, `types`, `dateFrom`, `dateTo`, `areaId`, `companyId`, `status` | Site diary list (h1 'Site diary'): people's saved entries grouped by week (Monday to Sunday), photo-first rows; 'Unfinished' row for drafts (?status=draft lists drafts only); Filters (type, area from photo tags, company, dates) in a sheet / anchored panel (#2225). ?filterMode is mapped below; manual is the only mode. |
-| `/diary/new` | `/diary/new` | kept | Site diary | member | none | — | `areaId`, `date`, `start` | Capture screen: no type-picker page; type selector inside; always a new entry (offers 'Add to that entry instead' when the same date and title exist); no draft until the first photo or character. Entry points: phone ＋, 'Log today', New menu. `?start=photo\|note\|delivery` (from the New sheet's Log now tiles, #2222) sets the type / opens the camera and is removed on arrival (replace). |
+| `/diary/new` | `/diary/new` | kept | Site diary | member | none | — | `areaId`, `companyId`, `date`, `start` | Capture screen: no type-picker page; type selector inside; always a new entry (offers 'Add to that entry instead' when the same date and title exist); no draft until the first photo or character. Entry points: phone ＋, 'Log today', New menu, the task page's 'Log for this task' (?areaId=&companyId=; companyId pre-selects the company on a daily log only and is dropped when unknown, #2248). `?start=photo\|note\|delivery` (from the New sheet's Log now tiles, #2222) sets the type / opens the camera and is removed on arrival (replace). |
 | `/diary/:id` | `/diary/:id` | kept | Site diary | member | none | — | — | Diary entry page (photos first). An automatic entry opened by an old link renders the event layout with breadcrumb History and a link to its object. |
 | `/diary/:id/edit` | `/diary/:id/edit` | kept | Site diary | member | none | — | — | The same capture screen in edit mode. |
 | `/photos` | `/photos` | kept | Photos | member | none | — | `area` | Photos (spots). Photos without an area form a neutral 'No area' group, shown last (§2.0 #24): no Unsorted banner, no Tidy-up row; 'Select photos' in that group sets area and/or orientation in place (bulk, Undo); Edit tags in the viewer; area row headers link to the Areas index until `/areas/:id` is served (#2226). `?area=` filters rows. |
@@ -252,7 +252,7 @@ query map, used by both the router and `resolveLocation`.
 | `/settings/manage?tab=orientations` | `/settings/manage#orientations` | query-map | Settings | member | none | — | all query parameters | Query map to the section anchor. |
 | `/settings/manage?tab=hi-categories` | `/settings/manage#purchase-categories` | query-map | Settings | member | none | — | all query parameters | Query map to the section anchor. |
 | `/settings/manage?tab=budget-categories` | `/settings/manage#cost-categories` | query-map | Settings | member | none | — | all query parameters | Query map to the section anchor. |
-| `/project/work-items/:id?depError=` | `/project/work-items/:id?tab=timing&depError=` | query-map | Tasks | member | none | — | all query parameters | Query map: the dependency error opens on the Timing tab. |
+| `/project/work-items/:id?depError=` | `/project/work-items/:id?tab=timing&depError=` | query-map | Tasks | member | none | — | all query parameters | Query map: the dependency error opens on the Timing tab. Page-served since #2248 (`interim: 'page'`, see [Page-served query maps](#page-served-query-maps)). |
 
 ### Conditional redirects
 
@@ -297,6 +297,17 @@ other value, is ignored: the Site diary opens and the URL is not rewritten.
 | `/diary?filterMode=automatic` | `/history` | a `replace` navigation to `routeUrl('history', undefined, { q, type, dateFrom, dateTo })` |
 | `/diary?filterMode=all` | `/history?include=diary` | the same, plus `include=diary` |
 
+Since P5.4 ([#2248](https://github.com/steilerDev/cornerstone/issues/2248)) the task page's
+`/project/work-items/:id?depError=` entry is page-served the same way (`stage: 'interim'`,
+`interim: 'page'`; `to`, `carries` and `match` unchanged), because `/project/work-items/:id` is a page.
+The task page reads `?depError=` (and the `#reschedule` / legacy `#constraints` hash) **once** into page
+state, then rewrites the URL with one `replace` navigation that sets `tab=timing`, drops `depError` and
+the hash, and keeps `location.state` (origin). The dependency error shows on the Timing tab.
+
+| Current URL | Final target | Served today by the task page |
+| --- | --- | --- |
+| `/project/work-items/:id?depError=` | `/project/work-items/:id?tab=timing&depError=` | the Timing tab with the error shown; the URL becomes `?tab=timing` (other params kept) |
+
 ## Deviation Log
 
 | Date       | Section | Deviation | Resolution |
@@ -326,3 +337,4 @@ other value, is ignored: the Site diary opens and the URL is not rewritten.
 | 2026-10-27 | Pages kept or moved (`/budget/invoices`, Query carried), Conditional redirects (AI off) | #2241 architect review. `documentId` is a pre-fill key the Invoices page reads for the New invoice dialog (AC5), but the `invoices` entry did not carry it, and the AI-off note said "title, correspondent and date", disagreeing with `routemap.json`. | `invoices.carries` gains `documentId` in `shared/src/routes/routeMap.ts` and `plan/restructure/routemap.json` (as `companyId` did in #2212); Query carried column and the AI-off note updated (date, company and title). |
 | 2026-10-27 | Rollout stage, Interim targets, Sidebar interim layer | #2242 (P4.10). `financing`, `fundingSource` and `grant` were `planned`, `budgetSources` and `budgetSubsidies` `interim` (`interim: 'page'`), and the two repair redirects `/budget/financing/sources` and `/budget/financing/grants` `planned`. | Stage `done` for all seven in `shared/src/routes/routeMap.ts` (`routemap.json` has no stage); `interim` removed from the two redirects; their targets stay `#sources` and `#grants` (`resolveRedirect` lets a target hash win over the incoming one). Counts recounted with `grep -c "stage: '<s>'"`: 74 done, 11 interim, 5 planned (2 new pages `area` and `documents`, 1 query map, 2 conditional redirects). The two rows leave the Interim targets table and the three interim Money NavConfig views are removed with the story. Attention rows N11 and S1 now link to `grant` and `financing` (`ATTENTION_LINK_ROUTES`). Mirrored on the API Contract's Deviation Log. |
 | 2026-10-27 | New pages (`/budget/financing`, Query carried) | #2242 architect review (F1). The `financing` entry had `carries: []`, but the page reads `create` and `kind` (the New menu opens the New funding source / New grant dialog with `?create=1&kind=source` or `kind=grant`); per #2212 `carries` lists exactly the keys a page reads. | `carries: ['create', 'kind']` in `shared/src/routes/routeMap.ts` and `plan/restructure/routemap.json`; Query carried column updated. |
+| 2026-10-28 | Rollout stage, Pages kept or moved (`/diary/new`), Query maps, Page-served query maps, Summary | #2248 (P5.4). `/project/work-items/:id?depError=` was `planned`, which cannot become a live redirect on a page base (rule 4); `/diary/new` did not carry `companyId`. | The query map is `interim: 'page'` (the task page reads it once and replaces the URL with `?tab=timing`, keeping origin state); `diaryEntryNew` carries `companyId` (the task page's "Log for this task" pre-selects the company on a daily log). Stage counts 74 / 12 / 4. `routeMap.ts` and `routemap.json` updated together. |

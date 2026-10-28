@@ -1097,6 +1097,29 @@ interface WorkItemDetail {
 }
 ```
 
+**Task page detail** (`GET /api/work-items/:id` only, #2248):
+
+```typescript
+// shared/src/types/workItem.ts
+interface WorkItemPageVendor extends VendorSummary {
+  phone: string | null; // the company's phone, for the strip's Call button
+}
+
+interface WorkItemPageDetail extends Omit<WorkItemDetail, 'assignedVendor'> {
+  assignedVendor: WorkItemPageVendor | null;
+  expectedCost: number | null; // as WorkItemListRow.expectedCost; null without cost lines
+  grants: ItemGrantChip[]; // as WorkItemListRow.grants (rejected excluded, by name then id)
+  waitsFor: WorkItemWaitsFor | null; // as WorkItemListRow.waitsFor
+  holdsUp: AttentionHoldsUp | null; // as WorkItemListRow.holdsUp (computeHoldsUp)
+}
+```
+
+The four figures are computed by the **same helper** as the Tasks list rows (`buildRowFigures` in
+`workItemService`, used by `listWorkItemRows` and `getWorkItemPageDetail`), so the task page, the Tasks
+list and the Schedule never disagree (`figures.consistency.test.ts` compares detail, list and timeline).
+`isCritical` and `timeWindow` stay list-only. Every other response that returns a work item detail
+(`POST`, `PATCH`, the dependency and subtask routes) keeps `WorkItemDetail`.
+
 **Supporting types:**
 
 ```typescript
@@ -1365,7 +1388,7 @@ The `createdBy` field is automatically set to the authenticated user's ID.
 
 **Response** (201 Created):
 
-Returns a `WorkItemDetail` object (same shape as `GET /api/work-items/:id`).
+Returns a `WorkItemDetail` object (`GET /api/work-items/:id` returns the superset `WorkItemPageDetail`).
 
 **Error responses:**
 
@@ -1378,7 +1401,9 @@ Returns a `WorkItemDetail` object (same shape as `GET /api/work-items/:id`).
 
 #### `GET /api/work-items/:id`
 
-Returns a single work item with full detail including tags, subtasks, and dependencies.
+Returns a single work item as `WorkItemPageDetail` (#2248): the full `WorkItemDetail` (subtasks,
+dependencies, budget lines) plus the task page's strip figures `expectedCost`, `grants`, `waitsFor`,
+`holdsUp` and the company phone on `assignedVendor` (see [Work Item Response Shapes](#work-item-response-shapes)).
 
 **Auth required**: Yes
 
@@ -1496,10 +1521,16 @@ Returns a single work item with full detail including tags, subtasks, and depend
       "updatedAt": "2026-02-15T10:00:00.000Z"
     }
   ],
+  "expectedCost": 8925.0,
+  "grants": [{ "id": "sp-1", "name": "Energy Efficiency Grant", "reductionType": "percentage", "rate": 15 }],
+  "waitsFor": null,
+  "holdsUp": { "count": 3, "startingWithin14Days": 1 },
   "createdAt": "2026-02-15T10:00:00.000Z",
   "updatedAt": "2026-02-16T08:00:00.000Z"
 }
 ```
+
+With a company assigned, `assignedVendor` carries `phone` as well (`null` when the company has none).
 
 **Error responses:**
 
@@ -12607,7 +12638,8 @@ completed tasks or reached milestones, passing through unreached milestone nodes
 not started whose planned start (`start_date ?? projectedStartDate`) is on or before T+14 (past starts
 included). A group uses `summarizeHoldsUp` on the union of its members' sets. **The task page (story 5.2)
 and the Reschedule preview (story 5.3, contract 3) must call `computeHoldsUp`; no surface counts its own.**
-Callers today: the attention rows and `GET /api/timeline` `holdsUp` (#2232, the Schedule and Calendar tooltips).
+Callers today: the attention rows, `GET /api/timeline` `holdsUp` (#2232, the Schedule and Calendar tooltips), the Tasks
+list rows and `GET /api/work-items/:id` `holdsUp` (the task page, #2248), and the Reschedule preview.
 
 **Held up by** — `heldUpCauseOf(index, workItemId, projection)` (same module, #2230) returns the unfinished
 direct predecessor (a real predecessor, or a contributor of an unreached milestone gate) that is late or held
@@ -12955,14 +12987,14 @@ and the unknown-item and start-after-end cases). A stored cycle is `409 CIRCULAR
 
 **Holds up:** the preview calls `computeHoldsUp` (`server/src/services/shared/holdsUp.ts`, contract 1)
 on the previewed projection — the one holds-up definition, shared with Home, the Schedule, the Tasks and
-Milestones lists (and the task page, story 5.2). It never counts its own.
+Milestones lists and the task page (#2248). It never counts its own.
 
 **Shared constants and types** (`shared/src/types/schedule.ts`): `SCHEDULE_OVERRIDES_MAX` (50),
 `SCHEDULE_DURATION_DAYS_MAX` (3650), `ScheduleOverride`, `ScheduleImpactItem`, `ScheduleImpactMilestone`,
 `ScheduleImpact`, `SchedulePreviewResponse`.
 
 **Consumer:** the shared `ReschedulePanel` (`client/src/components/ReschedulePanel/`) on the Schedule's
-side panel; the task page's Timing tab adopts it in #2248.
+side panel and the task page's Timing tab (Reschedule section, #2248).
 
 ---
 
@@ -14935,3 +14967,4 @@ in place.
 | 2026-10-28 | `GET /api/work-items` (params `milestoneId`, `ids`, `group`, `sortBy=expected_cost`; row fields; `groupCounts`; `scopeTotal`), EPIC-21 contract 16 (implemented), contract 18 (column ids) | #2245 (P5.1). Contract 16 planned `expectedCost` on `WorkItemSummary`; contract 18 planned a data-only migration renaming column ids in `table.*.columns`. | `expectedCost` and the other Tasks row fields are on the list-only `WorkItemListRow` (returned by `listWorkItemRows`), so no other summary response and no Home count runs the money engine. The column ids are mapped on read by the client (`legacyColumnKeys`), with no migration and no server change. The list also gained `group=time` with `groupCounts`, `scopeTotal`, `milestoneId` and `ids` (as `GET /api/invoices` `ids`, #2238). |
 | 2026-10-28 | `GET /api/household-items` (params `targetDelivery*`, `actualDelivery*`, `expectedCost*`, `grants*`, `afterGrants*`, `group`; sorts `actual_delivery_date`, `delivery`, `expected_cost`, `invoiced`; row `expectedCost`, `afterGrants`, `paid`; `groupCounts`, `scopeTotal`, `totals`; `filterMeta` removed), `GET /api/vendors` (`scopeTotal`), `GET /api/milestones` (`projectedDate`, `holdsUp`, `ensureDailyReschedule`) | #2246 (P5.2). The Purchases, Companies and Milestones lists move onto the ObjectList template: Purchases groups by status above 100 rows (server grouping), shows the engine's Expected cost and Paid and a footer over the whole filtered set; the date ranges and engine-valued ranges were client-only on the old DataTable page; every list heading needs "of m"; the Milestones list needs Projected and Holds up from the one definitions. | Additive except `filterMeta`, which is no longer sent (no client reads it). The list's Expected cost is the money engine's figure, not `totalPlannedAmount` (planned-only; still sent). Footer totals carry no `data-figure` markers (partial sums over purchases); server consistency tests pin them to Money › Overview. |
 | 2026-10-28 | `POST /api/schedule` (request `overrides`, `SchedulePreviewResponse` / `ScheduleImpact`, errors, notes); EPIC-21 contract 3 (implemented), contract table rows 3 and 18; `GET /api/timeline` (`TimelineVendorSummary`, notes); Supporting types (`DEPENDENCY_TYPES`); User Preferences (`PreferenceKey`); contract 18 (`schedule.view`) | #2247 (P5.3). Contract 3 was a planned sketch: `impact` had only `movedItems` (without `isLate`) and `milestones` (without `deltaDays`), no project end and no holds-up shape; errors named only `details.workItemIds` for an unknown item and a start after the end; it did not say which schedule the preview compares against. The timeline vendor had no phone, `DependencyType` was a bare union, and `PreferenceKey` had no Schedule key. | Documented as built (`schedulePreviewService.ts`): `impact` adds `movedItems[].isLate`, `milestones[].deltaDays`, `projectEnd` and `holdsUp` (`computeHoldsUp` union over the overridden tasks); the "after" projection settles the patched graph with the unfloored planned run, as Save + `autoReschedule` would persist, skipping undated tasks with no predecessor, completed tasks and milestone nodes; semantic 400s carry `details: { workItemIds, reason }` (`duplicate` · `unknown_work_item` · `invalid_date` · `start_after_end` · `end_before_start`); a stored cycle's 409 lists work items only. `GET /api/timeline` `assignedVendor` is `TimelineVendorSummary` with `phone`. `DEPENDENCY_TYPES` is the runtime tuple behind `DependencyType`. `schedule.view` is a free-form (unvalidated) preference read leniently by the client. No schema change. |
+| 2026-10-28 | Work Item Response Shapes (new Task page detail), `GET /api/work-items/:id`, `POST /api/work-items` (response note), Holds up callers (contract 1), contract 3 (Holds up, Consumer) | #2248 (P5.4). `GET /api/work-items/:id` was documented as returning `WorkItemDetail` and as "the same shape" as the POST response; the holds-up notes said the task page "must" / "will" call `computeHoldsUp`. | `GET /api/work-items/:id` now returns `WorkItemPageDetail` (`WorkItemDetail` + `expectedCost`, `grants`, `waitsFor`, `holdsUp` and `assignedVendor.phone`), computed by the helper the Tasks list rows use (`buildRowFigures`), asserted against list and timeline in `figures.consistency.test.ts`. Every other work item detail response keeps `WorkItemDetail`. Additive; no schema change. |

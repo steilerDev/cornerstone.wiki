@@ -1201,7 +1201,7 @@ links, reloads, the legacy redirects and the E2E entry points keep working.
 
   | Entry | Route | Fixed query | Pre-fill → field |
   | --- | --- | --- | --- |
-  | Diary entry | `diaryEntryNew` | — | `areaId` → Area chip, `date` → entry date |
+  | Diary entry | `diaryEntryNew` | — | `areaId` → Area chip, `companyId` → company (daily log only; dropped when not among the companies, #2248), `date` → entry date |
   | Task | `workItemNew` (dialog) | — | `areaId` → area |
   | Purchase | `householdItemNew` (dialog) | — | `areaId` → area, `companyId` → vendor |
   | Invoice | `invoices` | `create=1` | `companyId` → company |
@@ -1212,11 +1212,11 @@ links, reloads, the legacy redirects and the E2E entry points keep working.
   | Grant (Money only) | `budgetSubsidies` | `create=1` | — |
 
   Each route's `carries` in the route map lists the keys it reads (`diaryEntryNew` carries `areaId`,
-  `date` and `start`). **Validation**
+  `companyId`, `date` and `start`). **Validation**
   (`sanitizePrefill`, `prefillFromSearch`): `date` must match `^\d{4}-\d{2}-\d{2}$` and be a real
   calendar date; ids must be 1–64 characters of `[A-Za-z0-9_-]`; anything else is dropped silently. An id
   that is not among a field's loaded options is cleared in both the initial and the current values, so
-  it never makes the form dirty. Wired today: the company page provides `companyId`, the Schedule's
+  it never makes the form dirty. Wired today: the company page provides `companyId`, the task page `areaId` and `companyId` (its company; #2248), the Schedule's
   Calendar view provides the visible date (today when shown, else the first day of the displayed month or
   week); the Gantt view provides no date; area pages arrive with story 1.11.
 - **Interim `?create=1` surfaces (`useCreateQuery`)**: until a page's ObjectForm schema exists, the New menu opens the
@@ -1600,6 +1600,11 @@ layout, so #2233 tests only the structural rules).
   - `static` (#2237): a plain value with no target (a `span`, named by the `dt`/`dd` pairing), e.g.
     Money's Expected cost.
 
+  `trailing` (#2248, any kind): a sibling control rendered after the target inside the same `<dd>`,
+  wrapped in a raised `span` (`.trailing`) so it sits above the stretched target. It is never inside the
+  target (a fact target is already an anchor or button; nested interactive content is invalid). Used for
+  the task page's Call button beside the Who fact.
+
   `columns` (#2237) is 4 (default) or 5: 5 columns from 1024 px, 3 from 768 px, 2 below (Money › Overview).
 - **`ObjectTabs`** (`client/src/components/ObjectTabs/`): ARIA tabs (`role="tablist"` named "‹Type›
   sections", roving `tabIndex`, Arrow keys wrap, Home/End, automatic activation). The ids are the tuple
@@ -1629,6 +1634,11 @@ layout, so #2233 tests only the structural rules).
   dirty card). The scope renders the one persistent visually hidden `role="status"` (no
   `aria-live`/`aria-atomic`) for every card's "‹Section› saved." announcement; a card outside a scope has
   its own.
+  **`SectionCardFields.tsx`** (#2248, same directory, a helper module, not a counted shared component)
+  exports `FieldShell` (label, required marker, render-prop control with `invalid` / `describedBy`, field
+  `FormError`) for edit mode and `DetailRow` (a `dt`/`dd` row; `null` shows an en dash with a
+  screen-reader "Not set") for read mode. The company page's cards and the task page's cards use them;
+  new section cards use them instead of page-local copies.
 - **`DocumentsPanel`** (`client/src/components/DocumentsPanel/`): the linked Paperless-ngx documents of a
   record in a `Sheet` (`variant="side"` from 768 px, `fullScreen` below, `focusTitleOnOpen`, title
   "Documents (n)"). The host page calls **`useDocumentsPanel(entityType, entityId)`**, which owns
@@ -2175,6 +2185,8 @@ primitives (`SearchPicker`, `OverflowMenu`, the Undo toast); neither is a parall
   | `task`           | `listWorkItems({ q, pageSize: 15 })`                                                                                  | title, area path, status word                     |
   | `taskOrPurchase` | `GET /api/search?types=work_item,household_item` from 2 characters                                                    | title, "Task" / "Purchase" · area path            |
   | `document`       | `listPaperlessDocuments` (server); documents already linked are not listed                                            | title, correspondent · date                       |
+  | `milestone`      | `listMilestones` once (`loadMilestoneOptions`), filtered on the client (`filterOptionsByLabel`; #2248)                | title, target date                                |
+  | `grant`          | `fetchSubsidyPrograms` once (`loadGrantOptions`), filtered on the client (`filterOptionsByLabel`; #2248)             | name                                              |
 
   Trades and categories filter on the client because their built-in rows are shown translated: a server
   `LIKE` cannot match the German name of a built-in trade. Matching folds case and accents
@@ -2203,9 +2215,11 @@ primitives (`SearchPicker`, `OverflowMenu`, the Undo toast); neither is a parall
   purchase form, purchase edit page, signature capture and the Paperless review page moved too, as did
   those of the invoice create and edit modals, which #2241 then replaced with the invoice `ObjectForm`
   (`InvoiceCreateProvider`, `InvoiceEditDialog`). Not
-  moved here (their page stories rebuild them): `MilestoneDetailPage`'s two link pickers (P5.6), the
-  purchase page's predecessor picker (P5.5), the task page's milestone selects and the
-  `DependencySentenceBuilder` UI (P5.4; only its inner `WorkItemPicker` became `kind="task"`).
+  moved here (their page stories rebuild them): `MilestoneDetailPage`'s two link pickers (P5.6) and the
+  purchase page's predecessor picker (P5.5). #2248 (P5.4) replaced the task page's milestone selects
+  with `kind="milestone"` and **deleted `DependencySentenceBuilder`** (the directory, its display and
+  `dependencyVerbs`): the New task form's "Waits for" is `EntityMultiPicker kind="task"`, and the task
+  page edits dependencies in one dialog (Task page, below).
 - **`RelatedList` (`components/RelatedList/`).** The one list of simple one-line relations: dependencies,
   milestones, offers and invoices, payments, contact persons, covered items.
   - **Anatomy.** `RelatedListHeader`: the h2 (or h3) "‹Title› (n)" (the count is left out while loading or
@@ -2230,9 +2244,9 @@ primitives (`SearchPicker`, `OverflowMenu`, the Undo toast); neither is a parall
   - **Adoption.** This story builds RelatedList and makes every relation DELETE return `{ undo }` (API
     Contract › contract 11 › Relation delete snapshots). The page stories adopt it on their object pages:
     P4.7 (invoice payments), P4.10 (grant covered items), P4.12 (company contact persons, replacing
-    `VendorContacts`), P5.4 (task dependencies and milestones, retiring `DependencySentenceBuilder`), P5.5
-    (purchase dependencies) and P5.6 (milestone links). Until then those pages keep their current
-    relation UI and ignore the new `{ undo }` body.
+    `VendorContacts`), P5.4 (task dependencies and milestones, retiring `DependencySentenceBuilder`; done
+    in #2248), P5.5 (purchase dependencies) and P5.6 (milestone links). Until then those pages keep their
+    current relation UI and ignore the new `{ undo }` body.
   - **`CostLinesSection` exception.** Cost lines are a money table, so `CostLinesSection` does not render
     `RelatedList`; it uses `RelatedListHeader` and `useRelatedListFocus` and the same Remove-with-Undo rule
     (Cost lines, above).
@@ -2291,7 +2305,8 @@ Source of truth: `TimelinePage.tsx`, `useScheduleView.ts`, `ScheduleItemPanel.ts
   (`useReschedulePreview`, contract 3), saves with `PATCH /api/work-items/:id` `{ durationDays, endDate }`
   (which runs `autoReschedule`) and offers Undo as a client re-PATCH of the previous stored values through
   `showUndoToast`. Its Save/Cancel row is `position: sticky` inside the panel (`StickyActionBar` would cover
-  the chart). The task page's Timing tab adopts it in #2248.
+  the chart). The task page's Timing tab hosts it too (#2248), loading the timeline itself (a local
+  `useOpenTimeline` in `TaskTimingPanel.tsx`; the Schedule's `useTimeline` is unchanged).
 - **Create pre-fill.** The Schedule has no Add menu; the global New menu creates objects. The chart view
   registers the Monday of the visible week and `areaId`, the phone agenda the current week, through the
   small `SchedulePrefill` child that is mounted only in those views. A page-level `useCreateContext` would
@@ -2303,6 +2318,66 @@ Source of truth: `TimelinePage.tsx`, `useScheduleView.ts`, `ScheduleItemPanel.ts
 - **⋯ › Subscribe in calendar app** is an in-app `NavAnchor` to Settings › Profile `#calendar-sync`
   (`CALENDAR_SYNC_ANCHOR`), not a dialog: `DavAccessCard` opens its own `ConfirmDialog`s, which would
   stack inside a Modal.
+
+#### Task page (#2248, EPIC-21)
+
+Tasks › Task page (`/project/work-items/:id`, `pages/WorkItemDetailPage/`) is the fifth adopter of the
+Detail template. Source of truth: `WorkItemDetailPage.tsx`, `useTaskRecord.ts`, `useTaskSummaryFacts.tsx`,
+`TaskOverviewPanel.tsx`, `TaskTimingPanel.tsx`, `TaskCostPanel.tsx`, `TaskDiaryPanel.tsx`,
+`useTaskDiary.ts`, `taskAnchors.ts`, `dialogFocus.ts`, `objectForms/dependencyForm.tsx`,
+`objectForms/milestoneLinkForm.tsx`, `objectForms/noteForm.tsx`, `objectForms/checklistItemForm.tsx`.
+
+- **One source for the strip.** `useTaskRecord` loads `GET /api/work-items/:id`, which returns
+  `WorkItemPageDetail` (API Contract › Work Item Response Shapes): `expectedCost`, `grants`, `waitsFor`
+  and `holdsUp` come from the helper the Tasks list rows use, so the client never derives them. The hook
+  returns `failure: FetchFailure` and `notFound` and takes no `t`. Loading shows `Skeleton` under the h1
+  "Task"; 404 shows "Task not found" with Back to Tasks; other errors an alert card with Back and Retry.
+- **Header.** Status slot: `StatusMenu` chip (`taskTransitions`). Primary: the forward move
+  (`forwardActionTo`; Start / Mark done with the date step and Undo), then **Log for this task**
+  (`useLogPrimary`) once done. ⋯: Delete (`ConfirmDialog` + `useDeleteImpact('work_item')`; on success a
+  replace navigation to the Tasks list and `focusPageHeadingWhenReady()`, no toast).
+- **Strip** (≤ 7 facts, in order): When (shown dates via `barDates`, plus the schedule-signal Badge, so
+  the Late chip lives here) · Where (area link; interim target `routeUrl('areas')` until route `area` is
+  served in P5.7, as `AreaLink`; without an area a `tab` fact that opens the Who and where card) · Who
+  (`tab` fact to the same card; a company with a phone gets the Call button as `trailing`) · Expected
+  cost (grant names as a remark) · Waits for (first title + "+n more", as the Tasks list cell) · Holds up
+  ("n tasks", `figureKind: 'holds-up'` when not null) · Documents (when `useDocumentsPanel().fact`).
+- **Tabs** `overview` · `timing` · `cost` · `diary` · `history`. Overview: `SectionCard`s Details (title +
+  description), Who and where (Who first, then Area), Checklist and Notes (shown once they have content,
+  else offered by an "Add ▾" menu). Timing: Dates and Constraints cards (explicit Save; blur-autosave is
+  retired), the Reschedule section (`ReschedulePanel`), then `RelatedList`s Waits for, **Waiting for this
+  task** (direct successors; not "Holds up", so no second, smaller count sits under the strip's
+  transitive figure), Milestones (one list, relation named as text) and Purchases waiting for this task.
+  Cost: `CostLinesSection` fed with `task.budgets`, then a Grants `RelatedList` (picker `kind="grant"`,
+  Remove with Undo); `BudgetCostOverview` and `SubsidyLinkSection` stay on the purchase page only. Site
+  diary: `useTaskDiary` (the company's entries within the shown dates; a collapsed block of photo-tagged
+  entries in the area). History: `ObjectHistorySection entityType="work_item"` under a muted
+  created / last-updated line (no task-created event exists).
+- **Dialogs, not inline editors.** Dependency add and edit share one ObjectForm (`dependencyForm`: Add =
+  task, Type, Lag; Edit = Type, Lag); Type options are the Schedule's relation sentences
+  (`I18N_UNION_KEYS.scheduleWaitsForRelation` / `scheduleHoldsUpRelation`), Lag is an integer bounded by
+  `SCHEDULE_DURATION_DAYS_MAX`. Link milestone (`milestoneLinkForm`: Relation + `kind="milestone"`),
+  note add/edit and checklist rename are ObjectForms too. Checklist reorder is ⋯ › Move up / Move down.
+  Note and checklist deletes keep `ConfirmDialog` (those DELETEs return 204 without a snapshot);
+  relation removes use RelatedList's Undo. `restoreFocusAfterDialog` (`dialogFocus.ts`) moves focus to
+  the list's Add button, else the h1, when the dialog's opener unmounted (an empty state that vanished).
+- **Deep links** (`TASK_TIMING_INTENTS`): `#reschedule`, the legacy `#constraints` and `?depError=` are
+  read **once** into page state, then one `navigate({ pathname, search: tab=timing without depError,
+  hash: '' }, { replace: true, state: location.state })` cleans the URL (`useObjectTabs.select` cannot,
+  because `setSearchParams` drops the hash). `reschedule` opens the Reschedule section, `constraints`
+  starts the Constraints card's edit. The route map's `?depError=` query map is `interim: 'page'`
+  (Route Map).
+- **Create context.** The page registers `{ areaId, companyId }`; "Log for this task" builds its link
+  with `useCreateEntryLink('diaryEntry')`, and the capture screen pre-selects the company on a daily log
+  (Create targets table above). Diary entries have no task field.
+- **Shortcuts** (`useKeyboardShortcuts`): `e` (Details edit), `Delete` / `Backspace` (delete), `?` (help),
+  translated descriptions.
+- **New task form** (`objectForms/taskForm.tsx`): "Waits for" is `EntityMultiPicker kind="task"` and
+  creates finish-to-start dependencies with lag 0 after the task; a dependency failure redirects to the
+  task page with `?tab=timing&depError=`.
+- **Pattern baseline.** The page directory adds no counted primary, search input or destination (facts
+  are built with `facts.push`, rows with `.map`): `WorkItemDetailPage` measures `{0, 6, 1}` (from
+  `{3, 10, 1}`) and `sharedComponents` 102 (DependencySentenceBuilder removed).
 
 ### Undo snapshots and delete impact (#2209)
 
@@ -2450,8 +2525,8 @@ attention count come from **one** server computation (HTTP surface:
   the direct-only `dependentWorkItemCount` is not used) call it today, and so does the Reschedule preview
   (`POST /api/schedule` `impact.holdsUp`, #2247: the union over the overridden tasks on the previewed
   projection). The Schedule side panel (#2247) shows the timeline's `holdsUp`, the same figure as the
-  tooltips. The task page (story 5.2) will;
-  no surface counts its own. Its converse, **"held up by"**, is `heldUpCauseOf` (#2230): the unfinished
+  tooltips. The task page (#2248) shows `GET /api/work-items/:id` `holdsUp`, computed by the same helper
+  as the Tasks list rows (`buildRowFigures`); no surface counts its own. Its converse, **"held up by"**, is `heldUpCauseOf` (#2230): the unfinished
   direct predecessor that is late or held up (latest projected end, ties by id). N2 folding
   (`isFoldedLateStart`) and Home's "Waits for" line both call it. The Tasks list's "Waits for"
   (`waitsForOf`, #2245) shares its candidate expansion (`directPredecessorIds`: real predecessors plus
@@ -2541,7 +2616,7 @@ options).
 
 | Link | Today | Until |
 | --- | --- | --- |
-| Reschedule (N1, N2 action) | `` `${routeUrl('workItem', { id })}#constraints` `` — the task page's Constraints section, focused by `useSectionHashFocus(TASK_SECTION_ANCHORS)` (`pages/WorkItemDetailPage/taskAnchors.ts`) | story 5.2 (task Timing tab) |
+| Reschedule (N1, N2 action) | `` `${routeUrl('workItem', { id }, { tab: 'timing' })}#reschedule` `` — the task page's Timing tab with the Reschedule section open (`TASK_TIMING_INTENTS`, `pages/WorkItemDetailPage/taskAnchors.ts`); the legacy `#constraints` still opens the Constraints card | none: switched by #2248 (story 5.4) |
 | Left to spend with no verdict ("needs setup") | `routeUrl('financing')` | none: switched by #2242 (story 4.10) |
 
 The Still to pay tile links to `routeUrl('invoices')`, whose default chip is To pay (#2238; the interim
@@ -2614,7 +2689,7 @@ screen (ADR-039 §7). Story 3.5 tests this at two levels and leaves a contract t
   `data-figure`; `CostBreakdownTable` is not in the guard list. The server tests check that every view
   adds up to the facts (API Contract › contract 25 rule 4).
 - **Contract for later stories (AC3).** A story that adds or rebuilds a figure surface (Money › Overview
-  4.5, done in #2237; Invoices 4.6, done in #2238; Financing 4.10 (done in #2242), company page 4.12, task page 5.2, Reschedule preview 5.3 (done in #2247), or any new
+  4.5, done in #2237; Invoices 4.6, done in #2238; Financing 4.10 (done in #2242), company page 4.12, task page 5.2 (done in #2248: `TASK_PAGE_HOLDS_UP_SURFACE`, `PENDING_SURFACES` now empty), Reschedule preview 5.3 (done in #2247), or any new
   one) marks it, moves its `PENDING_SURFACES` entry into the registry (or adds one), adds its file to the
   guard list and keeps the consistency spec green, in the same PR. A new endpoint returning such a figure
   adds an assertion to the matching server consistency block. The rule is in CLAUDE.md (UX Restructure
@@ -3061,3 +3136,4 @@ in place.
 | 2026-10-28 | Schedule page (`SidePanel` breakpoint) — UX deviation D5 | #2247. The UX spec asked for a `--breakpoint-2xl` token for 1440 px. | No token: CSS custom properties cannot be used in `@media`, and `tokens.css` has no breakpoint tokens. The breakpoint is the exported constant `SIDE_PANEL_DOCKED_QUERY = '(min-width: 1440px)'` in `SidePanel.tsx` (no CSS rule uses it as built); the Style Guide breakpoint list records it. For the ux-designer review. |
 | 2026-10-28 | Schedule page (Subscribe in calendar app) — UX deviation D13 | #2247. The UX spec opened the calendar feed in a Modal from ⋯ › Subscribe in calendar app. | It is an in-app link to Settings › Profile `#calendar-sync`: `DavAccessCard` manages tokens and opens two `ConfirmDialog`s, which would stack inside a Modal, and the card already focuses and scrolls to its heading on the deep link. For the ux-designer review. |
 | 2026-10-28 | Schedule page (phone toggle) — UX deviation D21 | #2247. The UX spec labelled the phone toggle "Agenda \| Gantt". | It reads "Agenda \| Chart": the glossary bans "Gantt" as an English label (it stays a search alias for Schedule). For the ux-designer review. |
+| 2026-10-28 | Frontend Conventions › Detail template (SummaryStrip `trailing`, SectionCard `SectionCardFields`), Create targets (Diary entry `companyId`), Entity picker kinds (`milestone`, `grant`), Retired (DependencySentenceBuilder), RelatedList adoption, Schedule page (`ReschedulePanel` host), new Task page section; Attention service (holds-up bullet); Home › Interim targets (Reschedule); Figure consistency (contract for later stories) | #2248 (P5.4). The page said the task page "will" use `computeHoldsUp`, that the Home Reschedule link targets `#constraints` until story 5.2, that `DependencySentenceBuilder` and the task page's milestone selects awaited P5.4, and that `diaryEntryNew` carries `areaId`, `date` and `start` only. | The task page is built on the Detail template (new Task page section); its strip figures come from `GET /api/work-items/:id` (`WorkItemPageDetail`); the Reschedule link is `?tab=timing#reschedule`; `DependencySentenceBuilder` is deleted; `EntityPicker` gains `milestone` and `grant`; `SummaryStrip` facts gain `trailing`; `SectionCardFields.tsx` (`FieldShell`, `DetailRow`) is shared by the company and task pages; `diaryEntryNew` carries `companyId` (daily-log pre-select). The Where fact links to `routeUrl('areas')` until route `area` is served (P5.7). |
