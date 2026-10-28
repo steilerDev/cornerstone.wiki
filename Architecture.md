@@ -1712,7 +1712,7 @@ One shared template for the five object lists: Tasks, Purchases, Invoices (offer
 list), Milestones and Companies (visual spec: Style Guide › Object list). #2234 builds it, proves it at
 component level and adopts two of its parts (`ObjectListFiltersPanel` in the Site diary, the
 `ReferenceList` search on Settings › Project setup). The list pages adopt the template in their own
-stories (Invoices P4.6 #2238, adopted, Tasks P5.1 #2245, Purchases / Companies / Milestones P5.2 #2246); each
+stories (Invoices P4.6 #2238, adopted, Tasks P5.1 #2245, adopted, Purchases / Companies / Milestones P5.2 #2246); each
 retires `DataTable` on its page, drops `page` / `pageSize` from its route's `carries` (`routeMap.ts` and
 `routemap.json` together) and asserts the browser-level behaviour. Site diary, Areas, Photos and
 Financing keep their own grammar.
@@ -1780,16 +1780,20 @@ Financing keep their own grammar.
   numbers come from `GET /api/invoices` `chipCounts` (API Contract); no other list endpoint returns
   facet counts.
 - **Grouping.** An `ObjectListGroupOption` maps a row to `{ key, label, badge?, done? }`; groups follow
-  `order`, then A–Z by label. **Client grouping needs the whole set**: when `totalItems > 100` a client
+  `order`, then A–Z by label, then the option's `last` keys in their given order (#2245: "No area" and
+  "No company" come last). A group's `badge`, when given, **replaces** its visible label in the header
+  (`badge ?? label`), so the header never reads "Late Late (3)"; the label still names the group
+  checkbox and the expanded/collapsed announcements. **Client grouping needs the whole set**: when `totalItems > 100` a client
   option is `aria-disabled` with "Grouping needs all rows. Narrow the list to 100 or fewer." and the list
   renders ungrouped with that reason in the note row. A partial grouping with wrong counts is never
   rendered. **Server option contract** (`server: true`; only Tasks' Time window, built in P5.1): the
   host sends the group (`ObjectListQuery.serverGroup`), and the endpoint returns rows ordered by group,
   then by the sort key, plus `groupCounts` (key → rows matching the query), so the option works at any
-  size and a group header reads "(loaded of count)" until its rows are loaded. P5.1 feasibility:
-  `listWorkItems` already loads every filtered row with the schedule projection before slicing the page,
-  so the buckets (Late via contract 4 `isLate`, This week, Next 2 weeks, Later, Done) and their counts
-  are one O(n) pass over the same rows. **Open state**: a `done` group starts collapsed while another
+  size and a group header reads "(loaded of count)" until its rows are loaded. Only groups with loaded
+  rows render; the rows of a collapsed group keep auto-loading. Built in #2245:
+  `listWorkItemRows` loads every filtered row with the schedule projection before slicing the page, so
+  the windows (Attention service › Task time windows) and their counts are one O(n) pass over the same
+  rows (API Contract › `GET /api/work-items` › Grouping). **Open state**: a `done` group starts collapsed while another
   non-empty group exists (open when it is the only one); toggles are kept per list and group option in
   `sessionStorage` (`objectList:${listKey}:${group}`), restored on Back, never stored per user.
 - **Selection** (only with `bulkActions`): keys of loaded rows. Both surfaces have a select-all: the
@@ -1802,7 +1806,12 @@ Financing keep their own grammar.
 - **Focus never drops to `<body>`**: a group toggle keeps focus; when the focused row leaves (bulk action,
   removal, a status change out of the chip) focus moves to the title link at the same index on the
   visible surface (else the previous row), else the h1; Retry after a failed first load focuses the h1;
-  Clear filters focuses the search field.
+  Clear filters focuses the search field. **A row that moves to another group (#2245, all lists)**:
+  focus stays in the row's **former** group: the title link of the row now at its former index there,
+  else the toggle of the next group after the former group (render order), else the h1
+  (`grouping.ts` `groupLayout` / `movedRowTargets`). This replaces "focus follows the row", which
+  dropped to the h1 whenever the row moved into a collapsed group (Mark done into Done). Rows that leave
+  the list keep the rule above.
 - **Announcements.** One always-mounted `role="status" aria-atomic="true"` region per list (the ref
   returned by `useInfiniteScrollAnnouncements`); `useListAnnouncer` writes it imperatively (clear, then
   set on the next animation frame) for the result count after a settled load, batch and end-of-list
@@ -1858,6 +1867,24 @@ Financing keep their own grammar.
   - `expandable.renderChildTitle` / `renderChildStatus` / `renderChildCommand`: optional table-surface
     cells of a child row (a progress payment's ordinal title, status chip and Mark paid), empty when
     omitted; ⋯ stays empty.
+- **Template extensions (#2245, additive; hosts that omit them are unchanged):**
+  - `headingCount: 'always' | 'whileFiltered'` (default `'always'`): with `'whileFiltered'` the h1
+    shows no count unless a search or filter is active (a chip alone is not a filter), then
+    "(n of m)" from `scopeTotal`. Tasks passes it;
+  - `ObjectListGroupOption.last` and the group `badge` replacing the label (Grouping, above);
+  - `announcement: { key, text } | null`: the template announces `text` through its one status region
+    whenever `key` changes. Declarative, no ref mutation; hosts use it for command outcomes ("‹title›
+    marked done.");
+  - `useObjectList.setCounts({ totalItems, groupCounts })`: overrides the batch-derived counts until the
+    next batch applies, so a host's `ids` re-read can correct the counts without a reload;
+  - `ObjectListConfig.legacyColumnKeys`: passed to `useColumnPreferences(…, { legacyKeys })`, which maps
+    the stored `table.${listKey}.columns` keys before reading them (mapped, de-duplicated with the first
+    occurrence winning, `null` drops a key; a new key is visible when any old key mapped to it was). It
+    replaces the planned column-id migration (API Contract › contract 18);
+  - **shared range filters** (`ObjectListRangeFilters.tsx` with `DateRangeFilter` / `NumberRangeFilter`,
+    `rangeParams.ts` with the `from:…,to:…` and `min:…,max:…` parse/format helpers): moved out of
+    Invoices' page so Tasks reuses them; labels come from props; Invoices' DOM and test ids are
+    unchanged. Helper files in the counted `ObjectList/` folder, so the pattern baseline does not rise.
 - **`StatusMenu` `nameSuffix` (#2238):** for the `action` and `button` appearances, screen-reader-only
   context after the visible label (", ‹title›, ‹company›"), so a row's "Mark paid" has a unique
   accessible name that still starts with the visible text (WCAG 2.5.3); `chip` ignores it. Tests match
@@ -1877,6 +1904,38 @@ Financing keep their own grammar.
     with Undo; after a change the touched rows are re-read with `ids` (at most 100, else `refresh()`);
   - footer and Offers summary as Figure consistency › Invoices surface; `DataTable` and the paging footer
     are gone from the page.
+- **Tasks (#2245, second adopter).** `pages/WorkItemsPage/` (`WorkItemsPage`, `useTasksList`,
+  `useTaskRows`, `TaskListFilters`, `TaskRowCommand`, `TaskBulkActions`, `useTaskActions`,
+  `tasksListUrl.ts`) over `GET /api/work-items` (`listWorkItemRows`, API Contract):
+  - h1 "Tasks" with `headingCount="whileFiltered"` (count only while searching or filtering, "(n of m)"
+    from `scopeTotal`); one primary "New task", and `n` opens it (`useKeyboardShortcuts`); the old
+    page-level `?` / Esc handlers are gone (global); the empty state has no action;
+  - chips Not started · In progress · Done (the `status` param; no starting chip);
+  - Filters panel: Area, Who (Company + Household member in one fieldset), Milestone, Start date, End
+    date, Cost lines (min/max) — params `areaId`, `assignedVendorId`, `assignedUserId`, `milestoneId`,
+    `startDate` / `endDate` as `from:…,to:…`, `budgetLines` as `min:…,max:…` (today's serialisations; a
+    legacy multi-value `areaId` still filters, the picker shows the first id and a new pick replaces it);
+    the date and cost-line fields are the shared range filters;
+  - Group by Time window (default, `server: true`, Late shows the `attentionTier.late` badge, Done
+    collapsed) / Area / Company (No area, No company last) / Status, all others client-side; Sort Start
+    date (default), End date, Title, Status, Expected cost, Created;
+  - cells: Task (title, area chip via `AreaLink` or "No area", grant chips) · Dates · Who (company, else
+    household member) · Expected cost (a part; "—" with screen-reader "Not set" without lines) · Waits
+    for / Holds up · Status · command · ⋯; one template layout, as Invoices (the UX spec's Status-second
+    order is not used);
+  - row command `StatusMenu appearance="action"`: Not started → Start, In progress → Mark done (each with
+    the date step); Done has none and ⋯ offers Reopen (`PATCH {status: 'in_progress'}`); on the card the
+    forward command is the first ⋯ entry (without the date step, which is the table's `StatusMenu`); ⋯ also Open and Delete (`ConfirmDialog` with `useDeleteImpact`).
+    No Edit entry: there is no separately served edit route, so the task page is the edit surface;
+  - bulk Set status (an `OverflowMenu`, `PATCH` per row via `Promise.allSettled`) and Set area (the
+    shared `EntityPickerDialog`, kind `area`, no create; no "No area" in bulk);
+  - after a change the touched rows are re-read with `ids` plus a `pageSize=1` count call with the
+    current query: a gone row → `removeItem`; a row whose `timeWindow` changed while `hasMore` →
+    `refresh()` (offset paging would skip a row; only above 100 rows); else `updateItem` (a moved row
+    joins its new group at its array position until the next load); then `setCounts`. Outcomes are
+    announced through `announcement`;
+  - column preferences keep `table.workItems.columns` through `legacyColumnKeys` (API Contract ›
+    contract 18); `DataTable` and the paging footer are gone from the page.
 - **`ReferenceList` search** (AC9; Settings › Project setup › cost categories, purchase categories, photo
   orientations): a search field appears from **8 rows** (`REFERENCE_LIST_SEARCH_MIN_ROWS`, and stays
   while a query is typed) and matches name and description through `foldSearchText`. It is local state,
@@ -1891,7 +1950,7 @@ Financing keep their own grammar.
 
   | List | Group by (default) | Other Group by options | Starts collapsed | Status chips | Starting chip |
   | --- | --- | --- | --- | --- | --- |
-  | Tasks | Time window: Late, This week, Next 2 weeks, Later, Done; `server: true`, never disabled | None, Status, Area, Company | Done (only while another group has rows) | Not started · In progress · Done | none |
+  | Tasks (built, #2245) | Time window: Late, This week, Next 2 weeks, Later, Done; `server: true`, never disabled | None, Status, Area, Company | Done (only while another group has rows) | Not started · In progress · Done | none |
   | Purchases | Status | None, Area, Company | Delivered (only while another group has rows) | Planned · Ordered · Delivery scheduled · Delivered | none |
   | Invoices (built, #2238) | None | Status, Company | — | To pay · Offers · Paid · Submitted, plus All; URL values are the stored statuses `pending` · `quotation` · `paid` · `claimed` (`all`) | To pay (earliest open due first, overdue first, as MNY-055); Sort: Due date, Date, Amount, Company, Invoice number (no status sort: Group by Status) |
   | Milestones | None | Status | — | Upcoming · Reached | none |
@@ -2214,14 +2273,33 @@ attention count come from **one** server computation (HTTP surface:
 - **One Late definition.** A task is late exactly when contract 4's projection says `isLate` — the same
   definition every surface uses (Tasks list, task page, timeline, Home). The attention service never
   derives lateness from dates of its own; milestones are read from the same schedule graph
-  (`graph.milestones`) and use the projection's milestone `isLate`.
+  (`graph.milestones`) and use the projection's milestone `isLate`. **Since #2245 the predicate is one
+  function**, `isTaskLate(status, fields)` in `services/shared/taskTimeWindow.ts` (`status !==
+  'completed'` and `isLate`); `computeAttention`'s N1/N2 call it (`isTaskLate && in_progress` /
+  `not_started`, behaviour unchanged) and so does the Tasks list's Late window.
+- **Task time windows (#2245).** `taskTimeWindowOf(row, fields, today)` (same module, pure) puts a task
+  in one of `TASK_TIME_WINDOWS` (`late` · `this_week` · `next_two_weeks` · `later` · `done`); first
+  matching rule wins: completed → `done`; `isTaskLate` → `late`; `in_progress` → `this_week` (work
+  happening now); `not_started` with no stored `startDate` → `later` (as on Home, undated tasks stay off
+  the agenda); else the forecast `projectedStartDate` ≤ today + `HOME_WEEK_DAYS` − 1 → `this_week`,
+  ≤ today + `HOME_AGENDA_DAYS` − 1 → `next_two_weeks`, else `later`. The bounds are Home's week and
+  agenda constants, so "This week" on Tasks and on Home is one window. Only `GET /api/work-items`
+  computes it (`timeWindow` on each row, `group=time`).
+- **Home's late count vs the Tasks Late group (AC5 note, #2245).** Home's "Late tasks (n)" counts
+  attention **rows**: a late not-started task folded into its holder's row (N2 folding) and a snoozed
+  row are not counted. The Tasks list's Late group counts **every** late task (same `isTaskLate`). The
+  two numbers can therefore differ while the definition is one; this is by design and recorded for the
+  Phase 5 owner checkpoint, not a defect.
 - **One holds-up definition.** `computeHoldsUp` (breadth-first over successor edges, not entering finished
   nodes, passing through unreached milestone gates; counts unfinished work items only) is the **only**
-  "holds up" count. The attention rows and `GET /api/timeline` `holdsUp` (#2232, the Schedule and Calendar
-  tooltips) call it today; the task page (story 5.2) and the Reschedule preview (story 5.3, contract 3) will;
+  "holds up" count. The attention rows, `GET /api/timeline` `holdsUp` (#2232, the Schedule and Calendar
+  tooltips) and the Tasks list rows (`GET /api/work-items` `holdsUp`, #2245) call it today; the task page (story 5.2) and the Reschedule preview (story 5.3, contract 3) will;
   no surface counts its own. Its converse, **"held up by"**, is `heldUpCauseOf` (#2230): the unfinished
   direct predecessor that is late or held up (latest projected end, ties by id). N2 folding
-  (`isFoldedLateStart`) and Home's "Waits for" line both call it.
+  (`isFoldedLateStart`) and Home's "Waits for" line both call it. The Tasks list's "Waits for"
+  (`waitsForOf`, #2245) shares its candidate expansion (`directPredecessorIds`: real predecessors plus
+  the contributors of unreached milestone gates, unfinished only) and shows `heldUpCauseOf` first when
+  it is not null, so it agrees with Home; otherwise the latest-ending candidate, plus "+n" for the rest.
 - **Critical line.** The former Critical Path card's rule (earliest-ending unfinished task on
   `projection.criticalPath`, ties going to the first in stored order, `ORDER BY rowid`; levels overdue /
   critical < 7 / warning ≤ 14 / on track) moves to the server, so Home and the schedule give the same
@@ -2347,7 +2425,8 @@ screen (ADR-039 §7). Story 3.5 tests this at two levels and leaves a contract t
   sentence, whose first number is the count). Nothing else uses the attribute. `StatTile` takes it as
   `figureKind`, and so does `MoneyFigure`. Today: Home Pulse, Money › Overview (the `MoneyFigure` headline,
   Left to spend; the Paid and Still to pay facts of its `SummaryStrip`; #2237), Money › Invoices (the
-  To pay footer's Still to pay, marked only on the unfiltered To pay chip; #2238), the company page (both Outstanding Balance amounts), the attention
+  To pay footer's Still to pay, marked only on the unfiltered To pay chip; #2238), the Tasks list rows'
+  holds-up sentence (#2245), the company page (both Outstanding Balance amounts), the attention
   rows (`AttentionRowView`) and the Schedule / Calendar tooltips (`GanttTooltip`). #2242 registers Money ›
   Financing: `FinancingSourceCard` carries `data-figure="paid"` on the Paid amount and
   `data-figure="ready-to-submit"` on the Ready to submit amount (loan and credit-line cards only); the
@@ -2393,6 +2472,16 @@ screen (ADR-039 §7). Story 3.5 tests this at two levels and leaves a contract t
   service's offer figures over the matching rows) is a part too and carries no marker. **Ready to submit
   is shown nowhere in the UI until Money › Financing (4.10)** builds it; the API keeps
   `summary.claimable`, and Home's ready-to-submit attention rows (N8) are unchanged.
+- **Tasks list surface (#2245).** Each Tasks row with a non-null `holdsUp` renders the shared sentence
+  `common:attention.holdsUp.tasks` ("Holds up n tasks") with `data-figure="holds-up"`
+  (`pages/WorkItemsPage/useTaskRows.tsx`, in the guard list); it is a `SUBJECT_SURFACES` entry (per task)
+  in `e2e/fixtures/figureSurfaces.ts`, and `server/src/routes/figures.consistency.test.ts` asserts
+  `GET /api/work-items?group=time` `holdsUp` equals the attention rows' for the same task, that
+  `groupCounts.late` equals the number of tasks the projection calls late, and that every N1/N2 subject
+  is in the `late` window. The UX spec's "Holds up ‹title› +n" form is not used: a second wording of the same count would be
+  the "same label, different count" hazard. **Per-row Expected cost is a part**, not a registered figure
+  (`FigureKind` stays closed): it carries no marker, and `moneyService.fixture.test.ts` asserts every row's
+  `expectedCost` equals the breakdown's `workItems[id].expectedCost.expected` (`null` without lines).
 
 ### Money › Overview (#2237)
 
@@ -2795,3 +2884,4 @@ in place.
 | 2026-10-27 | Frontend Conventions › Entity picker and related lists (`SearchPicker` consumers, Retired) | PR #2342 architect review (#2241). The `SearchPicker` bullet still listed the deleted `InvoicePaperlessPickerModal`'s correspondent search as a live consumer; the Retired bullet did not name that modal (now guarded by `retiredPickers.test.ts`) and spoke of the invoice create and edit modals as if they still existed. | Code is the source: consumer removed; `invoices/InvoicePaperlessPickerModal` added to the Retired list (replaced by `EntityPicker` `kind="document"`); the invoice create and edit modals are described as replaced by the invoice `ObjectForm` (`InvoiceCreateProvider`, `InvoiceEditDialog`). Source of truth: `client/src/components/EntityPicker/retiredPickers.test.ts`, `client/src/objectForms/`. |
 | 2026-10-28 | Frontend Conventions › Route map/NavConfig (Interim views), Interim `?create=1` surfaces, Detail template (new adopters, `DocumentsPanel` interim trigger), Command search, Attention links, Home Interim targets, Figure consistency | #2242 (P4.10). The page listed Money's Funding sources, Grants and Bank report as interim NavConfig views, the Funding sources and Grants lists as interim `?create=1` surfaces, N11 / S1 and the "needs setup" tile as interim links to the old pages, and Financing as a pending figure surface. | Design change: `financing`, `fundingSource` and `grant` are served; the three interim views, `BudgetSourcesPage` and `SubsidyProgramsPage` are deleted (old URLs redirect in one hop). Updated each paragraph, added the funding source and grant page adopters (D2 tables), `ObjectHistorySection`, `EntityMultiPicker`, `GrantChips`, the `DocumentsPanel` `openLink` / `linkAction`, the `fetchFailure` helper and the Financing figure markers. Source of truth: `client/src/pages/BudgetSourcesPage/`, `client/src/pages/SubsidyProgramsPage/`, `client/src/navigation/`, `shared/src/routes/routeMap.ts`. |
 | 2026-10-28 | History page (submission link row), FeedRow `actions` slot, Detail template adopters (funding source primary), Money overview (bank-report preset) | PR #2344 architect review (#2243, P4.11). The page still said a submission row opens the funding source's bank report, that no surface passes `actions`, that the funding source's Prepare bank report sends only `sourceId`, and that the wizard applies `?type=` through `useReportTypePreset`. That hook is deleted. | Corrected to the implementation. Submission rows link to the funding source page, and revert rows and the Reverted badge are described. `useRevertSubmission` and `ObjectHistorySection renderRowActions` are documented, with their two hosts. The primary sends `type=claim&sourceId`. `useReportPreset` / `resolveReportPreset` and the landing rule are named. Mirrors the ADR-040 #2243 row. No contract change. |
+| 2026-10-28 | Object list (adopters, Grouping, Focus, Template extensions #2245, Tasks, Per-list defaults), Attention service (One Late definition, Task time windows, Home late count, holds-up / waits-for), Figure consistency (marker list, Tasks list surface) | #2245 (P5.1). The page said a row that moves to another group keeps focus ("the row itself comes first"), which dropped focus to the h1 when the row moved into a collapsed group; described the server time-window option as a P5.1 feasibility note over `listWorkItems`; had no `isTaskLate` function (each consumer tested `isLate`); planned a column-id migration; listed no Tasks surface in Figure consistency. | Focus now stays in the row's former group (row at its former index, else the next group's toggle, else the h1), for every list. Server grouping is built in `listWorkItemRows` (`listWorkItems` unchanged). `isTaskLate` and `taskTimeWindowOf` (`services/shared/taskTimeWindow.ts`) are the one Late predicate and the one window rule; Home's late count (attention rows) and the Tasks Late group (every late task) can differ by design (AC5 note). Column ids are mapped on read (`legacyColumnKeys`), no migration. Tasks rows' holds-up sentence is a registered `holds-up` surface; per-row Expected cost is a part. Template extensions: `headingCount`, group `last`, badge replaces the label, `announcement`, `setCounts`, `legacyColumnKeys`, shared range filters. UX deviations kept for the ux-designer review: "Holds up n tasks" instead of "Holds up ‹title› +n" (D5), bulk Set area through `EntityPickerDialog` without a Cancel + Apply footer (D19), the template's cell order instead of Status second (D23), the template's "Done collapsed" announcement (D24). |

@@ -1229,10 +1229,30 @@ Returns a paginated, filterable, sortable list of work items.
 | `startDateTo`      | string  | (none)       | Filter: shown start date <= value (YYYY-MM-DD, inclusive) |
 | `endDateFrom`      | string  | (none)       | Filter: shown end date >= value (YYYY-MM-DD, inclusive) |
 | `endDateTo`        | string  | (none)       | Filter: shown end date <= value (YYYY-MM-DD, inclusive) |
-| `sortBy`           | string  | `created_at` | Sort field. One of: `title`, `status`, `start_date`, `end_date`, `created_at`, `updated_at`                                                                                                                                                                                                                                                                                                                 |
+| `milestoneId`      | integer | (none)       | Tasks that count toward this milestone (`milestone_work_items`). Integer ≥ 1 (else 400). An unknown id returns no rows, not 404 (#2245) |
+| `ids`              | string  | (none)       | Comma-separated work item ids (≤ 4000 chars). See **`ids` rules** below (#2245) |
+| `group`            | string  | (none)       | Server-side grouping. Only `time` (`WORK_ITEM_LIST_GROUPS`). See **Grouping** below (#2245) |
+| `sortBy`           | string  | `created_at` | Sort field. One of: `title`, `status`, `start_date`, `end_date`, `created_at`, `updated_at`, `expected_cost` (#2245: rows without budget lines (`expectedCost: null`) last in both directions; ties break on `createdAt` then `id`) |
 | `sortOrder`        | string  | `desc`       | Sort direction: `asc` or `desc`                                                                                                                                                                                                                                                                                                                                                                             |
 
 **Grant chips (#2242):** every row carries `grants` (`ItemGrantChip[]`: `{ id, name, reductionType, rate }`): the grants linked to the task, rejected grants excluded, ordered by name then id, `[]` when none. One batched query per response. The field is optional in the shared type (`WorkItemSummary.grants?`): it is **always sent on GET list rows and absent from every other response** that returns a work item summary.
+
+**List rows (#2245, contract 16).** The route answers through `workItemService.listWorkItemRows` (always the in-memory path, so time windows, shown-date filters and the `expected_cost` sort share one pass). Rows are `WorkItemListRow` (`shared/src/types/workItem.ts`), which extends `WorkItemSummary` with **required** fields. These fields are sent **only** by this endpoint; every other response that returns a work item summary keeps `WorkItemSummary`. `listWorkItems` (used by the Home counts) keeps returning `WorkItemSummary` and runs no money computation; it shares the filter builder, so it honours `milestoneId` too.
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `grants` | `ItemGrantChip[]` | As above; required on a row |
+| `expectedCost` | `number \| null` | ADR-039 "Expected cost" of the task's lines in major units (`getExpectedCostByWorkItem`, one `computeMoney` run per response, no N+1); `null` when `budgetLineCount === 0`. It equals `GET /api/budget/breakdown`'s `workItems[id].expectedCost.expected`. It is a **part**, not a registered figure |
+| `timeWindow` | `TaskTimeWindow` | One of `TASK_TIME_WINDOWS` = `late` · `this_week` · `next_two_weeks` · `later` · `done`. Rules in order: `completed` → `done`; late (`isTaskLate`, contract 4) → `late`; `in_progress` → `this_week`; `not_started` with no planned `startDate` → `later`; else the forecast `projectedStartDate` ≤ today + 6 days → `this_week`, ≤ today + 20 days (the two weeks after this one) → `next_two_weeks`, else `later`. Same week/agenda bounds as `GET /api/home/week` (`HOME_WEEK_DAYS`, `HOME_AGENDA_DAYS`); "today" is one UTC date per request (Architecture › Attention › Task time windows) |
+| `isCritical` | `boolean` | `status !== 'completed'` and the task is on the projected critical path (Home's rule) |
+| `waitsFor` | `WorkItemWaitsFor \| null` | `{ id, title, more }`: the unfinished task this one waits for (real predecessors plus the contributors of unreached milestone gates). The shown one is Home's "Waits for" cause when there is one, else the candidate with the latest `projectedEndDate` (nulls last, ties by id); `more` = candidates − 1. `null` when there are none or the task is completed |
+| `holdsUp` | `AttentionHoldsUp \| null` | `{ count, startingWithin14Days }` from `computeHoldsUp` (the one holds-up definition, as `GET /api/attention`); `null` when the count is 0 or the task is completed |
+
+**Grouping (#2245).** With `group=time` the rows are ordered by window (`TASK_TIME_WINDOWS` order) first, then by the `sortBy`/`sortOrder` comparator, so consecutive pages never interleave windows and a client can append batches without re-sorting. The response then carries `groupCounts`: all five window keys (zero included), counted over **every** row matching the query (filters, `q`, `status`), not just the page. Without `group`, `groupCounts` is absent and the order is the comparator alone.
+
+**`scopeTotal` (#2245, always sent).** The number of work items matching **only** `status` (no search, no filters): the "of m" of the Tasks heading "(n of m)", in the same round trip.
+
+**`ids` rules (#2245, as `GET /api/invoices` `ids`).** Values are trimmed and empty entries dropped. More than 100 usable ids → `400 VALIDATION_ERROR`. With at least one usable id, the rows are the matching rows among those ids, `page`/`pageSize` are ignored and `pagination` is `{ page: 1, pageSize: 100, totalItems: n, totalPages: n > 0 ? 1 : 0 }`. `groupCounts`, `scopeTotal` and `filterMeta` **ignore** `ids`, so a host can refresh a few rows and the counts in one request. A value with no usable id (e.g. `ids=,`) behaves as if absent.
 
 **Response** (200 OK):
 
@@ -1264,7 +1284,13 @@ Returns a paginated, filterable, sortable list of work items.
         ]
       },
       "createdAt": "2026-02-15T10:00:00.000Z",
-      "updatedAt": "2026-02-15T10:00:00.000Z"
+      "updatedAt": "2026-02-15T10:00:00.000Z",
+      "grants": [],
+      "expectedCost": 12500,
+      "timeWindow": "this_week",
+      "isCritical": true,
+      "waitsFor": null,
+      "holdsUp": { "count": 3, "startingWithin14Days": 1 }
     }
   ],
   "pagination": {
@@ -1275,9 +1301,13 @@ Returns a paginated, filterable, sortable list of work items.
   },
   "filterMeta": {
     "budgetLines": { "min": 0, "max": 5 }
-  }
+  },
+  "groupCounts": { "late": 0, "this_week": 1, "next_two_weeks": 0, "later": 0, "done": 0 },
+  "scopeTotal": 1
 }
 ```
+
+(The example is a `group=time` response; `groupCounts` is absent without `group`. The row abbreviates the `WorkItemSummary` fields.)
 
 The `filterMeta` object contains min/max bounds for each numeric filterable column, computed from all rows matching the current non-numeric filters. Used by the frontend to set appropriate slider ranges on number filters. Returns `{ "min": 0, "max": 0 }` per column when no rows match.
 
@@ -1285,7 +1315,7 @@ The `filterMeta` object contains min/max bounds for each numeric filterable colu
 
 | HTTP Status | Error Code         | When                                                                            |
 | ----------- | ------------------ | ------------------------------------------------------------------------------- |
-| 400         | `VALIDATION_ERROR` | Invalid query parameters (e.g., invalid status value, page < 1, pageSize > 100) |
+| 400         | `VALIDATION_ERROR` | Invalid query parameters (e.g., invalid status value, page < 1, pageSize > 100, `group` not `time`, `milestoneId` < 1, more than 100 usable `ids`) |
 | 401         | `UNAUTHORIZED`     | No valid session                                                                |
 
 ---
@@ -12213,7 +12243,7 @@ interface BackupSchedulerStatusResponse {
 
 ## EPIC-21 (UX restructure): Planned contracts
 
-> **Status: Planned — EPIC-21 (UX restructure, [#2190](https://github.com/steilerDev/cornerstone/issues/2190)). Only the entries marked "Implemented" (1, 2, 4, 5, 6, 7, 9, 11, 17, 19, 20, 21, 22, 23, 24, 25, the list-count part of 10, and the `attention.snoozed` and `home.*` keys and migration 0048 of 18) exist; the rest do not exist yet.** Each entry
+> **Status: Planned — EPIC-21 (UX restructure, [#2190](https://github.com/steilerDev/cornerstone/issues/2190)). Only the entries marked "Implemented" (1, 2, 4, 5, 6, 7, 9, 11, 16, 17, 19, 20, 21, 22, 23, 24, 25, the list-count part of 10, and the `attention.snoozed` and `home.*` keys and migration 0048 of 18) exist; the rest do not exist yet.** Each entry
 > is replaced by its final, implemented specification in the story that ships it (and the "Planned" marker
 > removed). Story ids are the plan's ids (`plan/restructure`); the matching GitHub issue numbers are on
 > the EPIC-21 epic. Design records: [ADR-038](ADR-038-Information-Architecture-v2) (routes, navigation),
@@ -12246,9 +12276,9 @@ interface BackupSchedulerStatusResponse {
 | 13  | `GET /api/vendors/:id/relations`                                 | new endpoint      | 4.12              | yes |
 | 14  | `POST /api/source-reports/batches/:batchId/revert`               | new endpoint (implemented #2243) | 4.11 | yes |
 | 15  | `GET /api/paperless/documents/:id/prefill`                       | new endpoint      | 4.9               | yes |
-| 16  | `expectedCost` on `GET /api/work-items`                          | additive field    | 5.1               | yes |
+| 16  | `expectedCost` and Tasks list rows on `GET /api/work-items` — implemented (#2245), see [GET /api/work-items](#get-apiwork-items) | additive fields + params | 5.1 | yes |
 | 17  | `GET /api/history` + event metadata + backfill migration — implemented (#2223, #2224) | new endpoint + data migration | 2.4, 2.5 | yes |
-| 18  | Preference keys: "Not now" (`attention.snoozed` implemented, #2229), Home keys + migration 0048 (implemented, #2230), migrated column ids | new keys + data migration | 3.2, 3.3, 5.1 | yes |
+| 18  | Preference keys: "Not now" (`attention.snoozed` implemented, #2229), Home keys + migration 0048 (implemented, #2230), Tasks column ids (implemented client-side, #2245) | new keys + data migration | 3.2, 3.3, 5.1 | yes |
 | 19  | `GET /api/delete-impact/:entityType/:id` (delete counts for ConfirmDialog) — implemented (#2209) | new endpoint | 1.3 | yes |
 | 20  | `entriesLanguage` on `GET`/`PATCH /api/settings` — implemented (#2215), see [Household Settings](#household-settings) | additive field | 1.9 | no |
 | 21  | `PATCH …/reorder` for budget categories, household item categories, orientations — implemented (#2215); areas implemented (#2218), see [Reference List Reorder](#reference-list-reorder) | new endpoints | 1.9 | yes |
@@ -13860,12 +13890,16 @@ an exact folded name match wins (`match: "exact_folded"`); otherwise a single fo
 
 ---
 
-### 16. `expectedCost` on `GET /api/work-items` — Planned (story 5.1) 🔒
+### 16. `expectedCost` on `GET /api/work-items` — Implemented (#2245, story 5.1) 🔒
 
-`WorkItemSummary` gains `expectedCost: number | null` — ADR-039 "Expected cost" of the task's lines
-(linked lines at face value, unlinked at planned gross), `null` when the task has no lines — and
-`sortBy` gains `expected_cost` (nulls last). Computed for the whole page in one query through the money
-service (no N+1). Contract 4's date fields are added to the same summary.
+Final specification: [`GET /api/work-items`](#get-apiwork-items) › **List rows**, **Grouping**,
+**`scopeTotal`** and **`ids` rules**. As shipped, `expectedCost: number | null` (ADR-039 "Expected cost",
+`null` without lines) lives on the list-only `WorkItemListRow`, not on `WorkItemSummary` (the plan said
+summary): other responses that return a summary carry no money, and Home's `listWorkItems` counts never
+run the money engine. `sortBy=expected_cost` sorts nulls last in both directions. Computed once per
+response through `getExpectedCostByWorkItem` (one `computeMoney` run, no N+1). The same story added the
+row fields `timeWindow`, `isCritical`, `waitsFor` and `holdsUp`, the `group=time` / `groupCounts`,
+`scopeTotal`, `milestoneId` and `ids` parameters. Contract 4's date fields were already on the summary.
 
 ---
 
@@ -14023,7 +14057,7 @@ An unknown query **key** is not an error (stripped, see Query); only an unknown 
 
 ---
 
-### 18. Preference keys — Implemented: `attention.snoozed` (#2229), Home keys and migration 0048 (#2230); column ids Planned (story 5.1) 🔒
+### 18. Preference keys — Implemented: `attention.snoozed` (#2229), Home keys and migration 0048 (#2230); Tasks column ids (#2245, client-side map) 🔒
 
 `/api/users/me/preferences` (unchanged endpoints) gains well-known keys, validated server-side (known
 keys only; other keys keep today's free-form behaviour):
@@ -14035,7 +14069,7 @@ keys only; other keys keep today's free-form behaviour):
 | `home.movedNoticeSeen` | `"true"` or `"false"` (`"true"` once the "what moved where" notice was dismissed) — **implemented (#2230)** | 3.3 |
 | `home.setupDismissed` | `"true"` or `"false"` (`"true"` once set-up mode was skipped with "Skip setup") — **implemented (#2230)** | 3.3 |
 | `attention.snoozed` | object `{ "<row key>": "YYYY-MM-DD" }` (snoozed **until**, exclusive) — **implemented (#2229)** | 3.2 |
-| `table.<pageKey>.columns` | unchanged key; column ids renamed where columns are renamed | 5.1 (planned) |
+| `table.<pageKey>.columns` | unchanged key; renamed column ids are mapped **on read by the client**, no migration — **implemented for Tasks (#2245)**, see below | 5.1 |
 
 **Home keys (implemented, #2230).** Section ids are `HOME_SECTION_IDS` = `needs-attention` · `tidy-up` ·
 `this-week` · `pulse` · `latest-from-site` (`shared/src/lib/homePreferences.ts`, the Home section order).
@@ -14092,8 +14126,15 @@ hidden. The value is written as `JSON.stringify` would write it, in tuple order 
 `["this-week","pulse"]`), with `created_at`/`updated_at` = `strftime('%Y-%m-%dT%H:%M:%fZ','now')`.
 `dashboard.hiddenCards` is never modified or deleted (and no longer read). Re-running changes nothing.
 
-**Migration (planned, story 5.1):** a later data-only migration renames column ids inside
-`table.*.columns` values (the old → new id map is fixed in story 5.1). Old keys are left in place.
+**Column ids (implemented for Tasks, #2245; no migration).** The planned data-only migration was
+replaced by a client-side map: `ObjectListConfig.legacyColumnKeys` is passed to
+`useColumnPreferences(…, { legacyKeys })`, which maps the stored keys before reading them (de-duplicated,
+first occurrence wins; `null` drops a key; a new key is visible when any old key mapped to it was
+visible). The Tasks list keeps `listKey` `workItems`, so `table.workItems.columns` carries over. Map:
+`title`, `status`, `area` → dropped (Task and Status are always shown, area is the always-visible chip);
+`assignedTo`, `vendor` → `who`; `startDate`, `endDate` → `dates`; `budgetLines` → `expectedCost`. The
+stored value is rewritten in the new ids only when the user next changes the columns. The server is
+unchanged (the key stays free-form).
 `theme` and `locale` are unchanged; with no `locale` preference the client follows the browser language
 (§2.0 #16).
 
@@ -14724,3 +14765,4 @@ in place.
 | 2026-10-28 | `GET /api/vendors`, `GET /api/vendors/:id`, `PATCH /api/vendors/:id`, Vendor Response Shapes (`outstandingBalance`), EPIC-21 contract 8 | #2244 (P4.12). Contract 8 planned `offers` as `{ count, amount, remaining }` and kept `outstandingBalance` as an alias of `stillToPay` "until the client stops reading it". | `offers` is `MoneyOfferTotals` (`{ count, amount, paid, stillToPay, remainingOnOffer }`, a superset: the Company page needs `paid`). `outstandingBalance` is removed from `VendorDetail`; the detail gains `stillToPay`, `paid`, `offers`, `openTaskCount`, `onSiteDays`, `lastOnSite`, all from one `computePayments` call (`getVendorStats` deleted). The list gains `stillToPay`, `paid`, `offers` and `sortBy=still_to_pay` (in memory, ties name, id). `contacts` order is `createdAt, id`. Source of truth: `server/src/services/vendorService.ts` (`loadVendorMoney`). |
 | 2026-10-28 | EPIC-21 contract 13 (`GET /api/vendors/:id/relations`) | #2244 (P4.12). Contract 13 planned `sections`/`limit` query parameters and `{ total, items }` sections, plus `invoices`, `diary` and `totals`. | Implemented as three plain arrays (`workItems`, `householdItems`, `budgetLines`), no query parameters: one company's relations are bounded, Payments uses `GET /api/invoices?vendorId=`, the diary count uses `GET /api/diary-entries`, and the totals are on `VendorDetail`. Source of truth: `server/src/services/vendorRelationsService.ts`. |
 | 2026-10-28 | EPIC-21 contract 12 (`GET /api/diary-entries/related`), `GET /api/history` (`entityType`) | #2244 (P4.12). Contract 12 listed the `vendor` subject as served by the new endpoint. `HISTORY_OBJECT_TYPES` had no company. | The Company page's Site diary uses the existing `GET /api/diary-entries?vendorId=&automatic=false&status=saved`; contract 12 remains planned for 5.4/5.5. `GET /api/history` accepts `entityType=vendor` (events of the company's offers and invoices, no batch collapse). Source of truth: `server/src/services/historyService.ts`. |
+| 2026-10-28 | `GET /api/work-items` (params `milestoneId`, `ids`, `group`, `sortBy=expected_cost`; row fields; `groupCounts`; `scopeTotal`), EPIC-21 contract 16 (implemented), contract 18 (column ids) | #2245 (P5.1). Contract 16 planned `expectedCost` on `WorkItemSummary`; contract 18 planned a data-only migration renaming column ids in `table.*.columns`. | `expectedCost` and the other Tasks row fields are on the list-only `WorkItemListRow` (returned by `listWorkItemRows`), so no other summary response and no Home count runs the money engine. The column ids are mapped on read by the client (`legacyColumnKeys`), with no migration and no server change. The list also gained `group=time` with `groupCounts`, `scopeTotal`, `milestoneId` and `ids` (as `GET /api/invoices` `ids`, #2238). |
