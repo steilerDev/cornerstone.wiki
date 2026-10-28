@@ -543,6 +543,11 @@ the two surfaces produce different ids.
   DataTable page's unit test.
 - **E2E**: a page-wide `getByTestId(...)` resolves to the desktop id. On mobile viewports target the
   `-mobile-` id or scope the locator to the card.
+- **Remaining host (#2246).** Since the five object lists moved to the Object list template, the only
+  page that renders `DataTable` is Settings › Users (`UserManagementPage`, enum filters only). The
+  component is **kept intact** with its own unit tests: its date, number, entity and string filters,
+  `customFilters` and `onRowClick` have no page host today, and pruning them is a separate clean-up, not
+  part of an adopter story.
 
 #### Route map, `routeUrl()` and NavConfig (EPIC-21, ADR-038 §2)
 
@@ -1712,7 +1717,7 @@ One shared template for the five object lists: Tasks, Purchases, Invoices (offer
 list), Milestones and Companies (visual spec: Style Guide › Object list). #2234 builds it, proves it at
 component level and adopts two of its parts (`ObjectListFiltersPanel` in the Site diary, the
 `ReferenceList` search on Settings › Project setup). The list pages adopt the template in their own
-stories (Invoices P4.6 #2238, adopted, Tasks P5.1 #2245, adopted, Purchases / Companies / Milestones P5.2 #2246); each
+stories (Invoices P4.6 #2238, Tasks P5.1 #2245, Purchases / Companies / Milestones P5.2 #2246; all adopted); each
 retires `DataTable` on its page, drops `page` / `pageSize` from its route's `carries` (`routeMap.ts` and
 `routemap.json` together) and asserts the browser-level behaviour. Site diary, Areas, Photos and
 Financing keep their own grammar.
@@ -1885,6 +1890,28 @@ Financing keep their own grammar.
     `rangeParams.ts` with the `from:…,to:…` and `min:…,max:…` parse/format helpers): moved out of
     Invoices' page so Tasks reuses them; labels come from props; Invoices' DOM and test ids are
     unchanged. Helper files in the counted `ObjectList/` folder, so the pattern baseline does not rise.
+- **Template extensions (#2246, additive; hosts that omit them are unchanged):**
+  - `chips.overflow` (`{ label, options }`): chip values that are valid but not shown as chips, offered
+    as a "More ‹…›" `OverflowMenu` `choice` group right after the chip group (inside `.chipRow`), the
+    current value checked. Picking an entry writes the same chip param. `normaliseListParams` accepts a
+    value from `options` **or** `overflow.options`, so a deep link to an overflow value survives; any
+    other value is removed as unknown. With no overflow options the menu is not rendered. Companies
+    uses it for the trades outside its top four;
+  - `menuTriggerRef`: the host's ref for the page ⋯ trigger (default: the template's own), so a host
+    sheet opened from ⋯ (Companies' Trades sheet) returns focus to it;
+  - **`ObjectListSelectFilter`**: a native-select filter field with an "any" option that clears the
+    param and the options' load failure under it (`FormError`). Used by Tasks (Member, Milestone) and
+    Purchases (Category); no page builds its own select filter;
+  - **shared row and footer classes** (`styles/shared.module.css`): `.rowLink` (a link above the title's
+    stretched link, `--z-raised`, 44 px target below 1024 px; the former Invoices `.companyLink` and Tasks
+    `.relationLink` copies are deleted) and `.listFooter` / `.listFooterLabel` / `.listFooterFigure`
+    (the totals footer recipe; Invoices' and Purchases' footers use it);
+  - **`useListRowDelete`** (`client/src/hooks/useListRowDelete.ts`): the one row-delete flow of the
+    object lists (Tasks, Purchases, Companies, Milestones): `request(item)` opens the `ConfirmDialog`
+    (`tone="danger"`, `irreversible`), `confirm` runs the host's `remove`, a `409` keeps the dialog open in
+    its blocked state (optional `blockedMessage`), errors are translated before they are exposed;
+    `returnFocusRef` is the h1 on confirm and cancel; the host's `onDeleted` calls `list.refresh()` so
+    counts and footers update. The row ⋯ is Open, Delete (no Edit entry).
 - **`StatusMenu` `nameSuffix` (#2238):** for the `action` and `button` appearances, screen-reader-only
   context after the visible label (", ‹title›, ‹company›"), so a row's "Mark paid" has a unique
   accessible name that still starts with the visible text (WCAG 2.5.3); `chip` ignores it. Tests match
@@ -1937,6 +1964,55 @@ Financing keep their own grammar.
     announced through `announcement`;
   - column preferences keep `table.workItems.columns` through `legacyColumnKeys` (API Contract ›
     contract 18); `DataTable` and the paging footer are gone from the page.
+- **Purchases (#2246, third adopter).** `pages/HouseholdItemsPage/` (`HouseholdItemsPage`,
+  `usePurchasesList`, `usePurchaseRows`, `PurchaseListFilters`, `purchasesListUrl.ts`) over
+  `GET /api/household-items` (`listHouseholdItemRows`, API Contract):
+  - chips Planned · Ordered · Delivery scheduled · Delivered (the `status` param, one value; an old
+    comma-separated value is dropped as an unknown chip); Category, Area and Company are Filters-panel
+    fields, not chips;
+  - Filters panel: Category (`ObjectListSelectFilter`; a legacy comma-separated value uses its first id),
+    Area (`EntityPicker`, with "No area"), Company, Target delivery, Delivered on (`from:…,to:…`),
+    Expected cost, Invoiced, Grants, After grants (`min:…,max:…`; URL params keep today's names
+    `plannedCost` / `actualCost` and add `grants` / `afterGrants`), Cost lines (`budgetLines`);
+  - Group by Status (default, `server: true`: status rank then the sort, `groupCounts` for all four;
+    Delivered is `done`; headers show the status word only, no Badge) / Area / Company (client-side) /
+    None; Sort Name (default), Status (rank), Category, Delivery (`actual ?? target`), Target delivery,
+    Delivered on, Order date, Expected cost, Invoiced, all server-side;
+  - columns: Area, Company, Delivery, Expected cost, Invoiced visible; Category, Order date, Grants,
+    After grants, Cost lines hidden; "Actual cost" removed (same number as Invoiced). `legacyColumnKeys`
+    keeps `table.householdItems.columns` (`plannedCost` → `expectedCost`, `vendor` → `company`, the two
+    delivery keys → `delivery`, `subsidyReduction` → `grants`, `netCost` → `afterGrants`, `actualCost`,
+    `name`, `status` → null);
+  - footer (`.listFooter`): Expected cost · Invoiced · Paid from the response `totals` (the whole filtered
+    set), named "Totals" or "Totals (filtered)"; rendered only with `totalItems > 0`; no `data-figure`
+    (partial sums over purchases);
+  - zero Invoiced shows `formatCurrency(0)` muted; no cost lines shows Not set.
+- **Companies (#2246, fourth adopter).** `pages/VendorsPage/` (`VendorsPage`, `useCompaniesList`,
+  `useCompanyRows`, `companiesListUrl.ts`) over `GET /api/vendors`:
+  - trade chips (param `tradeId`): All plus the four trades with the most companies (ties A–Z by display
+    name), displayed A–Z; a selected trade outside them is a fifth, pressed chip; every other trade with
+    at least one company is in `chips.overflow` "More trades" (A–Z). A `tradeId` naming no trade with
+    companies is removed by `normaliseListParams` (no page effect). The page mounts the list only after
+    the trades' first response (`PageLayout` with the h1 and a `Skeleton` meanwhile), so a deep link is
+    not normalised against empty options; if trades fail, the list mounts without chips;
+  - no Filters panel; Group by None (default, flat A–Z) / Trade (client-side; the Trade column is hidden
+    through `hiddenColumnKeys` while grouped); Sort Name, Trade, Still to pay, Last on site, Date added,
+    Last updated;
+  - columns per capmap MNY-134: Trade, Phone (with Call), Contact persons, Last on site, Still to pay
+    (`data-figure="still-to-pay"`, `useCompanyRows.tsx`), Offers; hidden E-mail, Address, Notes, Date
+    added, Last updated. Card facts: Trade, Still to pay, Call;
+  - ⋯ › Trades opens the Trades sheet (`?trades=1`, 2 clicks; `menuTriggerRef` returns focus to ⋯).
+- **Milestones (#2246, fifth adopter).** `pages/MilestonesPage/` (`MilestonesPage`, `useMilestonesList`,
+  `useMilestoneRows`, `milestonesListUrl.ts`) over `GET /api/milestones`, which returns every milestone
+  (no paging): `fetchPage` loads all, then filters, sorts and slices into 100-row batches on the client;
+  - chips Upcoming · Reached; Late · n d / Early · n d appear only as the status word
+    (`milestoneDisplayStatus`, shared with the Schedule and the milestone page), not as chips;
+  - Filters panel: Target date (`targetDate`, `from:…,to:…`), Waits for (`waitsFor`, `min:…,max:…`);
+  - **no Group by** (AC6 wins over the earlier per-list row); Sort Target date (default), Title
+    (locale-aware), Projected, Status, Waits for;
+  - cells: Target, Projected (`projectedDate`), Waits for (`workItemCount`), Holds up (`holdsUp`, the
+    shared "Holds up n tasks" sentence with `data-figure="holds-up"`); the page's own `?` / Esc handlers
+    are gone (global), `n` opens New milestone.
 - **`ReferenceList` search** (AC9; Settings › Project setup › cost categories, purchase categories, photo
   orientations): a search field appears from **8 rows** (`REFERENCE_LIST_SEARCH_MIN_ROWS`, and stays
   while a query is typed) and matches name and description through `foldSearchText`. It is local state,
@@ -1952,17 +2028,16 @@ Financing keep their own grammar.
   | List | Group by (default) | Other Group by options | Starts collapsed | Status chips | Starting chip |
   | --- | --- | --- | --- | --- | --- |
   | Tasks (built, #2245) | Time window: Late, This week, Next 2 weeks, Later, Done; `server: true`, never disabled | None, Status, Area, Company | Done (only while another group has rows) | Not started · In progress · Done | none |
-  | Purchases | Status | None, Area, Company | Delivered (only while another group has rows) | Planned · Ordered · Delivery scheduled · Delivered | none |
+  | Purchases (built, #2246) | Status; `server: true`, never disabled | None, Area, Company (client) | Delivered (only while another group has rows) | Planned · Ordered · Delivery scheduled · Delivered | none |
   | Invoices (built, #2238) | None | Status, Company | — | To pay · Offers · Paid · Submitted, plus All; URL values are the stored statuses `pending` · `quotation` · `paid` · `claimed` (`all`) | To pay (earliest open due first, overdue first, as MNY-055); Sort: Due date, Date, Amount, Company, Invoice number (no status sort: Group by Status) |
-  | Milestones | None | Status | — | Upcoming · Reached | none |
-  | Companies | None (flat A–Z) | Trade | — | trade chips (no status) | none |
+  | Milestones (built, #2246) | None — no Group by at all (AC6) | none | — | Upcoming · Reached | none |
+  | Companies (built, #2246) | None (flat A–Z) | Trade | — | trade chips (no status): the top 4 trades by company count (shown A–Z) plus All, the rest in a "More trades" menu (`chips.overflow`) | none |
 
   "Starts collapsed" is the group option's `done` flag: such a group starts open when it is the only
   non-empty group (e.g. the Done chip pressed). Only Invoices has a starting chip, so "Searching all"
   appears nowhere else. Chip words are glossary status words, used verbatim. Every list header has one
-  primary ("New ‹object›") plus ⋯; Companies' Trades moves from its header into ⋯ › Trades
-  (`?trades=1`, 2 clicks) when P5.2 puts Companies on the template (#2246 AC5, which also updates the
-  capmap Trades entries).
+  primary ("New ‹object›") plus ⋯; Companies' Trades lives in ⋯ › Trades (`?trades=1`, 2 clicks; #2246
+  AC5, capmap PLT-098 to PLT-100).
 
 #### Cost lines (#2235, EPIC-21)
 
@@ -2210,7 +2285,16 @@ Every money figure the UI shows comes from **one** server computation (ADR-039; 
   item, plus a constant number per funding source; `loadInvoiceLinks`, read once and shared by the
   engine input and the breakdown) and assembles the API shapes (`computeProjectMoney`,
   `getBreakdownMoney` (Home), `getBudgetBreakdown`, `getItemGrantPayback`,
-  `getExpectedGrantsByHouseholdItem`).
+  `getExpectedGrantsByHouseholdItem`, `getExpectedCostByWorkItem` (Tasks list, #2245),
+  `getHouseholdItemListMoney` (Purchases list, #2246)).
+- **Purchases list money (#2246).** `getHouseholdItemListMoney(db, vatRate)` returns, per purchase, the
+  engine's expected cost, counted grants (expected scenario) and Paid (`attributePayments` per line,
+  summed into the line's purchase, as `getBudgetBreakdown` does), from **one** engine run. Every purchase
+  is seeded with zeros (the engine holds only purchases with a line or a share). `listHouseholdItemRows`
+  reads it once per request; its row `expectedCost` is `null` without cost lines, and its `totals` are
+  sums of the row values in cents. Server consistency tests: unfiltered `totals.expectedCost` = the
+  breakdown's `byType.household_items` expected cost; unfiltered `totals.paid` = Σ Paid over Money ›
+  Overview's purchase rows; each total = the sum of its rows.
 - **One engine call per request.** A route that needs several shapes computes the project once and
   derives them all from that result: `GET /api/budget/overview` passes the same result to
   `overview.subsidySummary` and to `money`. The breakdown runs the engine a second time only when a
@@ -2294,7 +2378,10 @@ attention count come from **one** server computation (HTTP surface:
 - **One holds-up definition.** `computeHoldsUp` (breadth-first over successor edges, not entering finished
   nodes, passing through unreached milestone gates; counts unfinished work items only) is the **only**
   "holds up" count. The attention rows, `GET /api/timeline` `holdsUp` (#2232, the Schedule and Calendar
-  tooltips) and the Tasks list rows (`GET /api/work-items` `holdsUp`, #2245) call it today; the task page (story 5.2) and the Reschedule preview (story 5.3, contract 3) will;
+  tooltips), the Tasks list rows (`GET /api/work-items` `holdsUp`, #2245) and the Milestones list rows
+  (`GET /api/milestones` `holdsUp`, #2246: node `MILESTONE_NODE_PREFIX + id`, `null` when reached or 0;
+  the direct-only `dependentWorkItemCount` is not used) call it today; the task page (story 5.2) and the
+  Reschedule preview (story 5.3, contract 3) will;
   no surface counts its own. Its converse, **"held up by"**, is `heldUpCauseOf` (#2230): the unfinished
   direct predecessor that is late or held up (latest projected end, ties by id). N2 folding
   (`isFoldedLateStart`) and Home's "Waits for" line both call it. The Tasks list's "Waits for"
@@ -2427,7 +2514,9 @@ screen (ADR-039 §7). Story 3.5 tests this at two levels and leaves a contract t
   `figureKind`, and so does `MoneyFigure`. Today: Home Pulse, Money › Overview (the `MoneyFigure` headline,
   Left to spend; the Paid and Still to pay facts of its `SummaryStrip`; #2237), Money › Invoices (the
   To pay footer's Still to pay, marked only on the unfiltered To pay chip; #2238), the Tasks list rows'
-  holds-up sentence (#2245), the company page (both Outstanding Balance amounts), the attention
+  holds-up sentence (#2245), the Milestones list rows' holds-up sentence (#2246,
+  `pages/MilestonesPage/useMilestoneRows.tsx`), the Companies list's Still to pay cell (#2244; since
+  #2246 in `pages/VendorsPage/useCompanyRows.tsx`), the company page (both Outstanding Balance amounts), the attention
   rows (`AttentionRowView`) and the Schedule / Calendar tooltips (`GanttTooltip`). #2242 registers Money ›
   Financing: `FinancingSourceCard` carries `data-figure="paid"` on the Paid amount and
   `data-figure="ready-to-submit"` on the Ready to submit amount (loan and credit-line cards only); the
@@ -2479,7 +2568,10 @@ screen (ADR-039 §7). Story 3.5 tests this at two levels and leaves a contract t
   in `e2e/fixtures/figureSurfaces.ts`, and `server/src/routes/figures.consistency.test.ts` asserts
   `GET /api/work-items?group=time` `holdsUp` equals the attention rows' for the same task, that
   `groupCounts.late` equals the number of tasks the projection calls late, and that every N1/N2 subject
-  is in the `late` window. The UX spec's "Holds up ‹title› +n" form is not used: a second wording of the same count would be
+  is in the `late` window. The Milestones list (#2246) follows the same rule: one per-milestone
+  `SUBJECT_SURFACES` entry, its file in the guard list. The Purchases list's row and footer money
+  (Expected cost, Invoiced, Paid) are **parts** and carry no marker; their server consistency
+  assertions are under Money service › Purchases list money. The UX spec's "Holds up ‹title› +n" form is not used: a second wording of the same count would be
   the "same label, different count" hazard. **Per-row Expected cost is a part**, not a registered figure
   (`FigureKind` stays closed): it carries no marker, and `moneyService.fixture.test.ts` asserts every row's
   `expectedCost` equals the breakdown's `workItems[id].expectedCost.expected` (`null` without lines).
@@ -2886,3 +2978,4 @@ in place.
 | 2026-10-28 | Frontend Conventions › Route map/NavConfig (Interim views), Interim `?create=1` surfaces, Detail template (new adopters, `DocumentsPanel` interim trigger), Command search, Attention links, Home Interim targets, Figure consistency | #2242 (P4.10). The page listed Money's Funding sources, Grants and Bank report as interim NavConfig views, the Funding sources and Grants lists as interim `?create=1` surfaces, N11 / S1 and the "needs setup" tile as interim links to the old pages, and Financing as a pending figure surface. | Design change: `financing`, `fundingSource` and `grant` are served; the three interim views, `BudgetSourcesPage` and `SubsidyProgramsPage` are deleted (old URLs redirect in one hop). Updated each paragraph, added the funding source and grant page adopters (D2 tables), `ObjectHistorySection`, `EntityMultiPicker`, `GrantChips`, the `DocumentsPanel` `openLink` / `linkAction`, the `fetchFailure` helper and the Financing figure markers. Source of truth: `client/src/pages/BudgetSourcesPage/`, `client/src/pages/SubsidyProgramsPage/`, `client/src/navigation/`, `shared/src/routes/routeMap.ts`. |
 | 2026-10-28 | History page (submission link row), FeedRow `actions` slot, Detail template adopters (funding source primary), Money overview (bank-report preset) | PR #2344 architect review (#2243, P4.11). The page still said a submission row opens the funding source's bank report, that no surface passes `actions`, that the funding source's Prepare bank report sends only `sourceId`, and that the wizard applies `?type=` through `useReportTypePreset`. That hook is deleted. | Corrected to the implementation. Submission rows link to the funding source page, and revert rows and the Reverted badge are described. `useRevertSubmission` and `ObjectHistorySection renderRowActions` are documented, with their two hosts. The primary sends `type=claim&sourceId`. `useReportPreset` / `resolveReportPreset` and the landing rule are named. Mirrors the ADR-040 #2243 row. No contract change. |
 | 2026-10-28 | Object list (adopters, Grouping, Focus, Template extensions #2245, Tasks, Per-list defaults), Attention service (One Late definition, Task time windows, Home late count, holds-up / waits-for), Figure consistency (marker list, Tasks list surface) | #2245 (P5.1). The page said a row that moves to another group keeps focus ("the row itself comes first"), which dropped focus to the h1 when the row moved into a collapsed group; described the server time-window option as a P5.1 feasibility note over `listWorkItems`; had no `isTaskLate` function (each consumer tested `isLate`); planned a column-id migration; listed no Tasks surface in Figure consistency. | Focus now stays in the row's former group (row at its former index, else the next group's toggle, else the h1), for every list. Server grouping is built in `listWorkItemRows` (`listWorkItems` unchanged). `isTaskLate` and `taskTimeWindowOf` (`services/shared/taskTimeWindow.ts`) are the one Late predicate and the one window rule; Home's late count (attention rows) and the Tasks Late group (every late task) can differ by design (AC5 note). Column ids are mapped on read (`legacyColumnKeys`), no migration. Tasks rows' holds-up sentence is a registered `holds-up` surface; per-row Expected cost is a part. Template extensions: `headingCount`, group `last`, badge replaces the label, `announcement`, `setCounts`, `legacyColumnKeys`, shared range filters. UX deviations kept for the ux-designer review: "Holds up n tasks" instead of "Holds up ‹title› +n" (D5), bulk Set area through `EntityPickerDialog` without a Cancel + Apply footer (D19), the template's cell order instead of Status second (D23), the template's "Done collapsed" announcement (D24). |
+| 2026-10-28 | Frontend Conventions › DataTable dual mount (remaining host); Object list (adopters, Template extensions #2246, Purchases / Companies / Milestones, Per-list defaults); Money service (Purchases list money); Attention service (One holds-up definition); Figure consistency (marker list, Milestones list, Purchases parts) | #2246 (P5.2). The per-list table still offered Status grouping on Milestones and described Purchases and Companies as planned; the template had no way to offer chip values beyond the visible chips, no host-supplied ⋯ trigger, no shared select filter, and every list copied its own row link, footer and delete flow; the money service had no per-purchase list figures; the holds-up callers did not include the milestones list. | Milestones has no Group by (AC6 wins); Purchases' Status grouping is `server: true`; Companies shows the top four trades plus `chips.overflow` "More trades" (a filter definition on the chip's own param would break the chip model). New template parts: `chips.overflow`, `menuTriggerRef`, `ObjectListSelectFilter`, shared `.rowLink` / `.listFooter*`, `useListRowDelete` (Tasks' delete moved onto it). `getHouseholdItemListMoney` is the one source of the Purchases list's Expected cost, grants and Paid. `DataTable` stays intact with Settings › Users as its only host (D21: pruning its unused filters is outside the adopter ACs). |

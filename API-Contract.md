@@ -3602,9 +3602,15 @@ then paged. Every sort breaks ties by `name` ascending, then `id` ascending, so 
     "pageSize": 25,
     "totalItems": 1,
     "totalPages": 1
-  }
+  },
+  "scopeTotal": 1
 }
 ```
+
+`scopeTotal` (number, #2246): the number of companies matching only `tradeId` (the trade chip), ignoring
+`q`: the Companies list heading's "of m". Without `tradeId` it is the count of all companies. Always sent.
+The Companies list (ObjectList template, #2246) pages with `pageSize=100` (infinite scroll) and keeps
+`page`/`pageSize` out of its own URL.
 
 `firstContactPhone` (string | null): phone of the first contact person (by creation order) with a non-blank phone; `null` when none has one. List endpoint only. The UI shows it when the vendor has no phone of its own (a `phone` that is `null` or blank after trimming).
 
@@ -6216,7 +6222,12 @@ Milestones represent major project progress points. The milestone list is expect
 
 #### `GET /api/milestones`
 
-Returns all milestones sorted by `target_date` ascending, with linked work item count.
+Returns all milestones sorted by `target_date` ascending, with linked work item count, the projected
+date and the holds-up count (`MilestoneListRowsResponse`, #2246). Not paginated; the Milestones list
+(ObjectList template) filters, sorts and slices on the client.
+
+Before computing, the route runs `ensureDailyReschedule` (as `GET /api/attention` does), so the
+projection starts from that day's dates.
 
 **Auth required**: Yes
 
@@ -6240,11 +6251,23 @@ Returns all milestones sorted by `target_date` ascending, with linked work item 
         "email": "admin@example.com"
       },
       "createdAt": "2026-02-20T10:00:00.000Z",
-      "updatedAt": "2026-02-20T10:00:00.000Z"
+      "updatedAt": "2026-02-20T10:00:00.000Z",
+      "projectedDate": "2026-04-22",
+      "holdsUp": { "count": 6, "startingWithin14Days": 2 }
     }
   ]
 }
 ```
+
+List-row fields (`MilestoneListRow`, #2246):
+
+| Field           | Type                        | Meaning |
+| --------------- | --------------------------- | ------- |
+| `workItemCount` | number                      | Tasks counting toward the milestone: the list's **Waits for** |
+| `projectedDate` | string \| null              | `YYYY-MM-DD`: the schedule projection's `milestones.get(id).projectedDate` (the latest projected end among the contributing tasks; the same date the Schedule and the milestone page use). `null` when no contributing task has an end date |
+| `holdsUp`       | `AttentionHoldsUp \| null`  | `{ count, startingWithin14Days }` from `computeHoldsUp(index, MILESTONE_NODE_PREFIX + id, { today, projection })` (EPIC-21 contract 1, the one holds-up definition, as `GET /api/attention` and `GET /api/timeline`). `null` when the milestone is completed or the count is 0. The list cell carries `data-figure="holds-up"`. `dependentWorkItemCount` (direct dependents only) is deliberately not used |
+
+One schedule graph, one `today` (`todayUtc()`) and one projection serve every row of a response.
 
 **Error responses:**
 
@@ -8081,33 +8104,51 @@ interface SubsidyProgramSummary {
 
 #### `GET /api/household-items`
 
-Returns a paginated, filterable, sortable list of household items.
+Returns a paginated, filterable, sortable list of household items (purchases). The Purchases list
+(`/project/household-items`, ObjectList template, #2246) reads it: it pages with `pageSize=100`
+(infinite scroll) and never puts `page`/`pageSize` in its own URL.
 
 **Auth required**: Yes
 
 **Query parameters:**
 
-| Parameter        | Type   | Default      | Description                                                                                                                                                                                                                                                                                                                                                                                                 |
-| ---------------- | ------ | ------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `page`           | number | 1            | Page number (1-indexed)                                                                                                                                                                                                                                                                                                                                                                                     |
-| `pageSize`       | number | 25           | Items per page (max 100)                                                                                                                                                                                                                                                                                                                                                                                    |
-| `category`       | string | (all)        | Filter by category ID (e.g., `hic-furniture`, `hic-appliances`). Must be a valid `household_item_categories.id`.                                                                                                                                                                                                                                                                                            |
-| `status`         | string | (all)        | Filter by status (e.g., `planned`, `purchased`)                                                                                                                                                                                                                                                                                                                                                             |
-| `vendorId`       | string | (all)        | Filter by vendor UUID                                                                                                                                                                                                                                                                                                                                                                                       |
-| `areaId`         | string | (all)        | Filter by area UUID or comma-separated list of area UUIDs. For each supplied ID the server expands descendants server-side; results are the union of all matching subtrees. Use the sentinel value `__none__` to include items with no area assignment (e.g., `?areaId=__none__` returns only unassigned items; `?areaId=__none__,<uuid>` returns unassigned items OR items in the specified area subtree). |
-| `q`              | string | (none)       | Full-text search across name, description                                                                                                                                                                                                                                                                                                                                                                   |
-| `plannedCostMin` | number | (none)       | Filter: minimum total VAT-effective planned cost (inclusive; same basis as `totalPlannedAmount`)                                                                                                                                                                                                                                                                                                            |
-| `plannedCostMax` | number | (none)       | Filter: maximum total VAT-effective planned cost (inclusive; same basis as `totalPlannedAmount`)                                                                                                                                                                                                                                                                                                            |
-| `actualCostMin`  | number | (none)       | Filter: minimum total actual cost (inclusive)                                                                                                                                                                                                                                                                                                                                                               |
-| `actualCostMax`  | number | (none)       | Filter: maximum total actual cost (inclusive)                                                                                                                                                                                                                                                                                                                                                               |
-| `budgetLinesMin` | number | (none)       | Filter: minimum budget line count (inclusive)                                                                                                                                                                                                                                                                                                                                                               |
-| `budgetLinesMax` | number | (none)       | Filter: maximum budget line count (inclusive)                                                                                                                                                                                                                                                                                                                                                               |
-| `sortBy`         | string | `created_at` | Sort field: `name`, `category`, `status`, `order_date`, `target_delivery_date`, `created_at`, `updated_at`                                                                                                                                                                                                                                                                                                  |
-| `sortOrder`      | string | `desc`       | Sort direction: `asc` or `desc`                                                                                                                                                                                                                                                                                                                                                                             |
+| Parameter            | Type   | Default      | Description |
+| -------------------- | ------ | ------------ | ----------- |
+| `page`               | number | 1            | Page number (1-indexed) |
+| `pageSize`           | number | 25           | Items per page (max 100) |
+| `category`           | string | (all)        | Filter by category ID (e.g., `hic-furniture`, `hic-appliances`). Must be a valid `household_item_categories.id`. |
+| `status`             | string | (all)        | Filter by one status (`planned`, `purchased`, `scheduled`, `arrived`) — the list's status chip |
+| `vendorId`           | string | (all)        | Filter by vendor UUID |
+| `areaId`             | string | (all)        | Filter by area UUID or comma-separated list of area UUIDs. For each supplied ID the server expands descendants server-side; results are the union of all matching subtrees. Use the sentinel value `__none__` to include items with no area assignment (e.g., `?areaId=__none__` returns only unassigned items; `?areaId=__none__,<uuid>` returns unassigned items OR items in the specified area subtree). |
+| `q`                  | string | (none)       | Full-text search across name, description |
+| `targetDeliveryFrom` | date   | (none)       | `YYYY-MM-DD`, inclusive lower bound on `targetDeliveryDate` (#2246). A purchase without the date never matches a set bound |
+| `targetDeliveryTo`   | date   | (none)       | `YYYY-MM-DD`, inclusive upper bound on `targetDeliveryDate` (#2246) |
+| `actualDeliveryFrom` | date   | (none)       | `YYYY-MM-DD`, inclusive lower bound on `actualDeliveryDate` (#2246) |
+| `actualDeliveryTo`   | date   | (none)       | `YYYY-MM-DD`, inclusive upper bound on `actualDeliveryDate` (#2246) |
+| `expectedCostMin`    | number | (none)       | Minimum row `expectedCost` (inclusive; no cost lines counts as 0) (#2246) |
+| `expectedCostMax`    | number | (none)       | Maximum row `expectedCost` (inclusive) (#2246) |
+| `grantsMin`          | number | (none)       | Minimum grant reduction (`budgetSummary.subsidyReduction`, inclusive) (#2246) |
+| `grantsMax`          | number | (none)       | Maximum grant reduction (inclusive) (#2246) |
+| `afterGrantsMin`     | number | (none)       | Minimum row `afterGrants` (inclusive; null counts as 0) (#2246) |
+| `afterGrantsMax`     | number | (none)       | Maximum row `afterGrants` (inclusive) (#2246) |
+| `plannedCostMin`     | number | (none)       | Filter: minimum total VAT-effective planned cost (inclusive; same basis as `totalPlannedAmount`). Kept for API clients; the list sends `expectedCostMin` |
+| `plannedCostMax`     | number | (none)       | Filter: maximum total VAT-effective planned cost (inclusive) |
+| `actualCostMin`      | number | (none)       | Filter: minimum invoiced amount (inclusive) — the list's Invoiced range |
+| `actualCostMax`      | number | (none)       | Filter: maximum invoiced amount (inclusive) |
+| `budgetLinesMin`     | number | (none)       | Filter: minimum cost-line count (inclusive) |
+| `budgetLinesMax`     | number | (none)       | Filter: maximum cost-line count (inclusive) |
+| `group`              | string | (none)       | Only `status` (#2246): rows ordered by status rank (`planned`, `purchased`, `scheduled`, `arrived`) first, then by the sort; the response carries `groupCounts` |
+| `sortBy`             | string | `created_at` | Sort field (`HOUSEHOLD_ITEM_LIST_SORTS`): `name`, `category`, `status` (status rank, not alphabetical), `order_date`, `target_delivery_date`, `actual_delivery_date`, `delivery` (`actualDeliveryDate ?? targetDeliveryDate`), `expected_cost`, `invoiced`, `created_at`, `updated_at`. The Purchases list sends `name` by default |
+| `sortOrder`          | string | `desc`       | Sort direction: `asc` or `desc` |
 
-**Grant chips (#2242):** every row carries `grants` (`ItemGrantChip[]`: `{ id, name, reductionType, rate }`): the grants linked to the purchase, rejected grants excluded, ordered by name then id, `[]` when none. One batched query per response. The field is optional in the shared type (`HouseholdItemSummary.grants?`): it is **always sent on GET list rows and absent from every other response** that returns a household item summary.
+**Ordering (#2246).** The whole matching set is filtered, sorted and grouped in memory (one money-service
+run per request), then paged, so `expected_cost`/`invoiced` sorts, the engine-valued ranges, `groupCounts`
+and `totals` cover every row, not just the page. Null dates and amounts sort **last in both directions**;
+ties break by `name`, then `id`.
 
-**Response** (200 OK):
+**Grant chips (#2242):** every row carries `grants` (`ItemGrantChip[]`: `{ id, name, reductionType, rate }`): the grants linked to the purchase, rejected grants excluded, ordered by name then id, `[]` when none. One batched query per page. The field is optional in the shared type (`HouseholdItemSummary.grants?`): it is **always sent on GET list rows (`HouseholdItemListRow.grants`, required) and absent from every other response** that returns a household item summary.
+
+**Response** (200 OK, `HouseholdItemListRowsResponse`):
 
 ```json
 {
@@ -8146,7 +8187,11 @@ Returns a paginated, filterable, sortable list of household items.
         "totalActual": 0,
         "subsidyReduction": 0,
         "netCost": 3500.0
-      }
+      },
+      "grants": [],
+      "expectedCost": 3500.0,
+      "afterGrants": 3500.0,
+      "paid": 0
     }
   ],
   "pagination": {
@@ -8155,24 +8200,38 @@ Returns a paginated, filterable, sortable list of household items.
     "totalItems": 12,
     "totalPages": 1
   },
-  "filterMeta": {
-    "plannedCost": { "min": 0, "max": 3500.0 },
-    "actualCost": { "min": 0, "max": 0 },
-    "budgetLines": { "min": 0, "max": 2 }
-  }
+  "groupCounts": { "planned": 5, "purchased": 4, "scheduled": 1, "arrived": 2 },
+  "scopeTotal": 12,
+  "totals": { "expectedCost": 21400.0, "invoiced": 9800.0, "paid": 7500.0 }
 }
 ```
+
+List-row and list-level fields (#2246):
+
+| Field                 | Type                                       | Meaning |
+| --------------------- | ------------------------------------------ | ------- |
+| `items[].expectedCost` | number \| null                            | The money engine's expected cost of the purchase (`getHouseholdItemListMoney`, the same figure as `cost.expected` / Money › Overview); `null` when the purchase has no cost lines (the list shows Not set). Replaces `totalPlannedAmount` on the list, which is planned-only and differs from the engine once a line is invoiced |
+| `items[].afterGrants`  | number \| null                            | `expectedCost − budgetSummary.subsidyReduction`, in cents; `null` when `expectedCost` is null |
+| `items[].paid`         | number                                     | Paid on the purchase under the ADR-039 per-line attribution (`attributePayments`); `0` when none |
+| `groupCounts`          | `Record<HouseholdItemStatus, number>`      | Only with `group=status`: rows matching the whole query per status; all four keys, zeros included |
+| `scopeTotal`           | number                                     | Purchases matching only `status` (the chip), ignoring search and filters: the heading's "of m" |
+| `totals`               | `{ expectedCost, invoiced, paid }`         | Sums over **every row matching the query** (not the page), in cents then major units. `invoiced` = Σ `budgetSummary.totalActual`; a null `expectedCost` adds 0. These are partial sums over purchases, not project figures, so the list renders them without `data-figure` markers |
+
+`filterMeta` is **no longer sent** (#2246): the list's range filters are free min/max inputs. The
+`HouseholdItemListResponse` type remains for the legacy shape only.
 
 **Error responses:**
 
 | HTTP Status | Error Code         | When                     |
 | ----------- | ------------------ | ------------------------ |
-| 400         | `VALIDATION_ERROR` | Invalid query parameters |
+| 400         | `VALIDATION_ERROR` | Invalid query parameters (unknown `sortBy`/`group`, malformed date) |
 | 401         | `UNAUTHORIZED`     | No valid session         |
 
 **Notes:**
 
-- Planned cost is VAT-effective everywhere on this endpoint: `totalPlannedAmount`, `budgetSummary.totalPlanned`, the `plannedCostMin`/`plannedCostMax` filters and `filterMeta.plannedCost` all sum each budget line's `planned_amount` with net lines (`includes_vat = 0`) grossed up by `1 + VAT_RATE` (server config `vatRate`, default `0.19`, exposed by `GET /api/config`) and rounded to cents per line. This is the same figure the household-item detail page and `GET /api/budget/breakdown` show, so filtering by planned cost matches what the user sees.
+- Planned cost is VAT-effective everywhere on this endpoint: `totalPlannedAmount`, `budgetSummary.totalPlanned` and the `plannedCostMin`/`plannedCostMax` filters all sum each budget line's `planned_amount` with net lines (`includes_vat = 0`) grossed up by `1 + VAT_RATE` (server config `vatRate`, default `0.19`, exposed by `GET /api/config`) and rounded to cents per line. This is the same figure the household-item detail page and `GET /api/budget/breakdown` show.
+- Unknown query parameters are stripped by AJV (`removeAdditional`), not rejected, so a legacy client sending a parameter this endpoint no longer reads gets an unfiltered answer for it rather than a 400.
+- Consistency (server tests, `figures.consistency.test.ts`): the unfiltered `totals.expectedCost` equals the engine's `byType.household_items` expected cost; the unfiltered `totals.paid` equals the sum of Paid over Money › Overview's purchase rows; each total equals the sum of its rows.
 
 ---
 
@@ -14766,3 +14825,4 @@ in place.
 | 2026-10-28 | EPIC-21 contract 13 (`GET /api/vendors/:id/relations`) | #2244 (P4.12). Contract 13 planned `sections`/`limit` query parameters and `{ total, items }` sections, plus `invoices`, `diary` and `totals`. | Implemented as three plain arrays (`workItems`, `householdItems`, `budgetLines`), no query parameters: one company's relations are bounded, Payments uses `GET /api/invoices?vendorId=`, the diary count uses `GET /api/diary-entries`, and the totals are on `VendorDetail`. Source of truth: `server/src/services/vendorRelationsService.ts`. |
 | 2026-10-28 | EPIC-21 contract 12 (`GET /api/diary-entries/related`), `GET /api/history` (`entityType`) | #2244 (P4.12). Contract 12 listed the `vendor` subject as served by the new endpoint. `HISTORY_OBJECT_TYPES` had no company. | The Company page's Site diary uses the existing `GET /api/diary-entries?vendorId=&automatic=false&status=saved`; contract 12 remains planned for 5.4/5.5. `GET /api/history` accepts `entityType=vendor` (events of the company's offers and invoices, no batch collapse). Source of truth: `server/src/services/historyService.ts`. |
 | 2026-10-28 | `GET /api/work-items` (params `milestoneId`, `ids`, `group`, `sortBy=expected_cost`; row fields; `groupCounts`; `scopeTotal`), EPIC-21 contract 16 (implemented), contract 18 (column ids) | #2245 (P5.1). Contract 16 planned `expectedCost` on `WorkItemSummary`; contract 18 planned a data-only migration renaming column ids in `table.*.columns`. | `expectedCost` and the other Tasks row fields are on the list-only `WorkItemListRow` (returned by `listWorkItemRows`), so no other summary response and no Home count runs the money engine. The column ids are mapped on read by the client (`legacyColumnKeys`), with no migration and no server change. The list also gained `group=time` with `groupCounts`, `scopeTotal`, `milestoneId` and `ids` (as `GET /api/invoices` `ids`, #2238). |
+| 2026-10-28 | `GET /api/household-items` (params `targetDelivery*`, `actualDelivery*`, `expectedCost*`, `grants*`, `afterGrants*`, `group`; sorts `actual_delivery_date`, `delivery`, `expected_cost`, `invoiced`; row `expectedCost`, `afterGrants`, `paid`; `groupCounts`, `scopeTotal`, `totals`; `filterMeta` removed), `GET /api/vendors` (`scopeTotal`), `GET /api/milestones` (`projectedDate`, `holdsUp`, `ensureDailyReschedule`) | #2246 (P5.2). The Purchases, Companies and Milestones lists move onto the ObjectList template: Purchases groups by status above 100 rows (server grouping), shows the engine's Expected cost and Paid and a footer over the whole filtered set; the date ranges and engine-valued ranges were client-only on the old DataTable page; every list heading needs "of m"; the Milestones list needs Projected and Holds up from the one definitions. | Additive except `filterMeta`, which is no longer sent (no client reads it). The list's Expected cost is the money engine's figure, not `totalPlannedAmount` (planned-only; still sent). Footer totals carry no `data-figure` markers (partial sums over purchases); server consistency tests pin them to Money › Overview. |
