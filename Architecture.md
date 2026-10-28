@@ -2237,6 +2237,73 @@ primitives (`SearchPicker`, `OverflowMenu`, the Undo toast); neither is a parall
     `RelatedList`; it uses `RelatedListHeader` and `useRelatedListFocus` and the same Remove-with-Undo rule
     (Cost lines, above).
 
+#### Schedule page (#2247, EPIC-21)
+
+Tasks › Schedule (`/schedule/gantt`, `pages/TimelinePage/`) and Tasks › Calendar (`/schedule/calendar`).
+Source of truth: `TimelinePage.tsx`, `useScheduleView.ts`, `ScheduleItemPanel.tsx`, `ScheduleToolbar.tsx`,
+`scheduleRelations.ts`, `components/GanttChart/`, `components/Modal/SidePanel.tsx`,
+`components/ReschedulePanel/`, `lib/scheduleView.ts`, `lib/scheduleViewKeys.ts`.
+
+- **`SidePanel` lives in `components/Modal/`** (`SidePanel.tsx`, exported with `SIDE_PANEL_DOCKED_QUERY`
+  from `components/Modal/index.ts`), the dialog family's home, so it is not a counted shared component and
+  its `Sheet` dialogs are not hand-rolled (`handRolledDialogs` unchanged). At `(min-width: 1440px)` it is a
+  non-modal `<aside aria-labelledby>` beside the chart (`--side-panel-width`, no backdrop, no focus trap;
+  Escape and Close dismiss it and return focus to `returnFocusRef`, else the page heading). Below that it
+  renders a `Sheet`: `variant="side"` from 768 px (`--side-sheet-width`), `variant="bottom"` below. The
+  heading takes focus on open and whenever `focusKey` changes (a new subject in an open panel). The
+  1440 px breakpoint is the exported constant only: CSS custom properties cannot be used in `@media`, so
+  there is no breakpoint token (spec D5).
+- **View state: URL first, then the `schedule.view` preference, then the default** (`useScheduleView`).
+  URL params `zoom` (`day`/`week`/`month`, default `month`), `show` (comma list of the keys that are on, in
+  `SCHEDULE_SHOW_KEYS` order: `tasks`, `milestones`, `purchases`, `arrows`, `critical`, `done`; absent =
+  default, all on except `done`), `group` (`area`; absent = time) and `areaId` (the name Tasks, Purchases
+  and Diary use). Every change writes the param with `replace` (keeping `location.state`; a default value
+  deletes the param) and upserts the JSON preference `schedule.view`, which also holds `legendOpen` and
+  `phoneView`. A legacy `?filter=` (`work-items,milestones,household-items`) becomes `show` once and is
+  removed with `replace`; an `areaId` unknown once the areas have loaded is dropped the same way. At least
+  one of the three kind toggles stays on. The Calendar uses the same hook and reads only the kind toggles.
+  Pure tuples are in `lib/scheduleViewKeys.ts` (no React imports).
+- **Scroll anchor, never reset (AC6).** First positioning runs once per mount (ref guard): today at 25 %
+  of the viewport width, the first current row (in progress or late, else the next not-started task) in
+  the top third. After data, toggle or width changes the position is restored from a **date anchor**
+  (`GanttScrollAnchor`: left-edge date, top row key, offset into it; `ganttScroll.ts`), never from pixels;
+  a zoom change anchors on the centre date. `filterTimeline` keeps the server's `dateRange`, so toggles
+  never shift the range. Before "Open task" the anchor is stored in `sessionStorage` under
+  `schedule.scroll:<location.key>` (read and written in `try/catch`), so Back restores it (WRK-109).
+- **Data.** `useTimeline` is stale-while-revalidate: the skeleton shows on the first load only, a refetch
+  keeps `data`, and it returns `failure: FetchFailure | null` (translated at render) instead of taking
+  `t`. A failure while data exists shows a refresh banner above the chart.
+- **Keyboard and AT.** The row labels are the keyboard model: each sidebar row is a `<button>` in a
+  `role="listitem"`, ArrowUp/ArrowDown move between rows and group headers, Enter/Space opens the panel,
+  focus highlights the row's links like hover. Bars, diamonds and delivery markers sit in the
+  `aria-hidden` SVG and are pointer targets with `tabIndex={-1}`; the chart container is `role="group"`
+  with a translated label. Ctrl + wheel and Ctrl + = / Ctrl + − change the column width; the handler
+  ignores events inside `[role="dialog"]` or the docked panel. On the Schedule a tap opens the panel; the
+  Calendar keeps tap = tooltip, second tap = open.
+- **Side panel content** (`ScheduleItemPanel`): When, Who (company `Call` from `assignedVendor.phone`),
+  the status control, "Holds up n tasks" (the timeline's `holdsUp`), the Waits for / Holds up lists from
+  `scheduleRelations.ts` (relation sentences through union key sets over the shared `DEPENDENCY_TYPES`),
+  Reschedule… and Open task. A late task (`status !== 'completed'` and `scheduleSignalOf(item) !== null`,
+  i.e. Late · n d or Held up) gets the hatch, the danger outline, the planned ghost and the Tasks list's
+  chip; a late purchase reads Late · n d from `purchaseLateDays` (`lib/scheduleDates.ts`).
+- **`ReschedulePanel`** (`components/ReschedulePanel/`, a counted shared component; required props
+  `timeline` and `onUndone`) previews through `POST /api/schedule` with one override
+  (`useReschedulePreview`, contract 3), saves with `PATCH /api/work-items/:id` `{ durationDays, endDate }`
+  (which runs `autoReschedule`) and offers Undo as a client re-PATCH of the previous stored values through
+  `showUndoToast`. Its Save/Cancel row is `position: sticky` inside the panel (`StickyActionBar` would cover
+  the chart). The task page's Timing tab adopts it in #2248.
+- **Create pre-fill.** The Schedule has no Add menu; the global New menu creates objects. The chart view
+  registers the Monday of the visible week and `areaId`, the phone agenda the current week, through the
+  small `SchedulePrefill` child that is mounted only in those views. A page-level `useCreateContext` would
+  run its effect after `CalendarView`'s and clear the Calendar's date.
+- **Phone.** Below 768 px the Schedule toggles "Agenda | Chart" (`phoneView`); the agenda is
+  `components/GanttChart/ScheduleAgenda.tsx` (a helper inside a PascalCase directory, not a counted
+  component), not `ObjectList`, because a task spanning weeks appears once per week it covers. The Done
+  toggle applies to the agenda too.
+- **⋯ › Subscribe in calendar app** is an in-app `NavAnchor` to Settings › Profile `#calendar-sync`
+  (`CALENDAR_SYNC_ANCHOR`), not a dialog: `DavAccessCard` opens its own `ConfirmDialog`s, which would
+  stack inside a Modal.
+
 ### Undo snapshots and delete impact (#2209)
 
 - **Undo snapshots** (`server/src/services/undoService.ts`, API contract 11). The eight status PATCH routes
@@ -2380,8 +2447,10 @@ attention count come from **one** server computation (HTTP surface:
   "holds up" count. The attention rows, `GET /api/timeline` `holdsUp` (#2232, the Schedule and Calendar
   tooltips), the Tasks list rows (`GET /api/work-items` `holdsUp`, #2245) and the Milestones list rows
   (`GET /api/milestones` `holdsUp`, #2246: node `MILESTONE_NODE_PREFIX + id`, `null` when reached or 0;
-  the direct-only `dependentWorkItemCount` is not used) call it today; the task page (story 5.2) and the
-  Reschedule preview (story 5.3, contract 3) will;
+  the direct-only `dependentWorkItemCount` is not used) call it today, and so does the Reschedule preview
+  (`POST /api/schedule` `impact.holdsUp`, #2247: the union over the overridden tasks on the previewed
+  projection). The Schedule side panel (#2247) shows the timeline's `holdsUp`, the same figure as the
+  tooltips. The task page (story 5.2) will;
   no surface counts its own. Its converse, **"held up by"**, is `heldUpCauseOf` (#2230): the unfinished
   direct predecessor that is late or held up (latest projected end, ties by id). N2 folding
   (`isFoldedLateStart`) and Home's "Waits for" line both call it. The Tasks list's "Waits for"
@@ -2517,7 +2586,9 @@ screen (ADR-039 §7). Story 3.5 tests this at two levels and leaves a contract t
   holds-up sentence (#2245), the Milestones list rows' holds-up sentence (#2246,
   `pages/MilestonesPage/useMilestoneRows.tsx`), the Companies list's Still to pay cell (#2244; since
   #2246 in `pages/VendorsPage/useCompanyRows.tsx`), the company page (both Outstanding Balance amounts), the attention
-  rows (`AttentionRowView`) and the Schedule / Calendar tooltips (`GanttTooltip`). #2242 registers Money ›
+  rows (`AttentionRowView`), the Schedule / Calendar tooltips (`GanttTooltip`), the Schedule side panel
+  (`pages/TimelinePage/ScheduleItemPanel.tsx`, #2247) and the Reschedule preview
+  (`components/ReschedulePanel/ReschedulePanel.tsx`, #2247). #2242 registers Money ›
   Financing: `FinancingSourceCard` carries `data-figure="paid"` on the Paid amount and
   `data-figure="ready-to-submit"` on the Ready to submit amount (loan and credit-line cards only); the
   count sits in a sibling span, never inside the marked one. The funding source page's strip marks its
@@ -2543,7 +2614,7 @@ screen (ADR-039 §7). Story 3.5 tests this at two levels and leaves a contract t
   `data-figure`; `CostBreakdownTable` is not in the guard list. The server tests check that every view
   adds up to the facts (API Contract › contract 25 rule 4).
 - **Contract for later stories (AC3).** A story that adds or rebuilds a figure surface (Money › Overview
-  4.5, done in #2237; Invoices 4.6, done in #2238; Financing 4.10 (done in #2242), company page 4.12, task page 5.2, Reschedule preview 5.3, or any new
+  4.5, done in #2237; Invoices 4.6, done in #2238; Financing 4.10 (done in #2242), company page 4.12, task page 5.2, Reschedule preview 5.3 (done in #2247), or any new
   one) marks it, moves its `PENDING_SURFACES` entry into the registry (or adds one), adds its file to the
   guard list and keeps the consistency spec green, in the same PR. A new endpoint returning such a figure
   adds an assertion to the matching server consistency block. The rule is in CLAUDE.md (UX Restructure
@@ -2575,6 +2646,12 @@ screen (ADR-039 §7). Story 3.5 tests this at two levels and leaves a contract t
   the "same label, different count" hazard. **Per-row Expected cost is a part**, not a registered figure
   (`FigureKind` stays closed): it carries no marker, and `moneyService.fixture.test.ts` asserts every row's
   `expectedCost` equals the breakdown's `workItems[id].expectedCost.expected` (`null` without lines).
+- **Schedule surfaces (#2247).** Only the `computeHoldsUp` sentence is marked (spec D3). The side panel's
+  "Holds up n tasks" reads `GET /api/timeline` `holdsUp` and carries `data-figure="holds-up"`; the
+  Reschedule preview's first line "Holds up n tasks" reads `impact.holdsUp` (the previewed projection) and
+  carries it too. The preview's "Moves n tasks and m milestones" summary is a different count (dates that
+  change, not every unfinished successor) and carries **no** marker. Both files are in the guard list;
+  the `PENDING_SURFACES` "Reschedule preview" entry moves into the registry.
 
 ### Money › Overview (#2237)
 
@@ -2979,3 +3056,8 @@ in place.
 | 2026-10-28 | History page (submission link row), FeedRow `actions` slot, Detail template adopters (funding source primary), Money overview (bank-report preset) | PR #2344 architect review (#2243, P4.11). The page still said a submission row opens the funding source's bank report, that no surface passes `actions`, that the funding source's Prepare bank report sends only `sourceId`, and that the wizard applies `?type=` through `useReportTypePreset`. That hook is deleted. | Corrected to the implementation. Submission rows link to the funding source page, and revert rows and the Reverted badge are described. `useRevertSubmission` and `ObjectHistorySection renderRowActions` are documented, with their two hosts. The primary sends `type=claim&sourceId`. `useReportPreset` / `resolveReportPreset` and the landing rule are named. Mirrors the ADR-040 #2243 row. No contract change. |
 | 2026-10-28 | Object list (adopters, Grouping, Focus, Template extensions #2245, Tasks, Per-list defaults), Attention service (One Late definition, Task time windows, Home late count, holds-up / waits-for), Figure consistency (marker list, Tasks list surface) | #2245 (P5.1). The page said a row that moves to another group keeps focus ("the row itself comes first"), which dropped focus to the h1 when the row moved into a collapsed group; described the server time-window option as a P5.1 feasibility note over `listWorkItems`; had no `isTaskLate` function (each consumer tested `isLate`); planned a column-id migration; listed no Tasks surface in Figure consistency. | Focus now stays in the row's former group (row at its former index, else the next group's toggle, else the h1), for every list. Server grouping is built in `listWorkItemRows` (`listWorkItems` unchanged). `isTaskLate` and `taskTimeWindowOf` (`services/shared/taskTimeWindow.ts`) are the one Late predicate and the one window rule; Home's late count (attention rows) and the Tasks Late group (every late task) can differ by design (AC5 note). Column ids are mapped on read (`legacyColumnKeys`), no migration. Tasks rows' holds-up sentence is a registered `holds-up` surface; per-row Expected cost is a part. Template extensions: `headingCount`, group `last`, badge replaces the label, `announcement`, `setCounts`, `legacyColumnKeys`, shared range filters. UX deviations kept for the ux-designer review: "Holds up n tasks" instead of "Holds up ‹title› +n" (D5), bulk Set area through `EntityPickerDialog` without a Cancel + Apply footer (D19), the template's cell order instead of Status second (D23), the template's "Done collapsed" announcement (D24). |
 | 2026-10-28 | Frontend Conventions › DataTable dual mount (remaining host); Object list (adopters, Template extensions #2246, Purchases / Companies / Milestones, Per-list defaults); Money service (Purchases list money); Attention service (One holds-up definition); Figure consistency (marker list, Milestones list, Purchases parts) | #2246 (P5.2). The per-list table still offered Status grouping on Milestones and described Purchases and Companies as planned; the template had no way to offer chip values beyond the visible chips, no host-supplied ⋯ trigger, no shared select filter, and every list copied its own row link, footer and delete flow; the money service had no per-purchase list figures; the holds-up callers did not include the milestones list. | Milestones has no Group by (AC6 wins); Purchases' Status grouping is `server: true`; Companies shows the top four trades plus `chips.overflow` "More trades" (a filter definition on the chip's own param would break the chip model). New template parts: `chips.overflow`, `menuTriggerRef`, `ObjectListSelectFilter`, shared `.rowLink` / `.listFooter*`, `useListRowDelete` (Tasks' delete moved onto it). `getHouseholdItemListMoney` is the one source of the Purchases list's Expected cost, grants and Paid. `DataTable` stays intact with Settings › Users as its only host (D21: pruning its unused filters is outside the adopter ACs). |
+| 2026-10-28 | Frontend Conventions › new Schedule page section; Attention service (One holds-up definition); Figure consistency (marker list, Contract for later stories, new Schedule surfaces bullet) | #2247 (P5.3). The page had no Schedule conventions (side panel, view state, scroll), listed the Reschedule preview as a future `computeHoldsUp` caller and the Schedule's only figure surface as the tooltips. | New section documents `SidePanel` in `components/Modal/` (docked `<aside>` at 1440 px, `Sheet` side/bottom below), view state in the URL (`zoom`, `show`, `group`, `areaId`) over the `schedule.view` preference over the default, the legacy `?filter=` conversion, the date-anchored scroll (once-per-mount first positioning, `schedule.scroll:<location.key>` in `sessionStorage`), stale-while-revalidate `useTimeline`, the row-label keyboard model, the panel content, `ReschedulePanel` (preview, Save, client Undo), the `SchedulePrefill` child, the phone agenda helper and the Subscribe link. The preview is a `computeHoldsUp` caller; the side panel and the preview's first line are registered `holds-up` surfaces, the "Moves …" summary is not. |
+| 2026-10-28 | Schedule page (`SidePanel`) — UX deviation D4 | #2247. The UX spec asked for a new `components/SidePanel/` component and a 24rem overlay width. | `SidePanel` is a helper in `components/Modal/` (a new shared-component directory would raise the pattern baseline, and a `role="dialog"` outside `Modal/` would raise `handRolledDialogs`). The overlay below 1440 px uses `Sheet`'s existing `--side-sheet-width` (30rem) so the app keeps one side-sheet width; the docked width is the new token `--side-panel-width` (22rem). For the ux-designer review. |
+| 2026-10-28 | Schedule page (`SidePanel` breakpoint) — UX deviation D5 | #2247. The UX spec asked for a `--breakpoint-2xl` token for 1440 px. | No token: CSS custom properties cannot be used in `@media`, and `tokens.css` has no breakpoint tokens. The breakpoint is the exported constant `SIDE_PANEL_DOCKED_QUERY = '(min-width: 1440px)'` in `SidePanel.tsx` (no CSS rule uses it as built); the Style Guide breakpoint list records it. For the ux-designer review. |
+| 2026-10-28 | Schedule page (Subscribe in calendar app) — UX deviation D13 | #2247. The UX spec opened the calendar feed in a Modal from ⋯ › Subscribe in calendar app. | It is an in-app link to Settings › Profile `#calendar-sync`: `DavAccessCard` manages tokens and opens two `ConfirmDialog`s, which would stack inside a Modal, and the card already focuses and scrolls to its heading on the deep link. For the ux-designer review. |
+| 2026-10-28 | Schedule page (phone toggle) — UX deviation D21 | #2247. The UX spec labelled the phone toggle "Agenda \| Gantt". | It reads "Agenda \| Chart": the glossary bans "Gantt" as an English label (it stays a search alias for Schedule). For the ux-designer review. |

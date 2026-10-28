@@ -1101,7 +1101,9 @@ interface WorkItemDetail {
 
 ```typescript
 type WorkItemStatus = 'not_started' | 'in_progress' | 'completed';
-type DependencyType = 'finish_to_start' | 'start_to_start' | 'finish_to_finish' | 'start_to_finish';
+// shared/src/types/dependency.ts: the runtime tuple is the source of the union (#2247; i18n key sets derive from it, #2029)
+const DEPENDENCY_TYPES = ['finish_to_start', 'start_to_start', 'finish_to_finish', 'start_to_finish'] as const;
+type DependencyType = (typeof DEPENDENCY_TYPES)[number];
 type ConfidenceLevel = 'own_estimate' | 'professional_estimate' | 'quote' | 'invoice';
 
 interface UserSummary {
@@ -6807,6 +6809,38 @@ The endpoint is **read-only** — it returns the computed schedule without persi
 | ------------------ | -------------- | -------- | --------------------------------------------------------------------------------- |
 | `mode`             | string         | Yes      | One of: `full`, `cascade`                                                         |
 | `anchorWorkItemId` | string \| null | No       | Work item UUID. Required when `mode` is `cascade`; ignored when `mode` is `full`. |
+| `overrides`        | array          | No       | Reschedule preview (EPIC-21 contract 3, #2247). 1–50 entries (`SCHEDULE_OVERRIDES_MAX`), see below. |
+
+**`overrides` (preview of unsaved changes, #2247).** Each entry is a `ScheduleOverride`:
+
+```json
+{
+  "mode": "cascade",
+  "anchorWorkItemId": "wi-1",
+  "overrides": [{ "workItemId": "wi-1", "endDate": "2026-10-30" }, { "workItemId": "wi-2", "durationDays": 5 }]
+}
+```
+
+| Field          | Type    | Required | Validation                                                                                       |
+| -------------- | ------- | -------- | ------------------------------------------------------------------------------------------------ |
+| `workItemId`   | string  | Yes      | 1–64 characters; must name an existing work item (not a milestone node); unique across the array |
+| `startDate`    | string  | No       | `YYYY-MM-DD`, a real calendar date                                                              |
+| `endDate`      | string  | No       | `YYYY-MM-DD`, a real calendar date; not before `startDate`                                      |
+| `durationDays` | integer | No       | 0–3650 (`SCHEDULE_DURATION_DAYS_MAX`)                                                            |
+
+At least one of `startDate`, `endDate`, `durationDays` is required per entry. Other properties are
+stripped by the shared AJV `removeAdditional` setting (no 400).
+
+Semantics (spec D1, `server/src/services/schedulePreviewService.ts`):
+
+- The overrides are applied **in memory** to a copy of the engine inputs. **Nothing is persisted** and no
+  `autoReschedule` runs on this request.
+- `durationDays` drives the engine when present (EF = ES + duration); `endDate` is then ignored.
+- An `endDate` without `durationDays` becomes a duration from the task's effective start:
+  `override.startDate ?? actualStartDate ?? baseline projectedStartDate ?? startDate`. With no effective
+  start only `endDate` is set.
+- An override on a completed task is accepted and has no effect (Rule 1: actual dates win).
+- A request **without** `overrides` takes the unchanged code path and returns no `impact` field.
 
 **Scheduling modes:**
 
@@ -6888,16 +6922,69 @@ interface ScheduleWarning {
   type: ScheduleWarningType;
   message: string;
 }
+
+/** Response when the request carries `overrides` (#2247). */
+interface SchedulePreviewResponse extends ScheduleResponse {
+  impact: ScheduleImpact;
+}
+
+interface ScheduleImpact {
+  /** Unfinished tasks, other than the overridden ones, whose shown end changes; newEndDate asc, then id. */
+  movedItems: ScheduleImpactItem[];
+  /** Unreached milestones whose projected date changes; newProjectedDate asc, then id. */
+  milestones: ScheduleImpactMilestone[];
+  /** Latest shown end (actual ?? projected) over all tasks, before and after. */
+  projectEnd: { previousDate: string | null; newDate: string | null };
+  /** computeHoldsUp on the previewed projection: the union over the overridden tasks. */
+  holdsUp: AttentionHoldsUp; // { count, startingWithin14Days }
+}
+
+interface ScheduleImpactItem {
+  workItemId: string;
+  previousEndDate: string;
+  newEndDate: string;
+  deltaDays: number; // newEndDate - previousEndDate (negative = earlier)
+  isLate: boolean; // late in the previewed forecast
+}
+
+interface ScheduleImpactMilestone {
+  milestoneId: number;
+  previousProjectedDate: string;
+  newProjectedDate: string;
+  deltaDays: number;
+}
 ```
+
+**`impact` (#2247).** Compares two projections of the same schedule graph (`projectSchedule`, contract 4)
+with the same `today`:
+
+- **Before:** the stored graph as it is.
+- **After:** the graph as **Save + `autoReschedule` would store it**. The overrides are applied, the
+  engine runs **without** the today floor (the planned run), and every dated task takes those planned
+  dates (`settleGraph`). Undated tasks with no predecessor, completed tasks (actual dates win) and
+  milestone nodes are left as they are. That graph is then projected with the floor. Without this step,
+  stored dates would pin the successors and the preview would understate what Save moves.
+- `movedItems` and `milestones` compare the **shown** dates (`shownWorkItemDates`: actual, else
+  projected). Completed tasks, the overridden tasks themselves (they are the change) and reached milestones
+  are never listed.
+- `holdsUp` calls `computeHoldsUp` (contract 1, the one holds-up definition) on the previewed index and
+  projection for each overridden task and reports the union through `summarizeHoldsUp`. It is the
+  preview's "Holds up n tasks" (`data-figure="holds-up"`); the "Moves n tasks" summary below it is a
+  different count (dates that change) and carries no marker.
+
+The top-level `scheduledItems`, `criticalPath` and `warnings` are the existing engine output (with the
+today floor) over the patched inputs, so a `mode`/`anchorWorkItemId` pair still means what it means
+without overrides.
 
 **Error responses:**
 
 | HTTP Status | Error Code            | When                                                                                                 |
 | ----------- | --------------------- | ---------------------------------------------------------------------------------------------------- |
-| 400         | `VALIDATION_ERROR`    | Invalid mode, missing anchorWorkItemId for cascade mode                                              |
+| 400         | `VALIDATION_ERROR`    | Invalid mode, missing anchorWorkItemId for cascade mode; `overrides` failing the schema (empty, more than 50, an entry with none of the three fields, a malformed date pattern, `durationDays` out of range) |
+| 400         | `VALIDATION_ERROR`    | An override failing a semantic check. `details: { workItemIds: string[], reason }`, checked in this order: `duplicate` (a `workItemId` repeated), `unknown_work_item`, `invalid_date` (matches the pattern but is not a calendar date, e.g. `2026-02-30`), `start_after_end` (`startDate` > `endDate`), `end_before_start` (an `endDate` alone before the task's effective start). Details carry ids and the reason only, never titles |
 | 401         | `UNAUTHORIZED`        | No valid session                                                                                     |
 | 404         | `NOT_FOUND`           | Anchor work item does not exist (cascade mode)                                                       |
-| 409         | `CIRCULAR_DEPENDENCY` | The dependency graph contains a cycle. The `details` field includes `cycle` (array of work item IDs) |
+| 409         | `CIRCULAR_DEPENDENCY` | The dependency graph contains a cycle. The `details` field includes `cycle` (array of work item IDs; milestone nodes are filtered out). An override cannot introduce a cycle (it changes dates, not dependencies) |
 
 **Notes:**
 
@@ -6908,6 +6995,7 @@ interface ScheduleWarning {
 - The `criticalPath` array contains work item IDs in topological order (from project start to project end).
 - The `isLate` flag indicates that the scheduling engine clamped an item's dates to today because they fell in the past. Rule 2: a `not_started` item whose computed start is before today has its start floored to today. Rule 3: an `in_progress` item whose computed end is before today has its end floored to today. When actual dates are set (Rule 1), they take precedence and `isLate` is `false`.
 - `autoReschedule` (server-side, after writes) persists the result of the same engine **without** Rules 2/3; `isLate` here is the preview with the floor. The floor is a read-time projection on the timeline and work-item reads (contract 4, #2199).
+- **Reschedule preview (#2247).** The client (`ReschedulePanel`, `useReschedulePreview`) sends `{ mode: "cascade", anchorWorkItemId, overrides: [one entry] }`; **Save** is `PATCH /api/work-items/:id` with `{ durationDays, endDate }`, which runs `autoReschedule`. Undo is a client re-PATCH of the previous stored `{ durationDays, endDate }` (server undo tokens exist only for status columns).
 
 ---
 
@@ -7033,8 +7121,13 @@ interface TimelineWorkItem {
   startAfter: string | null; // Earliest start constraint (scheduling)
   startBefore: string | null; // Latest start constraint (scheduling)
   assignedUser: UserSummary | null;
-  assignedVendor: VendorSummary | null;
+  assignedVendor: TimelineVendorSummary | null;
   area: AreaSummary | null;
+}
+
+/** Vendor on a timeline task (#2247): VendorSummary plus the company phone for the Schedule panel's Call button. */
+interface TimelineVendorSummary extends VendorSummary {
+  phone?: string | null; // Always sent by the server (vendors.phone, null when unset); optional in the type only so older mocks stay valid
 }
 
 interface TimelineDependency {
@@ -7099,6 +7192,7 @@ interface HouseholdItemDepRef {
 - `startDate`/`endDate` are the stored **planned** dates and are no longer replaced for not-started items (D-38). Forecast dates, `isLate`, `lateDays` and `isHeldUp` come from the one read-time projection (engine run without and with the today floor; contract 4, #2199). The critical path and milestone `projectedDate`/`isLate`/`isEarly` use the forecast run.
 - `dateRange` is computed from the returned work items over planned and forecast dates. If no work items have dates set, `dateRange` is `null`.
 - **`holdsUp` (#2232)** is `computeHoldsUp` (EPIC-21 contract 1, "Holds up") for every returned work item (node id = work item id) and every returned milestone (node id = `MILESTONE_NODE_PREFIX` + id), run on the same schedule graph, the same `today` (`todayUtc()`) and the same projection as the rest of the response. It is the "Holds up n tasks" figure of the Schedule and Calendar tooltips and equals the `holdsUp` of the subject's `GET /api/attention` row. It counts every unfinished task that moves if the subject slips (chains and milestone gates included), so it can differ from the number of direct successors in `dependencies`.
+- **`assignedVendor.phone` (#2247)** is the company's stored phone (`vendors.phone`), so the Schedule side panel can offer Call without a second request. Members can already read it through `GET /api/vendors/:id`.
 - This endpoint does not include budget information -- it is purpose-built for the Gantt chart and calendar views. Use `GET /api/work-items/:id` for full work item details including budgets.
 - The `householdItems` array contains household items with their computed delivery dates (`earliestDeliveryDate`, `latestDeliveryDate`) and dependency references. Household items are zero-duration CPM nodes positioned on the timeline based on their predecessor work items and milestones. The `isLate` flag is the one purchase Late definition, `isPurchaseLate` (`server/src/services/shared/purchaseLate.ts`, #2229): not arrived, no actual delivery date, and the planned date (`latestDeliveryDate ?? earliestDeliveryDate`) is before today. The daily reschedule stores it in `household_items.is_late`; flooring `targetDeliveryDate` to today no longer sets it.
 
@@ -9467,6 +9561,7 @@ type PreferenceKey =
   | 'home.movedNoticeSeen' // 'true' once the "what moved where" notice was dismissed
   | 'home.setupDismissed' // 'true' once set-up mode was skipped
   | 'attention.snoozed' // JSON object { "<attention row key>": "YYYY-MM-DD" } (snoozed until, exclusive)
+  | 'schedule.view' // JSON { show, zoom, group, areaId, legendOpen, phoneView } (Schedule view, #2247; free-form on the server)
   | 'theme' // 'light' | 'dark' | 'system'
   | 'locale'; // ISO 639-1 language code (e.g., 'en', 'de')
 
@@ -12322,7 +12417,7 @@ interface BackupSchedulerStatusResponse {
 | 1   | `GET /api/attention` + Not-now endpoints — implemented (#2229)   | new endpoints     | 3.2               | yes |
 | 2   | Money-service fields on `GET /api/budget/overview` and `/breakdown` — implemented (#2228) | additive fields | 3.1 | yes |
 | 2a  | `GET` / `POST /api/subsidy-programs/:id/items` (grant-side linking) — implemented (#2242) | new endpoints | 4.10 | yes |
-| 3   | `POST /api/schedule` with `overrides`                            | additive request  | 5.3               | yes |
+| 3   | `POST /api/schedule` with `overrides` — implemented (#2247), see [POST /api/schedule](#post-apischedule) | additive request + `impact` | 5.3 | yes |
 | 4   | Timeline and work-item lists: `isLate`, planned vs projected dates | additive fields + engine semantics | 0.8 | yes |
 | 5   | Diary entry rules — implemented (#2220), see [Diary Endpoints](#diary-endpoints) | changed validation + new lookup | 2.1 | yes |
 | 6   | `GET /api/search` (command search) — implemented (#2210)         | new endpoint      | 1.4               | yes |
@@ -12337,7 +12432,7 @@ interface BackupSchedulerStatusResponse {
 | 15  | `GET /api/paperless/documents/:id/prefill`                       | new endpoint      | 4.9               | yes |
 | 16  | `expectedCost` and Tasks list rows on `GET /api/work-items` — implemented (#2245), see [GET /api/work-items](#get-apiwork-items) | additive fields + params | 5.1 | yes |
 | 17  | `GET /api/history` + event metadata + backfill migration — implemented (#2223, #2224) | new endpoint + data migration | 2.4, 2.5 | yes |
-| 18  | Preference keys: "Not now" (`attention.snoozed` implemented, #2229), Home keys + migration 0048 (implemented, #2230), Tasks column ids (implemented client-side, #2245) | new keys + data migration | 3.2, 3.3, 5.1 | yes |
+| 18  | Preference keys: "Not now" (`attention.snoozed` implemented, #2229), Home keys + migration 0048 (implemented, #2230), Tasks column ids (implemented client-side, #2245), `schedule.view` (implemented, free-form, #2247) | new keys + data migration | 3.2, 3.3, 5.1 | yes |
 | 19  | `GET /api/delete-impact/:entityType/:id` (delete counts for ConfirmDialog) — implemented (#2209) | new endpoint | 1.3 | yes |
 | 20  | `entriesLanguage` on `GET`/`PATCH /api/settings` — implemented (#2215), see [Household Settings](#household-settings) | additive field | 1.9 | no |
 | 21  | `PATCH …/reorder` for budget categories, household item categories, orientations — implemented (#2215); areas implemented (#2218), see [Reference List Reorder](#reference-list-reorder) | new endpoints | 1.9 | yes |
@@ -12831,31 +12926,43 @@ Full specification: [`GET /api/subsidy-programs/:id/items` and `POST /api/subsid
 
 ---
 
-### 3. `POST /api/schedule` with `overrides` — Planned (story 5.3) 🔒
+### 3. `POST /api/schedule` with `overrides` — Implemented (#2247) 🔒
 
-The endpoint stays **read-only** (ADR-014). A new optional field previews not-yet-saved changes:
+Full specification: [`POST /api/schedule`](#post-apischedule) in Scheduling Endpoints. The endpoint stays
+**read-only** (ADR-014): `overrides` (1–50 entries, unique `workItemId`, each setting at least one of
+`startDate`, `endDate`, `durationDays` 0–3650) are applied in memory and never persisted; a request
+without `overrides` is unchanged and returns no `impact`.
 
-```json
-{
-  "mode": "cascade",
-  "anchorWorkItemId": "wi-1",
-  "overrides": [{ "workItemId": "wi-1", "endDate": "2026-10-30" }, { "workItemId": "wi-2", "durationDays": 5 }]
-}
-```
+**As built, additive to the planned sketch** (spec D2):
 
-| Field | Rule |
-| --- | --- |
-| `overrides` | Optional, 1–50 entries, unique `workItemId`. Each entry sets at least one of `startDate`, `endDate` (`YYYY-MM-DD`), `durationDays` (integer 0–3650). Applied in memory before the engine runs; nothing is persisted. |
+| Field | Planned | Built |
+| --- | --- | --- |
+| `impact.movedItems[]` | `workItemId`, `previousEndDate`, `newEndDate`, `deltaDays` | plus `isLate` (late in the previewed forecast). Completed and overridden tasks are never listed |
+| `impact.milestones[]` | `milestoneId`, `previousProjectedDate`, `newProjectedDate` | plus `deltaDays`. Reached milestones are never listed |
+| `impact.projectEnd` | — | `{ previousDate, newDate }`: the latest shown task end before and after ("completion moves from … to …") |
+| `impact.holdsUp` | "calls `computeHoldsUp`" | `AttentionHoldsUp` `{ count, startingWithin14Days }`, the union of `computeHoldsUp` over the overridden tasks on the previewed projection |
 
-**Response:** unchanged `ScheduleResponse`, plus `impact`: `{ "movedItems": [{ "workItemId", "previousEndDate", "newEndDate", "deltaDays" }], "milestones": [{ "milestoneId", "previousProjectedDate", "newProjectedDate" }] }` — what the preview changes compared with the schedule without overrides (the ReschedulePanel's impact list).
+**How the preview settles.** The "after" projection is what Save + `autoReschedule` would persist: the
+patched graph is run without the today floor, every dated task takes those planned dates (undated tasks
+with no predecessor, completed tasks and milestone nodes keep theirs), and the result is projected with the
+floor (`prepareSchedulePreview` / `settleGraph` in `server/src/services/schedulePreviewService.ts`).
 
-**Errors:** existing ones, plus `400 VALIDATION_ERROR` for an override that names an unknown work item
-(`details.workItemIds`) or sets `startDate` after `endDate`. A cycle introduced only by an override
-cannot occur (overrides change dates, not dependencies).
+**Errors.** Schema failures are `400 VALIDATION_ERROR` from AJV. Semantic failures are `400
+VALIDATION_ERROR` with `details: { workItemIds, reason }`, `reason` ∈ `duplicate` · `unknown_work_item` ·
+`invalid_date` · `start_after_end` · `end_before_start` (the planned sketch named only `details.workItemIds`
+and the unknown-item and start-after-end cases). A stored cycle is `409 CIRCULAR_DEPENDENCY` with
+`details.cycle` listing work items only.
 
-**Holds up:** where the preview shows how much work a change holds up, it calls `computeHoldsUp`
-(`server/src/services/shared/holdsUp.ts`, contract 1) on the previewed projection — the one holds-up
-definition, shared with Home and the task page (story 5.2). It never counts its own.
+**Holds up:** the preview calls `computeHoldsUp` (`server/src/services/shared/holdsUp.ts`, contract 1)
+on the previewed projection — the one holds-up definition, shared with Home, the Schedule, the Tasks and
+Milestones lists (and the task page, story 5.2). It never counts its own.
+
+**Shared constants and types** (`shared/src/types/schedule.ts`): `SCHEDULE_OVERRIDES_MAX` (50),
+`SCHEDULE_DURATION_DAYS_MAX` (3650), `ScheduleOverride`, `ScheduleImpactItem`, `ScheduleImpactMilestone`,
+`ScheduleImpact`, `SchedulePreviewResponse`.
+
+**Consumer:** the shared `ReschedulePanel` (`client/src/components/ReschedulePanel/`) on the Schedule's
+side panel; the task page's Timing tab adopts it in #2248.
 
 ---
 
@@ -14129,6 +14236,7 @@ keys only; other keys keep today's free-form behaviour):
 | `home.setupDismissed` | `"true"` or `"false"` (`"true"` once set-up mode was skipped with "Skip setup") — **implemented (#2230)** | 3.3 |
 | `attention.snoozed` | object `{ "<row key>": "YYYY-MM-DD" }` (snoozed **until**, exclusive) — **implemented (#2229)** | 3.2 |
 | `table.<pageKey>.columns` | unchanged key; renamed column ids are mapped **on read by the client**, no migration — **implemented for Tasks (#2245)**, see below | 5.1 |
+| `schedule.view` | object `{ show?: ('tasks'\|'milestones'\|'purchases'\|'arrows'\|'critical'\|'done')[], zoom?: 'day'\|'week'\|'month', group?: 'time'\|'area', areaId?: string \| null, legendOpen?: boolean, phoneView?: 'agenda'\|'chart' }` — **implemented (#2247), not validated by the server** (free-form like other unlisted keys); the client reads it leniently (`parseSchedulePreference`: bad JSON or a non-object → `{}`, an unknown member drops that field only). A URL param wins over it, it wins over the default | 5.3 |
 
 **Home keys (implemented, #2230).** Section ids are `HOME_SECTION_IDS` = `needs-attention` · `tidy-up` ·
 `this-week` · `pulse` · `latest-from-site` (`shared/src/lib/homePreferences.ts`, the Home section order).
@@ -14826,3 +14934,4 @@ in place.
 | 2026-10-28 | EPIC-21 contract 12 (`GET /api/diary-entries/related`), `GET /api/history` (`entityType`) | #2244 (P4.12). Contract 12 listed the `vendor` subject as served by the new endpoint. `HISTORY_OBJECT_TYPES` had no company. | The Company page's Site diary uses the existing `GET /api/diary-entries?vendorId=&automatic=false&status=saved`; contract 12 remains planned for 5.4/5.5. `GET /api/history` accepts `entityType=vendor` (events of the company's offers and invoices, no batch collapse). Source of truth: `server/src/services/historyService.ts`. |
 | 2026-10-28 | `GET /api/work-items` (params `milestoneId`, `ids`, `group`, `sortBy=expected_cost`; row fields; `groupCounts`; `scopeTotal`), EPIC-21 contract 16 (implemented), contract 18 (column ids) | #2245 (P5.1). Contract 16 planned `expectedCost` on `WorkItemSummary`; contract 18 planned a data-only migration renaming column ids in `table.*.columns`. | `expectedCost` and the other Tasks row fields are on the list-only `WorkItemListRow` (returned by `listWorkItemRows`), so no other summary response and no Home count runs the money engine. The column ids are mapped on read by the client (`legacyColumnKeys`), with no migration and no server change. The list also gained `group=time` with `groupCounts`, `scopeTotal`, `milestoneId` and `ids` (as `GET /api/invoices` `ids`, #2238). |
 | 2026-10-28 | `GET /api/household-items` (params `targetDelivery*`, `actualDelivery*`, `expectedCost*`, `grants*`, `afterGrants*`, `group`; sorts `actual_delivery_date`, `delivery`, `expected_cost`, `invoiced`; row `expectedCost`, `afterGrants`, `paid`; `groupCounts`, `scopeTotal`, `totals`; `filterMeta` removed), `GET /api/vendors` (`scopeTotal`), `GET /api/milestones` (`projectedDate`, `holdsUp`, `ensureDailyReschedule`) | #2246 (P5.2). The Purchases, Companies and Milestones lists move onto the ObjectList template: Purchases groups by status above 100 rows (server grouping), shows the engine's Expected cost and Paid and a footer over the whole filtered set; the date ranges and engine-valued ranges were client-only on the old DataTable page; every list heading needs "of m"; the Milestones list needs Projected and Holds up from the one definitions. | Additive except `filterMeta`, which is no longer sent (no client reads it). The list's Expected cost is the money engine's figure, not `totalPlannedAmount` (planned-only; still sent). Footer totals carry no `data-figure` markers (partial sums over purchases); server consistency tests pin them to Money › Overview. |
+| 2026-10-28 | `POST /api/schedule` (request `overrides`, `SchedulePreviewResponse` / `ScheduleImpact`, errors, notes); EPIC-21 contract 3 (implemented), contract table rows 3 and 18; `GET /api/timeline` (`TimelineVendorSummary`, notes); Supporting types (`DEPENDENCY_TYPES`); User Preferences (`PreferenceKey`); contract 18 (`schedule.view`) | #2247 (P5.3). Contract 3 was a planned sketch: `impact` had only `movedItems` (without `isLate`) and `milestones` (without `deltaDays`), no project end and no holds-up shape; errors named only `details.workItemIds` for an unknown item and a start after the end; it did not say which schedule the preview compares against. The timeline vendor had no phone, `DependencyType` was a bare union, and `PreferenceKey` had no Schedule key. | Documented as built (`schedulePreviewService.ts`): `impact` adds `movedItems[].isLate`, `milestones[].deltaDays`, `projectEnd` and `holdsUp` (`computeHoldsUp` union over the overridden tasks); the "after" projection settles the patched graph with the unfloored planned run, as Save + `autoReschedule` would persist, skipping undated tasks with no predecessor, completed tasks and milestone nodes; semantic 400s carry `details: { workItemIds, reason }` (`duplicate` · `unknown_work_item` · `invalid_date` · `start_after_end` · `end_before_start`); a stored cycle's 409 lists work items only. `GET /api/timeline` `assignedVendor` is `TimelineVendorSummary` with `phone`. `DEPENDENCY_TYPES` is the runtime tuple behind `DependencyType`. `schedule.view` is a free-form (unvalidated) preference read leniently by the client. No schema change. |
