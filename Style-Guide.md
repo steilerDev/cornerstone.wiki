@@ -1894,6 +1894,24 @@ Wrap all `transform` and `transition` rules in `@media (prefers-reduced-motion: 
 - **One primary button per page (Phase 1 exit check).** Demoted to `.btnSecondary`: "Add deposit" on Invoice detail (the primary is "+ Add Budget Line") and "Generate token" on Settings > Account (the primary is the display-name "Save"). `.btnSecondary` has a 1px border, so it is 2px taller than `.btnPrimary`; accepted.
 - **No access.** One `RoleGuard` layout route with `NoAccessPage` serves Users, Backups and Integrations; the member E2E covers every admin URL from the route map.
 
+## Schedule (#2247)
+
+**Status**: implemented in #2247 (full spec: comment on issue #2247). The Schedule replaces the Timeline page: title "Schedule", opens scrolled to today and to the first current row, Done hidden, Critical path on (Show, zoom, Group and the area chip are remembered per user). Toolbar: zoom Day / Week / Month (shared `.segmented`), **Show ▾** (`OverflowMenu`, six checkbox items: Tasks, Milestones, Purchases, Dependency arrows, Critical path, Done), Group, area chip, Today, ⋯ (Subscribe in calendar app), Legend. No primary button.
+
+**Bars (Gantt tokens).** Light-theme fills changed so every bar meets 3:1 against the row background (dark unchanged, already above 3:1): `--color-gantt-bar-not-started` gray-400 → gray-500, `--color-gantt-bar-completed` green-500 → green-600, `--color-gantt-arrow-critical` and `--color-gantt-bar-critical-border` orange-400 → orange-700 (dark keeps orange-300). New tokens: `--color-gantt-bar-late-hatch` (light white, dark slate-600), `--color-gantt-bar-ghost-stroke` (`--color-text-muted`), `--color-gantt-bar-preview-stroke` (`--color-primary`). The pairs are in the #2200 contrast test.
+
+**Late task.** The bar keeps its status fill and gets a 45° hatch overlay (`--color-gantt-bar-late-hatch`), a 2px `--color-danger` outline, a Late (or Held up) chip in the row label, and a dashed ghost outline at the planned dates (`--color-gantt-bar-ghost-stroke`). Late is never colour-only. Blocked stays solid red, un-hatched. Schedule rows are 44px (`--touch-target-min`); the label is title plus "Area · Company".
+
+**Side panel.** `SidePanel` (`components/Modal`) has three modes: docked (non-modal, `width: var(--side-panel-width)` = `22rem`, from 1440px), side sheet (overlay, keeps `--side-sheet-width: 30rem`, modal) and bottom sheet (phone). Sections: When, Who with `CallButton`, status (`StatusMenu`), Waits for, Holds up (the sentence carries `data-figure="holds-up"`), Reschedule…. Reschedule swaps the panel body to end date / duration fields and shows an impact preview (`role="status"`) with dashed preview ghosts (`--color-gantt-bar-preview-stroke`) before Save. New token: `--side-panel-width: 22rem`.
+
+**Breakpoint.** 1440px is not a token and not a CSS literal: the docked/overlay switch is the JS constant `SIDE_PANEL_DOCKED_QUERY = '(min-width: 1440px)'` read through `useMediaQuery`. `tokens.css` still has no breakpoint tokens.
+
+**Shared segmented control.** `.segmented`, `.segmentedButton`, `.segmentedButtonActive` in `shared.module.css` (promoted from the Timeline zoom toggle; `aria-pressed` buttons). Used by zoom and by the phone Agenda | Gantt toggle.
+
+**Phone.** Agenda (sticky week headers, rows with mini bars in the same status tokens and hatch) is the default; Gantt is one toggle away with a sticky name column; both open the bottom sheet.
+
+---
+
 ## Accepted UX Deviations
 
 ### Story #2161 (split reports by max file size)
@@ -2103,7 +2121,15 @@ Dated 2026-10-22. Where the implementation differs from the visual spec (comment
 - (L9) The wide Filters panel has no Done or Clear footer (Esc and outside press close it; Clear filters is in the note row); the footer exists on the bottom sheet only.
 - (L10) (#2238) `SelectionActionBar` is `position: fixed` above the shell bottom bar (`--shell-bottom-height`) with an in-flow spacer, and publishes `--sticky-action-bar-height` while mounted, instead of `position: sticky` bottom. Sticky could not pin inside the shell's non-scrolling `.mainContent`, so on phones the bar sat under the bottom bar. This is the default `placement: 'fixed'`, used by ObjectList. ReportInvoiceList and AutoItemizeLines use `placement: 'inline'` (the bar stays in flow, no spacer sync, no `--sticky-action-bar-height`), because a fixed bar covered the report wizard's Next button on phones (CI).
 
+### Deviation Log: Schedule (#2247)
+
+Where the implementation differs from the visual spec (comment on issue #2247), accepted:
+
+- (D4) The overlay side panel keeps `--side-sheet-width: 30rem` (the spec said `min(24rem, 100vw - gutter)`); only the docked panel uses the new `--side-panel-width: 22rem`.
+- (D5) No `--breakpoint-2xl` token (the spec asked for one): 1440px lives only in the JS constant `SIDE_PANEL_DOCKED_QUERY`, matching the rule that `tokens.css` has no breakpoint tokens and no CSS literal.
+- (D6) The late chip reads "Late" or "Held up" depending on whether the task slipped itself or is held by a predecessor (spec: always "Late").
+
 ---
 
-_Last updated: Object list selection bar (#2238)_
+_Last updated: Schedule (#2247)_
 _Managed by the `ux-designer` agent_
