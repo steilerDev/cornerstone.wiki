@@ -1570,6 +1570,40 @@ Labels come from the union key sets (manual types the canonical type words, auto
 
 **Dark mode and accessibility.** Layer-2 tokens only, no overrides. One h1, strip landmark "Task summary", one tablist (Overview · Timing · Cost · Site diary · History; counts on Cost and Site diary only), panels labelled by their h2. Lateness, held-up state, relation and application status are always text. Reduced motion removes card, tab and disclosure transitions.
 
+### Purchase page (#2249)
+
+**Status**: implemented in #2249 on the Detail template, composing the same shared pieces as the Task page (full spec: comment on issue #2249; deviations in the Deviation Log). Placement `Object page › Purchase`. No new colours or tokens; no new shared component.
+
+**Shared object-page styles.** `client/src/styles/objectPage.module.css` now holds what the Task and Purchase pages have in common: `panel` (16px gap, 24px from 768px), `errorCard`, `errorActions`, `compactButton` (44px high at 1023px and below), `remark`, `details`, `muted`, `fields`, `historyLine`, `userTextBlock`. Page modules pull them in with `composes: X from '../../styles/objectPage.module.css'` (class names stay local, so the TSX does not change). A new object page composes from it; do not copy these rules. The same extraction shares `useCardDraft`, `useObjectRecord`, `useObjectDiary` / `ObjectDiaryPanel`, `GrantLinksList` and the EntityPicker kind `taskOrMilestone`.
+
+**Header and primary (D4).** `StatusMenu` chip (Planned / Ordered / Delivery scheduled / Delivered) and one primary: **Mark ordered** (Planned, sets the order date) or **Mark delivered** (Ordered or Delivery scheduled, sets the delivery date). The primary names its own target status (never "Mark delivery scheduled"). Both run the StatusMenu date step (Today · As planned · Pick a date) and then a Toast with **Undo**; Undo restores the status **and** the order date. **Once Delivered the primary is Log** (diary entry link, area and company pre-filled), as on the Task page; `ObjectHeader.primary` is required, so the primary is never omitted. ⋯ holds **Delete** (`ConfirmDialog`, danger, impact counts).
+
+**Strip (seven facts, D6).** Delivery · Where · Company · Expected cost · Invoiced · Waits for · Documents (only when the Documents gate allows it).
+- **Delivery** is a tab fact to Timing, `wide` while late. Wording: `Delivered ‹date›` (status Delivered with an actual date), else `Target ‹date›`, else `Window ‹earliest› – ‹latest›`, else the single bound that is set, else the empty fact. "Target" is the word the list and the Timing "Target delivery" row use; "Expected" is reserved for money.
+- **Late (D3).** When late and not Delivered, the fact carries the shared schedule-signal `Badge` **"Late · n d"** (the same badge as the Schedule panel; text, never colour only).
+- **Company** links to the company page with origin state; with a phone the fact is `wide` and the **Call** button sits in the `trailing` slot (rules as on the Task page). **Where** links to the Areas list (interim). Either fact, when empty, is an empty fact (en dash plus sr-only "Not set") that opens the Details card in edit mode.
+- **Expected cost** and **Invoiced** are plain tab facts to Cost, no `figureKind` (the purchase page has none). A covering grant is a `.remark` after the figure ("‹name› and n more"). Invoiced with nothing invoiced is the empty fact with sr-only "None yet" (`SummaryFact.emptyText`), never a bare dash.
+- **Waits for** shows the first unfinished predecessor (task or milestone) plus a `.remark` "+n", or "Nothing"; links to Timing.
+
+**Overview.** One **Details** card: description first (user text), Category, Quantity (only when above 1), Company link, Product link, Area. Empty rows are omitted; with nothing optional set a muted "Nothing added yet" precedes Category. The product link is an external `<a target="_blank" rel="noopener noreferrer">` (text = host, sr-only "(opens in a new tab)") **only for `http:`/`https:`**; any other value is shown as plain text, never a link. Edit mode holds every field (name, description, category, quantity, company, product link, area); labels reuse the New purchase form keys ("Company", "Ordered on", "Product link"). `/household-items/:id/edit` and `/project/household-items/:id/edit` redirect to the page with Details in edit mode and focus on Name; the `edit` parameter is consumed once.
+
+**Timing (D11).** A **Delivery** `SectionCard` (read and edit): `DetailRow`s Ordered on, Earliest delivery, Latest delivery, Target delivery (computed, read-only), Delivered on. **There is no "Planned" line**: on a purchase the Earliest and Latest rows are the plan. Edit validates latest ≥ earliest and delivered ≥ ordered as text field errors. Below the rows, only while late, the **late row** (`--color-status-blocked-bg` / `--color-status-blocked-text`, `--spacing-2` / `--spacing-3` padding, `--radius-md`): the "Late · n d" `Badge` plus a sentence, a static `<p>` (never `role="status"`), always text:
+- latest date passed: "The latest delivery date (‹date›) has passed and nothing has arrived.";
+- no latest date, target passed: the same sentence for the target date;
+- otherwise (a predecessor pushed the delivery): "Late: the delivery is now expected after its planned window."
+
+There is no input: the schema has no stored late reason. Then **Waits for** `RelatedList` (h2): rows are tasks (status `Badge`) or milestones (no badge) with a kind word and date as facts; Add opens an `EntityPicker` of kind `taskOrMilestone`; ⋯ Remove with Undo. Purchases cannot wait for purchases (they are terminal nodes in the dependency model). No "waiting for this purchase" list.
+
+**Cost.** `CostLinesSection` in a card, then the shared **Grants** list (`GrantLinksList`, same rows as the Task page). The old overview totals and the grant select block are retired.
+
+**Site diary.** As the Task page, through `ObjectDiaryPanel`; **Log for this purchase** pre-fills area and company. The diary window runs from the order date (else earliest delivery) to the delivered (else latest, else target) date.
+
+**History (D14).** The tab is the h2 "History" and one muted line "Created by ‹name› on ‹date› · Last updated ‹date›" (`--font-size-sm`, `--color-text-muted`). No `ObjectHistorySection`: no history events name a purchase yet.
+
+**Phone bottom bar (D20).** The last list of the Timing and Cost panels (the one whose picker opens downward) gets the class `pageEndClearance`: under `:root[data-shell-bar='shown']` its last child has `padding-bottom: calc(var(--shell-bottom-height) + var(--spacing-16))`, so the picker listbox clears the phone/tablet bottom bar (the Task page `.addRow` precedent). Any object page whose last block opens a popover downward needs the same rule.
+
+**States, accessibility, dark mode.** Loading `Skeleton`; not found "Purchase not found" with Back to Purchases; error `role="alert"` card with Back and Retry. One h1, strip landmark "Purchase summary", one tablist (Overview · Timing · Cost · Site diary · History; counts on Cost and Site diary only). Lateness, relation and status are always text. Layer-2 tokens only, no dark overrides; focus rings are `box-shadow: var(--shadow-focus)`.
+
 ### Object list (#2234): ObjectList, ObjectListFiltersPanel and the ReferenceList search
 
 **Status**: implemented in #2234 (full spec: comment on issue #2234; deviations in the Deviation Log). New shared component `ObjectList` (`components/ObjectList/`, the planned `allowedAdditions` entry consumed in the same PR) with parts `ObjectListHeader`, `ObjectListToolbar`, `ObjectListGroup`, `ObjectListRow`, `ObjectListFiltersPanel`, and the hooks `useObjectList`, `useContainerWide`, `useListAnnouncer`, `useSearchDraft`. Built on DataTable's primitives, not beside them (`useColumnPreferences`, `ColumnSettingsList`, `dataTableTestId`); `DataTable` stays for flat tables. Extended: `OverflowMenu` (`choice` entries with `ariaDisabled` + `description`), `PageTitle` (`suffix`), `SelectionActionBar` (`announce`, `testId`), `TriStateCheckbox`, `useInfiniteScroll`. Extracted: the Site diary Filters surface became `ObjectListFiltersPanel`; `DiaryFilters` is now a consumer. Pages adopt `ObjectList` in later stories (the template is build-only). No new token. Placement `All lists › header / toolbar / group / row`.
@@ -2184,3 +2218,16 @@ Deviations from the visual spec posted on issue #2248:
 - **One Milestones list** with a relation dialog replaces separate waits-for/counts-toward lists.
 - **Site diary block 2** is hidden while empty.
 - The date step belongs to `StatusMenu`; after completion the primary is **Log** (a link).
+
+### Deviation Log: Purchase page (#2249)
+
+Deviations from the visual spec posted on issue #2249 (each rests on a code fact; the Late badge follows the product-owner ruling):
+- **Late badge reads "Late · n d"**, not plain "Late": the one schedule-signal badge used app-wide (Schedule panel, glossary chip).
+- **Waits for takes tasks or milestones, not purchases**: dependency predecessors are `work_item | milestone`; purchases are terminal nodes. The milestone option stays (new EntityPicker kind `taskOrMilestone`).
+- **Delivered primary is Log**, not omitted: `ObjectHeader.primary` is required; Log fits (Delivery is a diary entry type).
+- **Strip Delivery says "Target ‹date›"**, not "Expected ‹target›": "Expected" is the money-scenario word.
+- **No "Planned: ‹window›" line** on the Delivery card: the Earliest and Latest rows are the plan.
+- **History is the created/updated line only**: no `ObjectHistorySection`, because history events do not name purchases.
+- **Mark ordered has a date step** (Today · As planned · Pick); the planned date offered is the existing order date.
+- **The product link is a link only for http(s)**; other values are plain text.
+- **`/edit` redirects through the route map** (one hop, `?edit=overview`), not a state flag.
