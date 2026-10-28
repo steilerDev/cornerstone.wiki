@@ -1930,8 +1930,9 @@ Financing keep their own grammar.
   - bulk Set status (an `OverflowMenu`, `PATCH` per row via `Promise.allSettled`) and Set area (the
     shared `EntityPickerDialog`, kind `area`, no create; no "No area" in bulk);
   - after a change the touched rows are re-read with `ids` plus a `pageSize=1` count call with the
-    current query: a gone row → `removeItem`; a row whose `timeWindow` changed while `hasMore` →
-    `refresh()` (offset paging would skip a row; only above 100 rows); else `updateItem` (a moved row
+    current query: a gone row → `removeItem`; a row whose `timeWindow` changed while `hasMore` and the
+    Time grouping is on (`group=time` is the only server order the window affects) → `refresh()`
+    (offset paging would skip a row; only above 100 rows); else `updateItem` (a moved row
     joins its new group at its array position until the next load); then `setCounts`. Outcomes are
     announced through `announcement`;
   - column preferences keep `table.workItems.columns` through `legacyColumnKeys` (API Contract ›
