@@ -50,8 +50,8 @@ deletes `interim` in the same pull request.
 
 | Stage     | Count | Meaning                                                                                                  |
 | --------- | ----- | -------------------------------------------------------------------------------------------------------- |
-| `done`    | 74    | Served exactly as the tables below say                                                                   |
-| `interim` | 12    | Served today, not yet in final form: today's page still serves it, or a one-hop redirect to today's equivalent |
+| `done`    | 76    | Served exactly as the tables below say                                                                   |
+| `interim` | 10    | Served today, not yet in final form: today's page still serves it, or a one-hop redirect to today's equivalent |
 | `planned` | 4     | Not served yet: 2 new pages, 2 conditional redirects                                                     |
 
 Planned query maps keep rendering today's page with the query intact until their story lands.
@@ -62,10 +62,14 @@ link only to served route ids (`routeUrl()` rejects planned ones at compile time
 
 ### Interim targets
 
-| Current URL | Final target | Served today | Removed by |
-| --- | --- | --- | --- |
-| `/project/household-items/:id/edit` | redirect → `/project/household-items/:id?edit=overview` | page | P5.5 Purchase page ([#2249](https://github.com/steilerDev/cornerstone/issues/2249)) |
-| `/household-items/:id/edit` | redirect → `/project/household-items/:id?edit=overview` | redirect → `/project/household-items/:id/edit` | P5.5 Purchase page ([#2249](https://github.com/steilerDev/cornerstone/issues/2249)) |
+No path entry is interim any more: all 10 `interim` entries are page-served query maps
+(`interim: 'page'`, see [Page-served query maps](#page-served-query-maps)).
+
+`/project/household-items/:id/edit` and `/household-items/:id/edit` are `done` since P5.5
+([#2249](https://github.com/steilerDev/cornerstone/issues/2249)): both redirect in one hop to
+`/project/household-items/:id?edit=overview` (`LIVE_REDIRECT_ROUTES`). The Purchase page reads `edit` once,
+removes it in one replace navigation that keeps `location.state`, and opens the Details card in edit mode.
+`HouseholdItemEditPage` is deleted.
 
 `/`, `/project/overview` and `/project` are `done` since P3.3 ([#2230](https://github.com/steilerDev/cornerstone/issues/2230)):
 `/` renders Home (`routePattern('home')`), and `/project/overview` (route id `dashboard`) and `/project`
@@ -193,7 +197,7 @@ conditional redirects stay planned (see ADR-038 Deviation Log).
 | Current URL | After | Change | Section | Guard | Gate | Permanent | Query carried | Note |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | `/project/overview` | `/` | moved | Home | member | none | — | all query parameters | Home moves to the root; one hop. |
-| `/project/household-items/:id/edit` | `/project/household-items/:id?edit=overview` | retired | Purchases | member | none | — | all query parameters | Separate edit page retired; opens the page with the Overview section in edit mode (one hop). |
+| `/project/household-items/:id/edit` | `/project/household-items/:id?edit=overview` | retired | Purchases | member | none | — | all query parameters | Separate edit page retired; opens the page with the Overview section in edit mode (one hop). Served (#2249). |
 | `/budget/sources` | `/budget/financing#sources` | merged | Money | member | none | — | all query parameters | Merged into Financing; query string carried. |
 | `/budget/subsidies` | `/budget/financing#grants` | merged | Money | member | none | — | all query parameters | Merged into Financing (grants section); query string carried. |
 | `/settings/vendors` | `/companies` | moved | Companies | member | none | — | all query parameters | Companies leave Settings (working data, 93% referenced); query string carried. |
@@ -209,7 +213,7 @@ conditional redirects stay planned (see ADR-038 Deviation Log).
 | `/household-items` | `/project/household-items` | redirect | Purchases | member | none | — | all query parameters | Legacy; unchanged target. |
 | `/household-items/new` | `/project/household-items/new` | redirect | Purchases | member | none | — | all query parameters | Legacy; unchanged target. |
 | `/household-items/:id` | `/project/household-items/:id` | redirect | Purchases | member | none | — | all query parameters | Legacy; unchanged target. |
-| `/household-items/:id/edit` | `/project/household-items/:id?edit=overview` | retargeted | Purchases | member | none | — | all query parameters | Legacy; retargeted to the final page in one hop. |
+| `/household-items/:id/edit` | `/project/household-items/:id?edit=overview` | retargeted | Purchases | member | none | — | all query parameters | Legacy; retargeted to the final page in one hop. Served (#2249). |
 | `/invoices` | `/budget/invoices` | redirect | Money | member | none | — | all query parameters | Legacy; unchanged target. |
 | `/invoices/:id` | `/budget/invoices/:id` | redirect | Money | member | none | — | all query parameters | Legacy; unchanged target. |
 | `/timeline` | `/schedule/gantt` | redirect | Tasks | member | none | — | all query parameters | Legacy; unchanged target (Tasks › Schedule). |
@@ -338,3 +342,4 @@ the hash, and keeps `location.state` (origin). The dependency error shows on the
 | 2026-10-27 | Rollout stage, Interim targets, Sidebar interim layer | #2242 (P4.10). `financing`, `fundingSource` and `grant` were `planned`, `budgetSources` and `budgetSubsidies` `interim` (`interim: 'page'`), and the two repair redirects `/budget/financing/sources` and `/budget/financing/grants` `planned`. | Stage `done` for all seven in `shared/src/routes/routeMap.ts` (`routemap.json` has no stage); `interim` removed from the two redirects; their targets stay `#sources` and `#grants` (`resolveRedirect` lets a target hash win over the incoming one). Counts recounted with `grep -c "stage: '<s>'"`: 74 done, 11 interim, 5 planned (2 new pages `area` and `documents`, 1 query map, 2 conditional redirects). The two rows leave the Interim targets table and the three interim Money NavConfig views are removed with the story. Attention rows N11 and S1 now link to `grant` and `financing` (`ATTENTION_LINK_ROUTES`). Mirrored on the API Contract's Deviation Log. |
 | 2026-10-27 | New pages (`/budget/financing`, Query carried) | #2242 architect review (F1). The `financing` entry had `carries: []`, but the page reads `create` and `kind` (the New menu opens the New funding source / New grant dialog with `?create=1&kind=source` or `kind=grant`); per #2212 `carries` lists exactly the keys a page reads. | `carries: ['create', 'kind']` in `shared/src/routes/routeMap.ts` and `plan/restructure/routemap.json`; Query carried column updated. |
 | 2026-10-28 | Rollout stage, Pages kept or moved (`/diary/new`), Query maps, Page-served query maps, Summary | #2248 (P5.4). `/project/work-items/:id?depError=` was `planned`, which cannot become a live redirect on a page base (rule 4); `/diary/new` did not carry `companyId`. | The query map is `interim: 'page'` (the task page reads it once and replaces the URL with `?tab=timing`, keeping origin state); `diaryEntryNew` carries `companyId` (the task page's "Log for this task" pre-selects the company on a daily log). Stage counts 74 / 12 / 4. `routeMap.ts` and `routemap.json` updated together. |
+| 2026-10-28 | Rollout stage, Interim targets, Redirects (`/project/household-items/:id/edit`, `/household-items/:id/edit`) | #2249 (P5.5). Both purchase edit URLs were `interim`: the first still rendered `HouseholdItemEditPage`, the legacy one redirected to it. | Stage `done` and `interim` removed for both in `shared/src/routes/routeMap.ts` (`routemap.json` notes say "Served (#2249)"); both are live one-hop redirects to `?edit=overview`, and the edit page is deleted. The Interim targets table is empty and replaced by a sentence. Stage counts recounted with `grep -c "stage: '<s>'"`: 76 done, 10 interim (all page-served query maps), 4 planned. |

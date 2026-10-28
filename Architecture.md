@@ -2195,6 +2195,7 @@ primitives (`SearchPicker`, `OverflowMenu`, the Undo toast); neither is a parall
   | `document`       | `listPaperlessDocuments` (server); documents already linked are not listed                                            | title, correspondent · date                       |
   | `milestone`      | `listMilestones` once (`loadMilestoneOptions`), filtered on the client (`filterOptionsByLabel`; #2248)                | title, target date                                |
   | `grant`          | `fetchSubsidyPrograms` once (`loadGrantOptions`), filtered on the client (`filterOptionsByLabel`; #2248)             | name                                              |
+  | `taskOrMilestone` | tasks searched on the server, milestones from `loadMilestoneOptions` once, filtered on the client (`searchTaskOrMilestoneOptions`; #2249). Values are `predecessorValue`s (`work_item:<id>` / `milestone:<id>`) | title, kind word ("Task" / "Milestone")           |
 
   Trades and categories filter on the client because their built-in rows are shown translated: a server
   `LIKE` cannot match the German name of a built-in trade. Matching folds case and accents
@@ -2220,11 +2221,11 @@ primitives (`SearchPicker`, `OverflowMenu`, the Undo toast); neither is a parall
   `diary/CaptureScreen/CompanyPickerDialog`, `photos/TagChips/TagPickerDialog` and (#2241)
   `invoices/InvoicePaperlessPickerModal` (replaced by `kind="document"`) are deleted, and every consumer
   uses `EntityPicker`; `retiredPickers.test.ts` guards them. The hand-built company `SearchPicker`s of the
-  purchase form, purchase edit page, signature capture and the Paperless review page moved too, as did
+  purchase form, purchase edit page (itself deleted in #2249), signature capture and the Paperless review page moved too, as did
   those of the invoice create and edit modals, which #2241 then replaced with the invoice `ObjectForm`
   (`InvoiceCreateProvider`, `InvoiceEditDialog`). Not
-  moved here (their page stories rebuild them): `MilestoneDetailPage`'s two link pickers (P5.6) and the
-  purchase page's predecessor picker (P5.5). #2248 (P5.4) replaced the task page's milestone selects
+  moved here (their page stories rebuild them): `MilestoneDetailPage`'s two link pickers (P5.6). #2249 (P5.5)
+  replaced the purchase page's predecessor `SearchPicker` with `kind="taskOrMilestone"`. #2248 (P5.4) replaced the task page's milestone selects
   with `kind="milestone"` and **deleted `DependencySentenceBuilder`** (the directory, its display and
   `dependencyVerbs`): the New task form's "Waits for" is `EntityMultiPicker kind="task"`, and the task
   page edits dependencies in one dialog (Task page, below).
@@ -2331,11 +2332,11 @@ Source of truth: `TimelinePage.tsx`, `useScheduleView.ts`, `ScheduleItemPanel.ts
 
 Tasks › Task page (`/project/work-items/:id`, `pages/WorkItemDetailPage/`) is the fifth adopter of the
 Detail template. Source of truth: `WorkItemDetailPage.tsx`, `useTaskRecord.ts`, `useTaskSummaryFacts.tsx`,
-`TaskOverviewPanel.tsx`, `TaskTimingPanel.tsx`, `TaskCostPanel.tsx`, `TaskDiaryPanel.tsx`,
-`useTaskDiary.ts`, `taskAnchors.ts`, `dialogFocus.ts`, `objectForms/dependencyForm.tsx`,
+`TaskOverviewPanel.tsx`, `TaskTimingPanel.tsx`, `TaskCostPanel.tsx`, `taskAnchors.ts`, `dialogFocus.ts`, `objectForms/dependencyForm.tsx`,
 `objectForms/milestoneLinkForm.tsx`, `objectForms/noteForm.tsx`, `objectForms/checklistItemForm.tsx`.
 
-- **One source for the strip.** `useTaskRecord` loads `GET /api/work-items/:id`, which returns
+- **One source for the strip.** `useTaskRecord` (a one-line wrapper over the shared `useObjectRecord`,
+  #2249) loads `GET /api/work-items/:id`, which returns
   `WorkItemPageDetail` (API Contract › Work Item Response Shapes): `expectedCost`, `grants`, `waitsFor`
   and `holdsUp` come from the helper the Tasks list rows use, so the client never derives them. The hook
   returns `failure: FetchFailure` and `notFound` and takes no `t`. Loading shows `Skeleton` under the h1
@@ -2356,10 +2357,10 @@ Detail template. Source of truth: `WorkItemDetailPage.tsx`, `useTaskRecord.ts`, 
   retired), the Reschedule section (`ReschedulePanel`), then `RelatedList`s Waits for, **Waiting for this
   task** (direct successors; not "Holds up", so no second, smaller count sits under the strip's
   transitive figure), Milestones (one list, relation named as text) and Purchases waiting for this task.
-  Cost: `CostLinesSection` fed with `task.budgets`, then a Grants `RelatedList` (picker `kind="grant"`,
-  Remove with Undo); `BudgetCostOverview` and `SubsidyLinkSection` stay on the purchase page only. Site
-  diary: `useTaskDiary` (the company's entries within the shown dates; a collapsed block of photo-tagged
-  entries in the area). History: `ObjectHistorySection entityType="work_item"` under a muted
+  Cost: `CostLinesSection` fed with `task.budgets`, then the shared `GrantLinksList` (a Grants
+  `RelatedList`, picker `kind="grant"`, Remove with Undo; `testId="task-grants"`). Site diary: the shared
+  `useObjectDiary` + `ObjectDiaryPanel` (`testIdPrefix="task-diary"`; the company's entries within the
+  shown dates; a collapsed block of photo-tagged entries in the area). History: `ObjectHistorySection entityType="work_item"` under a muted
   created / last-updated line (no task-created event exists).
 - **Dialogs, not inline editors.** Dependency add and edit share one ObjectForm (`dependencyForm`: Add =
   task, Type, Lag; Edit = Type, Lag); Type options are the Schedule's relation sentences
@@ -2386,6 +2387,85 @@ Detail template. Source of truth: `WorkItemDetailPage.tsx`, `useTaskRecord.ts`, 
 - **Pattern baseline.** The page directory adds no counted primary, search input or destination (facts
   are built with `facts.push`, rows with `.map`): `WorkItemDetailPage` measures `{0, 6, 1}` (from
   `{3, 10, 1}`) and `sharedComponents` 102 (DependencySentenceBuilder removed).
+
+#### Shared object-page building blocks (#2249)
+
+Extracted from the task page when the purchase page became the second adopter, so the two pages share
+one implementation each. None is a counted shared component (each is a hook, a helper inside a
+PascalCase directory, a `styles/` module or a `lib/` file).
+
+| Block | Where | What it owns |
+| --- | --- | --- |
+| `useObjectRecord<T>(id, fetch)` | `hooks/useObjectRecord.ts` | Load-by-id state for a detail page: `record`, `notFound`, `failure: FetchFailure` (no `t`), `refresh`, Retry clears the failure. `useTaskRecord` wraps it with `getWorkItem`. |
+| `useObjectDiary(input, revision)` | `hooks/useObjectDiary.ts` | The object's site diary: input `{ subjectKey, vendorId, areaId, window }`; scope `'company' \| 'subject' \| 'none'`; the second, photo-tagged area block; tab `count`. |
+| `ObjectDiaryPanel` | `components/FeedRow/ObjectDiaryPanel.tsx` | The Site diary tab body; parameterized by `testIdPrefix` and labels (`task-diary`, `purchase-diary`). |
+| `GrantLinksList` | `components/RelatedList/GrantLinksList.tsx` | Grants covering an object: `load` / `link` / `unlink` callbacks, Remove with Undo, labels, origin state. |
+| `useCardDraft` | `components/SectionCard/useCardDraft.ts` | A `SectionCard`'s edit draft, field errors and save (only changed fields), generic over the field keys. |
+| `objectPage.module.css` | `styles/objectPage.module.css` | `panel`, `errorCard`, `errorActions`, `compactButton`, `remark`, `details`, `muted`, `fields`, `historyLine`, `userTextBlock`. Page modules `composes:` from it and keep their class names. |
+| `actionError(err, tErrors, fallback)` | `lib/actionError.ts` | The message of a failed page action (was `taskActionError.ts`). |
+| EntityPicker kind `taskOrMilestone` | `components/EntityPicker/` | Tasks and milestones in one list, each option carrying its kind word; values are `predecessorValue`s (`'work_item:<id>'` / `'milestone:<id>'`). |
+| `SummaryFact.emptyText` | `components/SummaryStrip/SummaryStrip.tsx` | The screen-reader text of an empty fact (default `summaryStrip.notSet`), e.g. "None yet". |
+| `purchaseDeliveryOf` | `lib/scheduleDates.ts` | The one definition of a purchase's shown delivery date (actual once Delivered, else target); used by the Purchases list and the purchase strip. `purchaseLateDays` takes a narrow `Pick`. |
+
+#### Purchase page (#2249, EPIC-21)
+
+Purchases › Purchase page (`/project/household-items/:id`, `pages/HouseholdItemDetailPage/`) is the sixth
+adopter of the Detail template. Source of truth: `HouseholdItemDetailPage.tsx`, `usePurchaseSummaryFacts.tsx`,
+`PurchaseOverviewPanel.tsx`, `PurchaseTimingPanel.tsx`, `PurchaseDeliveryCard.tsx`, `PurchaseWaitsForList.tsx`,
+`PurchaseCostPanel.tsx`, `purchaseDates.ts`.
+
+- **One source for the strip.** `useObjectRecord(id, getHouseholdItem)` loads `GET /api/household-items/:id`,
+  which returns `HouseholdItemPageDetail` (API Contract › Household Item response shapes): `expectedCost`
+  from `loadPurchaseMoney` (the Purchases list's helper), Invoiced = `budgetSummary.totalActual` (the
+  list's column), `grants`, `waitsFor`, `categoryEntry` and the company phone. The client derives none of
+  them. Loading shows `Skeleton` under the h1 "Purchase"; 404 "Purchase not found" with Back to
+  Purchases; other errors an alert card with Back and Retry.
+- **Header.** `StatusMenu` chip (`purchaseTransitions`, testId `purchase-status`). Primary: an explicit
+  `kind:'status'` move, Planned → **Mark ordered** (`purchased`), Ordered or Delivery scheduled → **Mark
+  delivered** (`arrived`), each with the date step and Undo (`forwardActionTo` would offer "Mark delivery
+  scheduled"). Mark ordered asks "When was it ordered?" and sends `orderDate` with the status, on every
+  purchase StatusMenu; Undo restores it (`order_date` is a tracked column). Delivered → **Log**
+  (`useLogPrimary`, the header requires exactly one primary). ⋯: Delete (`ConfirmDialog` +
+  `useDeleteImpact('household_item')`; success toast, replace navigation to the Purchases list,
+  `focusPageHeadingWhenReady()`; `409` shows the blocked state).
+- **Strip** (7 facts, in order): Delivery (`purchaseDeliveryOf` wording: Delivered ‹date› · Target ‹date› ·
+  Window ‹start› – ‹end› · the one window date; when late and not Delivered, the shared schedule-signal
+  Badge "Late · n d" and a `tab` fact to Timing) · Where (area link to the interim `routeUrl('areas')`, as
+  the task page) · Company (link to the company page with origin state; `trailing` Call button when the
+  company has a phone) · Expected cost (grant names as a remark) · Invoiced (`emptyText` "None yet" at 0)
+  · Waits for (first unfinished title + "+n") · Documents. An empty Where or Company is a `tab` fact that
+  opens the Overview Details card in edit mode. **No `figureKind`** on the strip: it shows no registered
+  figure (paid, left to spend, still to pay, ready to submit, holds up).
+- **Tabs** `overview` · `timing` · `cost` · `diary` · `history` (`purchase-tabs`; counts: Cost =
+  `budgets.length`, Site diary = `diary.count`). Overview: one Details card (Description, Category,
+  Quantity when > 1, Company, Product link, Area; empty rows omitted; Edit holds Name, Description,
+  Category, Quantity, Company, Product link, Area and saves only changed fields). The Product link is an
+  `<a target="_blank" rel="noopener noreferrer">` only when `new URL(url).protocol` is `http:` or `https:`
+  (otherwise plain text). Timing: the Delivery card (Ordered on, Earliest, Latest, Target read-only,
+  Delivered on; the late row with `purchaseLateExplanation`, a static row, never `role="status"`; Edit
+  validates latest ≥ earliest and delivered ≥ ordered), then the Waits for `RelatedList` (EntityPicker
+  `taskOrMilestone`, Remove with Undo). Cost: `CostLinesSection` fed with `purchase.budgets`, then
+  `GrantLinksList`. Site diary: `useObjectDiary` with the window `orderDate ?? earliestDeliveryDate` to
+  `actualDeliveryDate ?? latestDeliveryDate ?? targetDeliveryDate` (`purchaseDiaryWindow`; null unless
+  both are set and ordered) and `ObjectDiaryPanel` (`purchase-diary`). History: the muted
+  created / last-updated line only, because no history event names a purchase (`HISTORY_OBJECT_TYPES` has
+  no `household_item`).
+- **Waits for is tasks or milestones only.** `household_item_deps.predecessor_type` is `'work_item' |
+  'milestone'` and purchases are terminal nodes of the scheduler; a purchase waiting for another purchase
+  would need a schema and scheduler change (PO ruling on #2249).
+- **The old edit URLs.** `/project/household-items/:id/edit` and the legacy `/household-items/:id/edit` are
+  live one-hop redirects (`stage: 'done'`) to `?edit=overview`. The page reads `edit` once, removes it
+  (and `tab`) in one `navigate({ pathname, search, hash }, { replace: true, state: location.state })` and
+  opens the Details card in edit mode (focus on Name). `HouseholdItemEditPage` is deleted.
+- **Create context.** `{ areaId, companyId }`; Log builds its link with `useCreateEntryLink('diaryEntry')`.
+- **Shortcuts:** `e` (Details edit), `Delete` / `Backspace`, `?`.
+- **Phone bar.** Under `:root[data-shell-bar='shown']` the Timing and Cost panels' last child pads by the
+  bottom bar's height, so the last list's picker listbox clears it (the task `.addRow` precedent).
+- **Retired.** `components/budget/BudgetCostOverview`, `components/budget/SubsidyLinkSection`, the payback
+  client call they used, `HouseholdItemEditPage/` and the purchase page's local `deliveryOf`.
+- **Pattern baseline.** `HouseholdItemDetailPage` measures `{0, 5, 1}` (from `{2, 6, 1}`); the
+  `HouseholdItemEditPage` screen is removed; `WorkItemDetailPage` stays `{0, 6, 1}`; `sharedComponents`
+  100 (from 102).
 
 ### Undo snapshots and delete impact (#2209)
 
@@ -3146,3 +3226,4 @@ in place.
 | 2026-10-28 | Schedule page (phone toggle) — UX deviation D21 | #2247. The UX spec labelled the phone toggle "Agenda \| Gantt". | It reads "Agenda \| Chart": the glossary bans "Gantt" as an English label (it stays a search alias for Schedule). For the ux-designer review. |
 | 2026-10-28 | Frontend Conventions › Detail template (SummaryStrip `trailing`, SectionCard `SectionCardFields`), Create targets (Diary entry `companyId`), Entity picker kinds (`milestone`, `grant`), Retired (DependencySentenceBuilder), RelatedList adoption, Schedule page (`ReschedulePanel` host), new Task page section; Attention service (holds-up bullet); Home › Interim targets (Reschedule); Figure consistency (contract for later stories) | #2248 (P5.4). The page said the task page "will" use `computeHoldsUp`, that the Home Reschedule link targets `#constraints` until story 5.2, that `DependencySentenceBuilder` and the task page's milestone selects awaited P5.4, and that `diaryEntryNew` carries `areaId`, `date` and `start` only. | The task page is built on the Detail template (new Task page section); its strip figures come from `GET /api/work-items/:id` (`WorkItemPageDetail`); the Reschedule link is `?tab=timing#reschedule`; `DependencySentenceBuilder` is deleted; `EntityPicker` gains `milestone` and `grant`; `SummaryStrip` facts gain `trailing`; `SectionCardFields.tsx` (`FieldShell`, `DetailRow`) is shared by the company and task pages; `diaryEntryNew` carries `companyId` (daily-log pre-select). The Where fact links to `routeUrl('areas')` until route `area` is served (P5.7). |
 | 2026-10-28 | Frontend Conventions › Entity picker and related lists (`SearchPicker` bullet: when the results list opens) | #2248 CI (PR #2349, `72c2c10d`). SearchPicker opened its results list on any focus, so a picker that was a dialog's first field covered the dialog footer with its portaled list. The page did not say when the list opens. | The list opens only on user intent: click or tap, typing, ArrowDown, or Tab / Shift+Tab arrival (a per-picker capture `keydown` listener on `window`, cleared by `setTimeout(0)`). Programmatic focus never opens it. Documented in the SearchPicker bullet. |
+| 2026-10-28 | Frontend Conventions › Entity picker kinds (`taskOrMilestone`), Retired; Task page (source files, Cost and Site diary bullets); new Shared object-page building blocks and Purchase page sections | #2249 (P5.5). The Task page section said `BudgetCostOverview` and `SubsidyLinkSection` "stay on the purchase page" and listed `useTaskDiary.ts` / `TaskDiaryPanel.tsx`; story AC7 and the UX spec asked for a purchase to wait for "a task or a purchase" with milestones removed; the UX spec asked for a plain "Late" badge, no primary once Delivered, an "Expected ‹target›" Delivery value, a "Planned: ‹window›" line and a history feed. | Code is the source: `BudgetCostOverview`, `SubsidyLinkSection`, the payback client call and `HouseholdItemEditPage` are deleted; the task page uses the extracted `useObjectRecord`, `useObjectDiary` / `ObjectDiaryPanel`, `GrantLinksList`, `useCardDraft`, `objectPage.module.css` and `lib/actionError.ts`. Waits for = tasks or milestones (PO ruling: `household_item_deps` has no purchase predecessor; EntityPicker `taskOrMilestone`). The Late badge is the shared "Late · n d" schedule-signal badge plus a derived reason (PO ruling, option A); Delivered shows Log as the primary (the header requires one); the Delivery value reads "Target ‹date›"; no Planned line (the Earliest and Latest rows are the plan); History is the created / updated line only (no purchase history events). Both purchase edit URLs are live redirects to `?edit=overview`. |

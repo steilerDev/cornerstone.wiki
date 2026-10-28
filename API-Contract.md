@@ -8191,13 +8191,53 @@ interface HouseholdItemSummary {
   budgetSummary: HouseholdItemBudgetAggregate;
 }
 
-/** Returned in detail responses (GET /api/household-items/:id). */
+/** Returned by POST, PATCH and the dependency routes (GET /api/household-items/:id returns the superset HouseholdItemPageDetail). */
 interface HouseholdItemDetail extends HouseholdItemSummary {
   /** Dependencies on work items and milestones. */
   dependencies: HouseholdItemDepDetail[];
   /** Linked subsidy program summaries. */
   subsidies: SubsidyProgramSummary[];
 }
+
+/** The company of a purchase page, with the phone for the strip's Call button (#2249). */
+interface HouseholdItemPageVendor extends HouseholdItemVendorSummary {
+  phone: string | null;
+}
+
+/** The category entry of a purchase page (name plus translation key, for a translated label). */
+interface HouseholdItemPageCategory {
+  id: string;
+  name: string;
+  translationKey: string | null;
+}
+
+/** First unfinished predecessor (latest end date first, nulls last, then title, then id) and how many more (#2249). */
+interface PurchaseWaitsFor {
+  type: 'work_item' | 'milestone';
+  id: string;
+  title: string;
+  more: number; // unfinished predecessors beyond this one
+}
+
+/** GET /api/household-items/:id only (#2249). */
+interface HouseholdItemPageDetail extends Omit<HouseholdItemDetail, 'vendor'> {
+  vendor: HouseholdItemPageVendor | null;
+  categoryEntry: HouseholdItemPageCategory;
+  budgets: HouseholdItemBudgetLine[]; // as GET /api/household-items/:householdItemId/budgets
+  expectedCost: number | null; // as HouseholdItemListRow.expectedCost; null without cost lines
+  grants: ItemGrantChip[]; // as HouseholdItemListRow.grants (rejected excluded)
+  waitsFor: PurchaseWaitsFor | null; // null when every predecessor is finished, or there are none
+}
+```
+
+`expectedCost` comes from the **same helper** as the Purchases list rows (`loadPurchaseMoney` in
+`householdItemService`, used by `listHouseholdItemRows` and `getHouseholdItemPageDetail`), so the purchase
+page and the Purchases list never disagree. The strip's Invoiced figure is the existing
+`budgetSummary.totalActual` (the list's Invoiced column). Unfinished in `waitsFor` means a work item whose
+status is not `completed`, or a milestone that is not completed. Every other response that returns a
+household item detail (`POST`, `PATCH`, the dependency routes) keeps `HouseholdItemDetail`.
+
+```typescript
 
 /** A single dependency row with predecessor details. */
 interface HouseholdItemDepDetail {
@@ -8424,7 +8464,9 @@ Creates a new household item. The `createdBy` is automatically set to the authen
 
 #### `GET /api/household-items/:id`
 
-Returns the full detail of a household item, including tags, linked work items, and linked subsidies.
+Returns a single household item as `HouseholdItemPageDetail` (#2249): the full `HouseholdItemDetail`
+(dependencies, linked subsidies, budget aggregates) plus the purchase page's `vendor.phone`,
+`categoryEntry`, `budgets`, `expectedCost`, `grants` and `waitsFor` (see the response shapes above).
 
 **Auth required**: Yes
 
@@ -8467,10 +8509,17 @@ Returns the full detail of a household item, including tags, linked work items, 
         "reductionValue": 15,
         "applicationStatus": "approved"
       }
-    ]
+    ],
+    "categoryEntry": { "id": "hic-furniture", "name": "Furniture", "translationKey": "householdItemCategories.furniture" },
+    "budgets": ["...HouseholdItemBudgetLine"],
+    "expectedCost": 3500.0,
+    "grants": [{ "id": "sp-001", "name": "Energy Efficiency Grant", "reductionType": "percentage", "rate": 15 }],
+    "waitsFor": { "type": "work_item", "id": "wi-12", "title": "Kitchen walls plastered", "more": 0 }
   }
 }
 ```
+
+`vendor` carries `phone` here (`null` when the company has none).
 
 **Error responses:**
 
@@ -8534,6 +8583,9 @@ When the call changed `status` or `actualDeliveryDate`, the body also carries a 
 
 - When `status` is changed to "arrived" and `actualDeliveryDate` is not provided in the request and is currently null, the server auto-populates `actualDeliveryDate` with today's date (YYYY-MM-DD).
 - Explicit `actualDeliveryDate` values in the request body are always respected (auto-set does not override).
+- **Mark ordered** (#2249): every purchase StatusMenu sends `{ "status": "purchased", "orderDate": "YYYY-MM-DD" }`
+  in one call (the date step's answer). `orderDate` is not a status column, so it does not by itself issue an
+  Undo token, but it is a tracked column: the Undo of that call restores the previous `orderDate` too.
 
 **Error responses:**
 
@@ -13622,7 +13674,7 @@ so no other write interleaves):
 | Subject type | Table | Tracked columns (restored by Undo) |
 | --- | --- | --- |
 | `work_item` | `work_items` | `status`, `start_date`, `end_date`, `actual_start_date`, `actual_end_date`, `updated_at` |
-| `household_item` | `household_items` | `status`, `actual_delivery_date`, `target_delivery_date`, `is_late`, `updated_at` |
+| `household_item` | `household_items` | `status`, `order_date`, `actual_delivery_date`, `target_delivery_date`, `is_late`, `updated_at` |
 | `milestone` | `milestones` | `is_completed`, `completed_at`, `updated_at` |
 | `invoice` | `invoices` | `status`, `updated_at` |
 | `invoice_deposit` | `invoice_deposits` | `status`, `paid_date`, `claimed_date`, `updated_at` |
@@ -14968,3 +15020,4 @@ in place.
 | 2026-10-28 | `GET /api/household-items` (params `targetDelivery*`, `actualDelivery*`, `expectedCost*`, `grants*`, `afterGrants*`, `group`; sorts `actual_delivery_date`, `delivery`, `expected_cost`, `invoiced`; row `expectedCost`, `afterGrants`, `paid`; `groupCounts`, `scopeTotal`, `totals`; `filterMeta` removed), `GET /api/vendors` (`scopeTotal`), `GET /api/milestones` (`projectedDate`, `holdsUp`, `ensureDailyReschedule`) | #2246 (P5.2). The Purchases, Companies and Milestones lists move onto the ObjectList template: Purchases groups by status above 100 rows (server grouping), shows the engine's Expected cost and Paid and a footer over the whole filtered set; the date ranges and engine-valued ranges were client-only on the old DataTable page; every list heading needs "of m"; the Milestones list needs Projected and Holds up from the one definitions. | Additive except `filterMeta`, which is no longer sent (no client reads it). The list's Expected cost is the money engine's figure, not `totalPlannedAmount` (planned-only; still sent). Footer totals carry no `data-figure` markers (partial sums over purchases); server consistency tests pin them to Money › Overview. |
 | 2026-10-28 | `POST /api/schedule` (request `overrides`, `SchedulePreviewResponse` / `ScheduleImpact`, errors, notes); EPIC-21 contract 3 (implemented), contract table rows 3 and 18; `GET /api/timeline` (`TimelineVendorSummary`, notes); Supporting types (`DEPENDENCY_TYPES`); User Preferences (`PreferenceKey`); contract 18 (`schedule.view`) | #2247 (P5.3). Contract 3 was a planned sketch: `impact` had only `movedItems` (without `isLate`) and `milestones` (without `deltaDays`), no project end and no holds-up shape; errors named only `details.workItemIds` for an unknown item and a start after the end; it did not say which schedule the preview compares against. The timeline vendor had no phone, `DependencyType` was a bare union, and `PreferenceKey` had no Schedule key. | Documented as built (`schedulePreviewService.ts`): `impact` adds `movedItems[].isLate`, `milestones[].deltaDays`, `projectEnd` and `holdsUp` (`computeHoldsUp` union over the overridden tasks); the "after" projection settles the patched graph with the unfloored planned run, as Save + `autoReschedule` would persist, skipping undated tasks with no predecessor, completed tasks and milestone nodes; semantic 400s carry `details: { workItemIds, reason }` (`duplicate` · `unknown_work_item` · `invalid_date` · `start_after_end` · `end_before_start`); a stored cycle's 409 lists work items only. `GET /api/timeline` `assignedVendor` is `TimelineVendorSummary` with `phone`. `DEPENDENCY_TYPES` is the runtime tuple behind `DependencyType`. `schedule.view` is a free-form (unvalidated) preference read leniently by the client. No schema change. |
 | 2026-10-28 | Work Item Response Shapes (new Task page detail), `GET /api/work-items/:id`, `POST /api/work-items` (response note), Holds up callers (contract 1), contract 3 (Holds up, Consumer) | #2248 (P5.4). `GET /api/work-items/:id` was documented as returning `WorkItemDetail` and as "the same shape" as the POST response; the holds-up notes said the task page "must" / "will" call `computeHoldsUp`. | `GET /api/work-items/:id` now returns `WorkItemPageDetail` (`WorkItemDetail` + `expectedCost`, `grants`, `waitsFor`, `holdsUp` and `assignedVendor.phone`), computed by the helper the Tasks list rows use (`buildRowFigures`), asserted against list and timeline in `figures.consistency.test.ts`. Every other work item detail response keeps `WorkItemDetail`. Additive; no schema change. |
+| 2026-10-28 | Household Item response shapes, `GET /api/household-items/:id`, `PATCH /api/household-items/:id` (notes), contract 11 (tracked columns) | #2249 (P5.5). `GET /api/household-items/:id` was documented as returning `HouseholdItemDetail`; Mark ordered had no date; an Undo of a status change kept the order date it had set. | `GET /api/household-items/:id` now returns `HouseholdItemPageDetail` (`HouseholdItemDetail` + `vendor.phone`, `categoryEntry`, `budgets`, `expectedCost`, `grants`, `waitsFor`); `expectedCost` comes from `loadPurchaseMoney`, the helper the Purchases list rows use. Every purchase StatusMenu sends `orderDate` with `status: "purchased"`, and `order_date` joins the `household_item` tracked columns (not the status columns), so Undo restores it. Additive; no schema change. |
