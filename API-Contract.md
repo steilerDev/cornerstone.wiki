@@ -1702,8 +1702,8 @@ interface AreaResponse {
 }
 ```
 
-With `include=counts` each element is an `AreaWithCounts` (`AreaResponse` plus `counts`, see EPIC-21
-contract 10). 🔒
+With `include=counts` each element is an `AreaWithCounts` (`AreaResponse` plus `counts` and, from
+#2251, `expectedCost { own, subtree }`, see EPIC-21 contract 10). 🔒
 
 **Error responses:**
 
@@ -12544,7 +12544,7 @@ interface BackupSchedulerStatusResponse {
 | 7   | `PATCH /api/photos/tags` (bulk area/orientation tags) — implemented (#2226) | new endpoint | 2.7 | yes |
 | 8   | Companies list fields on `GET /api/vendors` (1.7 part specified, #2213) | additive fields | 1.7, 4.12 | yes |
 | 9   | `GET /api/settings/integrations` (admin) — implemented (#2217)    | new endpoint      | 1.10              | yes |
-| 10  | Area counts (1.11 part implemented, #2218) and `GET /api/areas/:id/summary` | additive + new | 1.11, 5.7 | yes |
+| 10  | Area counts (implemented #2218, `expectedCost` #2251), `GET /api/areas/:id/summary` and `GET /api/areas/:id/cost-lines` — implemented (#2251) | additive + new | 1.11, 5.7 | yes |
 | 11  | Status Undo by snapshot (`undo` token, `POST /api/undo/:token`) — implemented (#2209); area delete Undo implemented (#2218); photo delete Undo implemented (#2221); photo tag Undo implemented (#2226); document link delete Undo implemented (#2233) | additive + new | 1.3, 1.11 | yes |
 | 12  | `GET /api/diary-entries/related` (derived Site diary)            | new endpoint      | 4.12, 5.4, 5.5    | yes |
 | 13  | `GET /api/vendors/:id/relations`                                 | new endpoint      | 4.12              | yes |
@@ -13297,12 +13297,12 @@ folded columns, with an ADR) only if that budget is missed.
 **Client-side, not in this response:**
 
 - Items carry the group type and id only; the client builds URLs with the route map's `routeUrl()`
-  (ADR-038), never from strings in the response (`client/src/navigation/searchResultTarget.ts`). Two
-  targets are **interim stopgaps** while their routes are `planned`: an `area` result opens the Areas
-  index (`routeUrl('areas')`, from #2218; before it Settings › Manage `?tab=areas`) until route `area`
-  (P5.7) is built, and a `paperless_document` result opens the document in
+  (ADR-038), never from strings in the response (`client/src/navigation/searchResultTarget.ts`). An `area`
+  result opens the Area page (`routeUrl('area', { id })`, since #2251; before it the Areas index and,
+  earlier, Settings › Manage `?tab=areas`). One target is still an **interim stopgap** while its route is
+  `planned`: a `paperless_document` result opens the document in
   Paperless itself (`<Paperless browser URL>/documents/<id>/details`) until route `documents` is built.
-  The story that builds each route replaces its target.
+  The story that builds the route replaces its target.
 - **Glossary aliases and destinations** ("Gantt" → Schedule, former names, German names) are matched
   client-side from NavConfig and the glossary (`findSearchDestinations`); the server knows no UI labels.
 
@@ -13584,7 +13584,7 @@ never probed (a probe would cost money or need a user's sign-in).
 
 ---
 
-### 10. Area counts and area summary — Implemented: list counts (#2218); summary Planned (5.7) 🔒
+### 10. Area counts, area summary and area cost lines — Implemented (#2218, #2251) 🔒
 
 **`GET /api/areas?include=counts`** (story 1.11, #2218). Each area gains its **direct** counts: items
 booked on the area itself, never on a descendant. The client adds up a subtree (roll-up rule 1 below), so
@@ -13600,15 +13600,29 @@ export interface AreaCounts {
   householdItems: { total: number; open: number }; // area_id = this area; open: status <> 'arrived'
   photos: { total: number; latestDate: string | null }; // Photos page scope, see below
 }
-export interface AreaWithCounts extends AreaResponse { counts: AreaCounts }
+/** Expected cost (expected scenario, gross, major units), from the money service (#2251). */
+export interface AreaExpectedCost {
+  own: number;     // items booked on the area itself (the Areas index quiet row)
+  subtree: number; // the area and all descendants (= Money › Overview "by area")
+}
+export interface AreaWithCounts extends AreaResponse {
+  counts: AreaCounts;
+  expectedCost: AreaExpectedCost; // #2251; always sent with include=counts
+}
 export interface AreaListWithCountsResponse { areas: AreaWithCounts[] }
 ```
 
 ```json
 { "areas": [ { "id": "area-ground", "name": "Ground Floor", "parentId": null, "...": "AreaResponse",
   "counts": { "workItems": { "total": 7, "open": 3 }, "householdItems": { "total": 5, "open": 2 },
-              "photos": { "total": 12, "latestDate": "2026-10-03" } } } ] }
+              "photos": { "total": 12, "latestDate": "2026-10-03" } },
+  "expectedCost": { "own": 4200, "subtree": 120000 } } ] }
 ```
+
+- **`expectedCost`** (#2251) is the only part that is **not** direct: `subtree` is already a roll-up (the
+  area and all descendants) and `own` is the direct share. Both come from the money service (see "Money
+  source" below); an area with no lines has `{ "own": 0, "subtree": 0 }`. The client reads `subtree` as
+  given and never adds it up a tree (that would double-count).
 
 - Every area carries `counts`; an area with nothing booked has zeros and `latestDate: null`.
 - **Photos** use the Photos page scope (`DIARY_PHOTO_SCOPE`: photos of **saved** diary entries,
@@ -13625,27 +13639,157 @@ export interface AreaListWithCountsResponse { areas: AreaWithCounts[] }
 - Three grouped, parameterised queries (work items, household items, photos joined to `diary_entries`),
   merged in `server/src/services/areaCountsService.ts`.
 
-**`GET /api/areas/:id/summary`** (story 5.7):
+**`GET /api/areas/:id/summary`** (story 5.7, implemented #2251). Read-only aggregates behind the Area
+page, computed in `server/src/services/areaPageService.ts`. **Subtree** = `getDescendantIds` (the helper
+every `areaId` list filter uses: Tasks, Purchases, Diary), so every page count equals the filtered list it
+links to. Each task or purchase has exactly one `area_id`, so counting subtree rows counts each item once;
+companies are deduped by vendor id.
+
+Shared types (`shared/src/types/area.ts`, exported from `@cornerstone/shared`). They are named `AreaPage*`
+because `AreaSummary` already exists (the area-plus-ancestors object on task and purchase payloads):
+
+```typescript
+export const AREA_NOW_AND_NEXT_LIMIT = 5;
+
+export interface AreaPageArea {
+  id: string; name: string; description: string | null; color: string | null; parentId: string | null;
+  ancestors: AreaAncestor[]; // root first; not the area itself; [] for a top-level area
+}
+/** A direct child, Areas index order (sort_order, name); figures are roll-ups of the child's subtree. */
+export interface AreaPageChild {
+  id: string; name: string; color: string | null;
+  photoCount: number;    // photos of saved diary entries tagged in the child or below
+  openTaskCount: number; // tasks with status <> 'completed' in the child or below
+}
+/** All counts cover the area and its descendants (roll-up rule 1). */
+export interface AreaPageCounts {
+  workItems: { total: number; open: number; late: number };
+  householdItems: { total: number; open: number };
+  photos: { total: number; latestDate: string | null };
+  companies: number; // distinct assigned companies of subtree tasks and companies of subtree purchases
+}
+interface AreaNowItemBase {
+  id: string; title: string;
+  isLate: boolean;         // Home rule: schedule projection for tasks, isPurchaseLate for purchases
+  lateDays: number | null; // >= 1 when isLate, else null
+  companyName: string | null;
+}
+export interface AreaNowWorkItem extends AreaNowItemBase {
+  type: 'work_item'; status: WorkItemStatus;
+  startDate: string | null; endDate: string | null; // shown dates (actual ?? forecast)
+}
+export interface AreaNowHouseholdItem extends AreaNowItemBase {
+  type: 'household_item'; status: HouseholdItemStatus;
+  deliveryDate: string | null; // latest ?? earliest ?? target delivery date
+}
+export type AreaNowItem = AreaNowWorkItem | AreaNowHouseholdItem;
+/** An ancestor with tasks or purchases booked directly on it: context only, never added. */
+export interface AreaAncestorContext {
+  areaId: string; name: string;
+  depth: number; // 0 = top level
+  workItemCount: number; householdItemCount: number; // direct, any status
+}
+export interface AreaPageCompany {
+  id: string; name: string; trade: TradeSummary | null;
+  phone: string | null; // company phone, else its first contact's phone (Companies list rule); null = no Call
+  workItemCount: number; householdItemCount: number; // subtree, any status
+}
+export interface AreaPageMoney {
+  expectedCost: number; // subtree, expected scenario, gross; 0 when none
+  paid: number;         // subtree attributed Paid; 0 when none
+}
+export interface AreaPageSummary {
+  area: AreaPageArea;
+  children: AreaPageChild[];
+  counts: AreaPageCounts;
+  nowAndNext: AreaNowItem[];              // open items only, at most AREA_NOW_AND_NEXT_LIMIT
+  ancestorContext: AreaAncestorContext[]; // root first; only ancestors with direct items
+  companies: AreaPageCompany[];
+  money: AreaPageMoney;
+}
+```
 
 ```json
 {
-  "area": { "id": "ar-2", "name": "Ground floor", "ancestors": [{ "id": "ar-1", "name": "Building" }] },
-  "counts": { "workItems": { "total": 19, "open": 11, "late": 4 }, "photos": { "total": 410, "latestDate": "2026-09-29" }, "vendors": 5 },
-  "nowAndNext": [{ "type": "work_item", "id": "wi-1", "label": "Task A", "status": "in_progress", "isLate": true, "isHeldUp": false, "holdsUpCount": 12 }],
-  "latestFromSite": [{ "diaryEntryId": "de-1", "entryDate": "2026-09-29", "title": "Drywall", "photoCountHere": 6 }],
-  "vendorsHere": [{ "id": "v-1", "name": "Company A", "phone": "<company phone>", "firstContactPhone": null, "workItemCount": 4 }],
-  "children": [{ "id": "ar-5", "name": "Kitchen", "photoCount": 60 }],
-  "ancestorContext": { "workItems": 0, "householdItems": 0 },
-  "cost": { "expectedCost": 120000, "paid": 29000, "expectedGrants": 13000 }
+  "area": { "id": "ar-2", "name": "Ground floor", "description": null, "color": "#3b82f6", "parentId": "ar-1",
+            "ancestors": [{ "id": "ar-1", "name": "Building" }] },
+  "children": [{ "id": "ar-5", "name": "Kitchen", "color": null, "photoCount": 60, "openTaskCount": 3 }],
+  "counts": { "workItems": { "total": 19, "open": 11, "late": 4 }, "householdItems": { "total": 6, "open": 2 },
+              "photos": { "total": 410, "latestDate": "2026-09-29" }, "companies": 5 },
+  "nowAndNext": [
+    { "type": "work_item", "id": "wi-1", "title": "Screed", "status": "in_progress", "isLate": true, "lateDays": 3,
+      "companyName": "Company A", "startDate": "2026-09-20", "endDate": "2026-10-02" },
+    { "type": "household_item", "id": "hi-1", "title": "Kitchen units", "status": "scheduled", "isLate": false,
+      "lateDays": null, "companyName": null, "deliveryDate": "2026-10-15" }
+  ],
+  "ancestorContext": [{ "areaId": "ar-1", "name": "Building", "depth": 0, "workItemCount": 2, "householdItemCount": 0 }],
+  "companies": [{ "id": "v-1", "name": "Company A",
+                  "trade": { "id": "tr-1", "name": "Plumbing", "color": null, "translationKey": null },
+                  "phone": "<company phone>", "workItemCount": 4, "householdItemCount": 0 }],
+  "money": { "expectedCost": 120000, "paid": 29000 }
 }
 ```
 
 Roll-up rules (stated once, used everywhere): (1) an area counts its own items and all descendants';
 (2) items booked on an **ancestor** are returned as `ancestorContext` and never added; (3) diary entries
-and photos attach to areas through photo tags, so an entry can appear on several areas. `cost` comes
-from the money service (ADR-039). Lists are capped (`nowAndNext` 10, `latestFromSite` 3, `vendorsHere` 10);
-each links to its filtered home list.
-**Errors:** `404 NOT_FOUND`.
+and photos attach to areas through photo tags, so an entry can appear on several areas.
+
+- **Open**: task `status <> 'completed'`, purchase `status <> 'arrived'` (the `AreaCounts` rule).
+  `counts.workItems.late` counts open tasks whose projection says `isLate`.
+- **Late** follows the Home rule: tasks use one `projectSchedule(loadScheduleGraph(db), today)` per request
+  and `workItemProjectionOf`; purchases use `isPurchaseLate` and `purchaseLateDays`. "Today" is one UTC
+  date per request.
+- **`nowAndNext` order**: (1) rank: late = 0, task `in_progress` or purchase `purchased`/`scheduled` = 1,
+  everything else = 2; (2) date: tasks `startDate ?? endDate`, purchases `deliveryDate`, nulls last;
+  (3) title, accent- and case-insensitive (`Intl.Collator`, `sensitivity: 'base'`); (4) id. Then capped at
+  `AREA_NOW_AND_NEXT_LIMIT` (5).
+- **`companies` order**: name, accent- and case-insensitive, then id. Not capped. The counts span all
+  subtree items, any status.
+- **`ancestorContext`** counts are the ancestor's **direct** tasks and purchases, any status.
+- **Photos** use the Photos page scope (`DIARY_PHOTO_SCOPE`), as `include=counts` does.
+- **Latest from the site** is not part of this response: the page calls the existing diary list with
+  `areaId` (subtree filter).
+- **`money`**: see "Money source" below.
+
+**`GET /api/areas/:id/cost-lines`** (#2251). The cost lines of every task and purchase in the area's
+subtree, for the Area page Cost section (`CostLineTable`).
+
+```typescript
+/** A cost line of a task or purchase in the area's subtree. */
+export interface AreaCostLine extends BaseBudgetLine {
+  itemType: 'work_item' | 'household_item';
+  itemId: string;
+  itemTitle: string;
+  itemArea: AreaSummary; // the item's area with ancestors (never null: the item is in the subtree)
+}
+export interface AreaCostLinesResponse { lines: AreaCostLine[] }
+```
+
+Order: all tasks first (by title, case-insensitive, then id), then all purchases (by name, same rule).
+Within one item its lines are in `createdAt` order. Each line carries the fields of the per-item budget
+line lists (`BaseBudgetLine` with resolved relations); `workItemId` / `householdItemId` may also be present
+and are redundant with `itemId`. Not paginated (one area's lines).
+
+**Money source** (summary `money` and `include=counts` `expectedCost`). Money comes **only** from the money
+service (ADR-039), through `moneyService.getAreaMoneyFigures(db, vatRate)`; no route and no other service
+computes a figure. It reads the unfiltered `getBudgetBreakdown(...).byArea` once, which is already a subtree
+roll-up:
+
+- subtree Expected cost = `byArea[area].figures.expectedCost.expected` and subtree Paid =
+  `byArea[area].figures.paid`, the same figures as Money › Overview "by area";
+- own Expected cost = subtree − Σ direct children's subtree, computed **in cents** (`toCents`, `toMajor`),
+  so the index's quiet row never shows a float residue;
+- an area absent from `byArea` has zeros. The `byArea` contract itself is unchanged.
+
+There is **no money gate**: route gates are only `none | paperless | paperless+ai`, and the figures are
+shown to every member, as on the Task and Purchase strips (product-owner ruling on story 5.7 AC9).
+
+**Errors** (both endpoints):
+
+| HTTP Status | Error Code     | When                   |
+| ----------- | -------------- | ---------------------- |
+| 401         | `UNAUTHORIZED` | No valid session       |
+| 404         | `NOT_FOUND`    | No area with this `id` |
 
 ---
 
@@ -15059,3 +15203,4 @@ in place.
 | 2026-10-28 | Work Item Response Shapes (new Task page detail), `GET /api/work-items/:id`, `POST /api/work-items` (response note), Holds up callers (contract 1), contract 3 (Holds up, Consumer) | #2248 (P5.4). `GET /api/work-items/:id` was documented as returning `WorkItemDetail` and as "the same shape" as the POST response; the holds-up notes said the task page "must" / "will" call `computeHoldsUp`. | `GET /api/work-items/:id` now returns `WorkItemPageDetail` (`WorkItemDetail` + `expectedCost`, `grants`, `waitsFor`, `holdsUp` and `assignedVendor.phone`), computed by the helper the Tasks list rows use (`buildRowFigures`), asserted against list and timeline in `figures.consistency.test.ts`. Every other work item detail response keeps `WorkItemDetail`. Additive; no schema change. |
 | 2026-10-28 | Household Item response shapes, `GET /api/household-items/:id`, `PATCH /api/household-items/:id` (notes), contract 11 (tracked columns) | #2249 (P5.5). `GET /api/household-items/:id` was documented as returning `HouseholdItemDetail`; Mark ordered had no date; an Undo of a status change kept the order date it had set. | `GET /api/household-items/:id` now returns `HouseholdItemPageDetail` (`HouseholdItemDetail` + `vendor.phone`, `categoryEntry`, `budgets`, `expectedCost`, `grants`, `waitsFor`); `expectedCost` comes from `loadPurchaseMoney`, the helper the Purchases list rows use. Every purchase StatusMenu sends `orderDate` with `status: "purchased"`, and `order_date` joins the `household_item` tracked columns (not the status columns), so Undo restores it. Additive; no schema change. |
 | 2026-11-13 | `GET /api/milestones/:id` (response example, field table) | #2250 (P5.6). The example omitted `dependentWorkItems`, which the code already returned as `{ id, title }`; the Milestone page needs status and dates for its "Waiting for this milestone" rows, the dependent purchases, and the projected date without extra requests or client-side projection. | Code and contract extended: `dependentWorkItems` is now `WorkItemSummary[]`, `dependentHouseholdItems` and `projectedDate` added. `POST /api/milestones/:id/dependents` still returns `WorkItemDependentSummary`. No schema or error-code change. |
+| 2026-11-13 | EPIC-21 contract 10 (`GET /api/areas/:id/summary` rewritten, `GET /api/areas/:id/cost-lines` new, `include=counts` `expectedCost`, money source), contract table row 10, `GET /api/areas` (`include=counts` note), `GET /api/search` (client-side targets) | #2251 (P5.7). The planned summary shape predated the UX and product-owner rulings: `nowAndNext` held tasks only (cap 10, `label`, `isHeldUp`/`holdsUpCount`); `latestFromSite` and a capped `vendorsHere` (separate `firstContactPhone`) were in the response; `ancestorContext` was one aggregate object; `cost` had `expectedGrants`; there was no per-area cost-line list and the Areas index carried no money. | Contract change (decision, not drift): path kept, shape replaced by `AreaPageSummary`. `nowAndNext` mixes open tasks and purchases (cap 5, documented order, `lateDays`, shown dates); `ancestorContext` lists each ancestor with direct items; `companies` is uncapped with trade, resolved `phone` and task/purchase counts; `money { expectedCost, paid }` has no grants and no gate (PO ruling on AC9); Latest from the site uses the existing diary list. New `GET /api/areas/:id/cost-lines`. `include=counts` gains `expectedCost { own, subtree }` from `moneyService.getAreaMoneyFigures` (breakdown `byArea`; own = subtree − Σ direct children, in cents). Types are `AreaPage*` (`AreaSummary` is taken). `GET /api/search` client note: the `area` result target is the Area page, no longer an interim stopgap. Mirrored on the Architecture page's Deviation Log. |

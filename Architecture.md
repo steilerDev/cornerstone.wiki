@@ -398,10 +398,10 @@ The construction diary is a project-level documentation tool that combines manua
   `diaryType` / `diaryOutcome` / `diarySeverity` maps of `useStatusBadgeVariants()`. The former
   `DiaryEntryCard`, `DiaryDateGroup`, `DiaryFilterBar`, `DiaryMetadataSummary`, `DiaryEntryTypeBadge`,
   `DiaryOutcomeBadge` and `DiarySeverityBadge` are retired.
-  The entry page's Areas chips link to the Areas index (`routeUrl('areas')`) as an interim, because
-  route `area` (`/areas/:id`) is still planned (P5.7); the story that serves it switches them to
-  `routeUrl('area', { id })` (Route Map › `/areas/:id`). The shared `AreaLink` (#2226) is the other
-  interim consumer and the one place that story changes for the Photos page and both photo viewers.
+  The entry page's Areas chips link to the Area page (`routeUrl('area', { id })`, Route Map ›
+  `/areas/:id`), served by #2251 (P5.7). The same story switched every former interim consumer of the
+  Areas index to it: `AreaLink` (Photos page area rows and both photo viewers), command-search area
+  results, these diary entry chips, and the Task and Purchase strip Where facts.
 - **Photos (spots, #2226)**: the Photos page (`/photos`) is the spot matrix (table from 768px, chips and
   cards below). Photos without an area are a normal **'No area' group**, shown last: a band "No area", a
   row header "‹n› photos" and a quiet "Select photos" button; there is no Unsorted mode, banner, warning
@@ -433,9 +433,9 @@ The construction diary is a project-level documentation tool that combines manua
     out of the pages' import closures and the pattern baseline does not rise. The entry page's
     `PhotoViewer` keeps its inline `PhotoAnnotator`.
   - **`AreaLink`** (`components/AreaLink/`): the one link to an area (name or path), a `NavAnchor` that
-    passes `useOriginState()`. Until route `area` is served (P5.7) it targets the Areas index
-    (`routeUrl('areas')`, marker comment naming P5.7), and its accessible name is the visible name plus a
-    visually hidden ", open in Areas". Used by the Photos page area rows and both viewers' details.
+    passes `useOriginState()`. It targets the Area page (`routeUrl('area', { id })`), served by #2251
+    (P5.7); before that it pointed at the Areas index. Used by the Photos page area rows, both viewers'
+    details and the Task and Purchase strip Where facts.
 - **`FeedRow` `actions` slot** (#2224): an optional `actions?: ReactNode` rendered after the link row,
   used for "Revert submission" (contract 14, #2243). Omitted, it renders nothing (no empty wrapper).
   One hook, `components/FeedRow/useRevertSubmission.tsx`, returns `renderRowActions(entry)` (the button
@@ -2346,8 +2346,8 @@ Detail template. Source of truth: `WorkItemDetailPage.tsx`, `useTaskRecord.ts`, 
   (`useLogPrimary`) once done. ⋯: Delete (`ConfirmDialog` + `useDeleteImpact('work_item')`; on success a
   replace navigation to the Tasks list and `focusPageHeadingWhenReady()`, no toast).
 - **Strip** (≤ 7 facts, in order): When (shown dates via `barDates`, plus the schedule-signal Badge, so
-  the Late chip lives here) · Where (area link; interim target `routeUrl('areas')` until route `area` is
-  served in P5.7, as `AreaLink`; without an area a `tab` fact that opens the Who and where card) · Who
+  the Late chip lives here) · Where (area link to the Area page, `routeUrl('area', { id })`, as `AreaLink`,
+  #2251; without an area a `tab` fact that opens the Who and where card) · Who
   (`tab` fact to the same card; a company with a phone gets the Call button as `trailing`) · Expected
   cost (grant names as a remark) · Waits for (first title + "+n more", as the Tasks list cell) · Holds up
   ("n tasks", `figureKind: 'holds-up'` when not null) · Documents (when `useDocumentsPanel().fact`).
@@ -2430,8 +2430,8 @@ adopter of the Detail template. Source of truth: `HouseholdItemDetailPage.tsx`, 
   `focusPageHeadingWhenReady()`; `409` shows the blocked state).
 - **Strip** (7 facts, in order): Delivery (`purchaseDeliveryOf` wording: Delivered ‹date› · Target ‹date› ·
   Window ‹start› – ‹end› · the one window date; when late and not Delivered, the shared schedule-signal
-  Badge "Late · n d" and a `tab` fact to Timing) · Where (area link to the interim `routeUrl('areas')`, as
-  the task page) · Company (link to the company page with origin state; `trailing` Call button when the
+  Badge "Late · n d" and a `tab` fact to Timing) · Where (area link to the Area page, as
+  the task page, #2251) · Company (link to the company page with origin state; `trailing` Call button when the
   company has a phone) · Expected cost (grant names as a remark) · Invoiced (`emptyText` "None yet" at 0)
   · Waits for (first unfinished title + "+n") · Documents. An empty Where or Company is a `tab` fact that
   opens the Overview Details card in edit mode. **No `figureKind`** on the strip: it shows no registered
@@ -3227,3 +3227,4 @@ in place.
 | 2026-10-28 | Frontend Conventions › Detail template (SummaryStrip `trailing`, SectionCard `SectionCardFields`), Create targets (Diary entry `companyId`), Entity picker kinds (`milestone`, `grant`), Retired (DependencySentenceBuilder), RelatedList adoption, Schedule page (`ReschedulePanel` host), new Task page section; Attention service (holds-up bullet); Home › Interim targets (Reschedule); Figure consistency (contract for later stories) | #2248 (P5.4). The page said the task page "will" use `computeHoldsUp`, that the Home Reschedule link targets `#constraints` until story 5.2, that `DependencySentenceBuilder` and the task page's milestone selects awaited P5.4, and that `diaryEntryNew` carries `areaId`, `date` and `start` only. | The task page is built on the Detail template (new Task page section); its strip figures come from `GET /api/work-items/:id` (`WorkItemPageDetail`); the Reschedule link is `?tab=timing#reschedule`; `DependencySentenceBuilder` is deleted; `EntityPicker` gains `milestone` and `grant`; `SummaryStrip` facts gain `trailing`; `SectionCardFields.tsx` (`FieldShell`, `DetailRow`) is shared by the company and task pages; `diaryEntryNew` carries `companyId` (daily-log pre-select). The Where fact links to `routeUrl('areas')` until route `area` is served (P5.7). |
 | 2026-10-28 | Frontend Conventions › Entity picker and related lists (`SearchPicker` bullet: when the results list opens) | #2248 CI (PR #2349, `72c2c10d`). SearchPicker opened its results list on any focus, so a picker that was a dialog's first field covered the dialog footer with its portaled list. The page did not say when the list opens. | The list opens only on user intent: click or tap, typing, ArrowDown, or Tab / Shift+Tab arrival (a per-picker capture `keydown` listener on `window`, cleared by `setTimeout(0)`). Programmatic focus never opens it. Documented in the SearchPicker bullet. |
 | 2026-10-28 | Frontend Conventions › Entity picker kinds (`taskOrMilestone`), Retired; Task page (source files, Cost and Site diary bullets); new Shared object-page building blocks and Purchase page sections | #2249 (P5.5). The Task page section said `BudgetCostOverview` and `SubsidyLinkSection` "stay on the purchase page" and listed `useTaskDiary.ts` / `TaskDiaryPanel.tsx`; story AC7 and the UX spec asked for a purchase to wait for "a task or a purchase" with milestones removed; the UX spec asked for a plain "Late" badge, no primary once Delivered, an "Expected ‹target›" Delivery value, a "Planned: ‹window›" line and a history feed. | Code is the source: `BudgetCostOverview`, `SubsidyLinkSection`, the payback client call and `HouseholdItemEditPage` are deleted; the task page uses the extracted `useObjectRecord`, `useObjectDiary` / `ObjectDiaryPanel`, `GrantLinksList`, `useCardDraft`, `objectPage.module.css` and `lib/actionError.ts`. Waits for = tasks or milestones (PO ruling: `household_item_deps` has no purchase predecessor; EntityPicker `taskOrMilestone`). The Late badge is the shared "Late · n d" schedule-signal badge plus a derived reason (PO ruling, option A); Delivered shows Log as the primary (the header requires one); the Delivery value reads "Target ‹date›"; no Planned line (the Earliest and Latest rows are the plan); History is the created / updated line only (no purchase history events). Both purchase edit URLs are live redirects to `?edit=overview`. |
+| 2026-11-13 | Construction Diary (Site diary list bullet), Shared object-page building blocks (`AreaLink`), Task page and Purchase page (strip Where) | #2251 (P5.7). The bullets said route `area` is planned and that the area links (diary entry chips, `AreaLink`, the Task and Purchase strip Where facts) target the Areas index until "the story that serves it" switches them. | #2251 serves `/areas/:id` (`stage: 'done'`) and switches every interim consumer (AreaLink, command-search area results, diary entry chips, Task and Purchase strip Where) to `routeUrl('area', { id })`. Text updated to the served state. The Area page's contract (summary, cost lines, `include=counts` `expectedCost`) is in API Contract › EPIC-21 contract 10, whose Deviation Log row of the same date records the shape change. |
