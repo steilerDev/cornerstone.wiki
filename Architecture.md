@@ -2397,10 +2397,10 @@ PascalCase directory, a `styles/` module or a `lib/` file).
 | Block | Where | What it owns |
 | --- | --- | --- |
 | `useObjectRecord<T>(id, fetch)` | `hooks/useObjectRecord.ts` | Load-by-id state for a detail page: `record`, `notFound`, `failure: FetchFailure` (no `t`), `refresh`, Retry clears the failure. `useTaskRecord` wraps it with `getWorkItem`. |
-| `useObjectDiary(input, revision)` | `hooks/useObjectDiary.ts` | The object's site diary: input `{ subjectKey, vendorId, areaId, window }`; scope `'company' \| 'subject' \| 'none'`; the second, photo-tagged area block; tab `count`. |
+| `useObjectDiary(input, revision)` | `hooks/useObjectDiary.ts` | The object's site diary: input `{ subjectKey, vendorId, areaId, dates }` (`dates` = `{ dateFrom, dateTo }` or null); scope `'company' \| 'subject' \| 'none'`; the second, photo-tagged area block; tab `count`. |
 | `ObjectDiaryPanel` | `components/FeedRow/ObjectDiaryPanel.tsx` | The Site diary tab body; parameterized by `testIdPrefix` and labels (`task-diary`, `purchase-diary`). |
 | `GrantLinksList` | `components/RelatedList/GrantLinksList.tsx` | Grants covering an object: `load` / `link` / `unlink` callbacks, Remove with Undo, labels, origin state. |
-| `useCardDraft` | `components/SectionCard/useCardDraft.ts` | A `SectionCard`'s edit draft, field errors and save (only changed fields), generic over the field keys. |
+| `useCardDraft` | `components/SectionCard/useCardDraft.ts` | A `SectionCard`'s edit draft, field errors and save (only changed fields), generic over the field keys. Consumers: Task page, Purchase page, Company page (`pages/VendorDetailPage/CompanyDetailCards.tsx`). |
 | `objectPage.module.css` | `styles/objectPage.module.css` | `panel`, `errorCard`, `errorActions`, `compactButton`, `remark`, `details`, `muted`, `fields`, `historyLine`, `userTextBlock`. Page modules `composes:` from it and keep their class names. |
 | `actionError(err, tErrors, fallback)` | `lib/actionError.ts` | The message of a failed page action (was `taskActionError.ts`). |
 | EntityPicker kind `taskOrMilestone` | `components/EntityPicker/` | Tasks and milestones in one list, each option carrying its kind word; values are `predecessorValue`s (`'work_item:<id>'` / `'milestone:<id>'`). |
