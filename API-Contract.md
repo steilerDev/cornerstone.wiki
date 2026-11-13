@@ -6405,6 +6405,35 @@ Returns a single milestone with its linked work items (full summary).
       "updatedAt": "2026-02-15T10:00:00.000Z"
     }
   ],
+  "dependentWorkItems": [
+    {
+      "id": "b2c3d4e5-f6a7-8901-bcde-f12345678901",
+      "title": "Frame Walls",
+      "status": "not_started",
+      "startDate": "2026-04-16",
+      "endDate": "2026-04-30",
+      "actualStartDate": null,
+      "actualEndDate": null,
+      "durationDays": 14,
+      "assignedUser": null,
+      "assignedVendor": null,
+      "area": null,
+      "createdAt": "2026-02-15T10:00:00.000Z",
+      "updatedAt": "2026-02-15T10:00:00.000Z"
+    }
+  ],
+  "dependentHouseholdItems": [
+    {
+      "id": "c3d4e5f6-a7b8-9012-cdef-123456789012",
+      "name": "Kitchen cabinets",
+      "category": "furniture",
+      "status": "planned",
+      "targetDeliveryDate": "2026-05-01",
+      "earliestDeliveryDate": null,
+      "latestDeliveryDate": null
+    }
+  ],
+  "projectedDate": "2026-04-18",
   "createdBy": {
     "id": "550e8400-e29b-41d4-a716-446655440000",
     "displayName": "Admin User",
@@ -6421,6 +6450,14 @@ Returns a single milestone with its linked work items (full summary).
 | ----------- | -------------- | --------------------------- |
 | 401         | `UNAUTHORIZED` | No valid session            |
 | 404         | `NOT_FOUND`    | Milestone ID does not exist |
+
+**Fields added by #2250:**
+
+| Field                     | Type                                   | Description                                                                                                                              |
+| ------------------------- | -------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
+| `dependentWorkItems`      | `WorkItemSummary[]`                    | Work items that have this milestone as a required predecessor (full summary; the POST `/dependents` response still returns `{ id, title }`) |
+| `dependentHouseholdItems` | `WorkItemLinkedHouseholdItemSummary[]` | Household items (purchases) that depend on this milestone (same rows as `GET /api/milestones/:id/dependent-household-items`)              |
+| `projectedDate`           | `string \| null`                       | Server-projected date (`YYYY-MM-DD`); the same value the Milestones list row carries. Computed from one schedule projection per request   |
 
 ---
 
@@ -15021,3 +15058,4 @@ in place.
 | 2026-10-28 | `POST /api/schedule` (request `overrides`, `SchedulePreviewResponse` / `ScheduleImpact`, errors, notes); EPIC-21 contract 3 (implemented), contract table rows 3 and 18; `GET /api/timeline` (`TimelineVendorSummary`, notes); Supporting types (`DEPENDENCY_TYPES`); User Preferences (`PreferenceKey`); contract 18 (`schedule.view`) | #2247 (P5.3). Contract 3 was a planned sketch: `impact` had only `movedItems` (without `isLate`) and `milestones` (without `deltaDays`), no project end and no holds-up shape; errors named only `details.workItemIds` for an unknown item and a start after the end; it did not say which schedule the preview compares against. The timeline vendor had no phone, `DependencyType` was a bare union, and `PreferenceKey` had no Schedule key. | Documented as built (`schedulePreviewService.ts`): `impact` adds `movedItems[].isLate`, `milestones[].deltaDays`, `projectEnd` and `holdsUp` (`computeHoldsUp` union over the overridden tasks); the "after" projection settles the patched graph with the unfloored planned run, as Save + `autoReschedule` would persist, skipping undated tasks with no predecessor, completed tasks and milestone nodes; semantic 400s carry `details: { workItemIds, reason }` (`duplicate` · `unknown_work_item` · `invalid_date` · `start_after_end` · `end_before_start`); a stored cycle's 409 lists work items only. `GET /api/timeline` `assignedVendor` is `TimelineVendorSummary` with `phone`. `DEPENDENCY_TYPES` is the runtime tuple behind `DependencyType`. `schedule.view` is a free-form (unvalidated) preference read leniently by the client. No schema change. |
 | 2026-10-28 | Work Item Response Shapes (new Task page detail), `GET /api/work-items/:id`, `POST /api/work-items` (response note), Holds up callers (contract 1), contract 3 (Holds up, Consumer) | #2248 (P5.4). `GET /api/work-items/:id` was documented as returning `WorkItemDetail` and as "the same shape" as the POST response; the holds-up notes said the task page "must" / "will" call `computeHoldsUp`. | `GET /api/work-items/:id` now returns `WorkItemPageDetail` (`WorkItemDetail` + `expectedCost`, `grants`, `waitsFor`, `holdsUp` and `assignedVendor.phone`), computed by the helper the Tasks list rows use (`buildRowFigures`), asserted against list and timeline in `figures.consistency.test.ts`. Every other work item detail response keeps `WorkItemDetail`. Additive; no schema change. |
 | 2026-10-28 | Household Item response shapes, `GET /api/household-items/:id`, `PATCH /api/household-items/:id` (notes), contract 11 (tracked columns) | #2249 (P5.5). `GET /api/household-items/:id` was documented as returning `HouseholdItemDetail`; Mark ordered had no date; an Undo of a status change kept the order date it had set. | `GET /api/household-items/:id` now returns `HouseholdItemPageDetail` (`HouseholdItemDetail` + `vendor.phone`, `categoryEntry`, `budgets`, `expectedCost`, `grants`, `waitsFor`); `expectedCost` comes from `loadPurchaseMoney`, the helper the Purchases list rows use. Every purchase StatusMenu sends `orderDate` with `status: "purchased"`, and `order_date` joins the `household_item` tracked columns (not the status columns), so Undo restores it. Additive; no schema change. |
+| 2026-11-13 | `GET /api/milestones/:id` (response example, field table) | #2250 (P5.6). The example omitted `dependentWorkItems`, which the code already returned as `{ id, title }`; the Milestone page needs status and dates for its "Waiting for this milestone" rows, the dependent purchases, and the projected date without extra requests or client-side projection. | Code and contract extended: `dependentWorkItems` is now `WorkItemSummary[]`, `dependentHouseholdItems` and `projectedDate` added. `POST /api/milestones/:id/dependents` still returns `WorkItemDependentSummary`. No schema or error-code change. |
