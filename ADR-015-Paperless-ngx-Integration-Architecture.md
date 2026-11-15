@@ -2,7 +2,7 @@
 
 ## Status
 
-Accepted
+Accepted (amended: §7 hide-linked composition, #2252)
 
 ## Context
 
@@ -93,6 +93,34 @@ Proxy endpoints are scoped under `/api/paperless/` and map to a curated subset o
 
 These proxy endpoints transform Paperless-ngx responses into Cornerstone's own response shapes, decoupling the client from the upstream API format. Only the fields needed by the Cornerstone UI are included.
 
+Later additions on the same pattern: `GET /api/paperless/correspondents` (invoice picker), `POST /api/paperless/documents` (upload) and `GET /api/paperless/document-types` (Documents page Type filter, #2252). The API Contract (EPIC-08) is the authoritative endpoint list.
+
+### 7. Composing local link state into the document list (Amendment, #2252)
+
+**Context.** The Documents page offers "Hide already linked": hide every document that is linked to any Cornerstone record. The PO ruling on #2252 requires the result to be exact: every page except the last is full, and the count is exact, never "at least n". Link state lives only in Cornerstone's `document_links` table; Paperless-ngx knows nothing about it. Filtering the loaded page on the client gives short pages and a wrong count.
+
+**Decision.** The list proxy composes the two sources server-side behind an additive flag, `GET /api/paperless/documents?excludeLinked=true`. The linked ids are read from the local database on each request. The upstream calls are:
+
+1. **Probe**: `page_size=1` with the listing's filters and ordering. This returns `count` and `all`, the ids of the whole filtered result. Paperless-ngx's `StandardPagination` sends `all` on every document list response. Cornerstone uses it only when its length equals `count`: for a full-text query, `all` comes from the search index and may be partial or unordered.
+2. **Exact count**: from `all` when usable. Otherwise `count` minus the counts of `id__in=<linked chunk>` with the same filters, in chunks of 100.
+3. **Page**: without a full-text query and with a usable `all`, `all` is in list order. The page is a slice of its unlinked ids, fetched with one `id__in` call that keeps the filters. Otherwise one over-fetch reads the first `offset + pageSize + linkedInResult` results with truncated content, drops the linked ones and slices the page. Because at most `linkedInResult` of those results are linked, the window always contains the page.
+
+**Alternatives considered.**
+
+- **Client-side filtering of each page**: rejected, because the pages are short and the count is wrong (fails the ruling).
+- **Lower-bound count ("at least n")**: rejected by the PO.
+- **Walking Paperless pages until enough unlinked documents are collected**: rejected in favour of the single over-fetch. A walk reads the same rows in several calls, makes several full-text queries, and can mix rankings when a page boundary shifts between calls.
+- **Writing a "linked" tag into Paperless-ngx**: rejected. Cornerstone stays read-only towards Paperless-ngx metadata. A tag would drift when links change outside a transaction, and it would show up in the user's Paperless-ngx.
+- **A cap on the over-fetch window**: rejected, because any cap makes deep pages inexact.
+
+**Consequences.**
+
+- One request makes three to four upstream calls instead of one, plus `⌈linked / 100⌉` count calls when `all` cannot be used. This is acceptable for a single household and a Paperless-ngx instance on the same network (§3). The flag off keeps the plain listing byte-for-byte.
+- The over-fetch window grows with how deep a user scrolls into one full-text search with the flag on. List rows carry no content (`truncate_content=true` and `content: null`), which bounds the payload. A cache (§3 future extensibility) would remove the repeated probe and is still not needed.
+- Cornerstone now relies on the `all` field of Paperless-ngx list responses. If a future API version drops `all`, the mechanism degrades to the counting and over-fetch path. That path is still exact, only slower. The length check also guards against a partial `all`.
+- The filter tag (§4, `PAPERLESS_FILTER_TAG`) is part of every upstream call, so the flag never widens what the user can see.
+- The reverse lookup (`GET /api/document-links?paperlessDocumentId`) reads local data only and makes no Paperless-ngx call.
+
 ## Consequences
 
 ### Easier
@@ -115,3 +143,4 @@ These proxy endpoints transform Paperless-ngx responses into Cornerstone's own r
 | Date       | Section                      | Deviation                                                                                                                                                                                                                                                                                                                                                                                             | Resolution                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
 | ---------- | ---------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | 2026-09-28 | 5. Paperless-ngx API Version | The ADR pinned **API version 5**. Current Paperless-ngx accepts only versions 9 and 10 (`ALLOWED_VERSIONS`) and answers any other version with 406, so every JSON proxy call failed with `502 PAPERLESS_ERROR`. Separately, tag colours had been `null` since the integration shipped: the code read the numeric `colour` field, which upstream removed in API v2 in favour of the hex `color` field. | Both the wiki and the code were outdated (issue #2097). The ADR now targets **API version 10** via a single `PAPERLESS_API_VERSION` constant, sent on all JSON requests including the upload; binary passthroughs send no `Accept` header and rely on the server default. It documents the 406 mapping to a descriptive `PAPERLESS_ERROR`, the hex `color` mapping with validation, `created` as a date (v9+), and a `string \| number` search score. The API Contract already documented tag `color` as hex and needed no change. The same correction is recorded in the Architecture page's Deviation Log. This section did not previously exist and was created by this entry. |
+| 2026-11-15 | 6. Proxy Endpoint Design; 7. Composing local link state into the document list (new) | #2252. §6 listed five proxy endpoints; `GET /api/paperless/correspondents` and `POST /api/paperless/documents` had shipped since without being added, and the Documents page adds `GET /api/paperless/document-types`. The ADR had no rule for combining Cornerstone's link state with a Paperless-ngx listing, which the PO's exact "Hide already linked" ruling requires. | Amendment (decision, not drift): §6 now names the later endpoints and points to the API Contract as the authoritative list. New §7 records the server-side `excludeLinked` composition: a probe that reads `all`, an exact count, an `id__in` page fetch or one bounded over-fetch, no cap, and the filter tag kept on every call. It also records the rejected alternatives (client filtering, lower-bound count, page walk, writing a Paperless tag, capping). Status stays Accepted. Mirrored in the API Contract's Deviation Log. |

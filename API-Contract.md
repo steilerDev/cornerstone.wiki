@@ -7549,10 +7549,10 @@ closed**: it never falls back to unfiltered results.
 
 | Read | Tag configured and resolved | Tag configured but unresolvable (not found, lookup error or timeout) | No tag configured |
 | --- | --- | --- | --- |
-| `GET /api/paperless/documents` (list and full-text search) | restricted to the tag (`tags__id__all`) | `502 PAPERLESS_ERROR` | unfiltered |
+| `GET /api/paperless/documents` (list and full-text search, also with `excludeLinked`: every upstream call of that mechanism carries the tag) | restricted to the tag (`tags__id__all`) | `502 PAPERLESS_ERROR` | unfiltered |
 | By-id reads: `GET /api/paperless/documents/:id`, `…/:id/thumb`, `…/:id/preview`, and every read built on the single-document fetch (`getDocument`: invoice auto-itemize and its preview) | a document without the tag returns `404 NOT_FOUND`, the same shape as a missing document | `502 PAPERLESS_ERROR` | any document |
 | Command search, Paperless group (EPIC-21 contract 6) | restricted to the tag | group `status: "unavailable"` | unfiltered |
-| Linked-document metadata (bulk fetch, `getDocuments`): `GET /api/document-links`, `GET /api/source-reports`, `POST /api/source-reports/generate-content` | a linked document without the tag is treated like a missing one: its metadata is `null` (see each endpoint) | every linked document is treated as missing (all metadata `null`); the request still succeeds | any document |
+| Linked-document metadata (bulk fetch, `getDocuments`): `GET /api/document-links` (by entity; the by-document form makes no Paperless call and carries no document metadata), `GET /api/source-reports`, `POST /api/source-reports/generate-content` | a linked document without the tag is treated like a missing one: its metadata is `null` (see each endpoint) | every linked document is treated as missing (all metadata `null`); the request still succeeds | any document |
 | Upload: `POST /api/paperless/documents` | the document is tagged with it | `502 PAPERLESS_ERROR`; nothing is sent to Paperless | uploaded untagged |
 
 The `404` for an untagged document is deliberate: a caller cannot tell an existing but hidden document
@@ -7639,6 +7639,7 @@ Search and browse documents in Paperless-ngx.
 | `pageSize`      | number | 25        | Items per page (max 100)                                                     |
 | `sortBy`        | string | `created` | Sort field: `created`, `added`, `modified`, `title`, `archive_serial_number` |
 | `sortOrder`     | string | `desc`    | Sort direction: `asc` or `desc`                                              |
+| `excludeLinked` | boolean | `false`  | Hide documents linked to any record (#2252, see "Hide already linked" below) |
 
 **Response** (200 OK):
 
@@ -7689,10 +7690,47 @@ Search and browse documents in Paperless-ngx.
 - **Filter tag:** with `PAPERLESS_FILTER_TAG` set, results are restricted to that tag; if the tag cannot be resolved the request fails with `502 PAPERLESS_ERROR` and never returns unfiltered results (see Filter tag above).
 - **Page stability (#2101):** for listings without `query`, the proxy sends Paperless-ngx `ordering=<sortBy>,id` (both keys in the same direction as `sortOrder`). The `id` tiebreaker makes the order total, so consecutive `page` requests neither repeat nor skip documents. This matters because `created` is date-only (API v9+), so ties are common. Full-text searches (`query` set) are ranked by Paperless-ngx's search index, which accepts only a single sort field, so **no tiebreaker is sent and page boundaries are not guaranteed stable**. Clients that accumulate pages (the infinite-scroll document browser) must de-duplicate by `id`.
 
+**Hide already linked (`excludeLinked=true`, #2252, ADR-015 §7):**
+
+"Linked" means linked to any record of any kind: the ids of `GET /api/document-links/linked-ids`
+(`documentLinkService.getAllLinkedDocumentIds`), read from the local database on each request. The
+response shape is unchanged and the result is **exact**: `documents` holds only unlinked documents,
+every page except the last is full, and `totalItems` / `totalPages` count unlinked documents only (never
+a lower bound). All other parameters, the filter tag, the ordering and the page-stability rule above
+apply unchanged; `searchHit` keeps its meaning (set for `query` listings, `null` otherwise). With no
+linked document anywhere, the request is the plain listing (no extra upstream calls).
+
+Mechanism (with `params` = the Paperless-ngx filters and ordering of the plain listing, including the
+filter tag; `offset = (page − 1) × pageSize`):
+
+1. **Probe**: one `GET /api/documents/?<params>&page=1&page_size=1` → `count` and `all` (Paperless-ngx
+   returns the ids of the whole filtered result in `all`). `all` is used only when it is an array whose
+   length equals `count`.
+2. **`totalItems`**: with a usable `all`, the number of its ids that are not linked. Otherwise
+   `count − Σ count(GET /api/documents/?<params>&id__in=<chunk>&page_size=1)` over the linked ids in
+   chunks of 100 (parallel). `linkedInResult = count − totalItems`.
+3. `offset ≥ totalItems` → empty `documents`, no further call.
+4. **Page, no `query` and a usable `all`**: `all` is in list order, so the page's ids are the unlinked
+   ids of `all` sliced at `[offset, offset + pageSize)`. One `GET /api/documents/?<params>&id__in=<ids>&page_size=<n>`
+   fetches them (the filter tag is enforced on this call too); a document that vanished in between is
+   dropped.
+5. **Page otherwise** (full-text `query`, or no usable `all`; for a search `all` is unordered or partial):
+   one `GET /api/documents/?<params>&page=1&page_size=<w>&truncate_content=true` with
+   `w = min(count, offset + pageSize + linkedInResult)`. At most `linkedInResult` of the first `w`
+   results are linked, so the window contains the requested page; the linked ones are dropped and the
+   unlinked ones sliced at `[offset, offset + pageSize)`. One upstream call, one consistent snapshot of
+   the search ranking. No cap: a cap would make the count or paging inexact; the window only grows with
+   the depth a user scrolls into one search, and list rows carry no content.
+
+Upstream calls: one probe, 0 or ⌈linked ids / 100⌉ count calls, one page call (none when step 3
+applies), plus the tag, correspondent and type name lookups of the plain listing. Changes in
+Paperless-ngx between these calls can shift a page like any concurrent change does in the plain listing.
+
 **Error responses:**
 
 | HTTP Status | Error Code                 | When                                 |
 | ----------- | -------------------------- | ------------------------------------ |
+| 400         | `VALIDATION_ERROR`         | A parameter has an invalid value (e.g. `pageSize` above 100, `excludeLinked` not a boolean, `tags` not a comma-separated id list). Validated before the Paperless-ngx check, so it also answers when Paperless-ngx is not configured |
 | 503         | `PAPERLESS_NOT_CONFIGURED` | Paperless-ngx integration not set up |
 | 502         | `PAPERLESS_UNREACHABLE`    | Cannot connect to Paperless-ngx      |
 | 502         | `PAPERLESS_ERROR`          | Paperless-ngx returned an error, or the configured filter tag cannot be resolved |
@@ -7882,6 +7920,41 @@ List all correspondents from Paperless-ngx. Used to populate the searchable corr
 
 ---
 
+#### `GET /api/paperless/document-types`
+
+List all document types from Paperless-ngx (#2252). Feeds the Documents page's Type filter, whose
+options are the complete set, not derived from loaded rows.
+
+**Auth required**: Yes
+
+**Response** (200 OK, `PaperlessDocumentTypeListResponse`):
+
+```json
+{
+  "documentTypes": [
+    { "id": 1, "name": "Invoice" },
+    { "id": 4, "name": "Contract" }
+  ]
+}
+```
+
+**Notes:**
+
+- Mirrors `GET /api/paperless/correspondents`: one upstream call (`/api/document_types/?page_size=1000`),
+  not paginated, sorted by `id` ascending, not cached, `{ "documentTypes": [] }` when there are none.
+- The configured filter tag is not applied (as for tags and correspondents): a type name is not a document.
+- The returned `id` is passed verbatim to the `documentType` query parameter on `GET /api/paperless/documents`.
+
+**Error responses:**
+
+| HTTP Status | Error Code                 | When                                 |
+| ----------- | -------------------------- | ------------------------------------ |
+| 503         | `PAPERLESS_NOT_CONFIGURED` | Paperless-ngx integration not set up |
+| 502         | `PAPERLESS_UNREACHABLE`    | Cannot connect to Paperless-ngx      |
+| 502         | `PAPERLESS_ERROR`          | Paperless-ngx returned an error      |
+
+---
+
 #### `POST /api/paperless/documents`
 
 Upload a PDF document to Paperless-ngx's consumption pipeline for processing and archival.
@@ -7990,18 +8063,21 @@ Create a link between a Cornerstone entity and a Paperless-ngx document.
 
 #### `GET /api/document-links`
 
-List all document links for a given entity, enriched with Paperless-ngx document metadata.
+Two forms: **by entity** (`entityType` + `entityId`: the links of one record, enriched with Paperless-ngx
+document metadata) and **by document** (`paperlessDocumentId`, #2252: the links of one Paperless-ngx
+document, enriched with the linked records; described after the by-entity form). Exactly one form per request.
 
 **Auth required**: Yes
 
 **Query parameters:**
 
-| Parameter    | Type   | Required | Description                                                                          |
-| ------------ | ------ | -------- | ------------------------------------------------------------------------------------ |
-| `entityType` | string | Yes      | One of: `work_item`, `household_item`, `invoice`, `budget_source`, `subsidy_program` |
-| `entityId`   | string | Yes      | ID of the entity to get links for                                                    |
+| Parameter             | Type    | Required             | Description                                                                          |
+| --------------------- | ------- | -------------------- | ------------------------------------------------------------------------------------ |
+| `entityType`          | string  | By entity (with `entityId`) | One of: `work_item`, `household_item`, `invoice`, `budget_source`, `subsidy_program` |
+| `entityId`            | string  | By entity (with `entityType`) | ID of the entity to get links for                                              |
+| `paperlessDocumentId` | integer | By document (alone)  | Paperless-ngx document id, ≥ 1 (#2252)                                               |
 
-**Response** (200 OK):
+**Response, by entity** (200 OK):
 
 ```json
 {
@@ -8052,11 +8128,58 @@ List all document links for a given entity, enriched with Paperless-ngx document
 - Document links are not paginated (an entity typically has fewer than ~20 linked documents).
 - If Paperless-ngx is not configured, document links are returned without metadata (all `document` fields are `null`).
 
+**Response, by document** (200 OK, `DocumentLinksForDocumentResponse`, #2252):
+
+```json
+{
+  "documentLinks": [
+    {
+      "id": "a1b2c3d4-e5f6-7890-abcd-ef1234567890",
+      "entityType": "invoice",
+      "entityId": "550e8400-e29b-41d4-a716-446655440000",
+      "paperlessDocumentId": 42,
+      "attachmentType": "invoice",
+      "createdBy": { "id": "user-uuid", "displayName": "Admin User" },
+      "createdAt": "2026-03-01T10:00:00.000Z",
+      "entity": { "title": "INV-1001", "vendorName": "Builder Co", "invoiceStatus": "pending" }
+    },
+    {
+      "id": "b2c3d4e5-f6a7-8901-bcde-f12345678901",
+      "entityType": "work_item",
+      "entityId": "wi-7",
+      "paperlessDocumentId": 42,
+      "attachmentType": null,
+      "createdBy": null,
+      "createdAt": "2026-03-02T09:00:00.000Z",
+      "entity": { "title": "Pour foundation", "vendorName": null, "invoiceStatus": null }
+    }
+  ]
+}
+```
+
+Each entry is a `DocumentLinkWithEntity`: the link fields exactly as in the by-entity form, without
+`document`, plus `entity: DocumentLinkEntitySummary | null`:
+
+| Field           | Type                    | Value                                                                                                  |
+| --------------- | ----------------------- | ------------------------------------------------------------------------------------------------------ |
+| `title`         | string \| null          | `work_item`: title; `household_item`, `budget_source`, `subsidy_program`: name; `invoice`: invoice number (may be `null`) |
+| `vendorName`    | string \| null          | `invoice` only: the company's name; otherwise `null`                                                   |
+| `invoiceStatus` | `InvoiceStatus` \| null | `invoice` only: its status (`quotation` = offer), so the client composes the display title; otherwise `null` |
+
+**Notes (by document):**
+
+- Every link of the document across all five kinds, ordered by `createdAt` then `id` ascending; not
+  paginated. An unknown id (or a document with no links) returns `{ "documentLinks": [] }`, never 404.
+- `entity` is `null` when the linked record no longer exists; the link is still returned so it can be unlinked.
+- Local data only: no Paperless-ngx call is made, so this form works the same with Paperless-ngx not
+  configured or unreachable, and the filter tag does not apply (the response carries no document metadata).
+- Raw fields, no UI words: the client builds kind words and invoice titles (`invoiceDisplayTitle`).
+
 **Error responses:**
 
 | HTTP Status | Error Code         | When                                          |
 | ----------- | ------------------ | --------------------------------------------- |
-| 400         | `VALIDATION_ERROR` | Missing or invalid `entityType` or `entityId` |
+| 400         | `VALIDATION_ERROR` | Neither form given (`entityType` and `entityId` are required without `paperlessDocumentId`), only one of `entityType`/`entityId`, both forms given ("Use either paperlessDocumentId or entityType and entityId"), or an invalid value (`entityType` not one of the five, `paperlessDocumentId` not an integer ≥ 1) |
 
 ---
 
@@ -12517,7 +12640,7 @@ interface BackupSchedulerStatusResponse {
 
 ## EPIC-21 (UX restructure): Planned contracts
 
-> **Status: Planned — EPIC-21 (UX restructure, [#2190](https://github.com/steilerDev/cornerstone/issues/2190)). Only the entries marked "Implemented" (1, 2, 4, 5, 6, 7, 9, 11, 16, 17, 19, 20, 21, 22, 23, 24, 25, the list-count part of 10, and the `attention.snoozed` and `home.*` keys and migration 0048 of 18) exist; the rest do not exist yet.** Each entry
+> **Status: Planned — EPIC-21 (UX restructure, [#2190](https://github.com/steilerDev/cornerstone/issues/2190)). Only the entries marked "Implemented" (1, 2, 4, 5, 6, 7, 9, 11, 16, 17, 19, 20, 21, 22, 23, 24, 25, 26, the list-count part of 10, and the `attention.snoozed` and `home.*` keys and migration 0048 of 18) exist; the rest do not exist yet.** Each entry
 > is replaced by its final, implemented specification in the story that ships it (and the "Planned" marker
 > removed). Story ids are the plan's ids (`plan/restructure`); the matching GitHub issue numbers are on
 > the EPIC-21 epic. Design records: [ADR-038](ADR-038-Information-Architecture-v2) (routes, navigation),
@@ -12560,6 +12683,7 @@ interface BackupSchedulerStatusResponse {
 | 23  | Site diary list fields and filters (`thumbnails`, `photoAreas`, `areaId`, `vendorId`, `GET /api/diary-entries/filter-options`) — implemented (#2225), see [Diary Endpoints](#diary-endpoints) | additive fields + new endpoint | 2.6 | yes |
 | 24  | `GET /api/home/week`, `/pulse`, `/setup` (Home aggregates) — implemented (#2230) | new endpoints | 3.3 | yes |
 | 25  | Breakdown views on `GET /api/budget/breakdown` (replaced shape) and the trimmed `GET /api/budget/overview` — implemented (#2237) | changed response shapes | 4.5 | yes |
+| 26  | Documents page reads: `excludeLinked` on `GET /api/paperless/documents`, `GET /api/paperless/document-types`, `GET /api/document-links?paperlessDocumentId` — implemented (#2252), see [EPIC-08](#epic-08-paperless-ngx-document-integration) | additive param + new endpoint + new query form | 5.8 | yes |
 
 Contract 2a is not in the plan's list of 18; it is the API half of §2.0 #15 ("a grant lists its eligible
 tasks and purchases", linked from the grant page) and is added here so story 4.10 has a contract.
@@ -12578,6 +12702,10 @@ Contract 25 is not in the plan's list either; story 4.5 (#2237) moves the breakd
 (its four views, payment basis and the face-value rule for offers need per-line figures the legacy
 breakdown did not have) and removes the legacy overview cost fields once their last consumer is gone
 (ADR-039 §1). It changes two existing response shapes instead of adding an endpoint; no schema change.
+Contract 26 is not in the plan's list either; story 5.8 (#2252) needs the complete Type filter, an exact
+"Hide already linked" list (PO ruling on #2252: full pages and an exact count) and the reverse "Linked to"
+lookup. Its final specifications live in the EPIC-08 endpoint sections; the hide-linked mechanism is
+ADR-015 §7. No schema change.
 
 ---
 
@@ -15204,3 +15332,4 @@ in place.
 | 2026-10-28 | Household Item response shapes, `GET /api/household-items/:id`, `PATCH /api/household-items/:id` (notes), contract 11 (tracked columns) | #2249 (P5.5). `GET /api/household-items/:id` was documented as returning `HouseholdItemDetail`; Mark ordered had no date; an Undo of a status change kept the order date it had set. | `GET /api/household-items/:id` now returns `HouseholdItemPageDetail` (`HouseholdItemDetail` + `vendor.phone`, `categoryEntry`, `budgets`, `expectedCost`, `grants`, `waitsFor`); `expectedCost` comes from `loadPurchaseMoney`, the helper the Purchases list rows use. Every purchase StatusMenu sends `orderDate` with `status: "purchased"`, and `order_date` joins the `household_item` tracked columns (not the status columns), so Undo restores it. Additive; no schema change. |
 | 2026-11-13 | `GET /api/milestones/:id` (response example, field table) | #2250 (P5.6). The example omitted `dependentWorkItems`, which the code already returned as `{ id, title }`; the Milestone page needs status and dates for its "Waiting for this milestone" rows, the dependent purchases, and the projected date without extra requests or client-side projection. | Code and contract extended: `dependentWorkItems` is now `WorkItemSummary[]`, `dependentHouseholdItems` and `projectedDate` added. `POST /api/milestones/:id/dependents` still returns `WorkItemDependentSummary`. No schema or error-code change. |
 | 2026-11-13 | EPIC-21 contract 10 (`GET /api/areas/:id/summary` rewritten, `GET /api/areas/:id/cost-lines` new, `include=counts` `expectedCost`, money source), contract table row 10, `GET /api/areas` (`include=counts` note), `GET /api/search` (client-side targets) | #2251 (P5.7). The planned summary shape predated the UX and product-owner rulings: `nowAndNext` held tasks only (cap 10, `label`, `isHeldUp`/`holdsUpCount`); `latestFromSite` and a capped `vendorsHere` (separate `firstContactPhone`) were in the response; `ancestorContext` was one aggregate object; `cost` had `expectedGrants`; there was no per-area cost-line list and the Areas index carried no money. | Contract change (decision, not drift): path kept, shape replaced by `AreaPageSummary`. `nowAndNext` mixes open tasks and purchases (cap 5, documented order, `lateDays`, shown dates); `ancestorContext` lists each ancestor with direct items; `companies` is uncapped with trade, resolved `phone` and task/purchase counts; `money { expectedCost, paid }` has no grants and no gate (PO ruling on AC9); Latest from the site uses the existing diary list. New `GET /api/areas/:id/cost-lines`. `include=counts` gains `expectedCost { own, subtree }` from `moneyService.getAreaMoneyFigures` (breakdown `byArea`; own = subtree − Σ direct children, in cents). Types are `AreaPage*` (`AreaSummary` is taken). `GET /api/search` client note: the `area` result target is the Area page, no longer an interim stopgap. Mirrored on the Architecture page's Deviation Log. |
+| 2026-11-15 | `GET /api/paperless/documents` (`excludeLinked` param, "Hide already linked" notes, error table), `GET /api/paperless/document-types` (new), `GET /api/document-links` (by-document form), Paperless-ngx › Filter tag (two rows), EPIC-21 contract table row 26 and note | #2252 (P5.8). The Documents page needs a complete Type filter, an exact "Hide already linked" list (PO ruling on #2252: every page but the last full, exact count, never "at least n") and the document's "Linked to" list. None existed: the list proxy could only page Paperless-ngx's own result, there was no document-type list, and links could only be read by entity. Separately, the list endpoint's error table had no `400` row although its schema rejects invalid values (`pageSize` above 100, a malformed `tags`) before the Paperless-ngx check. | Decision (product-architect, #2252): additive `excludeLinked` flag with an exact server-side mechanism (probe with Paperless-ngx `all`, linked-id counting via `id__in`, one page call; a single bounded over-fetch for full-text searches instead of a page walk), recorded as ADR-015 §7; `GET /api/paperless/document-types` mirrors `/correspondents`; `GET /api/document-links?paperlessDocumentId` returns `DocumentLinkWithEntity[]` from local data only (no Paperless call, works with Paperless-ngx off, unknown id → `[]`). The missing `400` row is documentation drift, added. No schema change. Source of truth: `server/src/services/paperlessService.ts`, `server/src/routes/paperless.ts`, `server/src/services/documentLinkService.ts`, `server/src/routes/documentLinks.ts`, `shared/src/types/document.ts`, `shared/src/types/paperless.ts`. |
