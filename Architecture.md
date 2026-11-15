@@ -389,7 +389,8 @@ The construction diary is a project-level documentation tool that combines manua
   muted detail. Each group is a `FeedGroup` (`components/FeedRow/FeedGroup.tsx`, shared with History's day
   groups); each row is `FeedRow variant="entry"` built by `components/FeedRow/DiaryEntryFeedRow.tsx` from
   `thumbnails`, `photoAreas`, `metadata.vendorName` / `metadata.vendor` and `metadata.workersOnSite`.
-  Drafts are not in the feed: an "Unfinished" row above it (`status=draft&pageSize=3`, Continue · Discard)
+  `hideAreas` (#2251) drops the area chips, for a host about one area where every row is "here" (the Area
+  page's Latest from the site). Drafts are not in the feed: an "Unfinished" row above it (`status=draft&pageSize=3`, Continue · Discard)
   and `?status=draft` ("Show all n") list them. Filters (type, area, company, dates) are one content
   component in a bottom `Sheet` below 768px and an `AnchoredPanel` from 768px, fed by
   `GET /api/diary-entries/filter-options`; they write the URL live (`replace`), and an invalid date range
@@ -406,6 +407,12 @@ The construction diary is a project-level documentation tool that combines manua
   cards below). Photos without an area are a normal **'No area' group**, shown last: a band "No area", a
   row header "‹n› photos" and a quiet "Select photos" button; there is no Unsorted mode, banner, warning
   or Tidy-up row (§2.0 #24). Every cell of that row opens the group, not a spot.
+  - **`?areaId=` subtree filter** (#2251; the Area page's Photos fact and "Photos of ‹area›" link here,
+    `photos` route `carries: ['areaId']`): when the id names a known area, the page shows only that area
+    and its descendants (`subtreeIds` from `lib/areaTree.ts`) and their spots, as one removable
+    `FilterChipGroup` chip labelled with the area path (accessible name "‹path›, remove filter"). Removing it navigates to
+    the bare pathname with `replace` and focuses the h1. While the filter is active there is **no 'No area'
+    group** and therefore no select mode or `StickyActionBar`. An unknown id is ignored (unfiltered page).
   - **Select mode** exists only in the 'No area' group: a `SpotSelectGrid` of `SpotThumbnail` tiles in
     `select` mode (photos of signed entries are not selectable, `diaryEntry.isSigned`), a
     `StickyActionBar` with "Set tags", and `PhotoBulkTagSheet` (Area and Orientation, each defaulting to
@@ -704,6 +711,13 @@ hard-codes a parent, a section name or a path.
   former `dashboard` alias is a redirect to Home since #2230) show neither a trail nor Back. Non-view pages render
   `<PageBreadcrumbs objectNames={…}>` (`client/src/navigation/`) first, in **every** state (loading,
   error, not-found), since the parents do not depend on the object.
+- **`extraParents`** (#2251): a page whose parents are data rather than route-map links passes
+  `<PageBreadcrumbs extraParents={[{ label, href, dynamic }]}>` (`BreadcrumbLink[]`); `usePageBreadcrumbs`
+  appends them **after** the route-map chain, root first. The Area page passes the area's ancestors (each
+  linking to its own Area page, `dynamic: true`), so its trail is "Areas › Building › Floor". The page
+  renders the plain `<PageBreadcrumbs />` while loading or on error (route chain only) and adds the extra
+  parents once the record has loaded. With extra parents, the **nearest parent** for Back suppression
+  (below) is the last extra parent, not the last chain entry.
 - **Placement**: pages built on `PageLayout` pass `breadcrumbs={<PageBreadcrumbs />}`; the slot renders
   directly above the header row with no wrapper (`Breadcrumbs` renders nothing when empty, so no space is
   reserved). Pages without `PageLayout` render `<PageBreadcrumbs>` themselves, above their header row.
@@ -728,7 +742,8 @@ hard-codes a parent, a section name or a path.
   origin URL (pathname + search + hash); `name` is set only when the origin is an object page and is its
   display title. Labels are never stored translated: at render time the label is `name`, else the
   NavConfig label of the route `to` matches, else its `PAGE_LABEL_KEYS` label, else no Back link. Back is suppressed when the origin
-  pathname equals the current pathname or the nearest breadcrumb parent. Back is a normal push to `to`,
+  pathname equals the current pathname or the nearest breadcrumb parent (the last of chain + `extraParents`).
+  Back is a normal push to `to`,
   never `history.back()` (scroll/zoom restore is story 5.3), with one exception: the **compact Back
   rule** (#2207). The compact top-bar link calls `navigate(-1)` on a plain left click only when React
   Router's `history.state.idx > 0` **and** the previous in-app pathname equals the pathname of the
@@ -1552,7 +1567,9 @@ layout, so #2233 tests only the structural rules).
 
 - **`ObjectHeader`** (`client/src/components/ObjectHeader/`): breadcrumb slot (`PageBreadcrumbs`), one h1
   (the object's name through `PageTitle`, with `lang` + `.userText` unless `titleIsUserText={false}` for a
-  translated fallback), one status slot (a `StatusMenu` chip or a `Badge`), **exactly one primary**
+  translated fallback; `titleLeading` (#2251) renders a decorative node, e.g. `AreaColorDot`, `aria-hidden`
+  before the h1 on the same line, never inside it, so the accessible name stays the title), one status slot
+  (a `StatusMenu` chip or a `Badge`), **exactly one primary**
   (required), at most one secondary (the page's `btnSecondary`), and a ⋯ "Page actions" menu: Copy link,
   Print, any `extraItems`, then a separator and Delete only when `onDelete` is given (the page keeps the
   `ConfirmDialog` and `useDeleteImpact`). The primary is a union `ObjectHeaderPrimary`:
@@ -1573,7 +1590,9 @@ layout, so #2233 tests only the structural rules).
   site: the module-private `PrimaryControl` switches on `kind` and applies the class it receives as an
   identifier, and the header renders it once. Do not "simplify" it into three `styles.primary` sites.
   `SectionCard.tsx` likewise has exactly one (`styles.save`); `ObjectTabs`, `SummaryStrip`, every file under
-  `DocumentsPanel/`, `LinkedDocumentCard`, `Sheet` and `StatusMenu` have none.
+  `DocumentsPanel/`, `LinkedDocumentCard`, `Sheet`, `StatusMenu` and `SectionCardFrame` have none. A page
+  whose cards are never edited imports `SectionCardFrame`, not `SectionCard`, so its import closure (and its
+  `primaryButtons` count) carries no Save button.
 
   **Copy link** copies `window.location.origin` + the `useHref` of the current pathname plus `?tab=` when a
   tab param is present; every other query param (`depError`, `payment`, `edit`, …) is dropped. It writes
@@ -1634,6 +1653,12 @@ layout, so #2233 tests only the structural rules).
   dirty card). The scope renders the one persistent visually hidden `role="status"` (no
   `aria-live`/`aria-atomic`) for every card's "‹Section› saved." announcement; a card outside a scope has
   its own.
+  **`SectionCardFrame`** (#2251, `SectionCard/SectionCardFrame.tsx`, a shared component): the read-only
+  frame, a `<section aria-labelledby="‹id›-title">` with its h2 (`id="‹id›-title"`), an optional
+  `headerAction` after the h2, `editing` (the editing look), `loading` (`aria-busy`) and the test id
+  `section-‹id›` unless `testId` is given. `SectionCard` renders through it (Edit is its `headerAction`),
+  so the two cannot drift in markup or styles. Read-only cards (the Area page's sections) use the frame
+  directly; a card that can be edited uses `SectionCard`.
   **`SectionCardFields.tsx`** (#2248, same directory, a helper module, not a counted shared component)
   exports `FieldShell` (label, required marker, render-prop control with `invalid` / `describedBy`, field
   `FormError`) for edit mode and `DetailRow` (a `dt`/`dd` row; `null` shows an en dash with a
@@ -2235,7 +2260,8 @@ primitives (`SearchPicker`, `OverflowMenu`, the Undo toast); neither is a parall
     after a load error) and one secondary action, `kind: 'button'` (`onActivate(opener)`) or
     `kind: 'picker'` (`renderPicker({ close })` renders inline under the header; Escape closes it and
     focus returns to the opener). A disabled action is `aria-disabled` with its reason as the
-    description. The empty state repeats the action. Rows: one stretched title link (`NavAnchor` with the
+    description. The empty state repeats the action. Rows: an optional `leading` node (#2251, rendered
+    `aria-hidden` before the title, e.g. an area colour dot), one stretched title link (`NavAnchor` with the
     host's origin state, user text), status `Badge`s from `useStatusBadgeVariants`, a muted facts line,
     a right-aligned amount (the host adds `data-figure` when it is a registry figure), an Edit icon only
     when the relation has attributes (`onEdit`), and a row ⋯ with the host's `menuItems` then Remove.
@@ -2254,7 +2280,8 @@ primitives (`SearchPicker`, `OverflowMenu`, the Undo toast); neither is a parall
     Contract › contract 11 › Relation delete snapshots). The page stories adopt it on their object pages:
     P4.7 (invoice payments), P4.10 (grant covered items), P4.12 (company contact persons, replacing
     `VendorContacts`), P5.4 (task dependencies and milestones, retiring `DependencySentenceBuilder`; done
-    in #2248), P5.5 (purchase dependencies) and P5.6 (milestone links). Until then those pages keep their
+    in #2248), P5.5 (purchase dependencies) and P5.6 (milestone links). The Area page (#2251) uses it
+    read-only for Companies here and Rooms / Sub-areas (no action, no row ⋯). Until then those pages keep their
     current relation UI and ignore the new `{ undo }` body.
   - **`CostLinesSection` exception.** Cost lines are a money table, so `CostLinesSection` does not render
     `RelatedList`; it uses `RelatedListHeader` and `useRelatedListFocus` and the same Remove-with-Undo rule
@@ -2466,6 +2493,70 @@ adopter of the Detail template. Source of truth: `HouseholdItemDetailPage.tsx`, 
 - **Pattern baseline.** `HouseholdItemDetailPage` measures `{0, 5, 1}` (from `{2, 6, 1}`); the
   `HouseholdItemEditPage` screen is removed; `WorkItemDetailPage` stays `{0, 6, 1}`; `sharedComponents`
   100 (from 102).
+
+#### Area page (#2251, EPIC-21)
+
+Areas › Area page (`/areas/:id`, route `area`, `stage: 'done'`, `pages/AreaDetailPage/`) answers "what is
+going on here". It is a read-only page on the Detail template's header and strip with **no tabs**: one
+column of sections. Source of truth: `AreaDetailPage.tsx`, `useAreaSummaryFacts.tsx`, `AreaNowSection.tsx`,
+`AreaSiteSection.tsx`, `AreaCompaniesList.tsx`, `AreaRoomsList.tsx`, `AreaCostSection.tsx`,
+`jumpToSection.ts`; server `services/areaPageService.ts`.
+
+- **Data.** `useObjectRecord(id, fetchAreaSummary)` loads `GET /api/areas/:id/summary`
+  (`AreaPageSummary`, API Contract › EPIC-21 contract 10): area with `ancestors`, direct `children`,
+  subtree `counts`, `nowAndNext`, `ancestorContext`, `companies` and `money`. Two sections load their own
+  data after the page renders, each with its own Skeleton, `FormError` and Retry: Latest from the site
+  (`GET /api/diary-entries?areaId=‹id›&status=saved&pageSize=3`, descendants included) and Cost
+  (`GET /api/areas/:id/cost-lines`). `AreaDetailPage` reads the route id and renders `AreaView key={id}`,
+  so moving between area pages (chips, rooms, context rows) remounts the view. Loading shows `Skeleton`
+  under the h1 "Area"; 404 "Area not found" with Back to Areas; other errors an alert card with Back and
+  Retry.
+- **Roll-up rule** (contract 10, stated once): every count, list and figure covers the area **and its
+  descendants**; items booked on an **ancestor** are never added, they appear only as context rows;
+  diary entries and photos attach through photo tags, so one entry can appear on several areas.
+- **Money only from the money service.** `money.expectedCost` and `money.paid` are the area's
+  `getBudgetBreakdown` `byArea` row (subtree, expected scenario, gross), read through
+  `moneyService.getAreaMoneyFigures`;
+  `areaPageService` computes no money figure (ADR-039) and the client derives none.
+- **`AreaColorDot`** (`components/AreaBreadcrumb/AreaColorDot.tsx`, a shared component): the area colour
+  dot of the Areas tree, always `aria-hidden`; `color: null` renders the empty outline. Used in the
+  header's `titleLeading`, the sub-area chips' and the Rooms rows' `leading` slots.
+- **Header.** `ObjectHeader` with `titleLeading={<AreaColorDot>}`, the description as user text, no
+  status, and the primary **Log here** (`kind: 'link'`, `useCreateEntryLink('diaryEntry')`). The ⋯ page
+  menu has Copy link and Print only: no `menu` prop, so no Delete (areas are deleted on the Areas index).
+  Breadcrumbs: `PageBreadcrumbs extraParents` = the ancestors, each linking to its Area page (Page identity
+  › `extraParents`). Create context `{ areaId }`, so the New menu and Log here pre-fill this area.
+- **Sub-area chips.** When the area has children, a `FilterChipGroup variant="navigate" layout="scroll"`
+  under the header ("Sub-areas of ‹area›", test id prefix `area-chip`), one link chip per child with its
+  `AreaColorDot` as `leading` and origin state.
+- **Strip** (`SummaryStrip`, 4 facts, `columns={4}`, all over the subtree): **Tasks** (`link` to the Tasks
+  list `?areaId=`; "n open" + "· n late" remark) · **Expected cost** (`tab` to `#area-cost`; the amount +
+  "· Paid ‹amount›" remark) · **Photos** (`link` to Photos `?areaId=`; total + latest date) ·
+  **Companies** (`tab` to `#area-companies`; count). No fact sets `figureKind`: the only registered figure
+  is the Paid amount inside the Expected cost remark, a `span data-figure="paid"` (test id
+  `area-paid-figure`, Figure consistency surface `AREA_PAID_SURFACE`, story 5.7). A `tab` fact's plain left
+  click calls `jumpToSection(id)`: scroll the section into view (instant under `prefers-reduced-motion`)
+  and focus its h2.
+- **Sections**, each in a wrapper with a stable anchor id, in order:
+  - `#area-now` **Now & next here** (`SectionCardFrame`): at most `AREA_NOW_AND_NEXT_LIMIT` (5) open tasks
+    and purchases as `FeedRow variant="object"` (kind badge, status or the shared "Late · n d" badge,
+    shown dates or target delivery, company), ordered late → in progress / ordered → other, then by date,
+    title, id (server-side). Then "All tasks here (n) →" / "All purchases here (n) →" links to the lists `?areaId=`,
+    then the **context rows** (a list named "Booked on a larger area, not counted above"): one link per ancestor with items booked directly on it, worded as the Areas index
+    quiet row ("Whole floor (no room) · 2 tasks · 1 purchase", `quietKindForDepth`), linking to that
+    ancestor's Area page.
+  - `#area-site` **Latest from the site** (`SectionCardFrame`): the 3 newest saved entries
+    (`SystemEventFeedRow` for automatic ones, `DiaryEntryFeedRow hideAreas` otherwise), then "All diary entries here →"
+    (Site diary `?areaId=`) and "Photos of ‹area› →" with the photo count and latest date.
+  - `#area-companies` **Companies here** (read-only `RelatedList`): name link to the company page, trade
+    and "n tasks · n purchases here" facts, a Call button when the company or its first contact has a phone.
+  - `#area-rooms` **Rooms** (top-level and second-level areas) or **Sub-areas** (deeper), only when the area
+    has children (read-only `RelatedList`, `leading` colour dot, photo count, "n open").
+  - `#area-cost` **Cost** (`SectionCardFrame`): every cost line of the subtree's tasks and purchases in a
+    read-only `CostLineTable mode="item"` (`rowActions={() => []}`), grouped per owner with its title link
+    and area, gross amounts; then "Open Money →" (Money › Overview).
+- **Pattern baseline.** `AreaDetailPage` measures `{0, 1, 0}` (Log here is the one primary); the sections
+  import `SectionCardFrame`, not `SectionCard`, so no Save button is counted.
 
 ### Undo snapshots and delete impact (#2209)
 
@@ -2724,7 +2815,8 @@ The Still to pay tile links to `routeUrl('invoices')`, whose default chip is To 
 - **`FeedRow variant="object"`**: an object row (severity border, badges and key figure, kind word, title
   link, context, sentence, notes, actions, nested children) — attention rows and week items.
 - **`FeedGroup`** gains `headingLevel`, `headingRef`, `collapse`, `list={false}` (non-list body) and `busy`.
-- **`FilterChipGroup variant="navigate"`** (chips that are links), **`PageLayout`** `maxWidth="column"` and
+- **`FilterChipGroup variant="navigate"`** (chips that are links; since #2251 a link option takes `leading`,
+  a node rendered `aria-hidden` before the label, e.g. the Area page's sub-area colour dots), **`PageLayout`** `maxWidth="column"` and
   `subtitle`, and the Badge maps `attentionTier`, `criticalLine`, `budgetVerdict`, `criticalSignal`
   (`useStatusBadgeVariants`).
 
@@ -2881,6 +2973,19 @@ and `GET /api/delete-impact/area/:id` stays effects-only. Order is saved per sib
 (`PATCH /api/areas/reorder`); create and move append among the target siblings. `DELETE /api/areas/:id`
 returns an Undo token whose restore snapshot re-inserts the subtree and re-links its photos (contract 11 ›
 Delete snapshots).
+Since #2251 every area name in the tree is a `NavAnchor` to its Area page (`routeUrl('area', { id })`,
+origin state, test id `area-name-link-‹id›`), and the tree has an **Expected cost** column from
+`include=counts` `expectedCost` (`{ own, subtree }`, computed by `moneyService.getAreaMoneyFigures`, never
+by the client): a quiet row ("Whole floor (no room)") shows `own`, the items booked on the area itself;
+every other row shows `subtree`, the area and its descendants (the Money › Overview by-area figure); 0
+shows a muted "None".
+**Area-tree utilities.** `client/src/lib/areaTree.ts` is the one shared model of the Areas tree:
+direct counts and `computeRollups`, quiet rows (`quietKindForDepth`, `quietId`), `buildAreaTreeRows`,
+`areaPath`, `subtreeIds`, `filterAreas` and sibling-name checks. Consumers: the Areas index
+(`AreasPage`), the Area page (context rows), the Photos page (`?areaId=` filter) and the
+area ObjectForm. It moved there from `pages/AreasPage/areaTree.ts` (#2251 review): pages never import a
+sibling page's module. `client/src/lib/areaTreeUtils.ts` is the older, separate depth-first `buildTree` /
+`getAncestorPath` used by `EntityPicker`, the Timeline and `photoSpots`.
 
 **Trade management (#2213)**: trades are managed in the Trades sheet of the Companies page
 (`/companies?trades=1`; `trades` is in the `companies` route's `carries`), not in Settings. The sheet
@@ -3228,3 +3333,4 @@ in place.
 | 2026-10-28 | Frontend Conventions › Entity picker and related lists (`SearchPicker` bullet: when the results list opens) | #2248 CI (PR #2349, `72c2c10d`). SearchPicker opened its results list on any focus, so a picker that was a dialog's first field covered the dialog footer with its portaled list. The page did not say when the list opens. | The list opens only on user intent: click or tap, typing, ArrowDown, or Tab / Shift+Tab arrival (a per-picker capture `keydown` listener on `window`, cleared by `setTimeout(0)`). Programmatic focus never opens it. Documented in the SearchPicker bullet. |
 | 2026-10-28 | Frontend Conventions › Entity picker kinds (`taskOrMilestone`), Retired; Task page (source files, Cost and Site diary bullets); new Shared object-page building blocks and Purchase page sections | #2249 (P5.5). The Task page section said `BudgetCostOverview` and `SubsidyLinkSection` "stay on the purchase page" and listed `useTaskDiary.ts` / `TaskDiaryPanel.tsx`; story AC7 and the UX spec asked for a purchase to wait for "a task or a purchase" with milestones removed; the UX spec asked for a plain "Late" badge, no primary once Delivered, an "Expected ‹target›" Delivery value, a "Planned: ‹window›" line and a history feed. | Code is the source: `BudgetCostOverview`, `SubsidyLinkSection`, the payback client call and `HouseholdItemEditPage` are deleted; the task page uses the extracted `useObjectRecord`, `useObjectDiary` / `ObjectDiaryPanel`, `GrantLinksList`, `useCardDraft`, `objectPage.module.css` and `lib/actionError.ts`. Waits for = tasks or milestones (PO ruling: `household_item_deps` has no purchase predecessor; EntityPicker `taskOrMilestone`). The Late badge is the shared "Late · n d" schedule-signal badge plus a derived reason (PO ruling, option A); Delivered shows Log as the primary (the header requires one); the Delivery value reads "Target ‹date›"; no Planned line (the Earliest and Latest rows are the plan); History is the created / updated line only (no purchase history events). Both purchase edit URLs are live redirects to `?edit=overview`. |
 | 2026-11-13 | Construction Diary (Site diary list bullet), Shared object-page building blocks (`AreaLink`), Task page and Purchase page (strip Where) | #2251 (P5.7). The bullets said route `area` is planned and that the area links (diary entry chips, `AreaLink`, the Task and Purchase strip Where facts) target the Areas index until "the story that serves it" switches them. | #2251 serves `/areas/:id` (`stage: 'done'`) and switches every interim consumer (AreaLink, command-search area results, diary entry chips, Task and Purchase strip Where) to `routeUrl('area', { id })`. Text updated to the served state. The Area page's contract (summary, cost lines, `include=counts` `expectedCost`) is in API Contract › EPIC-21 contract 10, whose Deviation Log row of the same date records the shape change. |
+| 2026-11-15 | Frontend Conventions › Page identity (new `extraParents` bullet, Back suppression), Detail template (`ObjectHeader` `titleLeading`, new `SectionCardFrame`, pattern-baseline note), Entity picker and related lists (`RelatedList` `leading`, adoption), new Area page section; Construction Diary (`DiaryEntryFeedRow` `hideAreas`, Photos `?areaId=` filter); Home (`FilterChipGroup` link `leading`); Areas & Trades (Areas index Expected cost column and name links, `lib/areaTree.ts`) | #2251 review F1 (PR #2358). The story added shared-component APIs (`SectionCardFrame`, `extraParents` with a changed Back-suppression rule, `titleLeading`, `leading` on chips and related-list rows, `hideAreas`, `AreaColorDot`), the Area page, the Photos subtree filter and the Areas index cost column, and none was on this page. Review F2 moved `areaTree.ts` from `pages/AreasPage/` to `lib/`. | Documented as built. Back suppression compares the origin with the last of chain + `extraParents`. The Area page's ⋯ keeps Copy link and Print (no Delete). Its strip sets no `figureKind`: the registered figure is the inline `data-figure="paid"` remark (`AREA_PAID_SURFACE`). Source of truth: `client/src/pages/AreaDetailPage/`, `client/src/components/SectionCard/SectionCardFrame.tsx`, `client/src/navigation/usePageBreadcrumbs.ts`, `client/src/pages/PhotosPage/PhotosPage.tsx`, `client/src/pages/AreasPage/AreasPage.tsx`, `client/src/lib/areaTree.ts`. |
