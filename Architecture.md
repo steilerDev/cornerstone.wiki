@@ -1351,9 +1351,9 @@ places ("Go to") through NavConfig and the glossary, client-side.
 
 - **Components** (`client/src/components/CommandSearch/`):
   - `CommandSearchContext.tsx`: `CommandSearchProvider`, `useCommandSearch()` (`available`, `isOpen`,
-    `open({ query?, returnFocusRef? })`, `close`, `toggle`), the ⌘K listener, the shell `/` fallback and
-    `usePaperlessBaseUrl()` (the Paperless browser URL, fetched lazily once per shell; errors give
-    `null`). Outside a provider the hook returns a detached no-op API with `available: false`, like
+    `open({ query?, returnFocusRef? })`, `close`, `toggle`), the ⌘K listener and the shell `/` fallback
+    (`usePaperlessBaseUrl()` was removed in #2252: document results no longer need the Paperless URL).
+    Outside a provider the hook returns a detached no-op API with `available: false`, like
     `useCreateMenu()`. The context module **never imports the host** (`CommandSearch.tsx`), so a
     consumer such as `TopBar` or `DataTable` does not pull the palette into its import closure.
   - `CommandSearch.tsx` (the host), `CommandSearchBody.tsx` (input row and listbox, exported as two
@@ -1421,8 +1421,11 @@ places ("Go to") through NavConfig and the glossary, client-side.
     entry or a view (`active.exact`) **and** the destination resolves to the same section
     (`resolveNavActive(pathnameOf(href), sections)?.sectionId === active.sectionId`), otherwise push.
     `commandSearchModel` computes it from AppShell's `active` and `sections`;
-  - external (Paperless) rows and modified or middle clicks do not navigate in-app and keep the search
-    open;
+  - modified or middle clicks (and `external` targets, which no result type produces since #2252) do not
+    navigate in-app and keep the search open. A `paperless_document` result is an app target,
+    `routeUrl('documents', undefined, { doc: id })` = `/documents?doc=<id>` (`searchResultTarget.ts`), which
+    opens the Documents page with that document's details panel; it is never disabled for a missing
+    Paperless URL;
   - when a result's target equals the current location, the host also calls `onClose()` itself. React
     Router's same-URL replace already gives the location a new key, which closes the search; the
     explicit close only guarantees it does not depend on that.
@@ -1586,7 +1589,13 @@ layout, so #2233 tests only the structural rules).
     P4.8; `invoiceHeaderActions.ts`: Convert is never a primary).
 
   **One counted primary (pattern baseline).** `primaryButtons` counts JSX `className={X.Y}` sites whose
-  class composes a primary background. `ObjectHeader.tsx` has exactly one `className={styles.primary}`
+  class composes a primary background, **on a primary-capable element only** (#2252,
+  `isPrimaryCapable` in `plan/restructure/scripts/build-baseline.mjs`): (a) a component tag (not
+  lowercase-initial, or dotted) — always, since it may render a button; (b) a built-in `button`, `a`,
+  `input`, `label` or `summary`; (c) any other built-in tag with a literal `role` of `button`, `link`,
+  `menuitem` or `tab`, or with an `onClick` attribute. A primary class on a plain `span`/`div` is decoration
+  (the Filters count bubble, `WizardStepper`'s filled dot, `WeekGrid`'s today number, `ReportContentEditor`'s
+  edited dot) and is not counted; those sites were re-baselined down in #2252. `ObjectHeader.tsx` has exactly one `className={styles.primary}`
   site: the module-private `PrimaryControl` switches on `kind` and applies the class it receives as an
   identifier, and the header renders it once. Do not "simplify" it into three `styles.primary` sites.
   `SectionCard.tsx` likewise has exactly one (`styles.save`); `ObjectTabs`, `SummaryStrip`, every file under
@@ -1687,8 +1696,8 @@ layout, so #2233 tests only the structural rules).
   - **List**: rows are `LinkedDocumentCard` (title as user text, meta, the invoice document-type select,
     a Details disclosure with the inline `DocumentDetailPanel`, and a ⋯ with Open in Paperless, Itemize for
     invoices when auto-itemize is on, and Unlink). Unlink applies at once with Undo (Grammar foundations).
-    The footer has Link document, and **Browse all** only while route `documents` is served
-    (`isRouteServed`, P5.8; a `NavAnchor` with origin state, so Back returns to the object). There is no
+    The footer has Link document and **Browse all** (`routeUrl('documents')`, always shown since route
+    `documents` is served, #2252; a `NavAnchor` with origin state, so Back returns to the object). There is no
     deep link to the open panel.
   - **Link document** swaps the sheet body to the picker (`DocumentBrowser mode="modal"`; the sheet body
     is its scroll root) with a "‹ Documents" back button in `headerStart`. Escape in the picker returns to
@@ -1754,13 +1763,15 @@ component level and adopts two of its parts (`ObjectListFiltersPanel` in the Sit
 `ReferenceList` search on Settings › Project setup). The list pages adopt the template in their own
 stories (Invoices P4.6 #2238, Tasks P5.1 #2245, Purchases / Companies / Milestones P5.2 #2246; all adopted); each
 retires `DataTable` on its page, drops `page` / `pageSize` from its route's `carries` (`routeMap.ts` and
-`routemap.json` together) and asserts the browser-level behaviour. Site diary, Areas, Photos and
-Financing keep their own grammar.
+`routemap.json` together) and asserts the browser-level behaviour. Since #2252 the Documents page is a sixth
+host, the first without a primary (Documents page, below). Site diary, Areas, Photos and Financing keep
+their own grammar.
 
 - **Parts** (`client/src/components/ObjectList/`, barrel `index.ts`): `ObjectList` (the template, the one
   counted shared component), `useObjectList` (URL state + data controller), `ObjectListHeader` (h1 with
-  count, **exactly one primary** "New ‹object›" through one literal `className={styles.primary}`, and a
-  page ⋯ with the host's `menuItems`, then Columns… on the table layout, then Print), `ObjectListToolbar`
+  count, **at most one primary** "New ‹object›" through one literal `className={styles.primary}` (the
+  `primary` prop is optional on `ObjectList` and `ObjectListHeader` since #2252; omitted, the header renders
+  no button: Documents, whose records are created in Paperless-ngx), and a page ⋯ with the host's `menuItems`, then Columns… on the table layout, then Print), `ObjectListToolbar`
   (`role="search"`: search + `SearchEverywhereRow`, chips, Filters, Group by, Sort, note row),
   `ObjectListGroup`, `ObjectListRow`, `ObjectListColumnsDialog` (`Modal` around `ColumnSettingsList`),
   `ObjectListFiltersPanel`, the hooks `useSearchDraft`, `useListAnnouncer` and `useContainerWide`, and
@@ -1876,10 +1887,11 @@ Financing keep their own grammar.
   import). `useColumnPreferences` takes `readonly ColumnPreferenceColumn[]` (`{ key, defaultVisible? }`)
   instead of `ColumnDef`. Filter field renderers come from the host (`ObjectListFilterDef.render`), so
   pickers such as `DateRangePicker` stay out of the template's closure. Measured closure of
-  `ObjectList.tsx`: 0 destinations, 1 search field (the toolbar) and 2 primaryButtons: the header's
-  "New ‹object›" and the Filters button's active-count badge (`shared.filtersToggleCount`, which the
-  analyzer counts because its class has a primary background; the Site diary's count carried it
-  before #2234).
+  `ObjectList.tsx`: 0 destinations, 1 search field (the toolbar) and 1 primaryButton: the header's
+  "New ‹object›" site. It is a static count, so a host that omits `primary` (Documents) still measures 1.
+  Until #2252 it measured 2: the Filters button's active-count bubble (`<span
+  className={shared.filtersToggleCount}>`, a primary background) was counted too; the counter now counts a
+  primary class only on primary-capable elements (Detail template › One counted primary).
 - **`ObjectListFiltersPanel`** is the one Filters surface: a button with the active count
   (`aria-haspopup="dialog"`, "Filters, n active"), an `AnchoredPanel` with a focus trap from 768 px and a
   bottom `Sheet` below with Clear (`btnText`) and Done (`btnSecondary`); the first field is focused on
@@ -2265,6 +2277,9 @@ primitives (`SearchPicker`, `OverflowMenu`, the Undo toast); neither is a parall
     host's origin state, user text), status `Badge`s from `useStatusBadgeVariants`, a muted facts line,
     a right-aligned amount (the host adds `data-figure` when it is a registry figure), an Edit icon only
     when the relation has attributes (`onEdit`), and a row ⋯ with the host's `menuItems` then Remove.
+    **Copy props (#2252):** `removeLabel` replaces the Remove item's label (default `common`
+    `relatedList.remove`; the Documents page passes "Unlink") and `removedMessage(row)` replaces the Undo
+    toast text (default `relatedList.removed`). Behaviour, focus and Undo are unchanged.
     Over `collapsedLimit` rows (default 10) the rest sits behind "Show all (n)", which focuses the first
     revealed row.
   - **Remove with Undo.** Remove applies at once: the host's `onRemove(row)` calls the relation DELETE,
@@ -2557,6 +2572,57 @@ column of sections. Source of truth: `AreaDetailPage.tsx`, `useAreaSummaryFacts.
     and area, gross amounts; then "Open Money →" (Money › Overview).
 - **Pattern baseline.** `AreaDetailPage` measures `{0, 1, 0}` (Log here is the one primary); the sections
   import `SectionCardFrame`, not `SectionCard`, so no Save button is counted.
+
+#### Documents page (#2252, EPIC-21)
+
+The Paperless-ngx library as an object list (P5.8; capabilities JRN-089, JRN-090; API: API Contract ›
+EPIC-08 `GET /api/paperless/documents` `excludeLinked`, `GET /api/paperless/document-types`,
+`GET /api/document-links?paperlessDocumentId=`, `GET /api/document-links/linked-ids`; ADR-015 §7).
+Source of truth: `client/src/pages/DocumentsPage/`.
+
+- **Route and gate.** Route `documents` (`/documents`, section Documents, `guard: member`,
+  `gate: paperless`) is `done`; `carries` `q`, `type`, `tags`, `unlinked`, `sortBy`, `sortOrder`, `doc`.
+  `App.tsx` wraps it in `<RouteGate rules={liveConditionalRules('documents')}>`: with Paperless off the
+  conditional redirect `/documents (Paperless off)` → `/` applies (now `done`). The page still handles the
+  status itself (`GET /api/paperless/status`): a skeleton while checking, "not configured" with the
+  Integrations link, and an unreachable `role="alert"` state with Try again.
+- **List** (`useDocumentsList.tsx`, `documentRows.tsx`): `ObjectList` with **no `primary`** (documents are
+  created in Paperless-ngx), `listKey: 'documents'`, search `q`, Filters Type (`ObjectListSelectFilter`,
+  options from `GET /api/paperless/document-types`), Tags and **Hide already linked** (`unlinked=1` →
+  `excludeLinked=true`; both through `ObjectListCheckboxFilter`), sort Added (default) · Created ·
+  Modified · Title · Archive no. Rows: the title link (to `?doc=<id>`, opening the details panel), the
+  **Linked** badge from `GET /api/document-links/linked-ids` (reloaded after every link change; the list
+  itself is not refetched, so rows and focus stay), Type, Tags, Created, Added, Modified and Archive no.
+  columns, three card facts (Type, Created, Tags); no row ⋯ and no selection (a document is created,
+  edited and deleted in Paperless-ngx). With `PAPERLESS_FILTER_TAG` set the note row names the tag the
+  list is limited to.
+- **`ObjectListCheckboxFilter`** (`components/ObjectList/ObjectListCheckboxFilter.tsx`, a helper file in
+  the counted folder, so no new shared component): a Filters-panel field bound to one URL param, `mode`
+  `single` (one box writing `options[0].value` or null) or `multi` (checked values comma-joined in option
+  order, null when none); URL values that are not options are ignored for rendering; a local draft keeps a
+  router transition from reverting a box mid-click. Each box's testid is `${testIdPrefix}-${value}`.
+- **Details panel** (`?doc=<id>`). Opening a row pushes `doc`, so Back closes the panel and a shared URL
+  reopens it; closing removes it with `replace` and returns focus to the row's title on the visible
+  surface. A value that is not a positive integer, or a document that answers 404, is removed and
+  answered with the "unavailable" note. The panel is `SidePanel` (`components/Modal/SidePanel.tsx`):
+  **docked** beside the list from `SIDE_PANEL_DOCKED_QUERY` (`min-width: 1440px`), an overlay **sheet**
+  below. Its body (`DocumentSheet`) is `DocumentDetailPanel variant="sheet"` (no title row or Close of its
+  own; Added and Last modified, an h3 content preview, and **Open in Paperless** as a new-tab link, hidden
+  when the status has no browser URL), then the Linked to list.
+- **Linked to** (`DocumentLinkedToList.tsx`): a `RelatedList` (h3) over
+  `GET /api/document-links?paperlessDocumentId=`: every link of the document across all entity kinds,
+  with a kind word (`I18N_UNION_KEYS.documentLinkKind`), including records that no longer exist. Remove is
+  labelled **Unlink** (`removeLabel`, `removedMessage`) and applies at once with Undo. The action is
+  **Link to…** (`kind: 'picker'`, inline `EntityPicker kind="taskOrPurchase"`, already-linked records
+  excluded); a refused link keeps the picker open with the reason as its `FormError`; a created link shows
+  an Undo toast that deletes it. Every change reloads the Linked badges.
+- **Entry points.** Sidebar Documents (Paperless configured), the object pages' Documents sheet **Browse
+  all** (`DocumentsPanel`, origin state), and command-search document results (`/documents?doc=<id>`,
+  Command search, above).
+- **Pattern baseline.** `DocumentsPage` measures `{ destinations: 0, primaryButtons: 1, searchFields: 1 }`:
+  both counts come from the `ObjectList` closure (the header's static primary site and the toolbar search);
+  the page directory adds none. The page pieces live in `pages/DocumentsPage/`, so no counted shared
+  component is added.
 
 ### Undo snapshots and delete impact (#2209)
 
@@ -3334,3 +3400,4 @@ in place.
 | 2026-10-28 | Frontend Conventions › Entity picker kinds (`taskOrMilestone`), Retired; Task page (source files, Cost and Site diary bullets); new Shared object-page building blocks and Purchase page sections | #2249 (P5.5). The Task page section said `BudgetCostOverview` and `SubsidyLinkSection` "stay on the purchase page" and listed `useTaskDiary.ts` / `TaskDiaryPanel.tsx`; story AC7 and the UX spec asked for a purchase to wait for "a task or a purchase" with milestones removed; the UX spec asked for a plain "Late" badge, no primary once Delivered, an "Expected ‹target›" Delivery value, a "Planned: ‹window›" line and a history feed. | Code is the source: `BudgetCostOverview`, `SubsidyLinkSection`, the payback client call and `HouseholdItemEditPage` are deleted; the task page uses the extracted `useObjectRecord`, `useObjectDiary` / `ObjectDiaryPanel`, `GrantLinksList`, `useCardDraft`, `objectPage.module.css` and `lib/actionError.ts`. Waits for = tasks or milestones (PO ruling: `household_item_deps` has no purchase predecessor; EntityPicker `taskOrMilestone`). The Late badge is the shared "Late · n d" schedule-signal badge plus a derived reason (PO ruling, option A); Delivered shows Log as the primary (the header requires one); the Delivery value reads "Target ‹date›"; no Planned line (the Earliest and Latest rows are the plan); History is the created / updated line only (no purchase history events). Both purchase edit URLs are live redirects to `?edit=overview`. |
 | 2026-11-13 | Construction Diary (Site diary list bullet), Shared object-page building blocks (`AreaLink`), Task page and Purchase page (strip Where) | #2251 (P5.7). The bullets said route `area` is planned and that the area links (diary entry chips, `AreaLink`, the Task and Purchase strip Where facts) target the Areas index until "the story that serves it" switches them. | #2251 serves `/areas/:id` (`stage: 'done'`) and switches every interim consumer (AreaLink, command-search area results, diary entry chips, Task and Purchase strip Where) to `routeUrl('area', { id })`. Text updated to the served state. The Area page's contract (summary, cost lines, `include=counts` `expectedCost`) is in API Contract › EPIC-21 contract 10, whose Deviation Log row of the same date records the shape change. |
 | 2026-11-15 | Frontend Conventions › Page identity (new `extraParents` bullet, Back suppression), Detail template (`ObjectHeader` `titleLeading`, new `SectionCardFrame`, pattern-baseline note), Entity picker and related lists (`RelatedList` `leading`, adoption), new Area page section; Construction Diary (`DiaryEntryFeedRow` `hideAreas`, Photos `?areaId=` filter); Home (`FilterChipGroup` link `leading`); Areas & Trades (Areas index Expected cost column and name links, `lib/areaTree.ts`) | #2251 review F1 (PR #2358). The story added shared-component APIs (`SectionCardFrame`, `extraParents` with a changed Back-suppression rule, `titleLeading`, `leading` on chips and related-list rows, `hideAreas`, `AreaColorDot`), the Area page, the Photos subtree filter and the Areas index cost column, and none was on this page. Review F2 moved `areaTree.ts` from `pages/AreasPage/` to `lib/`. | Documented as built. Back suppression compares the origin with the last of chain + `extraParents`. The Area page's ⋯ keeps Copy link and Print (no Delete). Its strip sets no `figureKind`: the registered figure is the inline `data-figure="paid"` remark (`AREA_PAID_SURFACE`). Source of truth: `client/src/pages/AreaDetailPage/`, `client/src/components/SectionCard/SectionCardFrame.tsx`, `client/src/navigation/usePageBreadcrumbs.ts`, `client/src/pages/PhotosPage/PhotosPage.tsx`, `client/src/pages/AreasPage/AreasPage.tsx`, `client/src/lib/areaTree.ts`. |
+| 2026-11-15 | Frontend Conventions › Object list (intro, Parts › `ObjectListHeader`, Pattern baseline closure), Detail template › One counted primary (element set), Command search (`usePaperlessBaseUrl` removed, document results), Entity picker and related lists (`DocumentsPanel` Browse all, `RelatedList` copy props), new Documents page section | #2252 (P5.8). The page said every object list has exactly one primary, measured the `ObjectList` closure at 2 primaryButtons (the Filters count bubble counted as a primary), described command-search document results as external Paperless links needing `usePaperlessBaseUrl()`, showed Browse all only while route `documents` was served (it was planned), and had no Documents page. | Decision delivered, not drift. `primary` is optional on `ObjectList`/`ObjectListHeader` (at most one; Documents has none); the baseline counter counts a primary class only on a component, a built-in `button`/`a`/`input`/`label`/`summary`, or a built-in tag with a literal interactive `role` or `onClick` (decorative sites re-baselined down); document results open `/documents?doc=<id>`; Browse all is unconditional; `RelatedList` gains `removeLabel`/`removedMessage`; new `ObjectListCheckboxFilter`. Source of truth: `client/src/pages/DocumentsPage/`, `client/src/components/ObjectList/`, `client/src/components/RelatedList/`, `client/src/navigation/searchResultTarget.ts`, `plan/restructure/scripts/build-baseline.mjs`. |
