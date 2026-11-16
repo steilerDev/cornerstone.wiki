@@ -918,9 +918,10 @@ no drawer, no floating menu button and no overlay.
   user menu read one model, `useUserMenuModel` (`client/src/hooks/`), so they cannot drift. **Keyboard
   shortcuts** shows only with a hardware keyboard (`useHardwareKeyboard`: `(any-pointer: fine)`, or a
   `keydown` this session whose target is not an editable field, since on-screen keyboards only type
-  into fields). Activating it takes the shortcut snapshot, **closes the sheet, then opens**
-  `KeyboardShortcutsHelp`: the sheet and the dialog both listen to `Escape` on `document`, so they must
-  never be stacked. Closing the dialog returns focus to the More button. The sheet is open only while
+  into fields). Activating it **closes the sheet, then calls** `useUserMenuModel().openShortcuts(returnFocusRef)`,
+  which opens the shell's one help overlay (`ShortcutsHelpProvider`, see Shortcut registry); the sheet no
+  longer renders a dialog of its own. The sheet and the dialog both listen to `Escape` on `document`, so
+  they must never be stacked. Closing the dialog returns focus to the More button. The sheet is open only while
   its open key equals `location.key`, so **any navigation closes it** (derived state, not an effect).
   The key is cleared during render as soon as it differs, because browser history entries keep their
   key: without the clear, Back and then Forward would land on the old key and reopen the sheet. It
@@ -1051,14 +1052,49 @@ no drawer, no floating menu button and no overlay.
   without `preventDefault`, so the browser moves on from there. `Space` on a link clicks it.
   `aria-disabled` items stay in the arrow-key order; `:disabled` items do not. Lists of plain actions
   (the original API) keep working unchanged.
-- **Shortcut registry** (`client/src/hooks/shortcutRegistry.tsx`): `ShortcutRegistryProvider` (in
+- **Shortcut registry** (`client/src/hooks/shortcutRegistry.tsx`, #2253): `ShortcutRegistryProvider` (in
   `AppShell`) holds a ref-backed `Map`. Its registry object is memoised once, so registering never
   re-renders. `useKeyboardShortcuts` registers its list under a `useId()` owner, and does nothing
   without a provider. `snapshot()` returns the lists in registration order, de-duplicated by key (the
   last one wins, except that a non-fallback owner always wins over a **fallback** one; see Dialog routes
-  › Shortcuts). The Keyboard shortcuts entries of the user menu and the More sheet take a snapshot
-  when they open the help dialog (`KeyboardShortcutsHelp`, with `EmptyState` when the page has none);
-  closing it returns focus to the avatar or the More button.
+  › Shortcuts). Each entry carries its `group`.
+  - **Groups** (`ShortcutGroup = 'page' | 'global' | 'goTo'`): `register(id, shortcuts, { fallback, group })`
+    and `useKeyboardShortcuts(shortcuts, { fallback, group })` default to `'page'`. The shell registers
+    with `'global'` (`/` from `CommandSearchProvider`, `n` from `CreateMenuProvider`, `?` and the
+    documentation-only rows ⌘K, Esc and ⌘Z from `ShortcutsHelpProvider`) and the `g` sequences with
+    `'goTo'`. The overlay lists the groups in that order ("This page", "Everywhere", "Go to");
+    `groupShortcuts` (`KeyboardShortcutsHelp/keyCaps.ts`) drops rows with an empty description (the
+    `Backspace` twin of `Delete`) and orders "Everywhere" by `GLOBAL_SHORTCUT_ORDER`
+    (`Mod+k`, `/`, `n`, `?`, `Escape`, `Mod+z`; unknown global keys follow in registration order).
+    Documentation-only rows have a no-op handler: command search, undo and the dialogs own those keys.
+  - **Reserved keys**: `RESERVED_SHORTCUT_KEYS = ['g', '?', '/']`. A `'page'`-group registration of one
+    of them (the key, or the first space-separated part of a sequence key, `isReservedShortcutKey`) is
+    **dropped with a `console.error`** (`[shortcutRegistry] Shortcut key "…" is reserved for the shell;
+    registration ignored`), **never thrown**, and the rest of the list registers normally, so a page that
+    breaks the rule loses that one key and never reaches the error boundary. `useKeyboardShortcuts`'s
+    listener skips the same keys for a page-group list, so they neither fire nor show. The shell owns
+    those keys via `group: 'global'` (and `'goTo'` for `g`). There is no `NODE_ENV` branch.
+  - **Single-key rule** (derived, never declared): `isSingleKeyShortcut(key)` is true when every
+    space-separated part of the key is one character (`/`, `n`, `?`, `e`, `g s`); named keys (`Delete`,
+    `Escape`) and chords (`Mod+k`) are not single-key.
+  - **Off switch (WCAG 2.1.4)**: `registry.singleKeyEnabled()` / `setSingleKeyEnabled(enabled)`, backed
+    per browser by localStorage key **`singleKeyShortcuts`** (`client/src/lib/shortcutPreference.ts`:
+    `'off'` when turned off, removed when on; absent or unreadable storage means on, and a failed write
+    lasts for the page load). While off, single-key shortcuts do nothing and the key reaches the page
+    untouched (no `preventDefault`), and the `g` sequence never arms; named keys and chords keep working.
+    The switch is the footer of the help overlay (`role="switch"`); while off, single-key rows show a
+    "Turned off" `Badge` and the user menu's Keyboard shortcuts row drops its `?` hint
+    (`OverflowMenuItem.shortcutHint`, a decorative `aria-hidden` `<kbd>`).
+  - **One overlay, shell-owned** (`client/src/components/KeyboardShortcutsHelp/ShortcutsHelpProvider.tsx`,
+    inside `ShortcutRegistryProvider`, wrapping `CreateMenuProvider`): it registers the global `?`, the
+    documentation rows and the `g` sequences, and renders the only `KeyboardShortcutsHelp`.
+    `useShortcutsHelp()` returns `{ open(returnFocusRef?), singleKeyEnabled }` (a no-op API outside the
+    provider). `open` takes the `snapshot()` at open time, so the overlay lists what the current page
+    registered then; it shows `EmptyState` under "This page" when the page registered nothing. Closing it
+    returns focus to `returnFocusRef` when given: the user menu passes the avatar trigger, the More sheet
+    the More button; `?` passes none. Both menus reach it through `useUserMenuModel().openShortcuts`.
+    **Pages no longer render their own overlay or register `?`** (the task, purchase and milestone pages
+    lost theirs in #2253).
 - **User menu** (`client/src/components/UserMenu/`, ≥ 1024 px): a header (name and role), then Account
   (an anchor to `routeUrl('settingsProfile')` built with `useHref` + `useLinkClickHandler`, never a
   react-router `Link`), Theme and Language (choices that toggle in place), Keyboard shortcuts, Help
@@ -1338,7 +1374,27 @@ links, reloads, the legacy redirects and the E2E entry points keep working.
   - **Off while a modal is open**: `useKeyboardShortcuts` returns early while
     `document.querySelector('[aria-modal="true"]')` matches, so no page shortcut fires behind a dialog,
     a sheet or a confirm (each handles its own Escape). Consequently no in-app PUSH can happen behind an
-    open ObjectForm.
+    open ObjectForm. The check lives in `isShortcutSuppressed(event)` (modifier held, modal open, or
+    focus in an input, textarea, select or contenteditable), shared with the `g` sequence listener.
+  - **Shell keys are `group: 'global'`** (#2253): the shell's fallback `/` (`CommandSearchProvider`) and
+    `n` (`CreateMenuProvider`) register with `{ fallback: true, group: 'global' }`, and
+    `ShortcutsHelpProvider` registers `?` with `{ group: 'global' }`. A page's own `n` is still a
+    page-group, non-fallback owner and wins; a page may not register `g`, `?` or `/` (Shortcut registry ›
+    Reserved keys).
+  - **`?` opens the one overlay**: the global `?` calls `ShortcutsHelpProvider`'s `open()`, the same
+    overlay the user menu and the More sheet open. Pages render no `KeyboardShortcutsHelp` of their own.
+  - **`g` sequences** (`client/src/hooks/useGoToShortcuts.ts`, called by `ShortcutsHelpProvider`):
+    `GO_TO_SHORTCUTS` maps `g h` Home, `g t` Tasks, `g s` Schedule, `g p` Purchases, `g d` Site diary,
+    `g f` Photos, `g c` Companies, `g m` Money, each to a `ServedRouteId` (field named `route`, never `to`,
+    for the pattern baseline). Targets that `isRouteVisible(route, navContext)` rejects (role, Paperless,
+    deployment) are neither listed nor active. One `document` `keydown` listener: `g` arms the sequence
+    (`preventDefault`); a letter within **`GO_TO_WINDOW_MS` = 1.5 s** navigates to `navHref(route)` (the
+    route's static URL, the same href the nav uses) and calls
+    `focusPageHeadingWhenReady()`, doing nothing when already on that URL; any other key cancels silently
+    and is not swallowed. A lone modifier neither arms nor cancels; a suppressed event
+    (`isShortcutSuppressed`) or the single-key switch being off cancels. The rows register directly with
+    `registry.register(id, entries, { group: 'goTo' })`, because `useKeyboardShortcuts`' matcher compares
+    one `event.key` and would never match `g s`.
 - **Behind the dialog**: the page is hidden from assistive technology by the container's `aria-modal`
   and focus trap, not by `inert` (the host sits outside `AppShell`). The New sheet, which lives in
   `AppShell`, marks `.shellColumn` `inert` like the More sheet.
@@ -1402,8 +1458,8 @@ places ("Go to") through NavConfig and the glossary, client-side.
   visible element marked `data-page-search`: the `DataTable` toolbar field, the `ObjectList` toolbar
   field and the Site diary search field), and
   opens the search when there is none. A page marks at most one field `data-page-search`, and pages no
-  longer register `/` themselves. `WorkItemsPage` and `MilestonesPage` build their `?` help from
-  `useShortcutRegistry()?.snapshot()`, so the shell's `/` and `n` rows stay listed.
+  longer register `/` themselves (the registry drops a page-group `/`, Shortcut registry › Reserved
+  keys). The shell's `/` and `n` rows are listed under "Everywhere" in the one shell overlay.
 - **`n` owners** (mechanism unchanged, see Dialog routes › Shortcuts): the shell's fallback `n` opens the
   New menu; Tasks, Milestones, Purchases, Companies, Invoices and Site diary own a page `n` that opens
   their own create surface and wins there.
@@ -2421,8 +2477,8 @@ Detail template. Source of truth: `WorkItemDetailPage.tsx`, `useTaskRecord.ts`, 
 - **Create context.** The page registers `{ areaId, companyId }`; "Log for this task" builds its link
   with `useCreateEntryLink('diaryEntry')`, and the capture screen pre-selects the company on a daily log
   (Create targets table above). Diary entries have no task field.
-- **Shortcuts** (`useKeyboardShortcuts`): `e` (Details edit), `Delete` / `Backspace` (delete), `?` (help),
-  translated descriptions.
+- **Shortcuts** (`useKeyboardShortcuts`): `e` (Details edit), `Delete` / `Backspace` (delete), translated
+  descriptions. `?` is the shell's (one overlay, #2253); the page renders no help dialog.
 - **New task form** (`objectForms/taskForm.tsx`): "Waits for" is `EntityMultiPicker kind="task"` and
   creates finish-to-start dependencies with lag 0 after the task; a dependency failure redirects to the
   task page with `?tab=timing&depError=`.
@@ -2500,7 +2556,7 @@ adopter of the Detail template. Source of truth: `HouseholdItemDetailPage.tsx`, 
   (and `tab`) in one `navigate({ pathname, search, hash }, { replace: true, state: location.state })` and
   opens the Details card in edit mode (focus on Name). `HouseholdItemEditPage` is deleted.
 - **Create context.** `{ areaId, companyId }`; Log builds its link with `useCreateEntryLink('diaryEntry')`.
-- **Shortcuts:** `e` (Details edit), `Delete` / `Backspace`, `?`.
+- **Shortcuts:** `e` (Details edit), `Delete` / `Backspace`; `?` is the shell's (#2253).
 - **Phone bar.** Under `:root[data-shell-bar='shown']` the Timing and Cost panels' last child pads by the
   bottom bar's height, so the last list's picker listbox clears it (the task `.addRow` precedent).
 - **Retired.** `components/budget/BudgetCostOverview`, `components/budget/SubsidyLinkSection`, the payback
@@ -3401,3 +3457,4 @@ in place.
 | 2026-11-13 | Construction Diary (Site diary list bullet), Shared object-page building blocks (`AreaLink`), Task page and Purchase page (strip Where) | #2251 (P5.7). The bullets said route `area` is planned and that the area links (diary entry chips, `AreaLink`, the Task and Purchase strip Where facts) target the Areas index until "the story that serves it" switches them. | #2251 serves `/areas/:id` (`stage: 'done'`) and switches every interim consumer (AreaLink, command-search area results, diary entry chips, Task and Purchase strip Where) to `routeUrl('area', { id })`. Text updated to the served state. The Area page's contract (summary, cost lines, `include=counts` `expectedCost`) is in API Contract › EPIC-21 contract 10, whose Deviation Log row of the same date records the shape change. |
 | 2026-11-15 | Frontend Conventions › Page identity (new `extraParents` bullet, Back suppression), Detail template (`ObjectHeader` `titleLeading`, new `SectionCardFrame`, pattern-baseline note), Entity picker and related lists (`RelatedList` `leading`, adoption), new Area page section; Construction Diary (`DiaryEntryFeedRow` `hideAreas`, Photos `?areaId=` filter); Home (`FilterChipGroup` link `leading`); Areas & Trades (Areas index Expected cost column and name links, `lib/areaTree.ts`) | #2251 review F1 (PR #2358). The story added shared-component APIs (`SectionCardFrame`, `extraParents` with a changed Back-suppression rule, `titleLeading`, `leading` on chips and related-list rows, `hideAreas`, `AreaColorDot`), the Area page, the Photos subtree filter and the Areas index cost column, and none was on this page. Review F2 moved `areaTree.ts` from `pages/AreasPage/` to `lib/`. | Documented as built. Back suppression compares the origin with the last of chain + `extraParents`. The Area page's ⋯ keeps Copy link and Print (no Delete). Its strip sets no `figureKind`: the registered figure is the inline `data-figure="paid"` remark (`AREA_PAID_SURFACE`). Source of truth: `client/src/pages/AreaDetailPage/`, `client/src/components/SectionCard/SectionCardFrame.tsx`, `client/src/navigation/usePageBreadcrumbs.ts`, `client/src/pages/PhotosPage/PhotosPage.tsx`, `client/src/pages/AreasPage/AreasPage.tsx`, `client/src/lib/areaTree.ts`. |
 | 2026-11-15 | Frontend Conventions › Object list (intro, Parts › `ObjectListHeader`, Pattern baseline closure), Detail template › One counted primary (element set), Command search (`usePaperlessBaseUrl` removed, document results), Entity picker and related lists (`DocumentsPanel` Browse all, `RelatedList` copy props), new Documents page section | #2252 (P5.8). The page said every object list has exactly one primary, measured the `ObjectList` closure at 2 primaryButtons (the Filters count bubble counted as a primary), described command-search document results as external Paperless links needing `usePaperlessBaseUrl()`, showed Browse all only while route `documents` was served (it was planned), and had no Documents page. | Decision delivered, not drift. `primary` is optional on `ObjectList`/`ObjectListHeader` (at most one; Documents has none); the baseline counter counts a primary class only on a component, a built-in `button`/`a`/`input`/`label`/`summary`, or a built-in tag with a literal interactive `role` or `onClick` (decorative sites re-baselined down); document results open `/documents?doc=<id>`; Browse all is unconditional; `RelatedList` gains `removeLabel`/`removedMessage`; new `ObjectListCheckboxFilter`. Source of truth: `client/src/pages/DocumentsPage/`, `client/src/components/ObjectList/`, `client/src/components/RelatedList/`, `client/src/navigation/searchResultTarget.ts`, `plan/restructure/scripts/build-baseline.mjs`. |
+| 2026-11-16 | Frontend Conventions › App shell and top bar (More sheet, Shortcut registry), Dialog routes › Shortcuts, Command search (`/` and `data-page-search`), Task page and Purchase page (Shortcuts) | #2253 (P5.9). The registry had no groups, no reserved keys and no off switch; the user menu and the More sheet each rendered their own `KeyboardShortcutsHelp` from a snapshot, and the task, purchase and milestone pages registered `?` and rendered a third, page-only overlay. The Command search bullet still said `WorkItemsPage` and `MilestonesPage` build their `?` help from the snapshot, which they no longer did. | Design change: `ShortcutGroup` (`page`/`global`/`goTo`); `RESERVED_SHORTCUT_KEYS` `g`, `?`, `/` dropped from page-group registrations with a `console.error`, never thrown (architect ruling on the spec, which had proposed throwing); derived single-key rule; per-browser off switch in localStorage `singleKeyShortcuts`; one shell-owned overlay via `ShortcutsHelpProvider` with the global `?`; `g` go-to sequences with a 1.5 s window via `navHref`. Pages no longer render overlays. Source of truth: `client/src/hooks/shortcutRegistry.tsx`, `client/src/hooks/useKeyboardShortcuts.ts`, `client/src/hooks/useGoToShortcuts.ts`, `client/src/lib/shortcutPreference.ts`, `client/src/components/KeyboardShortcutsHelp/`. |
