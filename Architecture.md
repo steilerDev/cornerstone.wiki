@@ -1217,9 +1217,17 @@ links, reloads, the legacy redirects and the E2E entry points keep working.
   schema omits the field instead). **`ObjectFormResult.incomplete`** (#2254): `submit` sets it when a
   follow-up request after the create failed (a Waits for dependency, the first cost line); ObjectForm then
   opens `href` (which carries the error for the new page) even when "Add another" is ticked.
-- **One schema per object: create dialog and page cards (#2254)**. The task, purchase and milestone
-  schemas (`useTaskFormSchema`, `usePurchaseFormSchema`, `useMilestoneFormSchema`) render both the New
-  dialog and the object page's `SectionCard` edit fields, so labels, placeholders, hints, `maxLength`
+  **Extensions (#2255)**: the custom render context carries `testId` (the card's `testIds` override, else
+  `field.testId`), so a custom control keeps a card's existing test ids. A field's `errorFrom: '<other field>'`
+  ties it to a rule naming both fields (contact person: first or last name, set on `lastName`): the message
+  shows once, under the other field, and this field gets `aria-invalid` plus that error's id appended to
+  `aria-describedby` (order: hint, notice, own error, linked error) through `ObjectFormField`'s
+  `linkedErrorId` prop. ObjectForm computes it as `${errorFrom}-error`, `ObjectFormFields` from the card's
+  id prefix (or `ids` override). First-invalid focus is unchanged (the error stays keyed to the other field).
+- **One schema per object: create dialog and page cards (#2254, #2255)**. The task, purchase and milestone
+  schemas (`useTaskFormSchema`, `usePurchaseFormSchema`, `useMilestoneFormSchema`) and, since #2255, the
+  company, funding source and grant schemas (`useCompanyFormSchema`, `useFundingSourceFormSchema`,
+  `useGrantFormSchema`) render both the New dialog and the object page's `SectionCard` edit fields, so labels, placeholders, hints, `maxLength`
   and validation messages cannot drift. Rules:
   - **`scope`** on a field (`ObjectFormScope = 'create' | 'edit'`, omitted = both). Each hook takes
     `{ scope = 'create', … }` and filters with `fieldsForScope` (`objectFormState.ts`), so a create-only
@@ -1253,6 +1261,33 @@ links, reloads, the legacy redirects and the E2E entry points keep working.
     the purchase Overview card and the create dialogs keep the default and load everything. `load.areas`
     feeds `useAreas({ enabled })`, which makes no request and reports `isLoading: false` while
     disabled. Card drafts use the schema's field names; PATCH bodies are unchanged.
+  - **Money and company schemas (#2255).** Pure validators `validateCompanyValues`,
+    `validateContactPersonValues`, `validateFundingSourceValues`, `validateGrantValues` (messages from the
+    matching `use…ValueMessages()`), each called by its schema's `validate` and by the cards.
+    - **Company** (`CompanyDetailCards.tsx`): the Phone and e-mail (`phone`, `email`), Address (`address`)
+      and About (`name`, `tradeId`, `notes`) cards render the schema through `ObjectFormFields`, each from
+      its own fields component with `useCompanyFormSchema({ scope: 'edit', load: { trades }, knownTrade })`:
+      only About loads trades. `load.trades` feeds `useTrades({ enabled })` (same contract as
+      `useAreas`: no request, `trades: []`, `isLoading` / `isInitialLoading` false while disabled); existing
+      callers pass no argument. `knownTrade` (the company's saved trade) labels the Trade picker before the
+      list loads. The Trade picker keeps the default `create` in both scopes: "New trade" comes from
+      `TagCreateProvider` (a stacked dialog, not a child step), so the About card keeps it, as the task Who
+      card keeps "New company".
+    - **Contact person**: no card (the Edit dialog is the edit section); First and Last name are half width,
+      `lastName` has `errorFrom: 'firstName'`.
+    - **Funding source** (`FundingSourceDetailsSection.tsx`, Details card on `useCardDraft`):
+      `useFundingSourceFormSchema({ scope: 'edit', isDiscretionary })`. Status is create-only (the header
+      owns it). For Own funds (`isDiscretionary`, edit scope only) the schema omits `sourceType` and the
+      amount rule is `>= 0` (`amountNotNegative`) instead of `> 0` (`amountInvalid`), mirroring
+      `PATCH /api/budget-sources/:id`; the card never sends `sourceType` for Own funds. The schema fetches
+      no reference data.
+    - **Grant** (`GrantDetailsSection.tsx` on `useCardDraft`, `GrantEligibilitySection.tsx` keeps its array
+      state): `useGrantFormSchema({ scope: 'edit', fixed })`. Application status and Covered items are
+      create-only (items are required only in create scope). `fixed` (a legacy fixed-amount grant, edit
+      scope only) relabels the reduction "Fixed reduction", drops the rate hint and the 100 ceiling (> 0
+      only). The UI never offers a reduction type. The items and categories pickers pass `ctx.testId`
+      (falling back to `grant-form-items` / `grant-form-categories`), so the dialog keeps its DOM and the
+      Eligibility card keeps `grant-field-categories`.
   - **Planned cost** (task, create only): an amount plus `CostLineEnteredAs` (Net / Gross), built from the
     cost-line form's `CostLineAmountField` and `readValues` (no new VAT maths). A non-empty amount
     (0 included) creates the first cost line after the task with `createWorkItemBudget` and
@@ -1359,7 +1394,10 @@ links, reloads, the legacy redirects and the E2E entry points keep working.
   Orientation chips (`TagChips`) open "New area" / "New orientation" in place, and `EntityPicker`'s create
   row does the same for `area`, `orientation`, `trade` ("New trade") and `category` ("New purchase
   category"; #2236 added both kinds and the optional `name` that pre-fills the Name field). `TagCreateProvider` (rendered once by
-  `App.tsx`, beside `CompanyCreateProvider`) exposes `RequestTagCreate(kind, returnFocus) → Promise<{ id,
+  `App.tsx`, as the outermost create provider: it wraps `CompanyCreateProvider`, `InvoiceCreateProvider` and
+  `FinancingCreateProvider`, #2255, because those providers render their dialogs as siblings of `children`;
+  nested inside them, the picker-opened New company dialog and the company step of the New invoice dialog had
+  no `TagCreateContext` and their Trade picker offered no "New trade") exposes `RequestTagCreate(kind, returnFocus) → Promise<{ id,
   name } | null>` through `TagCreateContext` (#2236: `RequestTagCreate(kind, returnFocus, name?)`); pages reach it with `useTagCreate()`, a hook that imports only
   the context. The provider renders the area, orientation, trade or purchase-category `ObjectForm` with no URL change and never
   navigates; one request at a time, and a request whose page is left resolves `null`. Because only
@@ -1840,7 +1878,8 @@ layout, so #2233 tests only the structural rules).
   "Covered items": the amount is the computed share (no Edit), Remove unlinks with Undo, and the picker
   action is `EntityMultiPicker` with one atomic `POST /api/subsidy-programs/:id/items`. Their edit
   cards are `SectionCard` forms (draft state, dirty diff, PATCH of the changed fields; a legacy fixed
-  grant edits "Fixed reduction" and keeps its type). Create goes through `FinancingCreateProvider`
+  grant edits "Fixed reduction" and keeps its type); since #2255 they render the `fundingSourceForm` /
+  `grantForm` schemas' fields through `ObjectFormFields` (Dialog routes › One schema per object). Create goes through `FinancingCreateProvider`
   (App root, `useOpenFinancingForm`, `?create=1&kind=source|grant`), which hosts `fundingSourceForm` and
   `grantForm` (page-agnostic schemas).
 - **`ObjectHistorySection`** (`components/FeedRow/`): the History tab of an object page. Props:
@@ -2556,7 +2595,7 @@ PascalCase directory, a `styles/` module or a `lib/` file).
 | `useObjectDiary(input, revision)` | `hooks/useObjectDiary.ts` | The object's site diary: input `{ subjectKey, vendorId, areaId, dates }` (`dates` = `{ dateFrom, dateTo }` or null); scope `'company' \| 'subject' \| 'none'`; the second, photo-tagged area block; tab `count`. |
 | `ObjectDiaryPanel` | `components/FeedRow/ObjectDiaryPanel.tsx` | The Site diary tab body; parameterized by `testIdPrefix` and labels (`task-diary`, `purchase-diary`). |
 | `GrantLinksList` | `components/RelatedList/GrantLinksList.tsx` | Grants covering an object: `load` / `link` / `unlink` callbacks, Remove with Undo, labels, origin state. |
-| `useCardDraft` | `components/SectionCard/useCardDraft.ts` | A `SectionCard`'s edit draft, field errors and save (only changed fields), generic over the field keys. Consumers: Task page, Purchase page, Company page (`pages/VendorDetailPage/CompanyDetailCards.tsx`). |
+| `useCardDraft` | `components/SectionCard/useCardDraft.ts` | A `SectionCard`'s edit draft, field errors and save (only changed fields), generic over the field keys. Consumers: Task page, Purchase page, Company page (`pages/VendorDetailPage/CompanyDetailCards.tsx`), funding source Details card, grant Details card (#2255). |
 | `objectPage.module.css` | `styles/objectPage.module.css` | `panel`, `errorCard`, `errorActions`, `compactButton`, `remark`, `details`, `muted`, `fields`, `historyLine`, `userTextBlock`, `pageEndClearance` (bottom padding for the last panel section while the shell bar is shown), and the inline error banner `depError` / `depErrorMessage` / `dismiss` (`dismiss` composes `compactButton`, so it keeps the touch-target minimum below 1024px). Page modules `composes:` from it and keep their class names. The task, purchase and milestone page modules compose only from this module and `shared.module.css`, never from another page's module, so the composes graph stays acyclic. |
 | `actionError(err, tErrors, fallback)` | `lib/actionError.ts` | The message of a failed page action (was `taskActionError.ts`). |
 | EntityPicker kind `taskOrMilestone` | `components/EntityPicker/` | Tasks and milestones in one list, each option carrying its kind word; values are `predecessorValue`s (`'work_item:<id>'` / `'milestone:<id>'`). |
@@ -3524,3 +3563,4 @@ in place.
 | 2026-11-16 | Frontend Conventions › App shell and top bar (More sheet, Shortcut registry), Dialog routes › Shortcuts, Command search (`/` and `data-page-search`), Task page and Purchase page (Shortcuts) | #2253 (P5.9). The registry had no groups, no reserved keys and no off switch; the user menu and the More sheet each rendered their own `KeyboardShortcutsHelp` from a snapshot, and the task, purchase and milestone pages registered `?` and rendered a third, page-only overlay. The Command search bullet still said `WorkItemsPage` and `MilestonesPage` build their `?` help from the snapshot, which they no longer did. | Design change: `ShortcutGroup` (`page`/`global`/`goTo`); `RESERVED_SHORTCUT_KEYS` `g`, `?`, `/` dropped from page-group registrations with a `console.error`, never thrown (architect ruling on the spec, which had proposed throwing); derived single-key rule; per-browser off switch in localStorage `singleKeyShortcuts`; one shell-owned overlay via `ShortcutsHelpProvider` with the global `?`; `g` go-to sequences with a 1.5 s window via `navHref`. Pages no longer render overlays. Source of truth: `client/src/hooks/shortcutRegistry.tsx`, `client/src/hooks/useKeyboardShortcuts.ts`, `client/src/hooks/useGoToShortcuts.ts`, `client/src/lib/shortcutPreference.ts`, `client/src/components/KeyboardShortcutsHelp/`. |
 | 2026-11-16 | Frontend Conventions › Dialog routes (ObjectForm `id`/`testId`, `ObjectFormResult.incomplete`, new One schema per object bullet), Detail template (`SectionCardFields` consumers), Task page (Deep links, New task form), Purchase page (Overview edit order, new Deep links bullet) | #2254 (P5.10a). The page said the field `name` is always the DOM id, that the task page's cards use `FieldShell`, that the New task form's only follow-up failure is `depError`, and listed no `depError` handling on the purchase page; the create schemas were described as 1:1 ports, separate from the card fields, and "Add another" dropped a follow-up failure. | Design change, documented as built: one schema per object renders the create dialog and the page cards through `ObjectFormFields` (dialog markup, per-card `useId()` id prefix, `scope: 'create' \| 'edit'` field filter, schema hooks mounted only in card edit mode, pure `validate…Values` shared by both); `ObjectFormResult.incomplete` bypasses Add another; Planned cost creates the first cost line with `includesVat` sent explicitly (`false`, the server defaults to `true`); route map `carries` gains `costLineFailed` (`workItem`) and `depError` (`householdItem`), no route changed. Source of truth: `client/src/components/ObjectForm/{ObjectFormFields.tsx,ObjectFormField.tsx,objectFormState.ts,types.ts,ObjectForm.tsx}`, `client/src/objectForms/{taskForm,purchaseForm,milestoneForm}.tsx`, the task / purchase / milestone page cards, `shared/src/routes/routeMap.ts`. |
 | 2026-11-16 | Frontend Conventions › Dialog routes (One schema per object: edit-scope reference-data loads), Shared styles (`objectPage.module.css` row) | #2254 review round 2 (W1, W2). The edit-scope bullet listed only `users`, `knownCompany` and the purchase vendors skip, so the per-card `load` option and `useAreas({ enabled })` added by the review fix were undocumented; the `objectPage.module.css` row lacked `pageEndClearance` (pre-existing gap) and the banner classes `depError` / `depErrorMessage` / `dismiss` moved there to break the circular composes between the task and purchase panel modules. | Code is the source: documented the `load` option (task `{ areas }`, purchase `{ areas, categories }`), which cards load what (Details / Dates / Constraints / Delivery nothing, Who/where areas, purchase Overview and create dialogs all), that the edit scope never loads members itself, and `useAreas({ enabled })`. Added the four classes to the row and the rule that object-page modules compose only from `objectPage.module.css` and `shared.module.css`. |
+| 2026-11-16 | Frontend Conventions › Dialog routes (ObjectForm extensions, One schema per object: money and company schemas, `TagCreateProvider` placement), Shared object-page building blocks (`useCardDraft` consumers), Financing pages (edit cards) | #2255 (P5.10b). The page said `TagCreateProvider` is rendered "beside `CompanyCreateProvider`"; it was nested inside it, so the provider-hosted New company dialog and the invoice company step had no "New trade". The one-schema rule covered only task, purchase and milestone; the company, funding source and grant cards had hand-rolled fields; the custom render context had no `testId`; there was no way to mark a field invalid from another field's error; `useTrades` always fetched. | Code is the source: `TagCreateProvider` now wraps `CompanyCreateProvider` (and the invoice and financing providers); documented `ObjectFormRenderContext.testId`, field `errorFrom` / `ObjectFormField` `linkedErrorId`, `useTrades({ enabled })`, the company cards (per-card `load: { trades }`, `knownTrade`, "New trade" kept in the About card), the funding source edit scope (`isDiscretionary`: no Type, amount `>= 0`, Status create-only) and the grant edit scope (`fixed`, Status and Covered items create-only). Source of truth: `client/src/App.tsx`, `client/src/components/ObjectForm/{types.ts,ObjectFormField.tsx,ObjectForm.tsx,ObjectFormFields.tsx}`, `client/src/hooks/useTrades.ts`, `client/src/objectForms/{companyForm,contactPersonForm,fundingSourceForm,grantForm}.tsx`, the company, funding source and grant page cards. Mirrors the API Contract's `PATCH /api/budget-sources/:id` correction. |
