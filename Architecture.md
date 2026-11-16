@@ -1198,7 +1198,8 @@ links, reloads, the legacy redirects and the E2E entry points keep working.
   (`ObjectFormSchema`: `id`, translated `title`, `fields`, `initialValues`, `addAnother?`, `prefill?`
   mapping pre-fill keys to fields, `validate`, `submit` returning `{ id, href, label }`,
   `addedMessage?`). Field kinds `text`, `textarea`, `number`, `date`, `url`, `select`, `custom`; the
-  field `name` is the DOM id, so existing E2E locators stay valid. A field with `visibleWhen(values)` is
+  field `name` is the DOM id inside the dialog, so existing E2E locators stay valid (`ObjectFormField`
+  takes optional `id` / `testId` overrides, which only `ObjectFormFields` passes, #2254). A field with `visibleWhen(values)` is
   rendered only while it returns true; a hidden field takes no part in focus, "More details" or errors
   (its value stays). A `custom` field with `group: true` renders a `fieldset` with a `legend` (radio
   groups), and every custom render context carries the step's `values` (#2235, Cost lines). Essential fields first, the rest
@@ -1213,7 +1214,49 @@ links, reloads, the legacy redirects and the E2E entry points keep working.
   one update (clears resolved errors, opens "More details" when a hidden field gets a value) and puts the
   announcement in the form's one `role="status"` region; `number` fields take `step` and `inputMode`;
   `mapError(code, values, details?)` receives the API error's `details`. The `gate` field stays unused (a
-  schema omits the field instead).
+  schema omits the field instead). **`ObjectFormResult.incomplete`** (#2254): `submit` sets it when a
+  follow-up request after the create failed (a Waits for dependency, the first cost line); ObjectForm then
+  opens `href` (which carries the error for the new page) even when "Add another" is ticked.
+- **One schema per object: create dialog and page cards (#2254)**. The task, purchase and milestone
+  schemas (`useTaskFormSchema`, `usePurchaseFormSchema`, `useMilestoneFormSchema`) render both the New
+  dialog and the object page's `SectionCard` edit fields, so labels, placeholders, hints, `maxLength`
+  and validation messages cannot drift. Rules:
+  - **`scope`** on a field (`ObjectFormScope = 'create' | 'edit'`, omitted = both). Each hook takes
+    `{ scope = 'create', … }` and filters with `fieldsForScope` (`objectFormState.ts`), so a create-only
+    field (task Planned cost, task and purchase Waits for, the Status selects, which the page header's
+    `StatusMenu` owns) never reaches a card, and an edit-only field (task Started / Finished, milestone
+    Colour) never reaches the dialog. `ObjectFormRoutes` keeps calling the hooks with no argument.
+  - **`ObjectFormFields`** (`components/ObjectForm/ObjectFormFields.tsx`, a file inside the counted
+    `ObjectForm/` folder, so no new shared component) renders the listed `names` of a schema, in the
+    card's order, through the dialog's own `ObjectFormField` inside ObjectForm's `.fields` grid: same
+    markup, `aria-*`, hint and error ids. No "More details"; hidden (`visibleWhen`) and out-of-scope names
+    are skipped; `createChild` is a no-op (cards never create from a picker, so the hooks pass the picker's
+    `create` only in create scope). DOM ids are `${idPrefix}${name}`, with a per-card `useId()` prefix,
+    because the App-root dialog (e.g. `n` over a detail page) would otherwise duplicate ids and break
+    `<label for>`; `ids` overrides one id (the milestone target date the "Change target" action focuses)
+    and `testIds` keeps each card's existing test ids. Pages never import `ObjectForm.tsx` (its Save is a
+    counted primary).
+  - **Reference data loads only while editing.** Every schema hook fetches on mount (members, companies,
+    areas, categories), so a card calls the hook only inside a module-private fields component rendered
+    from `renderFields`: the requests run when the card enters edit mode, never on page load. The
+    always-mounted card validates with the pure exported `validateTaskValues` /
+    `validatePurchaseValues` / `validateMilestoneValues` (messages from `use…ValueMessages()`, translation
+    only), narrowed to its own fields with `pickErrors`, and writes values into its `useCardDraft` text
+    draft with `toDraftText`. The schema's `validate` calls the same function. Edit-scope options avoid
+    duplicate requests where the host already has the data (task `users`, the current company as
+    `knownCompany`; the purchase edit scope skips the vendors request). Card drafts use the schema's
+    field names; PATCH bodies are unchanged.
+  - **Planned cost** (task, create only): an amount plus `CostLineEnteredAs` (Net / Gross), built from the
+    cost-line form's `CostLineAmountField` and `readValues` (no new VAT maths). A non-empty amount
+    (0 included) creates the first cost line after the task with `createWorkItemBudget` and
+    **`includesVat` sent explicitly** (`false` = Net, the default), because the server defaults an omitted
+    `includesVat` to `true`; no category, no funding source. An empty amount creates no line.
+  - **Follow-up failures keep the object.** Task: a failed dependency adds `tab=timing&depError=‹titles›`,
+    a failed cost line adds `costLineFailed=1` (with `tab=cost` when it is the only failure). Purchase: a
+    failed Waits for link adds `tab=timing&depError=‹titles›`. The route map's `carries` lists
+    `costLineFailed` on `workItem` and `depError` on `householdItem` (no route added or changed). Each page
+    reads the param once into state and removes it in its one replace navigation (see the Task page and
+    Purchase page Deep links bullets).
 - **`CreateMenu`** (`client/src/components/CreateMenu/`): the New menu. From 1024 px the top bar's
   "New ▾" (`CreateMenu`, an `OverflowMenu` with link rows); below 1024 px the ＋ slot opens `CreateSheet`
   (a `Sheet`, rows are `NavAnchor`s; from #2222 a "Log now" group sits above the rows, see **Log now
@@ -1727,8 +1770,11 @@ layout, so #2233 tests only the structural rules).
   **`SectionCardFields.tsx`** (#2248, same directory, a helper module, not a counted shared component)
   exports `FieldShell` (label, required marker, render-prop control with `invalid` / `describedBy`, field
   `FormError`) for edit mode and `DetailRow` (a `dt`/`dd` row; `null` shows an en dash with a
-  screen-reader "Not set") for read mode. The company page's cards and the task page's cards use them;
-  new section cards use them instead of page-local copies.
+  screen-reader "Not set") for read mode. `DetailRow` is used by every object page's read mode;
+  `FieldShell` is for cards **without** an object schema (company page, diary site details). A card whose
+  object has an `ObjectForm` schema (task, purchase, milestone) renders its edit fields through
+  `ObjectFormFields` instead (Dialog routes › One schema per object, #2254); new section cards use these
+  helpers instead of page-local copies.
 - **`DocumentsPanel`** (`client/src/components/DocumentsPanel/`): the linked Paperless-ngx documents of a
   record in a `Sheet` (`variant="side"` from 768 px, `fullScreen` below, `focusTitleOnOpen`, title
   "Documents (n)"). The host page calls **`useDocumentsPanel(entityType, entityId)`**, which owns
@@ -2473,7 +2519,10 @@ Detail template. Source of truth: `WorkItemDetailPage.tsx`, `useTaskRecord.ts`, 
   hash: '' }, { replace: true, state: location.state })` cleans the URL (`useObjectTabs.select` cannot,
   because `setSearchParams` drops the hash). `reschedule` opens the Reschedule section, `constraints`
   starts the Constraints card's edit. The route map's `?depError=` query map is `interim: 'page'`
-  (Route Map).
+  (Route Map). `?costLineFailed=1` (#2254, New task with a failed Planned cost line) is read the same
+  way and removed in the same replace (`tab=timing` is set only for an intent or `depError`; the form
+  already put `tab=cost` in the URL when the cost line alone failed); its dismissible `FormError` banner
+  sits between the strip and the tabs, so it shows on every tab.
 - **Create context.** The page registers `{ areaId, companyId }`; "Log for this task" builds its link
   with `useCreateEntryLink('diaryEntry')`, and the capture screen pre-selects the company on a daily log
   (Create targets table above). Diary entries have no task field.
@@ -2481,7 +2530,9 @@ Detail template. Source of truth: `WorkItemDetailPage.tsx`, `useTaskRecord.ts`, 
   descriptions. `?` is the shell's (one overlay, #2253); the page renders no help dialog.
 - **New task form** (`objectForms/taskForm.tsx`): "Waits for" is `EntityMultiPicker kind="task"` and
   creates finish-to-start dependencies with lag 0 after the task; a dependency failure redirects to the
-  task page with `?tab=timing&depError=`.
+  task page with `?tab=timing&depError=`. Planned cost creates the first cost line (#2254, Dialog
+  routes › One schema per object). The Details, Who and where, Dates and Constraints cards render the
+  same schema's fields through `ObjectFormFields`.
 - **Pattern baseline.** The page directory adds no counted primary, search input or destination (facts
   are built with `facts.push`, rows with `.map`): `WorkItemDetailPage` measures `{0, 6, 1}` (from
   `{3, 10, 1}`) and `sharedComponents` 102 (DependencySentenceBuilder removed).
@@ -2536,8 +2587,8 @@ adopter of the Detail template. Source of truth: `HouseholdItemDetailPage.tsx`, 
   figure (paid, left to spend, still to pay, ready to submit, holds up).
 - **Tabs** `overview` · `timing` · `cost` · `diary` · `history` (`purchase-tabs`; counts: Cost =
   `budgets.length`, Site diary = `diary.count`). Overview: one Details card (Description, Category,
-  Quantity when > 1, Company, Product link, Area; empty rows omitted; Edit holds Name, Description,
-  Category, Quantity, Company, Product link, Area and saves only changed fields). The Product link is an
+  Quantity when > 1, Company, Product link, Area; empty rows omitted; Edit holds Name, Category,
+  Quantity, Company, Product link, Area, Description (#2254 order) and saves only changed fields). The Product link is an
   `<a target="_blank" rel="noopener noreferrer">` only when `new URL(url).protocol` is `http:` or `https:`
   (otherwise plain text). Timing: the Delivery card (Ordered on, Earliest, Latest, Target read-only,
   Delivered on; the late row with `purchaseLateExplanation`, a static row, never `role="status"`; Edit
@@ -2555,6 +2606,12 @@ adopter of the Detail template. Source of truth: `HouseholdItemDetailPage.tsx`, 
   live one-hop redirects (`stage: 'done'`) to `?edit=overview`. The page reads `edit` once, removes it
   (and `tab`) in one `navigate({ pathname, search, hash }, { replace: true, state: location.state })` and
   opens the Details card in edit mode (focus on Name). `HouseholdItemEditPage` is deleted.
+- **Deep links (#2254).** `?depError=‹titles›` (a New purchase save whose Waits for link failed) is read
+  once into state and removed in the same replace as `edit` (`tab=timing` stays when `depError` is the
+  only param); `PurchaseTimingPanel` shows the dismissible banner above the Delivery card. The Details
+  and Delivery cards render the purchase schema's fields through `ObjectFormFields` (Dialog routes › One
+  schema per object); the New purchase dialog offers Waits for and puts the delivery window in the
+  essentials.
 - **Create context.** `{ areaId, companyId }`; Log builds its link with `useCreateEntryLink('diaryEntry')`.
 - **Shortcuts:** `e` (Details edit), `Delete` / `Backspace`; `?` is the shell's (#2253).
 - **Phone bar.** Under `:root[data-shell-bar='shown']` the Timing and Cost panels' last child pads by the
@@ -3458,3 +3515,4 @@ in place.
 | 2026-11-15 | Frontend Conventions › Page identity (new `extraParents` bullet, Back suppression), Detail template (`ObjectHeader` `titleLeading`, new `SectionCardFrame`, pattern-baseline note), Entity picker and related lists (`RelatedList` `leading`, adoption), new Area page section; Construction Diary (`DiaryEntryFeedRow` `hideAreas`, Photos `?areaId=` filter); Home (`FilterChipGroup` link `leading`); Areas & Trades (Areas index Expected cost column and name links, `lib/areaTree.ts`) | #2251 review F1 (PR #2358). The story added shared-component APIs (`SectionCardFrame`, `extraParents` with a changed Back-suppression rule, `titleLeading`, `leading` on chips and related-list rows, `hideAreas`, `AreaColorDot`), the Area page, the Photos subtree filter and the Areas index cost column, and none was on this page. Review F2 moved `areaTree.ts` from `pages/AreasPage/` to `lib/`. | Documented as built. Back suppression compares the origin with the last of chain + `extraParents`. The Area page's ⋯ keeps Copy link and Print (no Delete). Its strip sets no `figureKind`: the registered figure is the inline `data-figure="paid"` remark (`AREA_PAID_SURFACE`). Source of truth: `client/src/pages/AreaDetailPage/`, `client/src/components/SectionCard/SectionCardFrame.tsx`, `client/src/navigation/usePageBreadcrumbs.ts`, `client/src/pages/PhotosPage/PhotosPage.tsx`, `client/src/pages/AreasPage/AreasPage.tsx`, `client/src/lib/areaTree.ts`. |
 | 2026-11-15 | Frontend Conventions › Object list (intro, Parts › `ObjectListHeader`, Pattern baseline closure), Detail template › One counted primary (element set), Command search (`usePaperlessBaseUrl` removed, document results), Entity picker and related lists (`DocumentsPanel` Browse all, `RelatedList` copy props), new Documents page section | #2252 (P5.8). The page said every object list has exactly one primary, measured the `ObjectList` closure at 2 primaryButtons (the Filters count bubble counted as a primary), described command-search document results as external Paperless links needing `usePaperlessBaseUrl()`, showed Browse all only while route `documents` was served (it was planned), and had no Documents page. | Decision delivered, not drift. `primary` is optional on `ObjectList`/`ObjectListHeader` (at most one; Documents has none); the baseline counter counts a primary class only on a component, a built-in `button`/`a`/`input`/`label`/`summary`, or a built-in tag with a literal interactive `role` or `onClick` (decorative sites re-baselined down); document results open `/documents?doc=<id>`; Browse all is unconditional; `RelatedList` gains `removeLabel`/`removedMessage`; new `ObjectListCheckboxFilter`. Source of truth: `client/src/pages/DocumentsPage/`, `client/src/components/ObjectList/`, `client/src/components/RelatedList/`, `client/src/navigation/searchResultTarget.ts`, `plan/restructure/scripts/build-baseline.mjs`. |
 | 2026-11-16 | Frontend Conventions › App shell and top bar (More sheet, Shortcut registry), Dialog routes › Shortcuts, Command search (`/` and `data-page-search`), Task page and Purchase page (Shortcuts) | #2253 (P5.9). The registry had no groups, no reserved keys and no off switch; the user menu and the More sheet each rendered their own `KeyboardShortcutsHelp` from a snapshot, and the task, purchase and milestone pages registered `?` and rendered a third, page-only overlay. The Command search bullet still said `WorkItemsPage` and `MilestonesPage` build their `?` help from the snapshot, which they no longer did. | Design change: `ShortcutGroup` (`page`/`global`/`goTo`); `RESERVED_SHORTCUT_KEYS` `g`, `?`, `/` dropped from page-group registrations with a `console.error`, never thrown (architect ruling on the spec, which had proposed throwing); derived single-key rule; per-browser off switch in localStorage `singleKeyShortcuts`; one shell-owned overlay via `ShortcutsHelpProvider` with the global `?`; `g` go-to sequences with a 1.5 s window via `navHref`. Pages no longer render overlays. Source of truth: `client/src/hooks/shortcutRegistry.tsx`, `client/src/hooks/useKeyboardShortcuts.ts`, `client/src/hooks/useGoToShortcuts.ts`, `client/src/lib/shortcutPreference.ts`, `client/src/components/KeyboardShortcutsHelp/`. |
+| 2026-11-16 | Frontend Conventions › Dialog routes (ObjectForm `id`/`testId`, `ObjectFormResult.incomplete`, new One schema per object bullet), Detail template (`SectionCardFields` consumers), Task page (Deep links, New task form), Purchase page (Overview edit order, new Deep links bullet) | #2254 (P5.10a). The page said the field `name` is always the DOM id, that the task page's cards use `FieldShell`, that the New task form's only follow-up failure is `depError`, and listed no `depError` handling on the purchase page; the create schemas were described as 1:1 ports, separate from the card fields, and "Add another" dropped a follow-up failure. | Design change, documented as built: one schema per object renders the create dialog and the page cards through `ObjectFormFields` (dialog markup, per-card `useId()` id prefix, `scope: 'create' \| 'edit'` field filter, schema hooks mounted only in card edit mode, pure `validate…Values` shared by both); `ObjectFormResult.incomplete` bypasses Add another; Planned cost creates the first cost line with `includesVat` sent explicitly (`false`, the server defaults to `true`); route map `carries` gains `costLineFailed` (`workItem`) and `depError` (`householdItem`), no route changed. Source of truth: `client/src/components/ObjectForm/{ObjectFormFields.tsx,ObjectFormField.tsx,objectFormState.ts,types.ts,ObjectForm.tsx}`, `client/src/objectForms/{taskForm,purchaseForm,milestoneForm}.tsx`, the task / purchase / milestone page cards, `shared/src/routes/routeMap.ts`. |
