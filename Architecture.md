@@ -1302,8 +1302,10 @@ links, reloads, the legacy redirects and the E2E entry points keep working.
       fetch nothing and never import `ObjectForm`. The pure helpers in `objectForms/referenceForm.ts`
       (`referenceFormPrefill`, `readReferenceValues`, `referenceChanges`) are shared by all three;
       `referenceChanges` compares the name with the **displayed** name, so saving an unchanged translated
-      built-in sends nothing and keeps its translation key (PLT-101). The same hook serves the Project
-      setup New / Edit dialog and the picker's inline create (`TagCreateProvider` calls it with no options).
+      built-in sends nothing and keeps its translation key (PLT-101). The orientation and purchase
+      category hooks serve both the Project setup New / Edit dialog and the picker's inline create
+      (`TagCreateProvider` calls them with no options). The cost category hook is used only by Project
+      setup.
     - **`ReferenceList.renderForm(request)`** replaces the retired `ReferenceListDialog`: the list keeps the
       dialog state (new / edited id), focus return (New button, or the row's ⋯ after an edit) and the
       "added" / "saved" announcements; the host renders the ObjectForm. `ReferenceListFormRequest` carries
