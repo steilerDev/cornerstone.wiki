@@ -467,7 +467,7 @@ See [ADR-021: Internationalization Architecture](ADR-021-Internationalization-Ar
 
 1. Server preference (user_preferences API, key `locale`)
 2. localStorage key `locale` (instant hydration)
-3. Browser `navigator.language` (mapped: `de*` -> `de`, else -> `en`)
+3. Browser language list: the first entry of `navigator.languages` (falls back to `navigator.language`) whose primary subtag is supported (`de-AT` -> `de`, case-insensitive), else `en`. One shared detector, `detectBrowserLocale()` in `client/src/i18n/detectLocale.ts`, serves both `i18n/index.ts` and `LocaleContext` (#2258)
 4. Fallback: `en`
 
 **Locale preference values:** `'en'` | `'de'` | `'system'` (same tri-state pattern as theme preference).
@@ -2852,6 +2852,62 @@ Source of truth: `client/src/pages/DocumentsPage/`.
   the page directory adds none. The page pieces live in `pages/DocumentsPage/`, so no counted shared
   component is added.
 
+#### Term hints (#2258, EPIC-21)
+
+In-place definitions of the glossary terms that a reader cannot guess from the word alone (P6.1a AC3;
+capabilities: words on existing surfaces, no placement moves). One registry, two shared components, one
+definition per term in every locale. Source of truth: `client/src/lib/termHints.ts` and
+`client/src/components/Tooltip/{TermHint,TermHintPopover}.tsx`.
+
+- **Registry.** `client/src/lib/termHints.ts` is pure data (no React, no i18next): the `TERM_HINT_TERMS`
+  `as const` tuple (17 terms: `late`, `heldUp`, `waitsFor`, `holdsUp`, `critical`, `notNow`, `range`,
+  `split`, `notYetSplit`, `submitted`, `readyToSubmit`, `drawDownRequest`, `remainingOnOffer`,
+  `allocated`, `unallocated`, `overAllocated`, `spot`), the derived `TermHintTerm` type, and
+  `TERM_HINT_GLOSSARY_CANON` (the `glossary.json` term each hint term names; a parity test compares the
+  `en`/`de` term names against the glossary). The keys are `common:termHint.term.<term>` and
+  `common:termHint.definition.<term>`, built only through the `I18N_UNION_KEYS.termHintTerm` /
+  `termHintDefinition` key sets (`client/src/i18n/unionKeys.ts`), so a term without a name or definition in
+  any locale fails `unionKeys.test.ts`. A new hint term is one tuple member plus its two keys per locale;
+  a second, local definition of a registry term (the former `common.statusHints.submitted` and
+  `budget.overview.headline.rangeExplained`) is not allowed.
+- **`TermHint`** — the label text with a dotted underline, focusable (`tabIndex={0}`), wrapped in
+  `Tooltip` (`toggleOnClick`, `multiline`, optional `align`). Its outer span stops click propagation so a
+  tap never reaches a row or header handler. Optional `id` goes on the term text span, not on the tooltip.
+  `Tooltip` gained the additive `multiline` prop for it (wrapping bubble, max 20 rem, hoverable per WCAG
+  1.4.13).
+- **`TermHintPopover`** — an ⓘ `<button>` (44 px hit area, `aria-expanded`, `aria-controls`, label "Explain
+  ‹term›" for one term, "Explain these terms" for several) that opens a non-modal `AnchoredPanel`
+  (`role="dialog"`) holding a `<dl>` of term/definition pairs in the given order. Focus stays on the button;
+  the panel has no focusable content; Escape closes it and returns focus to the button. Inside a `Sheet` or
+  `Modal` the panel sits on the popover layer, so the first Escape closes the popover and the second the
+  dialog.
+- **Both live in the counted `Tooltip/` folder** as helper files, so they add no shared component to the
+  pattern baseline.
+- **Where hints go (Decision 1).** On read surfaces whose label *is* the term: summary-strip fact labels,
+  figure labels (`<dt>`), section headings, table column headers, legend entries, status chips. **No hint**
+  on form field labels, buttons, menu items, filter chips, `aria-label`s, tooltips, running sentences, or a
+  label repeated in every row of a list (the column header carries it once). A button or menu item whose
+  visible label is a term (e.g. "Split", "Not now") gets the definition as its native `title`.
+- **Which form (Decision 2).** `TermHint` when the label text is exactly the term and the label element is
+  not referenced by `aria-labelledby` (except through the `SummaryStrip` id hand-off below).
+  `TermHintPopover` when one label holds several terms, when the label is a table header or a heading that
+  names a section, or when the term sits inside a longer string with an amount. Status chips (`Badge`) get
+  only `title`, from the same registry key.
+- **Never nested (Decision 3).** Neither component is ever placed inside a `<button>`, `<a>` / `Link` /
+  `NavAnchor`, `<label>`, `<summary>`, or a `StatTile` with `to` (the Home pulse tiles are links, so they
+  have no hint), nor inside an element that carries `data-figure` (the figure element keeps only the
+  formatted figure; Figure consistency, below).
+- **No locale markup (Decision 4).** Locale strings carry no term tags. A term embedded in a longer string
+  uses the ⓘ form after the text.
+- **Shared-component props** (all optional; without them the output is unchanged):
+  `SummaryStrip` `FactBase.termHint`, `ObjectListColumn.termHints` (ⓘ after the sort button or label inside
+  the `<th>`; mobile cards carry none), `RelatedList` `titleTermHint` (ⓘ right after the heading, outside
+  it), `GanttLegend` entry `termHints`, `BudgetBar` `overflowNoteHint`, `MoneyFigure` `rangeHint`.
+- **`SummaryStrip` id hand-off.** A fact with `termHint` renders
+  `<dt><TermHint term id={labelId}>{label}</TermHint></dt>` and the `<dt>` loses its `id`: the term span
+  carries `labelId`, so the value's `aria-labelledby` names the label text only and never the tooltip
+  definition.
+
 ### Undo snapshots and delete impact (#2209)
 
 - **Undo snapshots** (`server/src/services/undoService.ts`, API contract 11). The eight status PATCH routes
@@ -3635,3 +3691,4 @@ in place.
 | 2026-11-16 | Frontend Conventions › Dialog routes (ObjectForm extensions, One schema per object: money and company schemas, `TagCreateProvider` placement), Shared object-page building blocks (`useCardDraft` consumers), Financing pages (edit cards) | #2255 (P5.10b). The page said `TagCreateProvider` is rendered "beside `CompanyCreateProvider`"; it was nested inside it, so the provider-hosted New company dialog and the invoice company step had no "New trade". The one-schema rule covered only task, purchase and milestone; the company, funding source and grant cards had hand-rolled fields; the custom render context had no `testId`; there was no way to mark a field invalid from another field's error; `useTrades` always fetched. | Code is the source: `TagCreateProvider` now wraps `CompanyCreateProvider` (and the invoice and financing providers); documented `ObjectFormRenderContext.testId`, field `errorFrom` / `ObjectFormField` `linkedErrorId`, `useTrades({ enabled })`, the company cards (per-card `load: { trades }`, `knownTrade`, "New trade" kept in the About card), the funding source edit scope (`isDiscretionary`: no Type, amount `>= 0`, Status create-only) and the grant edit scope (`fixed`, Status and Covered items create-only). Source of truth: `client/src/App.tsx`, `client/src/components/ObjectForm/{types.ts,ObjectFormField.tsx,ObjectForm.tsx,ObjectFormFields.tsx}`, `client/src/hooks/useTrades.ts`, `client/src/objectForms/{companyForm,contactPersonForm,fundingSourceForm,grantForm}.tsx`, the company, funding source and grant page cards. Mirrors the API Contract's `PATCH /api/budget-sources/:id` correction. |
 | 2026-11-25 | Frontend Conventions › Dialog routes (ObjectForm field kinds, One schema per object: new Reference and user schemas bullet) | #2256 (P5.10c). The field-kind list named only `text`, `textarea`, `number`, `date`, `url`, `select`, `custom` (it missed `tel`, `email` and `color`, already in `ObjectFormField['kind']`), and there was no `password` kind or `lang`. Project setup used its own `ReferenceListDialog`, Settings › Users its own create and edit Modals, and the Trades sheet its own name limit and messages. | Field kinds now list every member of `ObjectFormField['kind']` plus `password` and `lang`. New bullet documents the `mode`-based reference schemas (`costCategoryForm`, `purchaseCategoryForm`, `orientationForm`) and `referenceForm.ts` helpers, `ReferenceList.renderForm` (`ReferenceListDialog` retired), the Trades sheet's reuse of `validateTradeValues` without ObjectForm, and the `userForm` schema. Source of truth: `client/src/components/ObjectForm/types.ts`, `client/src/objectForms/*`, `client/src/components/ReferenceList/ReferenceList.tsx`. |
 | 2026-11-25 | Frontend Conventions › DataTable dual mount (Popovers, new bullet); Dialog containers (`Modal` variants: `variant="viewer"`); Grammar foundations (Destructive actions: `DeleteConfirmDialog`, no key deletes a record, confirmation sweep guard; bank-report wizard tone); `AnchoredPanel` options (`focusFirstOnOpen`); ObjectHeader; Object list › `useListRowDelete`; Tasks list; Task page; Purchase page | #2257 (P5.11) PR #2371 review. The PR's wiki commit changed only the Style Guide; this page still said every delete renders `ConfirmDialog` + `useDeleteImpact`, that story 4.11 would move the bank-report wizard to a planned `tone="primary"`, listed only the `palette` and `side` Modal variants, and did not describe the DataTable popovers or `focusFirstOnOpen`. | Documented the design change: record deletes render `DeleteConfirmDialog` (one call shape, "Delete ‹name›?" title, counts only from delete-impact; `useDeleteImpact` is called directly only by `ReferenceList`, `AttentionList` and the wrapper); the wizard keeps the danger tone and no `tone="primary"` is added; the Delete/Backspace key never deletes a record (PhotoAnnotator and keyCaps allowlisted); `confirmationSweep.test.ts` guards all of it; `variant="viewer"`; DataTable filter and column-settings popovers are `AnchoredPanel`s with `focusFirstOnOpen`. Source of truth: `client/src/components/ConfirmDialog/{DeleteConfirmDialog.tsx,confirmationSweep.test.ts}`, `client/src/components/Modal/{Modal.tsx,AnchoredPanel.tsx}`, `client/src/components/DataTable/{DataTableFilterPopover.tsx,DataTableColumnSettings.tsx}`. |
+| 2026-11-25 | Frontend Conventions › new Term hints section; Internationalization (locale detection order, step 3) | #2258 (P6.1a). The page had no rule for in-place term definitions (the Submitted chip and the Money overview Range each carried their own one-off definition), and step 3 of the locale detection order read only `navigator.language`, so a browser listing an unsupported language first and German second opened in English. | Design change: one term-hint registry (`client/src/lib/termHints.ts`, keys through `I18N_UNION_KEYS.termHintTerm` / `termHintDefinition`), `TermHint` and `TermHintPopover` in the counted `Tooltip/` folder, the placement, form, never-nested and no-locale-markup rules, the optional shared-component props and the `SummaryStrip` id hand-off. Step 3 now walks `navigator.languages` through the shared `detectBrowserLocale()` (`client/src/i18n/detectLocale.ts`). |
