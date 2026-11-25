@@ -2929,10 +2929,11 @@ App-wide WCAG 2.1 AA conventions. No capability, route or pattern-baseline count
 - **44 px hit areas.** On phone widths every interactive element has a hit area of at least
   `var(--touch-target-min)` (44 px): either `min-width`/`min-height: var(--touch-target-min)`, or a
   centred `position: absolute` `::after` overlay of that size (house pattern: `SearchPicker.module.css`
-  `.clearButton::after`). Exempt (WCAG 2.5.5): inline links in prose, elements inside the Gantt SVG
-  canvas (bar position and length encode dates), and the unfocused skip link. Calendar items are not
-  exempt; on phone widths they reach 44 px through `.touchSized`. The exemptions are listed in one place,
-  the E2E helper `e2e/fixtures/a11y.ts`.
+  `.clearButton::after`). Exempt (WCAG 2.5.5): inline links in prose; elements inside the Gantt SVG
+  canvas and the calendar month grid (`data-testid="calendar-month-grid"`): position and span encode
+  dates (essential); and the unfocused skip link. Week-view calendar items are not exempt; on phone
+  widths they reach 44 px through `.touchSized`. Month-grid items are exempt. The exemptions are listed
+  in one place, the E2E helper `e2e/fixtures/a11y.ts`.
 - **Skip link and landmarks.** `components/AppShell/SkipLink.tsx` renders a plain `<a href>` as the first
   child of the shell. Its `onClick` calls `preventDefault`, adds `tabindex="-1"` to `main#main-content`
   (`MAIN_CONTENT_ID`) when it is missing, and focuses it. It never navigates to the fragment: a fragment
