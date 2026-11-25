@@ -2908,6 +2908,52 @@ definition per term in every locale. Source of truth: `client/src/lib/termHints.
   carries `labelId`, so the value's `aria-labelledby` names the label text only and never the tooltip
   definition.
 
+#### Accessibility (#2261, EPIC-21)
+
+App-wide WCAG 2.1 AA conventions. No capability, route or pattern-baseline count changes.
+
+- **Focus ring.** `--shadow-focus` is the one focus indicator: a solid two-ring shadow,
+  `0 0 0 2px var(--color-bg-primary), 0 0 0 4px var(--color-border-focus)`, written with the same var-based
+  value in the light block and the `[data-theme='dark']` block, so it is at least 3:1 on every surface
+  (WCAG 1.4.11). `--shadow-focus-danger` has the same shape over `--color-danger`. `--shadow-focus-subtle`
+  stays a translucent halo and is only allowed when the same rule also sets a `border-color` of at least 3:1
+  (`--color-primary`, `--color-border-focus` or `--color-danger`). Programmatic-focus targets
+  (`tabIndex={-1}`, such as a heading or `main` that receives focus from code) may drop the ring. The
+  translucent focus tokens `--shadow-focus-primary-alt`, `--color-focus-ring`, `--color-focus-ring-subtle`,
+  `--color-focus-ring-danger` and `--color-focus-ring-primary-alt` are deleted. Under
+  `@media (forced-colors: active)` one global rule in `client/src/styles/index.css` draws
+  `outline: 2px solid CanvasText` on `:focus-visible`, so the 236 `outline: none` declarations need no edit.
+- **Control borders.** Form-control borders (inputs, selects, textareas, checkboxes, the SearchPicker field)
+  use `--color-border-control` (light `--color-gray-450`, dark `--color-slate-275`), at least 3:1 on every
+  surface. `--color-border-strong` is unchanged and stays a decorative border.
+- **44 px hit areas.** On phone widths every interactive element has a hit area of at least
+  `var(--touch-target-min)` (44 px): either `min-width`/`min-height: var(--touch-target-min)`, or a
+  centred `position: absolute` `::after` overlay of that size (house pattern: `SearchPicker.module.css`
+  `.clearButton::after`). Exempt (WCAG 2.5.5): inline links in prose, Gantt and calendar items whose
+  position encodes a date, and the unfocused skip link. The exemptions are listed in one place, the E2E
+  helper `e2e/fixtures/a11y.ts`.
+- **Skip link and landmarks.** `components/AppShell/SkipLink.tsx` renders a plain `<a href>` as the first
+  child of the shell. Its `onClick` calls `preventDefault`, adds `tabindex="-1"` to `main#main-content`
+  (`MAIN_CONTENT_ID`) when it is missing, and focuses it. It never navigates to the fragment: a fragment
+  navigation pushes a history entry, which breaks the smart Back logic keyed by `history.state.idx`.
+  `main` has no permanent `tabIndex`. Every screen has exactly one `main` (the shell, Login, Setup and
+  the auth loading/failure screens), one banner and a named `navigation`.
+- **SearchPicker selected state.** The `.selectedDisplay` container is `role="group"` with
+  `aria-labelledby` pointing at the field label (a layout effect finds `label[for=<id>]` and assigns
+  `${id}-label` when the label has no id). The clear button is named "Clear selection: {title}"
+  (`aria.clearSelectionOf`). The container gets no `id` and is not an `<output>` (implicit
+  `role="status"`) or a read-only `<input>`.
+- **Unit guards.** `client/src/styles/a11yStatic.test.ts` (focus indicators, control borders, the
+  forced-colours rule and the viewport meta) and `client/src/styles/tokenContrast.test.ts` (token
+  contrast rows, the removed focus tokens and the frozen `KNOWN_BELOW_AA = []`).
+- **E2E sweep.** `e2e/tests/accessibility/` runs axe (`wcag2a`, `wcag2aa`, `wcag21a`, `wcag21aa`, no
+  disabled rules and no exclusions) on every page in `e2e/fixtures/a11yPages.ts` and on the shared
+  overlays, in light and dark, at desktop, tablet and mobile. `touch-reflow.spec.ts` checks the 44 px
+  targets and that there is no horizontal overflow at 320, 375 and 768 px (320 px is the WCAG 1.4.10
+  equivalent of 1280 px at 400% zoom, so there is no separate zoom test). `keyboard-landmarks.spec.ts`
+  covers the skip link, landmarks, `aria-current` and a visible focus change on each Tab stop. A
+  completeness test fails when a route has no row in `a11yPages.ts` and no exemption with a reason.
+
 ### Undo snapshots and delete impact (#2209)
 
 - **Undo snapshots** (`server/src/services/undoService.ts`, API contract 11). The eight status PATCH routes
