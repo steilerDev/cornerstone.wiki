@@ -2930,12 +2930,29 @@ App-wide WCAG 2.1 AA conventions. No capability, route or pattern-baseline count
   surface. `--color-border-strong` is unchanged and stays a decorative border.
 - **44 px hit areas.** On phone widths every interactive element has a hit area of at least
   `var(--touch-target-min)` (44 px): either `min-width`/`min-height: var(--touch-target-min)`, or a
-  centred `position: absolute` `::after` overlay of that size (house pattern: `SearchPicker.module.css`
-  `.clearButton::after`). Exempt (WCAG 2.5.5): inline links in prose; elements inside the Gantt SVG
-  canvas and the calendar month grid (`data-testid="calendar-month-grid"`): position and span encode
-  dates (essential); and the unfocused skip link. Week-view calendar items are not exempt; on phone
+  centred `position: absolute` `::before`/`::after` overlay of that size. An overlay counts only when it
+  can take the tap: it has no `pointer-events: none`, and its host has `overflow: visible`. The E2E helper
+  skips every other overlay. House patterns: `SearchPicker.module.css` `.clearButton::after` for icon
+  buttons, and `StatusMenu.module.css` `.chip::before`
+  (`width`/`height: max(100%, var(--touch-target-min))`) for inline triggers; TermHint uses the inline
+  pattern on phone widths. Exempt (WCAG 2.5.5): (a) inline links in prose; (b) elements inside the Gantt
+  SVG canvas and the calendar month grid (`data-testid="calendar-month-grid"`): position and span encode
+  dates (essential); (c) the unfocused skip link; (d) the BudgetBar chart (`data-testid="budget-bar"`):
+  segment width encodes the amount (essential), the segments are `aria-hidden` pointer shortcuts, and
+  the focusable bar is the keyboard path (Enter/Space). Week-view calendar items are not exempt; on phone
   widths they reach 44 px through `.touchSized`. Month-grid items are exempt. The exemptions are listed
   in one place, the E2E helper `e2e/fixtures/a11y.ts`.
+- **Phone button and input minimums.** The 44 px phone minimums for buttons and inputs live on the shared
+  button and input classes in `client/src/styles/shared.module.css`.
+- **Link colour.** The base rule `a { color: var(--color-primary) }` in `client/src/styles/index.css`
+  colours every link. A link on a tinted banner uses `color: inherit` plus an underline, so it does not
+  depend on the primary colour contrasting with the banner tint.
+- **Label in name (WCAG 2.5.3).** When an element has an `aria-label`, the label starts with the visible
+  text. Adjacent text spans have whitespace between them, so the computed name does not run words
+  together. Prefer building the name from the content, with the non-visible parts in `srOnly` spans,
+  over an `aria-label`.
+- **Site diary timeline.** The Site diary timeline (`data-testid="diary-timeline"`) is a `<section>`
+  named by `aria-label`, not `role="feed"`.
 - **Skip link and landmarks.** `components/AppShell/SkipLink.tsx` renders a plain `<a href>` as the first
   child of the shell. Its `onClick` calls `preventDefault`, adds `tabindex="-1"` to `main#main-content`
   (`MAIN_CONTENT_ID`) when it is missing, and focuses it. It never navigates to the fragment: a fragment
