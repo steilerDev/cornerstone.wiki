@@ -2,23 +2,23 @@
 
 ## Status
 
-Accepted (2026-10-08), **in progress — EPIC-21 (UX restructure, [#2190](https://github.com/steilerDev/cornerstone/issues/2190))**. Partly implemented: the
-shared route map, `routeUrl()`, generated redirects and NavConfig data (§2, §3) landed with story 0.10
-(#2201); page identity (h1, browser title, breadcrumb, Back to origin, history hygiene) for Tasks,
-Purchases and Milestones (story 0.11a, #2202), for Money (story 0.11b, #2203) and for Site diary, Photos,
-Settings, sign-in and deep links (story 0.11c, #2204) follows the rules in
-[Architecture › Page identity](Architecture#page-identity-epic-21-adr-038-1); the desktop sidebar of the
-navigation model (§1) is rendered from NavConfig with one active entry and no tab rows since story 0.12
-(#2205, [Architecture › Sidebar from NavConfig](Architecture#sidebar-from-navconfig-epic-21-adr-038-1));
-the phone/tablet shell and title menu (§1 rule 4) are still the target. **Query maps are live from #2202**: the first one, `/schedule?view=calendar` →
-`/schedule/calendar` (D-11), consumes the key it matches ([Route Map › Query maps](Route-Map#query-maps)). Each story that implements a part of this ADR
-updates the "Implementation status" table at the bottom in the same pull request.
+Accepted (2026-10-08), **implemented: EPIC-21 (UX restructure, [#2190](https://github.com/steilerDev/cornerstone/issues/2190))**.
+The shared route map, `routeUrl()`, generated redirects and NavConfig data (§2, §3) landed with story 0.10
+(#2201); page identity (h1, browser title, breadcrumb, Back to origin, history hygiene) with stories
+0.11a–c (#2202, #2203, #2204, see [Architecture › Page identity](Architecture#page-identity-epic-21-adr-038-1));
+the desktop sidebar from NavConfig with story 0.12 (#2205, [Architecture › Sidebar from NavConfig](Architecture#sidebar-from-navconfig-epic-21-adr-038-1));
+the phone/tablet shell and title menu (§1 rule 4) with story 1.2a (#2207, E2E migration #2208). The new
+homes followed story by story: Companies (#2213, #2244), Project setup (#2215), Integrations (#2217), Areas
+(#2218, #2251), History (#2224), Home (#2230), Money (#2237–#2243), the object pages (#2244, #2248–#2250)
+and Documents (#2252). Query maps are live from #2202 ([Route Map › Query maps](Route-Map#query-maps)).
+The "Implementation status" table at the bottom records each part; one conditional redirect was not built
+(see the Deviation Log, 2026-11-25).
 
 Owner decisions of 2026-10-07 are the source of truth (restructuring plan §2.0, rows 1–26). Where the
 plan's older sections differ, §2.0 wins, and so does this ADR.
 
 Related: [ADR-039](ADR-039-One-Money-Service) (money figures), [ADR-040](ADR-040-System-Events)
-(History), [Route Map](Route-Map) (every URL, old and new), [API Contract › EPIC-21](API-Contract#epic-21-ux-restructure-planned-contracts).
+(History), [Route Map](Route-Map) (every URL, old and new), [API Contract › EPIC-21](API-Contract#epic-21-ux-restructure-contracts).
 
 ## Context
 
@@ -91,16 +91,16 @@ Rules:
 8. **History hygiene:** view, tab and filter changes use `replace`; opening another object uses `push`;
    no page pushes on mount. Filters live in the URL.
 
-**Staging: interim views (#2205).** The table shows the target. Until Financing (story 4.10) is served,
-Money's views are Invoices · **Funding sources · Grants · Bank report**, the last three marked
-`interimUntil: 'financing'` in NavConfig: a view shown only while the named route is not served. Without
-them, deleting the Money tab row would remove the only navigation entry of three capabilities (MNY-022,
-MNY-036, MNY-116) before their new home exists, which §4 forbids. When `financing` is served they
-disappear and Financing appears; story 4.10 deletes them from NavConfig, as a story deletes `interim` from
-the route map (§2). Interim views follow rules 1 and 3 (shown only while inside Money, the open one is the
-single highlighted entry, and its h1 is that entry's label), but page identity treats them as non-views:
-their pages keep the "Money" breadcrumb. That inconsistency is accepted for the interim, because their
-target pages (under Financing) are non-views anyway.
+**Staging: interim views (#2205–#2242, convention).** While a view's target page was not served,
+NavConfig could keep an older entry with `interimUntil: '<route id>'`: a view shown only while the named
+route is not served. #2205 used it for Money's **Funding sources · Grants · Bank report** (`interimUntil:
+'financing'`), so that deleting the Money tab row did not remove the only navigation entry of three
+capabilities (MNY-022, MNY-036, MNY-116) before their new home existed, which §4 forbids. Story 4.10
+(#2242) served Financing and deleted the three views from NavConfig. No view sets `interimUntil` today; the
+field and its filter (`navSections()` in `client/src/navigation/navConfig.ts`, and page identity, which
+treats such views as non-views) stay as the convention for a future staged view. An interim view follows
+rules 1 and 3 (shown only while inside its section, the open one is the single highlighted entry, and its
+h1 is that entry's label).
 
 ### 2. One route source: the shared route map + NavConfig
 
@@ -128,7 +128,11 @@ Two artefacts, strictly layered:
   say), `interim` (served today, not yet in final form: `interim: 'page'` = today's page still serves it,
   any other value = a one-hop redirect to today's equivalent) or `planned` (not served; waits for its
   story). The story that builds a target page flips the stage and deletes `interim`
-  ([Route Map › Rollout stage](Route-Map#rollout-stage)).
+  ([Route Map › Rollout stage](Route-Map#rollout-stage)). At the end of EPIC-21 (#2262) every target
+  page is served: 79 entries are `done`; the 10 `interim` entries are page-served query maps
+  (`interim: 'page'`), which is their final form, because a query map on a page base cannot be applied
+  by the router (§3.3, `plan:check` rule 4); the one `planned` entry is the auto-itemize conditional
+  redirect (Deviation Log, 2026-11-25). The mechanism stays the convention for future route changes.
 - **Route ids are addressable paths only.** Pages, interim pages and the section roots (`/`, `/project`,
   `/budget`, `/schedule`, `/settings`) have an id; legacy URLs (`/work-items…`, `/budget/vendors…`, …)
   never do, so code cannot emit them (D-24 is a type error). `routeUrl()` accepts served ids only;
@@ -157,11 +161,12 @@ Two artefacts, strictly layered:
    | `/project/milestones/:id`       | `calendarIcal.ts`                  | page, kept                                            |
    | `/project/household-items/:id`  | `calendarIcal.ts`                  | page, kept                                            |
    | `/budget/vendors/:id`           | `vendorVcard.ts` before #2201      | redirect → `/companies/:id`, kept forever             |
-   | `/companies/:id`                | `vendorVcard.ts` since #2201       | page (interim redirect until story 1.7); permanent    |
+   | `/companies/:id`                | `vendorVcard.ts` since #2201       | page (Company page, #2213, #2244); permanent          |
 
    `/companies/:id` became permanent when the server's vCard and iCal writers switched to `routeUrl()`
-   (story 0.10, #2201). Until story 1.7 builds the Companies page it is served as an interim one-hop
-   redirect to `/settings/vendors/:id` (see the Deviation Log).
+   (story 0.10, #2201). From #2201 until story 1.7 (#2213) built the Companies pages it was served as an
+   interim one-hop redirect to `/settings/vendors/:id` (see the Deviation Log); since #2213 it is the
+   Company page.
 5. **Redirects are client-side.** The server keeps serving `index.html` for every non-API path (SPA
    fallback, ADR-001/ADR-007); the client router performs the redirect. "Permanent" means "never removed
    from the route map", not HTTP 301.
@@ -228,12 +233,17 @@ Used by the capability map, the reachability rule and the journey targets of the
 
 | Part                                         | Plan story | Status  |
 | -------------------------------------------- | ---------- | ------- |
-| Route map in `shared/`, `routeUrl()`, redirects, walk test, server route helpers | 0.10 | Done (#2201) — targets roll out per story (Route Map › Rollout stage) |
+| Route map in `shared/`, `routeUrl()`, redirects, walk test, server route helpers | 0.10 | Done (#2201). Every target page served by #2252; 79 `done`, 10 page-served query maps, 1 planned conditional redirect (Route Map › Rollout stage; Deviation Log 2026-11-25) |
 | h1, browser title, breadcrumb, back link, history hygiene | 0.11a–c | 0.11a done (#2202: Tasks, Purchases, Milestones, the shared `Breadcrumbs`/`useDocumentTitle`/origin helpers, `replace` in `SubNav`/`useTableState`); 0.11b done (#2203: Money pages, the page-label registry `PAGE_LABEL_KEYS`, the `PageLayout` breadcrumbs slot, the edit-like and document-start history rules, the DataTable row-click guard); 0.11c done (#2204: Site diary, Photos and the photo viewer's own back link, Settings, sign-in, Not found and No access; deep links through `/login?next=` and SSO `?redirect=`, the shared `safeAppPath` in-app path rule, `useDocumentTitle` `section`/`house` options, `objectNames` `null` = skip) |
-| Query maps (§3.3)                             | per story  | First live map in #2202 (`/schedule?view=calendar`); 10 planned |
-| Sidebar and views from NavConfig, tab arrays removed | 0.12 | Done (#2205): `Sidebar` renders `navSections()`, one active entry from the route map (`resolveNavActive`), views nested while inside, interim Money views (`interimUntil: 'financing'`), the ten tab arrays and `ScheduleSubNav` deleted with a guard test, `/settings` → Project setup (`done`) |
+| Query maps (§3.3)                             | per story  | Done: 11 maps; 1 live redirect map (#2202, `/schedule?view=calendar`) and 10 page-served maps, their final form (#2215, #2224, #2230/#2238, #2248) |
+| Sidebar and views from NavConfig, tab arrays removed | 0.12 | Done (#2205): `Sidebar` renders `navSections()`, one active entry from the route map (`resolveNavActive`), views nested while inside, interim Money views (`interimUntil: 'financing'`, removed by #2242), the ten tab arrays and `ScheduleSubNav` deleted with a guard test, `/settings` → Project setup (`done`) |
 | Phase 0 exit: defect registry | 0.12 | Done (#2205): `plan/restructure/defects.json` lists every Phase-0 defect id (D-01…D-29, D-32…D-38) with its covering tests; `plan:check` (`check-defects.mjs`) fails when a listed test file is missing or does not name the id. D-30 and D-31 belong to stories 4.6 and 2.7 |
-| Phone/tablet shell, title menu                | 1.2a       | Planned |
+| Desktop top bar and user menu                 | 1.1        | Done (#2206) |
+| Phone/tablet shell, title menu                | 1.2a, 1.2b | Done (#2207; responsive E2E migrated to the bottom bar in #2208) |
+| Companies out of Settings (§3.2), Company page | 1.7, 4.12 | Done (#2213, #2244) |
+| Settings: Account, Project setup, Integrations, Users | 1.8–1.10, 1.12 | Done (#2214, #2215, #2217, #2219) |
+| Secondary group: Areas, History, Documents    | 1.11, 2.5, 5.7, 5.8 | Done (#2218, #2224, #2251, #2252) |
+| Money: overview, Invoices, Financing, bank report | 4.5–4.11 | Done (#2237–#2243); Funding sources, Grants and Bank report views removed from NavConfig (#2242) |
 | Capability map + CI builder                   | 0.0        | Done (#2191) |
 
 ## Deviation Log
@@ -246,3 +256,4 @@ Used by the capability map, the reachability rule and the journey targets of the
 | 2026-10-10 | §2 (two artefacts) | The ADR said `routemap.json` becomes the seed and the Route Map page is regenerated from the code. | `routemap.json` stays the curated record (notes) and `routeMap.ts` the runtime source; `npm run plan:check` enforces agreement on every routing field. The Route Map page is maintained from the notes, not generated. |
 | 2026-10-10 | §3.3 (query maps) | §3.3 said redirects carry the query string with target-defined keys winning, but did not say what happens to the key a query map matched; carried as-is it would leave `?view=calendar` on `/schedule/calendar`. | #2202: query maps consume the keys they match; all other pairs and the hash are carried. Recorded on the Route Map page. |
 | 2026-10-10 | §1 (Money views) | §1 lists Money's views as Invoices · Financing, but Financing is built in story 4.10 and story 0.12 removes the Money tab row, the only navigation entry of Funding sources, Grants and the Bank report. | #2205: interim views (`interimUntil: 'financing'`) keep the three in the sidebar under Money until Financing is served; recorded as a staging note under §1. The target is unchanged. |
+| 2026-11-25 | Status, §1 (staging), §2 (staged rollout), §3.4 (`/companies/:id`), Implementation status | #2262 (P6.3). The status said "in progress" with the phone shell "still the target"; §1 described the interim Money views as current; §3.4 listed `/companies/:id` as an interim redirect until story 1.7; the table listed the phone/tablet shell as Planned and query maps as "10 planned". | Status final (implemented, EPIC-21). §1 and §3.4 in past tense with the convention kept (no NavConfig view sets `interimUntil`; `grep -n "interimUntil:" client/src/navigation/navConfig.ts` finds only the type). Table rows Done with issue numbers. **Not built:** the conditional redirect `/budget/invoices/:id/auto-itemize/:documentId (Paperless or AI off)` stays `planned`. The 2026-10-10 row left it to "the story that rebuilds Split with AI"; EPIC-21 had no such story and no story's acceptance criteria named it. In-app entries to the page show only when Paperless and AI are configured, so only a typed or bookmarked URL reaches it with an integration off, and the page then shows the translated API error. |

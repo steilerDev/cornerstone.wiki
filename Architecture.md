@@ -866,8 +866,8 @@ no drawer, no floating menu button and no overlay.
   counts `to` objects, and `noTabRows` flags label+href arrays). Home, Site diary and Photos take the
   section's label and `navHref(section.route)`; the ＋ slot (id `capture`) is a `button` labelled
   `topBar.new` that opens the **New sheet** (`CreateSheet`, #2212; `aria-haspopup="dialog"`,
-  `aria-expanded`, `aria-controls` the sheet, never `aria-current`); Diary entry is the sheet's first row
-  until P2.3 restores one-tap capture. More is a
+  `aria-expanded`, `aria-controls` the sheet, never `aria-current`); since P2.3 (#2222) the sheet starts
+  with the Log now tiles for one-tap capture (see **Log now tiles**). More is a
   `button` (`aria-haspopup="dialog"`, `aria-expanded`, `aria-controls` the sheet). Section slots
   replace exactly like the sidebar (`replace = isCurrent && active.exact`). **More is highlighted**
   (`aria-current="true"`) when the active section is not one of `PHONE_BAR_SECTIONS`, i.e. it lives in
@@ -1359,8 +1359,8 @@ links, reloads, the legacy redirects and the E2E entry points keep working.
   `route`, fixed `query`, accepted `prefill` keys, `moneyOnly` and `dialog`. Funding source and Grant
   show only on Money pages. `CreateMenuProvider` (in `AppShell`) provides `useCreateMenu()`
   (`open`/`close`/`isOpen`; `open` does nothing while a modal is open) and `useCreateContext()`.
-- **Openers**: every create entry point (menu rows, list primaries, empty states, `n`, the Home "Add"
-  menu and Quick Actions card until 3.3, the Schedule "Add" menu until its story) uses
+- **Openers**: every create entry point (menu rows, list primaries, empty states, `n`, page actions such
+  as the Home set-up checklist and the area page) uses
   `useOpenCreate()` (`navigate`, push) or `useCreateEntryLink(id)` (`{ to, state }` for anchors), from
   `navigation/useOpenCreate.ts`. State = origin + (dialog targets) `backgroundStateFor(display location)`
   + (menu and sheet) `createOpener: true`. **Never a bare `navigate(routeUrl('…New'))`**: it would open
@@ -1402,9 +1402,11 @@ links, reloads, the legacy redirects and the E2E entry points keep working.
   (`sanitizePrefill`, `prefillFromSearch`): `date` must match `^\d{4}-\d{2}-\d{2}$` and be a real
   calendar date; ids must be 1–64 characters of `[A-Za-z0-9_-]`; anything else is dropped silently. An id
   that is not among a field's loaded options is cleared in both the initial and the current values, so
-  it never makes the form dirty. Wired today: the company page provides `companyId`, the task page `areaId` and `companyId` (its company; #2248), the Schedule's
-  Calendar view provides the visible date (today when shown, else the first day of the displayed month or
-  week); the Gantt view provides no date; area pages arrive with story 1.11.
+  it never makes the form dirty. Wired today: the company page provides `companyId`, the task page
+  (#2248) and the purchase page (#2249) `areaId` and `companyId` (their company), the area page `areaId`
+  (#2251), the Schedule's Calendar view the visible date (today when shown, else the first day of the
+  displayed month or week), and the Schedule chart and phone agenda (#2247) the visible or current
+  week and the `areaId` filter.
 - **Interim `?create=1` surfaces (`useCreateQuery`)**: until a page's ObjectForm schema exists, the New menu opens the
   existing create UI on its list page (no page is interim today: Funding sources and Grants moved to `FinancingCreateProvider` in #2242, below). `useCreateQuery({ ready?, prefillKeys?, onOpen })`
   (`client/src/hooks/useCreateQuery.ts`) calls `onOpen({ kind, prefill })` once per `?create=1`
@@ -1923,10 +1925,11 @@ layout, so #2233 tests only the structural rules).
     the list (`markEscapeHandled`); a second Escape closes the sheet. Per-record wording ("this task", the
     empty-state text) comes from `I18N_UNION_KEYS.documentLinkEntity` / `documentLinkEmptyBody`, keyed by
     the shared tuple `DOCUMENT_LINK_ENTITY_TYPES`.
-  - **Interim trigger.** Pages not yet on the template render **`DocumentsPanelButton`** ("Documents
-    (n)", a `btnSecondary` with `aria-haspopup="dialog"`) where the old documents section was: the task,
-    purchase and invoice/offer pages, and each Financing card (`contextName` adds the record's
-    name to the accessible name; #2242 retired the old Funding sources / Grants rows). It renders nothing for `pending` and `hidden`. A page that adopts
+  - **Button trigger.** Hosts without a `SummaryStrip` render **`DocumentsPanelButton`** ("Documents
+    (n)", a `btnSecondary` with `aria-haspopup="dialog"`). Since the task (#2248), purchase (#2249) and
+    offer/invoice (#2239) pages moved to the strip fact, its only hosts are the Financing cards
+    (`FinancingSourceCard`, `FinancingGrantCard`; `contextName` adds the record's name to the accessible
+    name; #2242 retired the old Funding sources / Grants rows), where a strip does not fit a card. It renders nothing for `pending` and `hidden`. A page that adopts
     `SummaryStrip` swaps it for `useDocumentsPanel().fact`. `LinkedDocumentsSection` (with its hand-rolled
     picker dialog and its `ConfirmDialog` unlink) is deleted.
 - **`PageLayout`** takes either `title` (its built-in title row) or a `header` node (e.g. `ObjectHeader`),
@@ -3080,7 +3083,8 @@ Every money figure the UI shows comes from **one** server computation (ADR-039; 
   and Still to pay facts.
 - **Legacy fields removed (#2237).** `budgetBreakdownService.ts` and the fourteen legacy cost fields of
   `GET /api/budget/overview` (with their ±5 % offer spread) are deleted; `overview` keeps only the
-  grant-derived `subsidySummary` for `SubsidyProgramsPage` (until story 4.10).
+  grant-derived `subsidySummary`; its last client consumer, the old grants page, was replaced by the
+  Financing pages in #2242 (story 4.10), and no client page reads it since.
 
 ### Attention service (#2229)
 
@@ -3214,9 +3218,9 @@ options).
   `in_progress` — the Tasks list's own query.
 - **Links** of rows and week items are route ids from `attentionLinkOf`; the client calls `routeUrl()`.
 
-**Interim targets** (each switched by the story named, in one place):
+**Former interim targets** (both switched; kept as a record of where each link went):
 
-| Link | Today | Until |
+| Link | Today | Switched by |
 | --- | --- | --- |
 | Reschedule (N1, N2 action) | `` `${routeUrl('workItem', { id }, { tab: 'timing' })}#reschedule` `` — the task page's Timing tab with the Reschedule section open (`TASK_TIMING_INTENTS`, `pages/WorkItemDetailPage/taskAnchors.ts`); the legacy `#constraints` still opens the Constraints card | none: switched by #2248 (story 5.4) |
 | Left to spend with no verdict ("needs setup") | `routeUrl('financing')` | none: switched by #2242 (story 4.10) |
@@ -3280,7 +3284,8 @@ screen (ADR-039 §7). Story 3.5 tests this at two levels and leaves a contract t
 - **Rendered level.** The registry `e2e/fixtures/figureSurfaces.ts` lists every surface:
   `PROJECT_SURFACES` (project figures, read through `[data-figure]` inside the surface's container,
   never by position), `SUBJECT_SURFACES` (per company or per task), `LEFT_SCREENS` and
-  `PENDING_SURFACES` (screens a later story builds). `e2e/tests/consistency/figure-consistency.spec.ts`
+  `PENDING_SURFACES` (screens a later story builds; **empty** since #2248, every planned surface is
+  registered). `e2e/tests/consistency/figure-consistency.spec.ts`
   asserts every registered reader equals the API value, that a screen shows at most one `left-to-spend`
   figure and no former label of it (the glossary's `formerly` forms), and that no pending surface's
   route is already `done` in the route map.
@@ -3291,10 +3296,11 @@ screen (ADR-039 §7). Story 3.5 tests this at two levels and leaves a contract t
   funding source, Not yet split) are parts of a figure, not answers to it, so they carry **no**
   `data-figure`; `CostBreakdownTable` is not in the guard list. The server tests check that every view
   adds up to the facts (API Contract › contract 25 rule 4).
-- **Contract for later stories (AC3).** A story that adds or rebuilds a figure surface (Money › Overview
-  4.5, done in #2237; Invoices 4.6, done in #2238; Financing 4.10 (done in #2242), company page 4.12, task page 5.2 (done in #2248: `TASK_PAGE_HOLDS_UP_SURFACE`, `PENDING_SURFACES` now empty), Reschedule preview 5.3 (done in #2247), or any new
-  one) marks it, moves its `PENDING_SURFACES` entry into the registry (or adds one), adds its file to the
-  guard list and keeps the consistency spec green, in the same PR. A new endpoint returning such a figure
+- **Standing rule (AC3).** A change that adds or rebuilds a figure surface marks it, adds its entry to
+  `PROJECT_SURFACES` or `SUBJECT_SURFACES` in `e2e/fixtures/figureSurfaces.ts`, adds its file to the
+  guard list in `client/src/types/figureKind.test.ts` and keeps the consistency spec green, in the same
+  PR. (The EPIC-21 surfaces were registered by their stories: Money › Overview #2237, Invoices #2238,
+  Financing #2242, company page #2244, Reschedule preview #2247, task page #2248.) A new endpoint returning such a figure
   adds an assertion to the matching server consistency block. The rule is in CLAUDE.md (UX Restructure
   Rules) and the implementation checklist.
 - **Money headline (#2237).** The interim "Left to spend" row of #2232 is gone: Money › Overview shows
@@ -3626,21 +3632,23 @@ Changes to make:
 3. **Remove** `--workerIdleMemoryLimit=300MB` from all three scripts (or raise to `512MB` if jsdom memory leaks are still a concern)
 4. **Keep** `--experimental-vm-modules` -- this is required for ESM support and is unrelated to memory
 
-## UX Restructure (in progress — EPIC-21)
+## UX Restructure (EPIC-21)
 
-**In progress.** The route map, `routeUrl()`, generated redirects and NavConfig data are implemented
-(#2201; see Frontend Conventions › Route map), and page identity is live for Tasks, Purchases,
-Milestones (#2202) and Money (#2203; see Frontend Conventions › Page identity), and the grammar foundations (StatusMenu, UndoToast, ConfirmDialog, Undo snapshots, delete impact) are live (#2209; see Frontend Conventions › Grammar foundations); the rest is planned. The UX/IA restructure ("one home per thing", owner-validated 2026-10-07) is
+**Implemented.** Every EPIC-21 story through the wiki pass (#2262) is merged: the route map, `routeUrl()`,
+generated redirects and NavConfig (#2201; see Frontend Conventions › Route map), page identity
+(#2202–#2204), the sidebar and the phone/tablet shell (#2205–#2208), the grammar foundations (#2209), the
+money and attention services (#2228, #2229), the detail and list templates (#2233–#2236) and the pages
+built on them (#2237–#2252). The ADRs below record the design and its deviations. The UX/IA restructure ("one home per thing", owner-validated 2026-10-07) is
 tracked as one epic, EPIC-21 (UX restructure, [#2190](https://github.com/steilerDev/cornerstone/issues/2190)), delivered in phases with a single `beta` → `main` promotion
 at the end. Its architecture:
 
 | Record | Decides |
 | --- | --- |
 | [ADR-038: Information Architecture v2](ADR-038-Information-Architecture-v2) | The sidebar is the navigation (no tab rows on Tasks, Money, Settings; views show under their section while inside; title menu on phones and tablets); a shared **route map** (`shared/src/routes/`) plus a client **NavConfig** as the single route source, used by the server's vCard/iCal writers too; **today's URLs are kept**, old URLs redirect in one hop, externally stored URLs are permanent; the reachability rule (≤ 2 clicks) and the click-counting rule |
-| [ADR-039: One Money Service](ADR-039-One-Money-Service) | **Server implemented in #2228** (see Key Architectural Patterns › Money service). One server module computes every money figure; "Left to spend" with range and the **strict verdict** (Over budget whenever the figure is below zero, no "Tight"); grants as a capped percentage of explicitly listed items; a closed money-label registry |
+| [ADR-039: One Money Service](ADR-039-One-Money-Service) | **Implemented**: server #2228, figure surfaces #2230–#2251 (see Key Architectural Patterns › Money service). One server module computes every money figure; "Left to spend" with range and the **strict verdict** (Over budget whenever the figure is below zero, no "Tight"); grants as a capped percentage of explicitly listed items; a closed money-label registry |
 | [ADR-040: System Events](ADR-040-System-Events) | Events stay in `diary_entries` but carry versioned parameters in `metadata`, are de-duplicated at write time (incl. A→B→A inside the Undo window), render client-side in the UI language, leave the diary for History; a data-only backfill; exact repeats collapse on display; nothing is deleted |
 | [Route Map](Route-Map) | Every current URL and where it lands |
-| [API Contract › EPIC-21](API-Contract#epic-21-ux-restructure-planned-contracts) | The plan's 18 contracts plus 2a and 19–24 (added by the stories that needed them, e.g. 24 Home aggregates by #2230), each marked with its plan story and security-review need |
+| [API Contract › EPIC-21](API-Contract#epic-21-ux-restructure-contracts) | The plan's 18 contracts plus 2a and 19–26 (added by the stories that needed them, e.g. 24 Home aggregates by #2230), each marked Implemented or Not implemented (12, 15: superseded) with its plan story and security-review need |
 
 Constraints that hold for the whole epic: **no schema change** (owner decision Q3; ADR-040 and contract
 18 add data-only migrations), **no real household data** in the repository, issues, PRs or this wiki
@@ -3767,3 +3775,4 @@ in place.
 | 2026-11-25 | Frontend Conventions › new Term hints section; Internationalization (locale detection order, step 3) | #2258 (P6.1a). The page had no rule for in-place term definitions (the Submitted chip and the Money overview Range each carried their own one-off definition), and step 3 of the locale detection order read only `navigator.language`, so a browser listing an unsupported language first and German second opened in English. | Design change: one term-hint registry (`client/src/lib/termHints.ts`, keys through `I18N_UNION_KEYS.termHintTerm` / `termHintDefinition`), `TermHint` and `TermHintPopover` in the counted `Tooltip/` folder, the placement, form, never-nested and no-locale-markup rules, the optional shared-component props and the `SummaryStrip` id hand-off. Step 3 now walks `navigator.languages` through the shared `detectBrowserLocale()` (`client/src/i18n/detectLocale.ts`). |
 | 2026-11-25 | Internationalization (dead-key guard, canonical common labels) | #2259 (P6.1b) PR #2374 review: the PR added `deadKeys.test.ts` and `consolidatedKeys.test.ts`, but the page did not say what counts as a reference, how to fix a dynamic key, or that generic labels use the common keys. | Design change documented. Source of truth: `client/src/i18n/{deadKeys,consolidatedKeys}.test.ts`, `client/src/i18n/unionKeys.ts`. |
 | 2026-11-25 | Frontend Conventions › Accessibility (44 px hit areas: overlay rule, exemption (d) marker) | #2261 (P6.2) review: exemption (d) named the BudgetBar by `data-testid="budget-bar"`, a constant test id that is duplicated on pages that render several BudgetBars. The overlay rule said an overlay counts only when its host has `overflow: visible`, which skipped overlays whose overflow-clipped host is not their containing block and so does not clip them. | Marker is now `data-chart="budget-bar"`, with the rule that exemption markers on shared components that render more than once per page use a `data-*` attribute other than `data-testid`. Overlay rule corrected: an overlay counts unless it has `pointer-events: none`, or its host is both its containing block (positioned, transformed, filtered or contained) and overflow-clipped. Source of truth: `client/src/components/BudgetBar/BudgetBar.tsx`, `e2e/fixtures/a11y.ts`. |
+| 2026-11-25 | UX Restructure (heading, status, records table), Frontend Conventions › Phone bar (New sheet), Openers, Context pre-fill, Detail template (`DocumentsPanelButton`), Money service (legacy fields), Home (interim targets), Figure consistency (rendered level, standing rule) | #2262 (P6.3) final pass. The section was titled "in progress" and called most of the epic planned; the phone bar said Diary entry is the New sheet's first row "until P2.3"; the openers list named Home and Schedule menus "until 3.3" / "until its story" that no longer exist; context pre-fill said "area pages arrive with story 1.11" and omitted the purchase page and the Schedule chart; `DocumentsPanelButton` was described as the trigger of the task, purchase and invoice pages; `subsidySummary` was kept "for `SubsidyProgramsPage` (until story 4.10)"; the Home interim-targets table still had an "Until" column; the figure consistency rule listed per-story progress and "moves its `PENDING_SURFACES` entry"; the records table counted contracts 19–24. | Every statement checked against the code and made final: Log now tiles (#2222); openers list as shipped; pre-fill providers `useCreateContext` on the company, task, purchase, area pages, Calendar and Schedule; `DocumentsPanelButton` hosts are only `FinancingSourceCard` / `FinancingGrantCard`; no client reads `subsidySummary` since #2242; former interim targets kept as a record; `PENDING_SURFACES` empty, standing rule names `PROJECT_SURFACES` / `SUBJECT_SURFACES` and the guard list; contracts 19–26 with 12 and 15 not implemented. |

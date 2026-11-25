@@ -1,6 +1,6 @@
 # Route Map
 
-**EPIC-21 (UX restructure, [#2190](https://github.com/steilerDev/cornerstone/issues/2190)) — implemented in #2201; targets roll out per story.** This page lists every
+**EPIC-21 (UX restructure, [#2190](https://github.com/steilerDev/cornerstone/issues/2190)) — implemented in #2201; every target page is served since #2252.** This page lists every
 URL the app serves and where it lands after the restructure. It implements the route policy of
 [ADR-038](ADR-038-Information-Architecture-v2) §3: **today's URLs are kept**, every old URL lands in
 **one hop**, and URLs written outside the app (vCards, calendar feeds) are **permanent**.
@@ -13,8 +13,9 @@ routing field, when `client/src/App.tsx` serves a route the map lacks, or when a
 not served as the map says. A route change edits `routeMap.ts`, `routemap.json` and this page in the same
 pull request.
 
-The tables below show each entry's **final** target. What is served **today** is in
-[Rollout stage](#rollout-stage).
+The tables below show each entry's **final** target. [Rollout stage](#rollout-stage) lists the entries
+that are not yet served exactly as their final target (10 page-served query maps and 1 planned
+conditional redirect).
 
 ## How to read the tables
 
@@ -39,26 +40,39 @@ Redirects are client-side, use `replace`, carry the query string, and never chai
 | Pages after the change                   | 43 (31 kept or moved incl. `/` and `*`, 12 new) |
 | Path redirects                           | 31    |
 | Query maps                               | 11 (1 live, 10 page-served) |
-| Conditional redirects                    | 5     |
+| Conditional redirects                    | 5 (4 live, 1 planned) |
 | Permanent URLs                           | 5 (`/project/work-items/:id`, `/project/household-items/:id`, `/project/milestones/:id`, `/budget/vendors/:id`, `/companies/:id`) |
 
 ## Rollout stage
 
-Q13 keeps today's URLs, but most target pages do not exist yet, so every entry of the route map carries a
-`stage` next to its final target. The story that builds a target page flips the stage to `done` and
-deletes `interim` in the same pull request.
+Every entry of the route map carries a `stage` next to its final target. The EPIC-21 stories built all
+target pages; the stage mechanism stays as the convention for every future route change: an entry whose
+target page is still missing is `planned` (or `interim`), and the story that builds it flips the stage to
+`done` and deletes `interim` in the same pull request.
+
+Counted with `for s in done interim planned; do grep -c "stage: '$s'" shared/src/routes/routeMap.ts; done`
+(2026-11-25, #2262):
 
 | Stage     | Count | Meaning                                                                                                  |
 | --------- | ----- | -------------------------------------------------------------------------------------------------------- |
-| `done`    | 77    | Served exactly as the tables below say                                                                   |
-| `interim` | 10    | Served today, not yet in final form: today's page still serves it, or a one-hop redirect to today's equivalent |
-| `planned` | 3     | Not served yet: 1 new page, 2 conditional redirects                                                      |
+| `done`    | 79    | Served exactly as the tables below say                                                                   |
+| `interim` | 10    | Served, not by the router: all 10 are page-served query maps (`interim: 'page'`), which is their final form |
+| `planned` | 1     | Not served: the conditional redirect `/budget/invoices/:id/auto-itemize/:documentId (Paperless or AI off)` |
 
-Planned query maps keep rendering today's page with the query intact until their story lands.
-A query map whose base path is a **page** is served by that page itself (`stage: 'interim'`,
-`interim: 'page'`): the router cannot apply it, because `RouteRedirect` handles only redirect bases, and a
-`done` query map on a page base fails `plan:check` (rule 4). See [Page-served query maps](#page-served-query-maps). Code can
-link only to served route ids (`routeUrl()` rejects planned ones at compile time and run time).
+**Page-served query maps are final, not pending work.** A query map whose base path is a **page** is
+served by that page itself (`stage: 'interim'`, `interim: 'page'`): the router cannot apply it, because
+`RouteRedirect` handles only redirect bases, and a `done` query map on a page base fails `plan:check`
+(rule 4). The page reads the old query once and replaces the URL with the final form. See
+[Page-served query maps](#page-served-query-maps). Code can link only to served route ids (`routeUrl()`
+rejects planned ones at compile time and run time).
+
+**The one planned entry.** No EPIC-21 story's acceptance criteria covered the auto-itemize conditional
+redirect (it was left to "the story that rebuilds Split with AI", which the epic did not contain; see the
+Deviation Log). The Split with AI page stays served at its URL in all configurations. Every in-app entry
+to it is shown only when Paperless and AI are configured (`DocumentsPanel` passes `onItemize` only when
+`autoItemizeEnabled`), so only a bookmarked or typed URL reaches it with an integration off, and the page
+then shows the translated API error
+(`PAPERLESS_NOT_CONFIGURED` or the LLM error) in its error state.
 
 ### Interim targets
 
@@ -78,7 +92,7 @@ redirect to `/` in one hop (`LIVE_REDIRECT_ROUTES`, query and hash carried). The
 The six Companies entries (`/companies`, `/companies/:id`, `/settings/vendors`, `/settings/vendors/:id`,
 `/budget/vendors`, `/budget/vendors/:id`) are `done` since P1.7 ([#2213](https://github.com/steilerDev/cornerstone/issues/2213)):
 the two Companies pages are served at their final URLs and the four old URLs redirect to them in one hop
-(`LIVE_REDIRECT_ROUTES`). The Company page keeps today's content until its redesign (5.10b).
+(`LIVE_REDIRECT_ROUTES`). The Company page is on the detail template since P4.12 ([#2244](https://github.com/steilerDev/cornerstone/issues/2244)).
 
 `/budget/categories` is `done` since P1.9 ([#2215](https://github.com/steilerDev/cornerstone/issues/2215)): it
 redirects in one hop to `/settings/manage#cost-categories` (`interim` removed).
@@ -104,7 +118,10 @@ shows it once served. The two `/diary?filterMode=…` query maps are page-served
 
 The sidebar's interim layer for Financing is gone: P4.10 ([#2242](https://github.com/steilerDev/cornerstone/issues/2242)) serves `financing` and removes the **Funding sources**, **Grants** and **Bank report** views (`/budget/sources`, `/budget/subsidies`, `/budget/reports`, each `interimUntil: 'financing'`) from NavConfig ([Architecture › Sidebar](Architecture#sidebar-from-navconfig-epic-21-adr-038-1)).
 
-### Newly served in #2201
+### Newly served in #2201 (history)
+
+This table records the state #2201 shipped; every later change is in the Deviation Log.
+
 
 | URL | Served as | Note |
 | --- | --- | --- |
@@ -142,35 +159,35 @@ conditional redirects stay planned (see ADR-038 Deviation Log).
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | `/setup` | `/setup` | kept | Auth | public | none | — | — | Unchanged (works today). After setup, Home shows the first-run checklist. |
 | `/login` | `/login` | kept | Auth | public | none | — | `next`, `error` | Unchanged look; keeps ?next= for local and SSO sign-in (the SSO button passes it as ?redirect=, which server/src/routes/oidc.ts already validates; fixes D-13). ?error=<code> from the OIDC callback stays. |
-| `/project/work-items` | `/project/work-items` | kept | Tasks | member | none | — | `q`, `sortBy`, `sortOrder`, `page`, `pageSize`, filters, `group` | Tasks › Tasks list (h1 'Tasks'). Sidebar 'Tasks' always opens this page. Default grouping by time window. |
-| `/project/work-items/new` | `/project/work-items/new` | kept | Tasks | member | none | — | `areaId` | Opens the New task dialog (ObjectForm) over the page you came from, or over the Tasks list on a deep link (#2212, Architecture › Dialog routes); Cancel returns to the origin. `?areaId=` pre-fills the area. URL and create E2E entry points stay. |
-| `/project/work-items/:id` | `/project/work-items/:id` | kept | Tasks | member | none | **yes** | `tab`, `depError`, `edit` | Task page. ?tab=overview\|timing\|cost\|diary\|history (replace). ?depError= opens the Timing tab. Stored in iCal events (calendarIcal.ts), so permanent. |
-| `/project/household-items` | `/project/household-items` | kept | Purchases | member | none | — | `q`, `sortBy`, `sortOrder`, `page`, `pageSize`, filters | Purchases list (h1 'Purchases'). |
-| `/project/household-items/new` | `/project/household-items/new` | kept | Purchases | member | none | — | `areaId`, `companyId` | Opens the New purchase dialog over the page you came from, or over the Purchases list on a deep link (#2212). `?areaId=` and `?companyId=` pre-fill the area and the vendor. |
-| `/project/household-items/:id` | `/project/household-items/:id` | kept | Purchases | member | none | **yes** | `tab`, `edit` | Purchase page; ?tab=overview\|timing\|cost\|diary\|history. Stored in iCal events (delivery dates), so permanent. |
-| `/project/milestones` | `/project/milestones` | kept | Tasks | member | none | — | `q`, `sortBy`, `sortOrder`, `page`, `pageSize`, filters | Tasks › Milestones (h1 'Milestones'); target-date filter. |
-| `/project/milestones/new` | `/project/milestones/new` | kept | Tasks | member | none | — | `date` | Opens the New milestone dialog over the page you came from, or over the Milestones list on a deep link (#2212). `?date=` pre-fills the target date. |
+| `/project/work-items` | `/project/work-items` | kept | Tasks | member | none | — | `q`, `status`, `group`, `sortBy`, `sortOrder`, `areaId`, `assignedUserId`, `assignedVendorId`, `milestoneId`, `startDate`, `endDate`, `budgetLines` | Tasks › Tasks list (h1 'Tasks'). Sidebar 'Tasks' always opens this page. Default grouping by time window. #2245: built on the ObjectList template; page/pageSize retired (ignored and dropped from the URL); group absent = time (Late / This week / Next 2 weeks / Later / Done, server-grouped), also area/company/status; filter params keep their serialisations (startDate/endDate from:…,to:…, budgetLines min:…,max:…). |
+| `/project/work-items/new` | `/project/work-items/new` | kept | Tasks | member | none | — | `areaId` | Opens the New task dialog (ObjectForm) over the Tasks list; Cancel returns to the origin. URL and create E2E entry points stay. #2212: opens the ObjectForm dialog over the page you came from (history-state background), or over the Tasks list on a deep link; ?areaId= pre-fills the area. |
+| `/project/work-items/:id` | `/project/work-items/:id` | kept | Tasks | member | none | **yes** | `tab`, `depError`, `costLineFailed`, `edit` | Task page. ?tab=overview\|timing\|cost\|diary\|history (replace). ?depError= opens the Timing tab. Stored in iCal events (calendarIcal.ts), so permanent. #2254: ?costLineFailed=1 (task) / ?depError=<titles> (purchase) are read once by the page after a New task / New purchase dialog save whose follow-up request failed; the page shows the banner and removes the param with a replace. |
+| `/project/household-items` | `/project/household-items` | kept | Purchases | member | none | — | `q`, `status`, `group`, `sortBy`, `sortOrder`, `category`, `areaId`, `vendorId`, `targetDelivery`, `actualDelivery`, `plannedCost`, `actualCost`, `grants`, `afterGrants`, `budgetLines` | Purchases list (h1 'Purchases'). #2246: built on the ObjectList template; page/pageSize retired (ignored and dropped from the URL); group absent = status (Planned / Ordered / Delivery scheduled / Delivered, server-grouped, Delivered collapsed), also area/company; comma-separated category/areaId use their first id; filter params keep their serialisations (targetDelivery/actualDelivery from:…,to:…, plannedCost/actualCost/grants/afterGrants/budgetLines min:…,max:…). |
+| `/project/household-items/new` | `/project/household-items/new` | kept | Purchases | member | none | — | `areaId`, `companyId` | Opens the New purchase dialog over the Purchases list. #2212: opens the ObjectForm dialog over the page you came from, or over the Purchases list on a deep link; ?areaId= and ?companyId= pre-fill the area and the vendor. |
+| `/project/household-items/:id` | `/project/household-items/:id` | kept | Purchases | member | none | **yes** | `tab`, `depError`, `edit` | Purchase page; ?tab=overview\|timing\|cost\|diary\|history. Stored in iCal events (delivery dates), so permanent. #2254: ?costLineFailed=1 (task) / ?depError=<titles> (purchase) are read once by the page after a New task / New purchase dialog save whose follow-up request failed; the page shows the banner and removes the param with a replace. |
+| `/project/milestones` | `/project/milestones` | kept | Tasks | member | none | — | `q`, `status`, `sortBy`, `sortOrder`, `targetDate`, `waitsFor` | Tasks › Milestones (h1 'Milestones'); target-date filter. #2246: built on the ObjectList template; page/pageSize retired (ignored and dropped from the URL); no Group by; status chips upcoming/reached; filter params targetDate from:…,to:… and waitsFor min:…,max:…. |
+| `/project/milestones/new` | `/project/milestones/new` | kept | Tasks | member | none | — | `date` | Opens the New milestone dialog over the Milestones list. #2212: opens the ObjectForm dialog over the page you came from, or over the Milestones list on a deep link; ?date= pre-fills the target date. |
 | `/project/milestones/:id` | `/project/milestones/:id` | kept | Tasks | member | none | **yes** | `tab` | Milestone page; ?tab=work\|history. Stored in iCal events, so permanent. |
-| `/budget/overview` | `/budget/overview` | kept | Money | member | none | — | `paymentStatus`, `deselectedSources`, `by` | Money (overview; h1 'Money'): Left to spend headline, funding rows, breakdown. `?paymentStatus=` and `?deselectedSources=` kept; new `?by=area\|type\|category\|source`. |
-| `/budget/invoices` | `/budget/invoices` | kept | Money | member | none | — | `q`, `sortBy`, `sortOrder`, `page`, `pageSize`, filters, `status`, `create`, `kind`, `companyId`, `documentId`, `openOnly` | Money › Invoices (h1 'Invoices'): **offers and invoices in one list** (§2.0 #3) with status chips To pay · Offers · Paid · Submitted · All and paging. `?status=` keeps the stored values (`pending`, `quotation`, `paid`, `claimed`); default To pay. `?create=1` opens the New invoice dialog. Interim until P4.9 (#2212): `?create=1` opens today's create modal (or the Paperless picker), `kind=offer` presets status `quotation`, `?companyId=` pre-fills the company; the page then removes these keys (replace). `openOnly=true` (open-items mode, oldest due first) is carried since #2230: Home's Still to pay tile links to `routeUrl('invoices', undefined, { openOnly: 'true' })` until P4.6 serves the `?openOnly=true` → `?status=pending` query map (the To pay chip). |
+| `/budget/overview` | `/budget/overview` | kept | Money | member | none | — | `paymentStatus`, `deselectedSources`, `by`, `estimate`, `grants` | Money (h1 'Money'): headline, facts, funding rows, breakdown (#2237). ?paymentStatus=, ?deselectedSources= kept; ?by=area\|type\|category\|source, ?estimate=low\|high, ?grants=1. |
+| `/budget/invoices` | `/budget/invoices` | kept | Money | member | none | — | `q`, `status`, `group`, `sortBy`, `sortOrder`, `vendorId`, `date`, `dueDate`, `amount`, `notYetSplit`, `withoutDocument`, `refundsDue`, `due`, `create`, `kind`, `companyId`, `documentId`, `openOnly` | Money › Invoices (h1 'Invoices'): **offers and invoices in one list** (§2.0 #3) on the ObjectList template (#2238): status chips To pay · Offers · Paid · Submitted · All with counts; ?status= keeps the stored values (pending, quotation, paid, claimed) plus the template's all, absent = To pay. Paging retired (page/pageSize no longer carried): load-all up to 100, then batches. Filters panel: ?vendorId= (Company), ?date= / ?dueDate= (Invoice date, Due date ranges), ?amount= (range), Show only ?notYetSplit=1 · ?withoutDocument=1 · ?refundsDue=1 · ?due=1 (written only when on). ?group= Group by, ?sortBy= due_date\|date\|amount\|vendor_name\|invoice_number with ?sortOrder=. ?create=1 opens the New invoice dialog (kind=offer presets Offer; ?companyId= pre-fills the company; ?documentId= picks that Paperless document and pre-fills date, company and title); the page then removes these keys (replace). ?openOnly=true is served by the page: one replace to ?status=pending (the To pay chip); Home's Still to pay tile and Money's Still to pay fact link to routeUrl('invoices'), whose default chip is To pay. |
 | `/budget/invoices/new/paperless` | `/budget/invoices/new/paperless` | kept | Money | member | paperless+ai | — | `documentId` | 'New from document' page (Paperless + AI). The document id moves from history state into ?documentId= so a reload works (fixes D-12). Conditional redirects below when an integration is off. |
-| `/budget/invoices/:id` | `/budget/invoices/:id` | kept | Money | member | none | — | `tab`, `payment` | One page for offers and invoices; converting an offer keeps id and URL. Breadcrumb Money › Invoices for both kinds. `?tab=cost\|payments\|history`. `?payment=<id>` scrolls to, focuses and highlights a progress payment, then is removed (`replace`) (#2223). |
+| `/budget/invoices/:id` | `/budget/invoices/:id` | kept | Money | member | none | — | `tab`, `payment` | One page for offers and invoices; converting an offer keeps id and URL. Breadcrumb Money › Invoices for both kinds. ?tab=cost\|payments\|history. ?payment=<id> scrolls to and highlights a progress payment (#2223). ?payment=<id> without ?tab opens Payments (#2239). |
 | `/budget/invoices/:id/auto-itemize/:documentId` | `/budget/invoices/:id/auto-itemize/:documentId` | kept | Money | member | paperless+ai | — | — | 'Split with AI' page (Paperless + AI only); URL kept, h1 renamed. Conditional redirect below when an integration is off. |
-| `/budget/reports` | `/budget/reports` | kept | Money | member | none | — | `sourceId`, `type` | Bank report, child of Financing (breadcrumb Money › Financing). `?sourceId=` kept; new `?type=` preset. |
-| `/schedule/gantt` | `/schedule/gantt` | kept | Tasks | member | none | — | `filter`, `zoom`, `group` | Tasks › Schedule (h1 'Schedule'); a view under Tasks in the sidebar (no sidebar entry of its own, no tab row). `?filter=` kept. |
-| `/schedule/calendar` | `/schedule/calendar` | kept | Tasks | member | none | — | `calendarMode` | Tasks › Calendar (h1 'Calendar'). `?calendarMode=` kept. |
+| `/budget/reports` | `/budget/reports` | kept | Money | member | none | — | `sourceId`, `type` | Bank report, child of Financing (breadcrumb Money › Financing). ?sourceId= kept; new ?type= preset. #2243: every in-app entry sends type (claim, or budget-overview from Money); with a known sourceId the wizard opens on step 3, with an unknown one on step 2 with an error, with type alone on step 3 when exactly one open loan or credit line exists. |
+| `/schedule/gantt` | `/schedule/gantt` | kept | Tasks | member | none | — | `filter`, `zoom`, `group`, `show`, `areaId` | Tasks › Schedule (h1 'Schedule'); a view under Tasks in the sidebar (no sidebar entry of its own, no tab row). #2247: zoom/show/group/areaId in the URL and remembered per user (schedule.view); legacy filter converted to show. |
+| `/schedule/calendar` | `/schedule/calendar` | kept | Tasks | member | none | — | `calendarMode`, `show`, `filter` | Tasks › Calendar (h1 'Calendar'). ?calendarMode= kept. #2247: Show menu (Tasks, Milestones, Purchases) in ?show=, shared with the Schedule; legacy filter converted to show. |
 | `/diary` | `/diary` | kept | Site diary | member | none | — | `q`, `types`, `dateFrom`, `dateTo`, `areaId`, `companyId`, `status` | Site diary list (h1 'Site diary'): people's saved entries grouped by week (Monday to Sunday), photo-first rows; 'Unfinished' row for drafts (?status=draft lists drafts only); Filters (type, area from photo tags, company, dates) in a sheet / anchored panel (#2225). ?filterMode is mapped below; manual is the only mode. |
-| `/diary/new` | `/diary/new` | kept | Site diary | member | none | — | `areaId`, `companyId`, `date`, `start` | Capture screen: no type-picker page; type selector inside; always a new entry (offers 'Add to that entry instead' when the same date and title exist); no draft until the first photo or character. Entry points: phone ＋, 'Log today', New menu, the task page's 'Log for this task' (?areaId=&companyId=; companyId pre-selects the company on a daily log only and is dropped when unknown, #2248). `?start=photo\|note\|delivery` (from the New sheet's Log now tiles, #2222) sets the type / opens the camera and is removed on arrival (replace). |
+| `/diary/new` | `/diary/new` | kept | Site diary | member | none | — | `areaId`, `companyId`, `date`, `start` | Capture screen: no type-picker page; type selector inside; always a new entry (offers 'Add to that entry instead' when the same date and title exist); no draft until the first photo or character. Entry points: phone ＋, 'Log today', New menu, the task page's 'Log for this task' (?areaId=&companyId=; companyId pre-selects the company on a daily log only and is dropped when unknown, #2248). ?start=photo\|note\|delivery (from the New sheet's Log now tiles) sets the type / opens the camera and is removed on arrival (replace). |
 | `/diary/:id` | `/diary/:id` | kept | Site diary | member | none | — | — | Diary entry page (photos first). An automatic entry opened by an old link renders the event layout with breadcrumb History and a link to its object. |
 | `/diary/:id/edit` | `/diary/:id/edit` | kept | Site diary | member | none | — | — | The same capture screen in edit mode. |
 | `/photos` | `/photos` | kept | Photos | member | none | — | `areaId` | Photos (spots). Photos without an area form a neutral 'No area' group, shown last (§2.0 #24): no Unsorted banner, no Tidy-up row; 'Select photos' in that group sets area and/or orientation in place (bulk, Undo); Edit tags in the viewer; area row headers open the Area page (#2251). `?areaId=` shows the area and its sub-areas only, as a removable area chip (#2251). |
 | `/photos/spot/:areaKey/:orientationKey` | `/photos/spot/:areaKey/:orientationKey` | kept | Photos | member | none | — | `photo` | Spot viewer (visible title; 'n of N', newest = 1; Annotate; full screen without the shell bars below 768px). `?photo=` kept. `none/none` is the 'No area' group (every photo without an area, D-31, #2226), not a spot; `none/<orientation>` lists the no-area photos of that orientation. |
 | `/settings/profile` | `/settings/profile` | kept | Settings | member | none | — | — | Settings › Account (h1 'Account'); a view under Settings while inside Settings, and the avatar menu's Account. |
 | `/settings/manage` | `/settings/manage` | kept | Settings | member | none | — | `tab` | Settings › Project setup (one page with sections, opens on House). `?tab=` values are mapped below. |
-| `/settings/users` | `/settings/users` | kept | Settings | admin | none | — | — | Settings › Users (admin; the route itself is role-guarded, D-23). |
-| `/settings/backups` | `/settings/backups` | kept | Settings | admin | none | — | — | Settings › Backups (admin, role-guarded). |
+| `/settings/users` | `/settings/users` | kept | Settings | admin | none | — | — | Settings › Users (admin; members get the "No access" page in place, D-23, #2200). |
+| `/settings/backups` | `/settings/backups` | kept | Settings | admin | none | — | — | Settings › Backups (admin; members get the "No access" page in place, D-23, #2200). |
 | `*` | `*` | kept | System | member | none | — | — | 404 'Page not found' with 'Go to Home'; no sidebar item highlighted. |
-| `/` | `/` | redirect-becomes-page | Home | member | none | — | — | Was an index redirect to /project -> /project/overview; now renders Home directly (no hop). |
+| `/` | `/` | redirect-becomes-page | Home | member | none | — | — | Was an index redirect to /project -> /project/overview; now renders Home directly (no hop). Served (#2230). |
 
 ### New pages
 
@@ -178,17 +195,17 @@ conditional redirects stay planned (see ADR-038 Deviation Log).
 
 | Current URL | After | Change | Section | Guard | Gate | Permanent | Query carried | Note |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| `/budget/financing` | `/budget/financing` | new | Money | member | none | — | `create`, `kind` | NEW Money › Financing (h1 'Financing'): funding sources and grants; Add funding source, Add grant (§2.0 #11); Prepare bank report. |
-| `/budget/financing/sources/:id` | `/budget/financing/sources/:id` | new | Money | member | none | — | `tab` | NEW Funding source page (summary, Overview, Cost with Move, History incl. bank report events; Documents panel when Paperless is on). |
-| `/budget/financing/grants/:id` | `/budget/financing/grants/:id` | new | Money | member | none | — | `tab` | NEW Grant page: rate, eligible-costs cap, expected grant, eligible tasks and purchases (linking from the grant side), History. |
+| `/budget/financing` | `/budget/financing` | new | Money | member | none | — | `create`, `kind` | NEW Money › Financing (h1 'Financing'): funding sources and grants; Add funding source, Add grant (§2.0 #11); Prepare bank report. Live since #2242. |
+| `/budget/financing/sources/:id` | `/budget/financing/sources/:id` | new | Money | member | none | — | `tab` | NEW Funding source page (summary, Overview, Cost with Move, History incl. bank report events; Documents panel when Paperless is on). Live since #2242. |
+| `/budget/financing/grants/:id` | `/budget/financing/grants/:id` | new | Money | member | none | — | `tab` | NEW Grant page: rate, eligible-costs cap, expected grant, eligible tasks and purchases (linking from the grant side), History. Live since #2242. |
 | `/budget/invoices/:id/convert` | `/budget/invoices/:id/convert` | new | Money | member | none | — | — | NEW Convert offer to final invoice page (replaces the 108-field modal; dense cost-line table grouped by task). Served since #2240. |
-| `/companies` | `/companies` | new | Companies | member | none | — | `q`, `sortBy`, `sortOrder`, `page`, `pageSize`, filters, `create`, `trades` | Companies list (moved from /settings/vendors), flat A–Z; Trade chips filter (`tradeId`, inside filters). `?trades=1` opens the Trades sheet (Back closes it). `?create=1` (old links, New-menu bookmarks) is replaced by the New company dialog, `/companies/new`, in deep-link mode. #2213. |
-| `/companies/new` | `/companies/new` | new | Companies | member | none | — | — | Opens the New company dialog (ObjectForm) over the page you came from, or over the Companies list on a deep link (Architecture › Dialog routes). #2213. |
-| `/companies/:id` | `/companies/:id` | new | Companies | member | none | **yes** | `tab` | Company page, served since #2213 with today's content; the redesign (Overview, Work, Payments, Site diary, History) is 5.10b. **Permanent** (vCard URL). |
+| `/companies` | `/companies` | new | Companies | member | none | — | `q`, `tradeId`, `group`, `sortBy`, `sortOrder`, `create`, `trades` | Companies list (moved from /settings/vendors), flat A–Z. #2246: built on the ObjectList template; page/pageSize retired (ignored and dropped from the URL); tradeId is the trade chip (top-4 trades + More trades), group=trade optional; a tradeId naming no trade with companies is dropped. ?trades=1 opens the Trades sheet (Back closes it). ?create=1 is replaced by the New company dialog (/companies/new). #2213. |
+| `/companies/new` | `/companies/new` | new | Companies | member | none | — | — | Opens the New company dialog (ObjectForm) over the page you came from, or over the Companies list on a deep link. #2213. |
+| `/companies/:id` | `/companies/:id` | new | Companies | member | none | **yes** | `tab` | Company page (#2244): Overview, Work, Payments, Site diary, History; ?tab= carried. Permanent (vCard URL). |
 | `/areas` | `/areas` | new | Areas | member | none | — | — | NEW Areas index (tree with counts; the one home for managing areas); sidebar secondary group. |
 | `/areas/:id` | `/areas/:id` | new | Areas | member | none | — | — | NEW Area page (sections Now & next here, Latest from the site, Companies here, Rooms, Cost; each links into its filtered home list). Served by #2251; the interim consumers (command-search area results, diary entry page area chips, AreaLink, the Task and Purchase strip Where facts) link here. |
 | `/history` | `/history` | new | History | member | none | — | `q`, `type`, `object`, `dateFrom`, `dateTo`, `include` | History page (#2224): all system events newest first, grouped by day, bank-report submissions as one row; filters type, object, date, search; 'Include site diary entries'; sidebar secondary group. |
-| `/documents` | `/documents` | new | Documents | member | paperless | — | `q`, `type`, `sort` | NEW Documents (Paperless library; only when Paperless is configured, else the conditional redirect above). |
+| `/documents` | `/documents` | new | Documents | member | paperless | — | `q`, `type`, `tags`, `unlinked`, `sortBy`, `sortOrder`, `doc` | Documents page (#2252): the Paperless library on the ObjectList template (search, Type and Tags filters, 'Hide already linked', sort; no primary); ?doc=<id> opens the details side panel (metadata, content preview, Open in Paperless, 'Linked to' with Unlink/Undo and 'Link to…' for tasks and purchases). Only when Paperless is configured, else the conditional redirect below. Reached from the sidebar secondary group, the More sheet, the Documents panel's 'Browse all' and command-search document results. |
 | `/settings/integrations` | `/settings/integrations` | new | Settings | admin | none | — | — | NEW Settings › Integrations (admin, read-only status of Paperless, AI, SSO, DAV, backups, currency/VAT, events, photo storage, proxy). The only place environment-variable names appear. |
 
 ### Path redirects
@@ -197,16 +214,16 @@ conditional redirects stay planned (see ADR-038 Deviation Log).
 
 | Current URL | After | Change | Section | Guard | Gate | Permanent | Query carried | Note |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| `/project/overview` | `/` | moved | Home | member | none | — | all query parameters | Home moves to the root; one hop. |
-| `/project/household-items/:id/edit` | `/project/household-items/:id?edit=overview` | retired | Purchases | member | none | — | all query parameters | Separate edit page retired; opens the page with the Overview section in edit mode (one hop). Served (#2249). |
-| `/budget/sources` | `/budget/financing#sources` | merged | Money | member | none | — | all query parameters | Merged into Financing; query string carried. |
-| `/budget/subsidies` | `/budget/financing#grants` | merged | Money | member | none | — | all query parameters | Merged into Financing (grants section); query string carried. |
+| `/project/overview` | `/` | moved | Home | member | none | — | all query parameters | Home moves to the root; one hop. Served (#2230): redirects to /. |
+| `/project/household-items/:id/edit` | `/project/household-items/:id?edit=overview` | retired | Purchases | member | none | — | all query parameters | Separate edit page retired; opens the page with the Overview section in edit mode (one hop). Served (#2249): a live redirect; the Purchase page reads ?edit once, removes it in one replace navigation that keeps location.state, and opens the Details card in edit mode. |
+| `/budget/sources` | `/budget/financing#sources` | merged | Money | member | none | — | all query parameters | Merged into Financing; query string carried. Live since #2242. |
+| `/budget/subsidies` | `/budget/financing#grants` | merged | Money | member | none | — | all query parameters | Merged into Financing (grants section); query string carried. Live since #2242. |
 | `/settings/vendors` | `/companies` | moved | Companies | member | none | — | all query parameters | Companies leave Settings (working data, 93% referenced); query string carried. |
 | `/settings/vendors/:id` | `/companies/:id` | moved | Companies | member | none | — | all query parameters | Company page. |
-| `/project` | `/` | retargeted | Home | member | none | — | all query parameters | Retargeted: one hop to Home. |
+| `/project` | `/` | retargeted | Home | member | none | — | all query parameters | Retargeted: one hop to Home. Served (#2230). |
 | `/budget` | `/budget/overview` | redirect | Money | member | none | — | all query parameters | Unchanged target (the Money overview). |
 | `/budget/categories` | `/settings/manage#cost-categories` | retargeted | Settings | member | none | — | all query parameters | Retargeted from ?tab=budget-categories to the section anchor. |
-| `/schedule` | `/schedule/gantt` | retargeted | Tasks | member | none | — | all query parameters | Query now preserved (#2201). `?view=calendar` is the query map to `/schedule/calendar` (see [Query maps](#query-maps), live from #2202, D-11); any other `view` value lands here with the query carried. |
+| `/schedule` | `/schedule/gantt` | retargeted | Tasks | member | none | — | all query parameters | Query now preserved: /schedule?view=calendar -> /schedule/calendar (fixes D-11's dropped query). |
 | `/settings` | `/settings/manage` | retargeted | Settings | member | none | — | all query parameters | Retargeted: the sidebar's Settings opens Project setup; Account is one click away under Settings and in the avatar menu. |
 | `/work-items` | `/project/work-items` | redirect | Tasks | member | none | — | all query parameters | Legacy; unchanged target. |
 | `/work-items/new` | `/project/work-items/new` | redirect | Tasks | member | none | — | all query parameters | Legacy; unchanged target. |
@@ -214,7 +231,7 @@ conditional redirects stay planned (see ADR-038 Deviation Log).
 | `/household-items` | `/project/household-items` | redirect | Purchases | member | none | — | all query parameters | Legacy; unchanged target. |
 | `/household-items/new` | `/project/household-items/new` | redirect | Purchases | member | none | — | all query parameters | Legacy; unchanged target. |
 | `/household-items/:id` | `/project/household-items/:id` | redirect | Purchases | member | none | — | all query parameters | Legacy; unchanged target. |
-| `/household-items/:id/edit` | `/project/household-items/:id?edit=overview` | retargeted | Purchases | member | none | — | all query parameters | Legacy; retargeted to the final page in one hop. Served (#2249). |
+| `/household-items/:id/edit` | `/project/household-items/:id?edit=overview` | retargeted | Purchases | member | none | — | all query parameters | Legacy; retargeted to the final page in one hop. Served (#2249): a live redirect to ?edit=overview. |
 | `/invoices` | `/budget/invoices` | redirect | Money | member | none | — | all query parameters | Legacy; unchanged target. |
 | `/invoices/:id` | `/budget/invoices/:id` | redirect | Money | member | none | — | all query parameters | Legacy; unchanged target. |
 | `/timeline` | `/schedule/gantt` | redirect | Tasks | member | none | — | all query parameters | Legacy; unchanged target (Tasks › Schedule). |
@@ -226,12 +243,12 @@ conditional redirects stay planned (see ADR-038 Deviation Log).
 | `/budget/vendors/:id` | `/companies/:id` | retargeted | Companies | member | none | **yes** | all query parameters | Legacy; retargeted in one hop. PERMANENT: server/src/services/vendorVcard.ts:84 and :143 write this URL into every vCard served over CardDAV, so it lives in the household's address books. Story 0.10 switches the server to route helpers; this redirect stays forever. |
 | `/schedule/milestones` | `/project/milestones` | repair | Tasks | member | none | — | all query parameters | New: makes the URL family emitted by the old Home cards valid. |
 | `/schedule/milestones/:id` | `/project/milestones/:id` | repair | Tasks | member | none | — | all query parameters | New: the URL every Home milestone link emits today, a 404 (D-01). |
-| `/budget/financing/sources` | `/budget/financing#sources` | repair | Money | member | none | — | all query parameters | New index route so the parent of a funding source page never 404s (C-13). |
-| `/budget/financing/grants` | `/budget/financing#grants` | repair | Money | member | none | — | all query parameters | New index route so the parent of a grant page never 404s (C-13). |
+| `/budget/financing/sources` | `/budget/financing#sources` | repair | Money | member | none | — | all query parameters | New index route so the parent of a funding source page never 404s (C-13). Live since #2242. |
+| `/budget/financing/grants` | `/budget/financing#grants` | repair | Money | member | none | — | all query parameters | New index route so the parent of a grant page never 404s (C-13). Live since #2242. |
 
 ### Query maps
 
-11 entries: 1 live (`done`, #2202), 9 page-served (`interim`, `interim: 'page'`, #2215, #2224, #2230), 1 planned.
+11 entries: 1 live (`done`, #2202), 10 page-served (`interim`, `interim: 'page'`, #2215, #2224, #2238, #2248).
 
 **Query maps consume the keys they match.** The matched pair is removed from the carried query: the
 target of `/schedule?view=calendar` is `/schedule/calendar`, not `/schedule/calendar?view=calendar`.
@@ -247,29 +264,29 @@ query map, used by both the router and `resolveLocation`.
 
 | Current URL | After | Change | Section | Guard | Gate | Permanent | Query carried | Note |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| `/schedule?view=calendar` | `/schedule/calendar` | query-map | Tasks | member | none | — | all other query parameters | Live (#2202, D-11): the old Calendar view link lands on the Calendar view; `view` is consumed. |
+| `/schedule?view=calendar` | `/schedule/calendar` | query-map | Tasks | member | none | — | all other query parameters | D-11 (#2202): the legacy calendar query lands on the Calendar view in one hop; the matched view key is consumed, every other query pair and the hash are carried. |
 | `/diary?filterMode=automatic` | `/history` | query-map | History | member | none | — | `q`, `dateFrom`, `dateTo`, `types->type` | Query map: system events live on the History page; q, dateFrom, dateTo carried; types mapped to the History type filter. Served by the Site diary page (interim: page, #2224): a replace navigation; `types` keeps its first History type. |
 | `/diary?filterMode=all` | `/history?include=diary` | query-map | History | member | none | — | `q`, `dateFrom`, `dateTo`, `types->type` | Query map: the old 'All' mode = History with diary entries included; same parameters carried. Served by the Site diary page (interim: page, #2224): a replace navigation; `types` keeps its first History type. |
-| `/budget/invoices?openOnly=true` | `/budget/invoices?status=pending` | query-map | Money | member | none | — | all query parameters | Query map: the old open-items view = the To pay status (the default), which also lists offers with a progress payment to pay. |
+| `/budget/invoices?openOnly=true` | `/budget/invoices?status=pending` | query-map | Money | member | none | — | all query parameters | Query map: the old open-items view = the To pay status (the default), which also lists offers with a progress payment to pay. Served by the Invoices page (interim: page, #2238): a replace navigation. |
 | `/settings/manage?tab=areas` | `/areas` | query-map | Areas | member | none | — | all query parameters | Query map: areas leave Settings for the Areas index. |
 | `/settings/manage?tab=household` | `/settings/manage#house` | query-map | Settings | member | none | — | all query parameters | Query map to the section anchor (House = name, address, entry language). |
 | `/settings/manage?tab=trades` | `/settings/manage#trades` | query-map | Settings | member | none | — | all query parameters | Query map to the section anchor. |
 | `/settings/manage?tab=orientations` | `/settings/manage#orientations` | query-map | Settings | member | none | — | all query parameters | Query map to the section anchor. |
 | `/settings/manage?tab=hi-categories` | `/settings/manage#purchase-categories` | query-map | Settings | member | none | — | all query parameters | Query map to the section anchor. |
 | `/settings/manage?tab=budget-categories` | `/settings/manage#cost-categories` | query-map | Settings | member | none | — | all query parameters | Query map to the section anchor. |
-| `/project/work-items/:id?depError=` | `/project/work-items/:id?tab=timing&depError=` | query-map | Tasks | member | none | — | all query parameters | Query map: the dependency error opens on the Timing tab. Page-served since #2248 (`interim: 'page'`, see [Page-served query maps](#page-served-query-maps)). |
+| `/project/work-items/:id?depError=` | `/project/work-items/:id?tab=timing&depError=` | query-map | Tasks | member | none | — | all query parameters | Query map: the dependency error opens on the Timing tab. Interim form 'page' (#2248): the task page reads ?depError= (and the #reschedule / legacy #constraints hash) once and rewrites the URL in one replace navigation to ?tab=timing, keeping location.state; page-base query maps cannot be live redirects. |
 
 ### Conditional redirects
 
-5 entries.
+5 entries: 4 live (`done`), 1 planned (auto-itemize, see [Rollout stage](#rollout-stage)).
 
 | Current URL | After | Change | Section | Guard | Gate | Permanent | Query carried | Note |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | `/budget/invoices/new/paperless (Paperless off)` | `/budget/invoices?create=1` | conditional | Money | member | paperless | — | all query parameters | When Paperless is not configured: the New invoice dialog opens instead; nobody sees configuration text. |
-| `/budget/invoices/new/paperless (AI off)` | `/budget/invoices?create=1` | conditional | Money | member | paperless | — | all query parameters | When Paperless is on but AI is off: the New invoice dialog opens with the document picked and its date, company (matched from the correspondent's exact name) and title pre-filled (document-first without AI). Live since #2241 (`documentId` rides along via `carries`). |
+| `/budget/invoices/new/paperless (AI off)` | `/budget/invoices?create=1` | conditional | Money | member | paperless | — | all query parameters | Live since #2241: the New invoice dialog opens with the document (?documentId carried) picked and its date, company and title pre-filled. |
 | `/budget/invoices/:id/auto-itemize/:documentId (Paperless or AI off)` | `/budget/invoices/:id?tab=cost` | conditional | Money | member | paperless+ai | — | all query parameters | When Paperless or AI is not configured: the record's Cost tab opens (grid entry is available there). |
 | `/documents (Paperless off)` | `/` | conditional | Documents | member | paperless | — | all query parameters | When Paperless is not configured: Home; the Documents nav item is not rendered. |
-| `/settings/users, /settings/backups, /settings/integrations (member)` | `* (No access)` | conditional | Settings | admin | none | — | all query parameters | Role guard: members get the "No access" page with "Go to Home" (D-23). |
+| `/settings/users, /settings/backups, /settings/integrations (member)` | `* (No access)` | conditional | Settings | admin | none | — | all query parameters | Role guard: members get the "No access" page in place (URL kept, no redirect) with "Back to Home" (D-23; built in #2200 for users/backups). |
 
 
 ### Page-served query maps
@@ -313,6 +330,17 @@ the hash, and keeps `location.state` (origin). The dependency error shows on the
 | --- | --- | --- |
 | `/project/work-items/:id?depError=` | `/project/work-items/:id?tab=timing&depError=` | the Timing tab with the error shown; the URL becomes `?tab=timing` (other params kept) |
 
+Since P4.6 ([#2238](https://github.com/steilerDev/cornerstone/issues/2238)) the Invoices page serves
+`/budget/invoices?openOnly=true` the same way (`stage: 'interim'`, `interim: 'page'`; the entry was
+already page-served from P3.3, #2230, when `invoices` began to carry `openOnly`). Before the list
+mounts, the page rewrites the URL with one `replace` navigation (`legacyInvoicesSearch`,
+`client/src/pages/InvoicesPage/invoicesListUrl.ts`): it removes `openOnly`, `page` and `pageSize`, sets
+`status=pending` when the value was `true` and `status` is absent, and keeps every other key.
+
+| Current URL | Final target | Served today by the Invoices page |
+| --- | --- | --- |
+| `/budget/invoices?openOnly=true` | `/budget/invoices?status=pending` | a `replace` navigation to the To pay chip (`status=pending`; an explicit `status` wins) |
+
 ## Deviation Log
 
 | Date       | Section | Deviation | Resolution |
@@ -345,3 +373,4 @@ the hash, and keeps `location.state` (origin). The dependency error shows on the
 | 2026-10-28 | Rollout stage, Pages kept or moved (`/diary/new`), Query maps, Page-served query maps, Summary | #2248 (P5.4). `/project/work-items/:id?depError=` was `planned`, which cannot become a live redirect on a page base (rule 4); `/diary/new` did not carry `companyId`. | The query map is `interim: 'page'` (the task page reads it once and replaces the URL with `?tab=timing`, keeping origin state); `diaryEntryNew` carries `companyId` (the task page's "Log for this task" pre-selects the company on a daily log). Stage counts 74 / 12 / 4. `routeMap.ts` and `routemap.json` updated together. |
 | 2026-10-28 | Rollout stage, Interim targets, Redirects (`/project/household-items/:id/edit`, `/household-items/:id/edit`) | #2249 (P5.5). Both purchase edit URLs were `interim`: the first still rendered `HouseholdItemEditPage`, the legacy one redirected to it. | Stage `done` and `interim` removed for both in `shared/src/routes/routeMap.ts` (`routemap.json` notes say "Served (#2249)"); both are live one-hop redirects to `?edit=overview`, and the edit page is deleted. The Interim targets table is empty and replaced by a sentence. Stage counts recounted with `grep -c "stage: '<s>'"`: 76 done, 10 interim (all page-served query maps), 4 planned. |
 | 2026-11-13 | Rollout stage, Areas paragraph, Pages kept (`/photos`), New pages (`/areas/:id`) | #2251 (P5.7). `area` was `planned`; `/photos` carried `area` and its note said area row headers link to the Areas index; the `/areas/:id` row listed interim consumers to switch. | `area` `done` and `photos` `carries: ['areaId']` in `shared/src/routes/routeMap.ts`; `routemap.json` notes match. Counts recounted with `grep -c "stage: '<s>'"`: 77 done, 10 interim, 3 planned (1 new page `documents`, 2 conditional redirects). Mirrored on the Architecture and API Contract Deviation Logs. |
+| 2026-11-25 | Header, Summary, Rollout stage, Newly served in #2201, Companies paragraph, Query maps, Conditional redirects, Page-served query maps, every table's Note and Query carried columns | #2262 (P6.3). Counts were last recorded at #2251 (77 / 10 / 3); #2252 served `documents` and its Paperless-off conditional without updating this page. The intro said most target pages did not exist yet; the Query maps count still listed one planned map after #2248; the openOnly map had no page-served description; the Company page paragraph and row still pointed to a later redesign that shipped in #2244; 39 Note cells lagged their `routemap.json` notes and 11 Query carried cells lagged `routeMap.ts` `carries` (for example list pages still listing the retired `page` / `pageSize`). | Recounted with `for s in done interim planned; do grep -c "stage: '$s'" shared/src/routes/routeMap.ts; done`: 79 done, 10 interim (all page-served, final form), 1 planned (the auto-itemize conditional, not built in EPIC-21: no story claimed it). Rollout stage rewritten as a standing convention; Note cells copied from `routemap.json`, Query carried cells from `routeMap.ts`; openOnly subsection added. No `routeMap.ts` / `routemap.json` change. |

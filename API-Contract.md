@@ -3611,8 +3611,8 @@ then paged. Every sort breaks ties by `name` ascending, then `id` ascending, so 
       "id": "v1",
       "name": "ABC Plumbing",
       "trade": { "id": "trade-plumbing", "name": "Plumbing", "color": "#0EA5E9" },
-      "phone": "+1-555-0100",
-      "email": "info@abcplumbing.com",
+      "phone": "555-0100",
+      "email": "info@plumbing.example.com",
       "address": "123 Main St, Springfield",
       "notes": "Licensed and insured",
       "firstContactPhone": null,
@@ -3685,8 +3685,8 @@ Creates a new vendor.
 {
   "name": "ABC Plumbing",
   "tradeId": "trade-plumbing",
-  "phone": "+1-555-0100",
-  "email": "info@abcplumbing.com",
+  "phone": "555-0100",
+  "email": "info@plumbing.example.com",
   "address": "123 Main St, Springfield",
   "notes": "Licensed and insured"
 }
@@ -3711,8 +3711,8 @@ The `createdBy` field is automatically set to the authenticated user's ID.
     "id": "v1",
     "name": "ABC Plumbing",
     "trade": { "id": "trade-plumbing", "name": "Plumbing", "color": "#0EA5E9" },
-    "phone": "+1-555-0100",
-    "email": "info@abcplumbing.com",
+    "phone": "555-0100",
+    "email": "info@plumbing.example.com",
     "address": "123 Main St, Springfield",
     "notes": "Licensed and insured",
     "createdBy": {
@@ -3755,8 +3755,8 @@ Returns a single vendor with full details including computed invoice statistics.
     "id": "v1",
     "name": "ABC Plumbing",
     "trade": { "id": "trade-plumbing", "name": "Plumbing", "color": "#0EA5E9" },
-    "phone": "+1-555-0100",
-    "email": "info@abcplumbing.com",
+    "phone": "555-0100",
+    "email": "info@plumbing.example.com",
     "address": "123 Main St, Springfield",
     "notes": "Licensed and insured",
     "createdBy": {
@@ -3805,8 +3805,8 @@ Updates a vendor's information. All fields are optional; only provided fields ar
 {
   "name": "ABC Plumbing Co.",
   "tradeId": "trade-hvac",
-  "phone": "+1-555-0101",
-  "email": "contact@abcplumbing.com",
+  "phone": "555-0101",
+  "email": "contact@plumbing.example.com",
   "address": "456 Oak Ave, Springfield",
   "notes": "Updated notes"
 }
@@ -3829,8 +3829,8 @@ Updates a vendor's information. All fields are optional; only provided fields ar
     "id": "v1",
     "name": "ABC Plumbing Co.",
     "trade": { "id": "trade-hvac", "name": "HVAC", "color": "#8B5CF6" },
-    "phone": "+1-555-0101",
-    "email": "contact@abcplumbing.com",
+    "phone": "555-0101",
+    "email": "contact@plumbing.example.com",
     "address": "456 Oak Ave, Springfield",
     "notes": "Updated notes",
     "createdBy": {
@@ -12638,12 +12638,14 @@ interface BackupSchedulerStatusResponse {
 
 ---
 
-## EPIC-21 (UX restructure): Planned contracts
+## EPIC-21 (UX restructure) contracts
 
-> **Status: Planned — EPIC-21 (UX restructure, [#2190](https://github.com/steilerDev/cornerstone/issues/2190)). Only the entries marked "Implemented" (1, 2, 4, 5, 6, 7, 9, 11, 16, 17, 19, 20, 21, 22, 23, 24, 25, 26, the list-count part of 10, and the `attention.snoozed` and `home.*` keys and migration 0048 of 18) exist; the rest do not exist yet.** Each entry
-> is replaced by its final, implemented specification in the story that ships it (and the "Planned" marker
-> removed). Story ids are the plan's ids (`plan/restructure`); the matching GitHub issue numbers are on
-> the EPIC-21 epic. Design records: [ADR-038](ADR-038-Information-Architecture-v2) (routes, navigation),
+> **Status: final — EPIC-21 (UX restructure, [#2190](https://github.com/steilerDev/cornerstone/issues/2190)) is
+> implemented.** Every contract below is either **Implemented** (its section is the final specification, or
+> points to it) or **Not implemented — superseded** (12 and 15; their sections say what shipped instead and
+> the Deviation Log records why). Implemented: 1–11, 2a, 13, 14 and 16–26. Story ids are the plan's ids
+> (`plan/restructure`); the matching GitHub issue numbers are on the EPIC-21 epic. Design records:
+> [ADR-038](ADR-038-Information-Architecture-v2) (routes, navigation),
 > [ADR-039](ADR-039-One-Money-Service) (money figures), [ADR-040](ADR-040-System-Events) (History).
 >
 > **🔒 Security review** marks entries that read or write household data; the security-engineer reviews
@@ -12661,18 +12663,18 @@ interface BackupSchedulerStatusResponse {
 | 2   | Money-service fields on `GET /api/budget/overview` and `/breakdown` — implemented (#2228) | additive fields | 3.1 | yes |
 | 2a  | `GET` / `POST /api/subsidy-programs/:id/items` (grant-side linking) — implemented (#2242) | new endpoints | 4.10 | yes |
 | 3   | `POST /api/schedule` with `overrides` — implemented (#2247), see [POST /api/schedule](#post-apischedule) | additive request + `impact` | 5.3 | yes |
-| 4   | Timeline and work-item lists: `isLate`, planned vs projected dates | additive fields + engine semantics | 0.8 | yes |
+| 4   | Timeline and work-item lists: `isLate`, planned vs projected dates — implemented (#2199) | additive fields + engine semantics | 0.8 | yes |
 | 5   | Diary entry rules — implemented (#2220), see [Diary Endpoints](#diary-endpoints) | changed validation + new lookup | 2.1 | yes |
 | 6   | `GET /api/search` (command search) — implemented (#2210)         | new endpoint      | 1.4               | yes |
 | 7   | `PATCH /api/photos/tags` (bulk area/orientation tags) — implemented (#2226) | new endpoint | 2.7 | yes |
-| 8   | Companies list fields on `GET /api/vendors` (1.7 part specified, #2213) | additive fields | 1.7, 4.12 | yes |
+| 8   | Companies list fields on `GET /api/vendors` — implemented (#2213, #2244) | additive fields | 1.7, 4.12 | yes |
 | 9   | `GET /api/settings/integrations` (admin) — implemented (#2217)    | new endpoint      | 1.10              | yes |
 | 10  | Area counts (implemented #2218, `expectedCost` #2251), `GET /api/areas/:id/summary` and `GET /api/areas/:id/cost-lines` — implemented (#2251) | additive + new | 1.11, 5.7 | yes |
 | 11  | Status Undo by snapshot (`undo` token, `POST /api/undo/:token`) — implemented (#2209); area delete Undo implemented (#2218); photo delete Undo implemented (#2221); photo tag Undo implemented (#2226); document link delete Undo implemented (#2233) | additive + new | 1.3, 1.11 | yes |
-| 12  | `GET /api/diary-entries/related` (derived Site diary)            | new endpoint      | 4.12, 5.4, 5.5    | yes |
-| 13  | `GET /api/vendors/:id/relations`                                 | new endpoint      | 4.12              | yes |
-| 14  | `POST /api/source-reports/batches/:batchId/revert`               | new endpoint (implemented #2243) | 4.11 | yes |
-| 15  | `GET /api/paperless/documents/:id/prefill`                       | new endpoint      | 4.9               | yes |
+| 12  | `GET /api/diary-entries/related` (derived Site diary) — not implemented, superseded by contract 23's filters (#2244, #2248, #2249) | new endpoint (not built) | 4.12, 5.4, 5.5    | yes |
+| 13  | `GET /api/vendors/:id/relations` — implemented (#2244)           | new endpoint      | 4.12              | yes |
+| 14  | `POST /api/source-reports/batches/:batchId/revert` — implemented (#2243) | new endpoint | 4.11 | yes |
+| 15  | `GET /api/paperless/documents/:id/prefill` — not implemented, superseded by a client-side pre-fill from the Paperless document endpoints (#2241) | new endpoint (not built) | 4.9               | yes |
 | 16  | `expectedCost` and Tasks list rows on `GET /api/work-items` — implemented (#2245), see [GET /api/work-items](#get-apiwork-items) | additive fields + params | 5.1 | yes |
 | 17  | `GET /api/history` + event metadata + backfill migration — implemented (#2223, #2224) | new endpoint + data migration | 2.4, 2.5 | yes |
 | 18  | Preference keys: "Not now" (`attention.snoozed` implemented, #2229), Home keys + migration 0048 (implemented, #2230), Tasks column ids (implemented client-side, #2245), `schedule.view` (implemented, free-form, #2247) | new keys + data migration | 3.2, 3.3, 5.1 | yes |
@@ -13427,10 +13429,9 @@ folded columns, with an ADR) only if that budget is missed.
 - Items carry the group type and id only; the client builds URLs with the route map's `routeUrl()`
   (ADR-038), never from strings in the response (`client/src/navigation/searchResultTarget.ts`). An `area`
   result opens the Area page (`routeUrl('area', { id })`, since #2251; before it the Areas index and,
-  earlier, Settings › Manage `?tab=areas`). One target is still an **interim stopgap** while its route is
-  `planned`: a `paperless_document` result opens the document in
-  Paperless itself (`<Paperless browser URL>/documents/<id>/details`) until route `documents` is built.
-  The story that builds the route replaces its target.
+  earlier, Settings › Manage `?tab=areas`). A `paperless_document` result opens the Documents page with
+  the document selected (`routeUrl('documents', undefined, { doc: id })`, since #2252; before it the
+  document in Paperless itself).
 - **Glossary aliases and destinations** ("Gantt" → Schedule, former names, German names) are matched
   client-side from NavConfig and the glossary (`findSearchDestinations`); the server knows no UI labels.
 
@@ -14328,31 +14329,21 @@ stale. Both now call `autoReschedule(db)` after the write, like row 4.
 
 ---
 
-### 12. `GET /api/diary-entries/related` — Planned (stories 4.12, 5.4, 5.5) 🔒
+### 12. `GET /api/diary-entries/related` — Not implemented, superseded by contract 23 (#2244, #2248, #2249) 🔒
 
-The "Site diary" tab of a task, purchase or company: **derived** from data that exists (O2 stays out, so
-there are no explicit links).
+**Not built.** The planned endpoint was to derive the "Site diary" tab of a task, purchase or company
+from existing data (no explicit links, O2). Its stories (4.12, 5.4, 5.5) shipped the tabs with the
+existing list endpoint instead, using the `vendorId`, `areaId`, `dateFrom` and `dateTo` filters of
+[`GET /api/diary-entries`](#diary-endpoints) (contract 23, #2225). The planned endpoint would have reused
+those same conditions, so no second copy exists. Route `server/src/routes/diary.ts` has no `related` route.
 
-**Query:** `entityType` (`work_item` · `household_item` · `vendor`, required), `entityId` (required),
-`page`, `pageSize` (ADR-012).
+| Page | Story | What the Site diary tab requests |
+| --- | --- | --- |
+| Company page | 4.12 (#2244) | `GET /api/diary-entries?vendorId=<id>&automatic=false&status=saved` (`client/src/pages/VendorDetailPage/useCompanyDiary.ts`) |
+| Task page, purchase page | 5.4 (#2248), 5.5 (#2249) | `useObjectDiary` (`client/src/hooks/useObjectDiary.ts`), `automatic=false&status=saved`: with a company, that company's entries (`vendorId`) within the object's shown dates when it has any (`dateFrom`/`dateTo`), plus, when the object has an area, a second request for the area's photo-tagged entries (`areaId`) in the same dates that the first does not hold; without a company, the area's entries in the dates; with neither, no request |
 
-**Response 200:** paginated `{ items: [{ ...DiaryEntrySummary, "reasons": ["vendor", "area_and_date"] }], pagination }`,
-manual **saved** entries only, newest first.
-
-| Subject | An entry is related when |
-| --- | --- |
-| `vendor` | `metadata.vendorId` (daily log) names the company, or a delivery's free-text `metadata.vendor` equals the company name after folding (contract 6) |
-| `work_item` | its company is the task's assigned company and the entry date lies in the task's actual-or-planned window; **or** one of its photos is tagged with the task's area (or a descendant) within that window |
-| `household_item` | a delivery entry naming its company (as above) within its delivery window; or a photo tagged with its area within that window |
-
-`reasons` lets the UI label the tab "from company, photo tags and dates". **Errors:** `400
-VALIDATION_ERROR`; `404 NOT_FOUND` (subject).
-
-The `vendor` rule and the "photo tagged with the area or a descendant" test already exist as the
-`vendorId` and `areaId` filters of `GET /api/diary-entries` (#2225, contract 23); this endpoint reuses
-those conditions instead of a second copy.
-
-**Note (#2244):** the `vendor` subject is served by `GET /api/diary-entries?vendorId=&automatic=false&status=saved` (#2244); the endpoint remains planned for 5.4/5.5.
+The planned `reasons` field ("from company, photo tags and dates") does not exist: the client knows which
+request returned an entry and labels the two blocks itself. See the Deviation Log (2026-11-25).
 
 ---
 
@@ -14362,7 +14353,7 @@ What one company is attached to, for the company page's Work tab. Route `server/
 service `server/src/services/vendorRelationsService.ts` (`getVendorRelations`), types
 `shared/src/types/vendorRelations.ts`. **Auth required**: yes (member or admin). No query parameters,
 no `sections` or `limit` (one company's relations are bounded), and no `invoices`, `diary` or `totals`
-sections: Payments uses `GET /api/invoices?vendorId=`, the Site diary uses contract 12's query, and the
+sections: Payments uses `GET /api/invoices?vendorId=`, the Site diary uses `GET /api/diary-entries?vendorId=` (contract 23; contract 12 was not built), and the
 totals are on `VendorDetail`.
 
 **Response 200** (`VendorRelationsResponse`), plain arrays:
@@ -14423,29 +14414,28 @@ A 409 writes nothing (invoices, progress payments and `diary_entries` are unchan
 
 ---
 
-### 15. `GET /api/paperless/documents/:id/prefill` — Planned (story 4.9) 🔒
+### 15. `GET /api/paperless/documents/:id/prefill` — Not implemented, superseded by a client-side pre-fill (#2241) 🔒
 
-Document-first invoice creation **without AI**: pre-fills the New invoice / New offer dialog from
-Paperless metadata.
+**Not built.** The planned endpoint was to pre-fill the New invoice / New offer dialog from Paperless
+metadata without AI. Story 4.9 (#2241, AC3) ships the same result in the client from existing endpoints;
+no `prefill` route exists in `server/src/routes/paperless.ts`.
 
-**Response 200:**
+- "Start from a document" (`client/src/objectForms/InvoiceDocumentField.tsx`) uses the document the
+  picker returned (`GET /api/paperless/documents`), or, when the dialog opens with a `documentId` (the
+  AI-off redirect), reads it with
+  [`GET /api/paperless/documents/:id`](#epic-08-paperless-ngx-document-integration). It fills only empty
+  or default fields: the company (only when none is chosen), the date (the document's `created` date,
+  only when the date is empty or still the generated default) and the notes (the document title, only
+  when the notes are empty).
+- The company comes from `findCompanyByName` (`client/src/lib/companyMatch.ts`): it searches the
+  companies (`GET /api/vendors?q=`) and takes the result only when **exactly one** company name equals
+  the correspondent's name after folding (case and accents). There is no substring match and no
+  candidate list; otherwise the company field stays empty.
+- With AI on, the `/budget/invoices/new/paperless` review page stays the one declared exception (AC5);
+  with Paperless on and AI off its conditional redirect opens the dialog with the document carried
+  ([Route Map › Conditional redirects](Route-Map#conditional-redirects)).
 
-```json
-{
-  "documentId": 42,
-  "title": "Invoice 0042",
-  "invoiceDate": "2026-01-15",
-  "correspondent": "Company A",
-  "suggestedVendor": { "id": "v-1", "name": "Company A", "match": "exact_folded" },
-  "vendorCandidates": []
-}
-```
-
-`invoiceDate` = the document's `created` date. Vendor matching uses the `fold()` function of contract 6:
-an exact folded name match wins (`match: "exact_folded"`); otherwise a single folded substring match
-(`"contains"`); several candidates → `suggestedVendor: null` and up to 5 `vendorCandidates`.
-**Errors:** as `GET /api/paperless/documents/:id` (`404 NOT_FOUND`, `503 PAPERLESS_NOT_CONFIGURED`,
-`502 PAPERLESS_UNREACHABLE`, `502 PAPERLESS_ERROR`). The document content is not returned.
+Errors are those of `GET /api/paperless/documents/:id`. See the Deviation Log (2026-11-25).
 
 ---
 
@@ -15335,3 +15325,5 @@ in place.
 | 2026-11-15 | `GET /api/paperless/documents` (`excludeLinked` param, "Hide already linked" notes, error table), `GET /api/paperless/document-types` (new), `GET /api/document-links` (by-document form), Paperless-ngx › Filter tag (two rows), EPIC-21 contract table row 26 and note | #2252 (P5.8). The Documents page needs a complete Type filter, an exact "Hide already linked" list (PO ruling on #2252: every page but the last full, exact count, never "at least n") and the document's "Linked to" list. None existed: the list proxy could only page Paperless-ngx's own result, there was no document-type list, and links could only be read by entity. Separately, the list endpoint's error table had no `400` row although its schema rejects invalid values (`pageSize` above 100, a malformed `tags`) before the Paperless-ngx check. | Decision (product-architect, #2252): additive `excludeLinked` flag with an exact server-side mechanism (probe with Paperless-ngx `all`, linked-id counting via `id__in`, one page call; a single bounded over-fetch for full-text searches instead of a page walk), recorded as ADR-015 §7; `GET /api/paperless/document-types` mirrors `/correspondents`; `GET /api/document-links?paperlessDocumentId` returns `DocumentLinkWithEntity[]` from local data only (no Paperless call, works with Paperless-ngx off, unknown id → `[]`). The missing `400` row is documentation drift, added. No schema change. Source of truth: `server/src/services/paperlessService.ts`, `server/src/routes/paperless.ts`, `server/src/services/documentLinkService.ts`, `server/src/routes/documentLinks.ts`, `shared/src/types/document.ts`, `shared/src/types/paperless.ts`. |
 | 2026-11-16 | `PATCH /api/budget-sources/:id` (`sourceType`, `totalAmount` rows) | #2255 (P5.10b) premise 4. The `totalAmount` row said "Must be > 0" with no exception, and the `sourceType` row did not say the field is refused for Own funds. `updateBudgetSource` (`server/src/services/budgetSourceService.ts`) uses `minValue = existing.isDiscretionary ? 0 : 0.01` ("Total amount must be a non-negative number" for Own funds) and throws `VALIDATION_ERROR` for any `sourceType` on the discretionary source. | Wiki was outdated; the code is right. Both rows now state the Own funds (`isDiscretionary: true`) rules: amount `>= 0`, `sourceType` rejected. `POST /api/budget-sources` was already correct (`> 0`, `discretionary` refused). No code change; the funding source page card's validator (`validateFundingSourceValues`, `isDiscretionary` option) mirrors the server rule. |
 | 2026-11-25 | `POST /api/budget-sources`, `PATCH /api/budget-sources/:id` (`totalAmount` rows) | #2367/#2368. Both rows said "Must be > 0". POST accepted any positive amount (`exclusiveMinimum: 0`, service `<= 0`), and PATCH required 0.01 (`minValue = isDiscretionary ? 0 : 0.01`), so a sub-cent amount could be created but not saved again. | Code fixed in #2367/#2368 (PR #2369). Both endpoints now require at least 0.01, which matches the client dialog and card rule `financing.errors.amountMinimum`. Own funds keeps `>= 0` on PATCH. No new error code and no shape change. |
+| 2026-11-25 | EPIC-21 section (heading, status banner, contract table), contracts 12, 13, 15, contract 6 (client-side targets) | #2262 (P6.3). The section was titled "Planned contracts" with a banner listing only some entries as implemented; table rows 4, 8 and 13 had no implemented mark; contracts 12 and 15 were still "Planned" although their stories (4.12, 5.4, 5.5; 4.9) had merged; contract 13 pointed to "contract 12's query"; contract 6 said a `paperless_document` search result opens Paperless until route `documents` is built (#2252 built it). | Heading renamed to "EPIC-21 (UX restructure) contracts" (anchor `#epic-21-ux-restructure-contracts`; every link in the wiki updated); banner states the final status of every contract; every row marked. Contract 12: not built; the Site diary tabs use `GET /api/diary-entries` with `vendorId` / `areaId` / `dateFrom` / `dateTo` (contract 23) through `useCompanyDiary` and `useObjectDiary`. Contract 15: not built; #2241 pre-fills empty fields in the client from the picked document (or `GET /api/paperless/documents/:id` for a carried `documentId`) with a single exact folded company match (`findCompanyByName`), no candidates list. Contract 6: the result opens `routeUrl('documents', undefined, { doc })` (`searchResultTarget.ts`). Source of truth: the code. |
+| 2026-11-25 | Vendor examples (`GET` / `POST` / `PATCH /api/vendors`, contacts) | #2262 (P6.3, privacy scan). Synthetic example phone numbers and e-mail addresses matched the privacy scanner's patterns. | Synthetic example values rewritten to pass the privacy scanner (`555-01xx`, `plumbing.example.com`); each vendor keeps the same values across its examples. |

@@ -2,10 +2,12 @@
 
 ## Status
 
-Accepted (2026-10-08); **implemented** for the server in
-[#2228](https://github.com/steilerDev/cornerstone/issues/2228) (plan story 3.1, EPIC-21
-[#2190](https://github.com/steilerDev/cornerstone/issues/2190)); UI adoption in plan stories 3.3, 4.5, 4.6,
-4.10 and 4.12. Contract 2 of [API Contract › EPIC-21](API-Contract#epic-21-ux-restructure-planned-contracts)
+Accepted (2026-10-08); **implemented: EPIC-21** ([#2190](https://github.com/steilerDev/cornerstone/issues/2190)).
+Server: [#2228](https://github.com/steilerDev/cornerstone/issues/2228) (plan story 3.1). Consistency test
+and the first unified figures: #2232 (story 3.5). UI adoption: Home (#2230, story 3.3), Money › Overview and
+the breakdown (#2237, story 4.5), Invoices and the offer and invoice page (#2238, #2239, stories 4.6, 4.7),
+Financing and the funding source and grant pages (#2242, story 4.10), the company page and Companies list
+(#2244, #2246, stories 4.12, 5.2) and the area page (#2251, story 5.7). Contract 2 of [API Contract › EPIC-21](API-Contract#epic-21-ux-restructure-contracts)
 is its HTTP surface; contract 25 (#2237, story 4.5) is the breakdown's. The amendments made when it was
 implemented are in the sections below and in the Deviation Log.
 
@@ -80,8 +82,9 @@ fields come from the service (see API Contract › Budget Overview and Budget Br
 `budgetBreakdownService.ts` is deleted: `GET /api/budget/breakdown` is assembled by
 `moneyService.getBudgetBreakdown` over the pure module `services/shared/moneyBreakdown.ts`
 (`attributePayments`, `computeBreakdown`), API Contract › EPIC-21 contract 25. The legacy cost fields of
-`GET /api/budget/overview` are removed; `overview` keeps only the grant-derived `subsidySummary` (last
-consumer `SubsidyProgramsPage`, until 4.10). With them goes the last ±5 % spread on offer-linked lines
+`GET /api/budget/overview` are removed; `overview` keeps only the grant-derived `subsidySummary`. Its last
+client consumer, the old grants page, was replaced by the Financing pages in #2242 (story 4.10); since then no
+client page reads it (Money › Overview reads `money`). With them goes the last ±5 % spread on offer-linked lines
 outside the engine: linked lines are face value everywhere (§2).
 
 ### 2. Definitions
@@ -317,12 +320,17 @@ several areas (O6). Their UI answers are in the plan §7.6.
   `data-figure="<kind>"` (closed list `client/src/types/figureKind.ts`); the E2E registry
   `e2e/fixtures/figureSurfaces.ts` reads Home Pulse, Money › Overview, the Invoices summary and a company
   page and compares them with `money` (and the company balance) from the API; a screen shows at most one
-  Left to spend figure and none of its former labels. Financing, the Invoices "To pay" footer and the
-  Money headline do not exist yet; they are `PENDING_SURFACES` that stories 4.5, 4.6, 4.10 and 4.12
-  register in their own PRs. The server consistency block gained Home Pulse, Invoices `claimable` and
-  the attention N8 rows.
+  Left to spend figure and none of its former labels. The stories that built the remaining surfaces
+  registered them in their own PRs, so `PENDING_SURFACES` is empty. Registered today: project figures
+  (`PROJECT_SURFACES`: Home Pulse, Money › Overview headline and facts, the Invoices "To pay" footer) and
+  subject figures (`SUBJECT_SURFACES`: company page Still to pay and Paid, Companies list, invoice page
+  Paid and Still to pay, funding source Paid and Ready to submit, area page Paid, plus the holds-up
+  surfaces of Home, the Tasks and Milestones lists, the task page and the Schedule). The file
+  `e2e/fixtures/figureSurfaces.ts` is the authoritative list. The server consistency block gained Home
+  Pulse, Invoices `claimable` and the attention N8 rows.
 - Two definitions found by 3.5 were unified in #2232: Money › Overview's legacy "Remaining Budget" pair
-  is replaced by one interim Left to spend row from `money.leftToSpend` (until 4.5), and the Invoices
+  was replaced by one interim Left to spend row from `money.leftToSpend` (replaced in turn by the Money
+  headline in #2237, story 4.5), and the Invoices
   "Ready to submit" card (`summary.claimable`) now comes from `getReadyToSubmit(db)`, the same function
   as `money.readyToSubmit` (§5).
 - #2237 (story 4.5) extends the server consistency block with the breakdown (contract 25), read through
@@ -378,3 +386,4 @@ several areas (O6). Their UI answers are in the plan §7.6.
 | 2026-10-25 | §5 (per area, no Paid) | §5 said Paid "cannot be attributed to an area (an invoice can span several)". The breakdown's payment basis (All · Paid · Not yet paid) and its Paid / Still to pay columns need a Paid per row that adds up to `money.paid`. The legacy breakdown had attributed Paid per line (`itemized × paid fraction`), but with float sums that did not reconcile with the project figure. | Amended: each record's Paid and Still to pay are split over its links by itemized amount, with its not-yet-split remainder as one more weight (largest remainder in cents, reconciled to `computePayments`), so every view adds up exactly. Rows are parts, not `data-figure` surfaces. By funding source rows are the lines a source funds, which is not the per-source Paid of the funding-source pages. |
 | 2026-10-25 | §5 (per-line Paid, tagged progress payments) | #2237 phase 0 spread a tagged progress payment over all lines of its record, while the funding-source pages (Rail B) count it to the tagged source; escalated as a principle-5 question. | Owner chose to align with tagged payments. Steps 4–6: a tagged payment goes to the record's lines of its source (by itemized cents); with no such line it stays in the untagged split; reconciliation and rounding land in the untagged part. The remaining differences from the funding-source pages (own funds, unmatched tags, over-itemizing, rounding) are listed. Totals unchanged. Mirrored in API Contract › EPIC-21 contract 25 rule 6. |
 | 2026-10-25 | §5 (source filter) | #2237 server QA read "does not change the attribution" as the filtered total staying at the project Paid. | Clarified: the filtered breakdown total follows the surviving lines plus Not yet split; headline and facts are never filtered (contract 25 rules 2–4). |
+| 2026-11-25 | Status, §1 (`subsidySummary`), §7 | #2262 (P6.3). The status listed only the server (#2228) as implemented and UI adoption as future stories; §1 named the old grants page as the last `subsidySummary` consumer "until 4.10"; §7 said Financing, the Invoices footer and the Money headline "do not exist yet" and were `PENDING_SURFACES`, and called the Money overview's Left to spend row interim "until 4.5". | Status final with the implementing stories (#2228, #2232, #2230, #2237–#2239, #2242, #2244, #2246, #2251). §1: no client page reads `subsidySummary` since #2242 (the field stays in the response). §7: `PENDING_SURFACES = []` (`e2e/fixtures/figureSurfaces.ts`), registered surfaces listed by group; the interim row was replaced by the headline in #2237. |

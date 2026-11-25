@@ -63,7 +63,7 @@ This ADR documents the key architectural decisions for the auth system.
 - **bcrypt**: Well-established and widely used. However, bcrypt has a 72-byte input limit (silently truncating longer passwords) and is not recommended by OWASP for new applications.
 - **scrypt**: Available in Node.js core (`crypto.scrypt`). Good security properties but less standardized for password hashing and requires manual parameter tuning.
 
-**Rationale**: Argon2id is the current OWASP recommendation for password hashing. It is resistant to both GPU attacks (memory-hard) and side-channel attacks (data-independent memory access). The `argon2` npm package is a well-maintained C binding that compiles natively (acceptable for server-side use per our dependency policy). Default parameters (memory cost 65536 KiB, time cost 3, parallelism 4) provide strong security for our use case.
+**Rationale**: Argon2id is the current OWASP recommendation for password hashing. It is resistant to both GPU attacks (memory-hard) and side-channel attacks (data-independent memory access). The `argon2` npm package is a well-maintained C binding that compiles natively (acceptable for server-side use per our dependency policy). Default parameters (memory cost 64 MiB (65,536 KiB), time cost 3, parallelism 4) provide strong security for our use case.
 
 **Note**: argon2 is a native C addon. This is acceptable per the project's dependency policy: "Native addons for the server (e.g., better-sqlite3) are acceptable since the Docker builder can install build tools."
 
