@@ -1197,7 +1197,9 @@ links, reloads, the legacy redirects and the E2E entry points keep working.
 - **`ObjectForm`** (`client/src/components/ObjectForm/`): a schema-driven create form
   (`ObjectFormSchema`: `id`, translated `title`, `fields`, `initialValues`, `addAnother?`, `prefill?`
   mapping pre-fill keys to fields, `validate`, `submit` returning `{ id, href, label }`,
-  `addedMessage?`). Field kinds `text`, `textarea`, `number`, `date`, `url`, `select`, `custom`; the
+  `addedMessage?`). Field kinds `text`, `textarea`, `number`, `date`, `url`, `tel`, `email`, `password`
+  (#2256), `select`, `color`, `custom`; text-like inputs and textareas take `lang` (the household's
+  entries language, `useEntriesLanguage()`, #2256) and `autoComplete`; the
   field `name` is the DOM id inside the dialog, so existing E2E locators stay valid (`ObjectFormField`
   takes optional `id` / `testId` overrides, which only `ObjectFormFields` passes, #2254). A field with `visibleWhen(values)` is
   rendered only while it returns true; a hidden field takes no part in focus, "More details" or errors
@@ -1288,6 +1290,40 @@ links, reloads, the legacy redirects and the E2E entry points keep working.
       only). The UI never offers a reduction type. The items and categories pickers pass `ctx.testId`
       (falling back to `grant-form-items` / `grant-form-categories`), so the dialog keeps its DOM and the
       Eligibility card keeps `grant-field-categories`.
+  - **Reference and user schemas (#2256).** These objects have no page cards, so the axis is
+    `mode: 'new' | 'edit'` (the `areaForm` pattern: edit `id` suffix `-edit`, edit title, only-changed
+    PATCH, a `…FormPrefill(item)` helper for ObjectForm's `prefill`), not `scope`.
+    - **Reference schemas**: `useCostCategoryFormSchema` (Name, Description, Colour),
+      `usePurchaseCategoryFormSchema` (Name, Colour) and `useOrientationFormSchema` (Name, Description)
+      take `ReferenceFormOptions { mode?, item?, create?, update? }`. `create` / `update` default to the
+      API client; Settings › Project setup injects the list's own persistence. Name is essential with the
+      server `maxLength` (100 / 100 / 200) and, in edit mode for a translated built-in, the translated-name
+      hint; Description and Colour sit under "More details". Name and Description carry `lang`. The hooks
+      fetch nothing and never import `ObjectForm`. The pure helpers in `objectForms/referenceForm.ts`
+      (`referenceFormPrefill`, `readReferenceValues`, `referenceChanges`) are shared by all three;
+      `referenceChanges` compares the name with the **displayed** name, so saving an unchanged translated
+      built-in sends nothing and keeps its translation key (PLT-101). The same hook serves the Project
+      setup New / Edit dialog and the picker's inline create (`TagCreateProvider` calls it with no options).
+    - **`ReferenceList.renderForm(request)`** replaces the retired `ReferenceListDialog`: the list keeps the
+      dialog state (new / edited id), focus return (New button, or the row's ⋯ after an edit) and the
+      "added" / "saved" announcements; the host renders the ObjectForm. `ReferenceListFormRequest` carries
+      `mode`, `item`, `create` / `update` (persist through the list, so rows update without a re-fetch),
+      `onDone`, `onCancel`, `returnFocusRef` and `testId` (the list's `testIdPrefix`). The hosts live in
+      `pages/ManagePage/referenceForms.tsx`. `ReferenceListFields` keeps only `color` (row swatches);
+      limits and the duplicate / edit labels moved into the schemas.
+    - **Trades sheet**: `TradesManager` keeps its inline New and Rename rows but takes
+      `TRADE_NAME_MAX_LENGTH`, `useTradeValueMessages()` and the pure `validateTradeValues` from
+      `tradeForm.tsx`, the same definition the trade schema's `validate` uses. It must not import
+      `ObjectForm` (a counted primary in the Companies page closure, pattern baseline).
+    - **User** (`objectForms/userForm.tsx`, `useUserFormSchema({ mode, user, create, update })`): one
+      ObjectForm on Settings › Users replaces the hand-built create and edit Modals. New: Display name,
+      Email, Role, Sign-in method (`authProvider`, a select, **only included when OIDC is configured**),
+      Password and Confirm password (`password` kind, `autoComplete: 'new-password'`,
+      `visibleWhen: authProvider !== 'oidc'`). Edit: Display name, Email, Role; an unchanged save sends
+      nothing. `validateUserValues(values, messages, mode)` runs the password rules (12–255 code points,
+      match) only for a new local user; the body never carries `confirmPassword`, and never `password`
+      with `authProvider: 'oidc'`. `409 CONFLICT` maps to the Email field; the last-admin guard stays on
+      the server.
   - **Planned cost** (task, create only): an amount plus `CostLineEnteredAs` (Net / Gross), built from the
     cost-line form's `CostLineAmountField` and `readValues` (no new VAT maths). A non-empty amount
     (0 included) creates the first cost line after the task with `createWorkItemBudget` and
@@ -3564,3 +3600,4 @@ in place.
 | 2026-11-16 | Frontend Conventions › Dialog routes (ObjectForm `id`/`testId`, `ObjectFormResult.incomplete`, new One schema per object bullet), Detail template (`SectionCardFields` consumers), Task page (Deep links, New task form), Purchase page (Overview edit order, new Deep links bullet) | #2254 (P5.10a). The page said the field `name` is always the DOM id, that the task page's cards use `FieldShell`, that the New task form's only follow-up failure is `depError`, and listed no `depError` handling on the purchase page; the create schemas were described as 1:1 ports, separate from the card fields, and "Add another" dropped a follow-up failure. | Design change, documented as built: one schema per object renders the create dialog and the page cards through `ObjectFormFields` (dialog markup, per-card `useId()` id prefix, `scope: 'create' \| 'edit'` field filter, schema hooks mounted only in card edit mode, pure `validate…Values` shared by both); `ObjectFormResult.incomplete` bypasses Add another; Planned cost creates the first cost line with `includesVat` sent explicitly (`false`, the server defaults to `true`); route map `carries` gains `costLineFailed` (`workItem`) and `depError` (`householdItem`), no route changed. Source of truth: `client/src/components/ObjectForm/{ObjectFormFields.tsx,ObjectFormField.tsx,objectFormState.ts,types.ts,ObjectForm.tsx}`, `client/src/objectForms/{taskForm,purchaseForm,milestoneForm}.tsx`, the task / purchase / milestone page cards, `shared/src/routes/routeMap.ts`. |
 | 2026-11-16 | Frontend Conventions › Dialog routes (One schema per object: edit-scope reference-data loads), Shared styles (`objectPage.module.css` row) | #2254 review round 2 (W1, W2). The edit-scope bullet listed only `users`, `knownCompany` and the purchase vendors skip, so the per-card `load` option and `useAreas({ enabled })` added by the review fix were undocumented; the `objectPage.module.css` row lacked `pageEndClearance` (pre-existing gap) and the banner classes `depError` / `depErrorMessage` / `dismiss` moved there to break the circular composes between the task and purchase panel modules. | Code is the source: documented the `load` option (task `{ areas }`, purchase `{ areas, categories }`), which cards load what (Details / Dates / Constraints / Delivery nothing, Who/where areas, purchase Overview and create dialogs all), that the edit scope never loads members itself, and `useAreas({ enabled })`. Added the four classes to the row and the rule that object-page modules compose only from `objectPage.module.css` and `shared.module.css`. |
 | 2026-11-16 | Frontend Conventions › Dialog routes (ObjectForm extensions, One schema per object: money and company schemas, `TagCreateProvider` placement), Shared object-page building blocks (`useCardDraft` consumers), Financing pages (edit cards) | #2255 (P5.10b). The page said `TagCreateProvider` is rendered "beside `CompanyCreateProvider`"; it was nested inside it, so the provider-hosted New company dialog and the invoice company step had no "New trade". The one-schema rule covered only task, purchase and milestone; the company, funding source and grant cards had hand-rolled fields; the custom render context had no `testId`; there was no way to mark a field invalid from another field's error; `useTrades` always fetched. | Code is the source: `TagCreateProvider` now wraps `CompanyCreateProvider` (and the invoice and financing providers); documented `ObjectFormRenderContext.testId`, field `errorFrom` / `ObjectFormField` `linkedErrorId`, `useTrades({ enabled })`, the company cards (per-card `load: { trades }`, `knownTrade`, "New trade" kept in the About card), the funding source edit scope (`isDiscretionary`: no Type, amount `>= 0`, Status create-only) and the grant edit scope (`fixed`, Status and Covered items create-only). Source of truth: `client/src/App.tsx`, `client/src/components/ObjectForm/{types.ts,ObjectFormField.tsx,ObjectForm.tsx,ObjectFormFields.tsx}`, `client/src/hooks/useTrades.ts`, `client/src/objectForms/{companyForm,contactPersonForm,fundingSourceForm,grantForm}.tsx`, the company, funding source and grant page cards. Mirrors the API Contract's `PATCH /api/budget-sources/:id` correction. |
+| 2026-11-25 | Frontend Conventions › Dialog routes (ObjectForm field kinds, One schema per object: new Reference and user schemas bullet) | #2256 (P5.10c). The field-kind list named only `text`, `textarea`, `number`, `date`, `url`, `select`, `custom` (it missed `tel`, `email` and `color`, already in `ObjectFormField['kind']`), and there was no `password` kind or `lang`. Project setup used its own `ReferenceListDialog`, Settings › Users its own create and edit Modals, and the Trades sheet its own name limit and messages. | Field kinds now list every member of `ObjectFormField['kind']` plus `password` and `lang`. New bullet documents the `mode`-based reference schemas (`costCategoryForm`, `purchaseCategoryForm`, `orientationForm`) and `referenceForm.ts` helpers, `ReferenceList.renderForm` (`ReferenceListDialog` retired), the Trades sheet's reuse of `validateTradeValues` without ObjectForm, and the `userForm` schema. Source of truth: `client/src/components/ObjectForm/types.ts`, `client/src/objectForms/*`, `client/src/components/ReferenceList/ReferenceList.tsx`. |

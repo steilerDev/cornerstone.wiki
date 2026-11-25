@@ -2099,7 +2099,7 @@ Where the implementation spec differs from the first visual spec (comment on iss
 
 ### Deviation Log: Areas index (#2218)
 
-- (A1) The colour control lives in `components/ObjectForm/ColorField.tsx` (not in `ObjectFormField.tsx`); `ReferenceListDialog` imports it. The spec's premise that the baseline counts only new file names was wrong; the recipe is unchanged.
+- (A1) The colour control lives in `components/ObjectForm/ColorField.tsx` (not in `ObjectFormField.tsx`); the Project setup New/Edit dialogs (ObjectForm, `kind: 'color'`) render it (`ReferenceListDialog` was retired in #2256). The spec's premise that the baseline counts only new file names was wrong; the recipe is unchanged.
 - (A2) The delete dialog uses the shared `ConfirmDialog` consequences list and the common delete title instead of the spec's sentences; the blocked texts and links stay area-specific.
 - (A3) The Undo toast follows the shared `UNDO_TOAST_MS` (6 s); the server token still lives 30 s.
 - (A4) `AreasPage` `destinations` is 0, not up to 3, because `NavAnchor` is not counted.
@@ -2264,3 +2264,7 @@ Decisions made in the implementation spec, accepted by the ux-designer:
 - **The avatar-row `?` hint is hidden while the switch is off** (the key does nothing then).
 - **The Delete cap is translated** ("Entf" in German).
 - **Finding for the frontend (Low, fix-in-session):** `.switchInput:focus-visible` sets `outline: none` and relies on `--shadow-focus` (30% alpha, below 3:1 on a 13px native control). Keep the native outline or use `outline: 2px solid var(--color-border-focus); outline-offset: 2px`.
+
+### Deviation Log: Quick-create reference schemas (#2256)
+
+- (product-architect, wiki accuracy) The Areas index log (A1) and the Project setup section name `ReferenceListDialog`. #2256 retired it: the Project setup New/Edit dialogs are ObjectForms over the reference schemas (`costCategoryForm`, `purchaseCategoryForm`, `orientationForm`), rendered through `ReferenceList.renderForm`; Description and Colour sit under "More details". The Project setup **New / Edit dialog** and **E2E sizes** paragraphs (bottom `Sheet` below 768px, all fields in one view) are superseded by ObjectForm's container and layout (full-screen `Sheet` below 768px, `Modal` from 768px, non-essential fields behind "More details"); the ux-designer owns any rewording of those paragraphs. The (A1) entry is reworded; the Project setup **Baseline** sentence still holds (`ManagePage` stays at 2: ObjectForm's Save replaces the dialog's Save). Source of truth: Architecture › Dialog routes › One schema per object.
