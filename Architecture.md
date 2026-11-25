@@ -555,6 +555,11 @@ the two surfaces produce different ids.
   component is **kept intact** with its own unit tests: its date, number, entity and string filters,
   `customFilters` and `onRowClick` have no page host today, and pruning them is a separate clean-up, not
   part of an adopter story.
+- **Popovers (#2257).** The column filter popover (`DataTableFilterPopover`) and the column-settings
+  popover (`DataTableColumnSettings`) are `AnchoredPanel`s: `role="dialog"`, `trapFocus`,
+  `focusFirstOnOpen`, portaled to `body`; the trigger carries `aria-expanded`, `aria-haspopup="dialog"`
+  and `aria-controls` (the panel id). Escape returns focus to the trigger; outside-press rules are
+  AnchoredPanel's. No hand-built overlay is left in `DataTable`.
 
 #### Route map, `routeUrl()` and NavConfig (EPIC-21, ADR-038 §2)
 
@@ -951,7 +956,10 @@ no drawer, no floating menu button and no overlay.
   in the upper third; the command search only). #2233 adds `variant="side"` (fixed to the right edge,
   full height, `width: var(--side-sheet-width)` (30rem) capped at `100vw`, enters with a `translateX`
   slide that reduced motion turns off; the body is the scroll container, the footer is pinned; the
-  Documents panel from 768 px) and `focusTitleOnOpen` (the h2 gets `tabIndex={-1}` and takes focus on
+  Documents panel from 768 px), #2257 adds `variant="viewer"` (no header row or Close button, the
+  content renders its own; the title is visually hidden but stays the accessible name; the panel is the
+  full-viewport `.viewer` content class, no padding or radius; the photo viewer is its only host, and
+  Escape layering stays with the annotator and the stacked delete confirm) and `focusTitleOnOpen` (the h2 gets `tabIndex={-1}` and takes focus on
   open instead of the first control; `initialFocusRef` wins when both are set). Every variant is hidden
   in print. Both containers restore focus through
   one chain, **`useFocusRestore`** (`components/Modal/useFocusRestore.ts`): the opener
@@ -1678,8 +1686,27 @@ UndoToast, ConfirmDialog):
   No `window.confirm`, no inline Confirm/Cancel swap, no hand-written overlay. Records that others
   reference show counts from `GET /api/delete-impact/:entityType/:id` via `useDeleteImpact` (API contract
   19); the rest show no list. A `409` from the DELETE hides the action (`blocked`); other errors leave it
-  enabled for a retry. The only exception is the bank-report wizard's confirmations, which story 4.11
-  moves to the dialog's planned `tone="primary"`.
+  enabled for a retry. The bank-report wizard's discard and AI-overwrite confirmations also use
+  `ConfirmDialog` with the danger tone (#2257); no `tone="primary"` will be added (Style Guide Deviation
+  Log, 2026-11-25).
+  - **Record deletes render `DeleteConfirmDialog`** (`client/src/components/ConfirmDialog/DeleteConfirmDialog.tsx`,
+    #2257). It wraps `ConfirmDialog` and `useDeleteImpact` with one call shape: `entityType`, `id`, `name`,
+    `busy`, `error`, `blocked`, `irreversible` (default `true`; Areas passes `false` because the delete
+    has Undo), `onConfirm`, `onCancel`, `returnFocusRef`, `testIdPrefix`. The title is "Delete ‹name›?"
+    from one name expression per object, the same from a list and from the record page. Mount it only
+    while open: the counts load on mount and come only from `GET /api/delete-impact/:entityType/:id`.
+    Only `ReferenceList`, `AttentionList` (draft discard) and the wrapper call `useDeleteImpact` directly.
+  - **No key deletes a record (AC4).** The Delete/Backspace key never deletes a record. `PhotoCard`'s
+    Delete-key branch and its delete button are removed; detail-page `Delete` shortcuts only open the
+    dialog. `PhotoAnnotator` (deletes an annotation shape, with its own Ctrl+Z) and `keyCaps.ts` (draws
+    the key cap in the shortcuts help) are the allowlisted key handlers.
+  - **Guard**: `client/src/components/ConfirmDialog/confirmationSweep.test.ts` walks the TypeScript AST of
+    every non-test client source and rejects: `window`/`globalThis`/`self` `confirm`; intrinsic elements
+    with a dialog role or `aria-modal` outside `components/Modal/`; Delete/Backspace key comparisons
+    outside `DELETE_KEY_ALLOWLIST`; raw `Modal` confirmations (a title key matching
+    discard/overwrite/delete/remove/confirm…Title, or a primary + secondary footer without a form); and
+    direct `useDeleteImpact` calls outside `DELETE_IMPACT_HOSTS`. It also pins the `UNDO_SITES` list
+    (AC2: each site still calls the Undo toast) and has matcher self-tests and a non-vacuous tree check.
 - **Dialog primitives live in `client/src/components/Modal/`** (`Modal`, `Sheet`, `AnchoredPanel`,
   `scrollLock.ts`, `dialogLayer.ts`, `useFocusTrap.ts`), so the pattern baseline's `handRolledDialogs`
   count only sees real hand-rolled dialogs.
@@ -1720,6 +1747,9 @@ UndoToast, ConfirmDialog):
   it closes only the dropdown.
 - **`AnchoredPanel` options and nesting (#2231).** All additive; the defaults keep the earlier behaviour.
   - `placement`: `'bottom-start'` (default) or `'bottom-end'`, passed to `useFloating`.
+  - `focusFirstOnOpen` (#2257, opt-in): once the content mounts, focus moves to the first focusable
+    control, unless focus is already inside the panel. The panel is portaled to `body`, so without it a
+    keyboard user cannot reach the panel by Tab from its trigger. The DataTable popovers use it.
   - `layer`: `'popover'` (default, `calc(var(--z-modal) + 100)`) or `'dialog'`. With `'dialog'` the panel
     takes a level from `useDialogLevel` (called unconditionally, active only while open) and the
     z-index `calc(var(--z-modal) + 2 × level)`. Dialogs opened later stack above it; nested popovers
@@ -1757,7 +1787,7 @@ layout, so #2233 tests only the structural rules).
   (a `StatusMenu` chip or a `Badge`), **exactly one primary**
   (required), at most one secondary (the page's `btnSecondary`), and a ⋯ "Page actions" menu: Copy link,
   Print, any `extraItems`, then a separator and Delete only when `onDelete` is given (the page keeps the
-  `ConfirmDialog` and `useDeleteImpact`). The primary is a union `ObjectHeaderPrimary`:
+  `DeleteConfirmDialog`). The primary is a union `ObjectHeaderPrimary`:
   - `kind: 'status'`: the forward status move as `StatusMenu appearance="action"` (date chips and Undo stay
     StatusMenu's). `forwardActionTo(transitions)` (`primaryAction.ts`) returns the `to` of the first
     `direction: 'forward'` transition, else `null`;
@@ -2140,8 +2170,9 @@ their own grammar.
     `.relationLink` copies are deleted) and `.listFooter` / `.listFooterLabel` / `.listFooterFigure`
     (the totals footer recipe; Invoices' and Purchases' footers use it);
   - **`useListRowDelete`** (`client/src/hooks/useListRowDelete.ts`): the one row-delete flow of the
-    object lists (Tasks, Purchases, Companies, Milestones): `request(item)` opens the `ConfirmDialog`
-    (`tone="danger"`, `irreversible`), `confirm` runs the host's `remove`, a `409` keeps the dialog open in
+    object lists (Tasks, Purchases, Companies, Milestones): `request(item)` sets the item, and the list
+    renders `DeleteConfirmDialog` from `deletion` (`entityType` `work_item`, `household_item`, `vendor`
+    or `milestone`; the hook itself renders nothing), `confirm` runs the host's `remove`, a `409` keeps the dialog open in
     its blocked state (optional `blockedMessage`), errors are translated before they are exposed;
     `returnFocusRef` is the h1 on confirm and cancel; the host's `onDeleted` calls `list.refresh()` so
     counts and footers update. The row ⋯ is Open, Delete (no Edit entry).
@@ -2185,7 +2216,7 @@ their own grammar.
     order is not used);
   - row command `StatusMenu appearance="action"`: Not started → Start, In progress → Mark done (each with
     the date step); Done has none and ⋯ offers Reopen (`PATCH {status: 'in_progress'}`); on the card the
-    forward command is the first ⋯ entry (without the date step, which is the table's `StatusMenu`); ⋯ also Open and Delete (`ConfirmDialog` with `useDeleteImpact`).
+    forward command is the first ⋯ entry (without the date step, which is the table's `StatusMenu`); ⋯ also Open and Delete (`DeleteConfirmDialog`, `entityType` `work_item`).
     No Edit entry: there is no separately served edit route, so the task page is the edit surface;
   - bulk Set status (an `OverflowMenu`, `PATCH` per row via `Promise.allSettled`) and Set area (the
     shared `EntityPickerDialog`, kind `area`, no create; no "No area" in bulk);
@@ -2571,7 +2602,7 @@ Detail template. Source of truth: `WorkItemDetailPage.tsx`, `useTaskRecord.ts`, 
   "Task"; 404 shows "Task not found" with Back to Tasks; other errors an alert card with Back and Retry.
 - **Header.** Status slot: `StatusMenu` chip (`taskTransitions`). Primary: the forward move
   (`forwardActionTo`; Start / Mark done with the date step and Undo), then **Log for this task**
-  (`useLogPrimary`) once done. ⋯: Delete (`ConfirmDialog` + `useDeleteImpact('work_item')`; on success a
+  (`useLogPrimary`) once done. ⋯: Delete (`DeleteConfirmDialog`, `entityType` `work_item`; on success a
   replace navigation to the Tasks list and `focusPageHeadingWhenReady()`, no toast).
 - **Strip** (≤ 7 facts, in order): When (shown dates via `barDates`, plus the schedule-signal Badge, so
   the Late chip lives here) · Where (area link to the Area page, `routeUrl('area', { id })`, as `AreaLink`,
@@ -2658,8 +2689,8 @@ adopter of the Detail template. Source of truth: `HouseholdItemDetailPage.tsx`, 
   delivered** (`arrived`), each with the date step and Undo (`forwardActionTo` would offer "Mark delivery
   scheduled"). Mark ordered asks "When was it ordered?" and sends `orderDate` with the status, on every
   purchase StatusMenu; Undo restores it (`order_date` is a tracked column). Delivered → **Log**
-  (`useLogPrimary`, the header requires exactly one primary). ⋯: Delete (`ConfirmDialog` +
-  `useDeleteImpact('household_item')`; success toast, replace navigation to the Purchases list,
+  (`useLogPrimary`, the header requires exactly one primary). ⋯: Delete (`DeleteConfirmDialog`,
+  `entityType` `household_item`; success toast, replace navigation to the Purchases list,
   `focusPageHeadingWhenReady()`; `409` shows the blocked state).
 - **Strip** (7 facts, in order): Delivery (`purchaseDeliveryOf` wording: Delivered ‹date› · Target ‹date› ·
   Window ‹start› – ‹end› · the one window date; when late and not Delivered, the shared schedule-signal
@@ -3603,3 +3634,4 @@ in place.
 | 2026-11-16 | Frontend Conventions › Dialog routes (One schema per object: edit-scope reference-data loads), Shared styles (`objectPage.module.css` row) | #2254 review round 2 (W1, W2). The edit-scope bullet listed only `users`, `knownCompany` and the purchase vendors skip, so the per-card `load` option and `useAreas({ enabled })` added by the review fix were undocumented; the `objectPage.module.css` row lacked `pageEndClearance` (pre-existing gap) and the banner classes `depError` / `depErrorMessage` / `dismiss` moved there to break the circular composes between the task and purchase panel modules. | Code is the source: documented the `load` option (task `{ areas }`, purchase `{ areas, categories }`), which cards load what (Details / Dates / Constraints / Delivery nothing, Who/where areas, purchase Overview and create dialogs all), that the edit scope never loads members itself, and `useAreas({ enabled })`. Added the four classes to the row and the rule that object-page modules compose only from `objectPage.module.css` and `shared.module.css`. |
 | 2026-11-16 | Frontend Conventions › Dialog routes (ObjectForm extensions, One schema per object: money and company schemas, `TagCreateProvider` placement), Shared object-page building blocks (`useCardDraft` consumers), Financing pages (edit cards) | #2255 (P5.10b). The page said `TagCreateProvider` is rendered "beside `CompanyCreateProvider`"; it was nested inside it, so the provider-hosted New company dialog and the invoice company step had no "New trade". The one-schema rule covered only task, purchase and milestone; the company, funding source and grant cards had hand-rolled fields; the custom render context had no `testId`; there was no way to mark a field invalid from another field's error; `useTrades` always fetched. | Code is the source: `TagCreateProvider` now wraps `CompanyCreateProvider` (and the invoice and financing providers); documented `ObjectFormRenderContext.testId`, field `errorFrom` / `ObjectFormField` `linkedErrorId`, `useTrades({ enabled })`, the company cards (per-card `load: { trades }`, `knownTrade`, "New trade" kept in the About card), the funding source edit scope (`isDiscretionary`: no Type, amount `>= 0`, Status create-only) and the grant edit scope (`fixed`, Status and Covered items create-only). Source of truth: `client/src/App.tsx`, `client/src/components/ObjectForm/{types.ts,ObjectFormField.tsx,ObjectForm.tsx,ObjectFormFields.tsx}`, `client/src/hooks/useTrades.ts`, `client/src/objectForms/{companyForm,contactPersonForm,fundingSourceForm,grantForm}.tsx`, the company, funding source and grant page cards. Mirrors the API Contract's `PATCH /api/budget-sources/:id` correction. |
 | 2026-11-25 | Frontend Conventions › Dialog routes (ObjectForm field kinds, One schema per object: new Reference and user schemas bullet) | #2256 (P5.10c). The field-kind list named only `text`, `textarea`, `number`, `date`, `url`, `select`, `custom` (it missed `tel`, `email` and `color`, already in `ObjectFormField['kind']`), and there was no `password` kind or `lang`. Project setup used its own `ReferenceListDialog`, Settings › Users its own create and edit Modals, and the Trades sheet its own name limit and messages. | Field kinds now list every member of `ObjectFormField['kind']` plus `password` and `lang`. New bullet documents the `mode`-based reference schemas (`costCategoryForm`, `purchaseCategoryForm`, `orientationForm`) and `referenceForm.ts` helpers, `ReferenceList.renderForm` (`ReferenceListDialog` retired), the Trades sheet's reuse of `validateTradeValues` without ObjectForm, and the `userForm` schema. Source of truth: `client/src/components/ObjectForm/types.ts`, `client/src/objectForms/*`, `client/src/components/ReferenceList/ReferenceList.tsx`. |
+| 2026-11-25 | Frontend Conventions › DataTable dual mount (Popovers, new bullet); Dialog containers (`Modal` variants: `variant="viewer"`); Grammar foundations (Destructive actions: `DeleteConfirmDialog`, no key deletes a record, confirmation sweep guard; bank-report wizard tone); `AnchoredPanel` options (`focusFirstOnOpen`); ObjectHeader; Object list › `useListRowDelete`; Tasks list; Task page; Purchase page | #2257 (P5.11) PR #2371 review. The PR's wiki commit changed only the Style Guide; this page still said every delete renders `ConfirmDialog` + `useDeleteImpact`, that story 4.11 would move the bank-report wizard to a planned `tone="primary"`, listed only the `palette` and `side` Modal variants, and did not describe the DataTable popovers or `focusFirstOnOpen`. | Documented the design change: record deletes render `DeleteConfirmDialog` (one call shape, "Delete ‹name›?" title, counts only from delete-impact; `useDeleteImpact` is called directly only by `ReferenceList`, `AttentionList` and the wrapper); the wizard keeps the danger tone and no `tone="primary"` is added; the Delete/Backspace key never deletes a record (PhotoAnnotator and keyCaps allowlisted); `confirmationSweep.test.ts` guards all of it; `variant="viewer"`; DataTable filter and column-settings popovers are `AnchoredPanel`s with `focusFirstOnOpen`. Source of truth: `client/src/components/ConfirmDialog/{DeleteConfirmDialog.tsx,confirmationSweep.test.ts}`, `client/src/components/Modal/{Modal.tsx,AnchoredPanel.tsx}`, `client/src/components/DataTable/{DataTableFilterPopover.tsx,DataTableColumnSettings.tsx}`. |
