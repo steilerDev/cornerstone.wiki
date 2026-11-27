@@ -11,8 +11,8 @@ the phone/tablet shell and title menu (§1 rule 4) with story 1.2a (#2207, E2E m
 homes followed story by story: Companies (#2213, #2244), Project setup (#2215), Integrations (#2217), Areas
 (#2218, #2251), History (#2224), Home (#2230), Money (#2237–#2243), the object pages (#2244, #2248–#2250)
 and Documents (#2252). Query maps are live from #2202 ([Route Map › Query maps](Route-Map#query-maps)).
-The "Implementation status" table at the bottom records each part; one conditional redirect was not built
-(see the Deviation Log, 2026-11-25).
+The "Implementation status" table at the bottom records each part; the last conditional redirect
+(auto-itemize, Paperless or AI off) was built in #2262 (see the Deviation Log, 2026-11-27).
 
 Owner decisions of 2026-10-07 are the source of truth (restructuring plan §2.0, rows 1–26). Where the
 plan's older sections differ, §2.0 wins, and so does this ADR.
@@ -129,10 +129,10 @@ Two artefacts, strictly layered:
   any other value = a one-hop redirect to today's equivalent) or `planned` (not served; waits for its
   story). The story that builds a target page flips the stage and deletes `interim`
   ([Route Map › Rollout stage](Route-Map#rollout-stage)). At the end of EPIC-21 (#2262) every target
-  page is served: 79 entries are `done`; the 10 `interim` entries are page-served query maps
+  page is served: 80 entries are `done`; the 10 `interim` entries are page-served query maps
   (`interim: 'page'`), which is their final form, because a query map on a page base cannot be applied
-  by the router (§3.3, `plan:check` rule 4); the one `planned` entry is the auto-itemize conditional
-  redirect (Deviation Log, 2026-11-25). The mechanism stays the convention for future route changes.
+  by the router (§3.3, `plan:check` rule 4); no entry is `planned` (the auto-itemize conditional
+  redirect was built in #2262, Deviation Log 2026-11-27). The mechanism stays the convention for future route changes.
 - **Route ids are addressable paths only.** Pages, interim pages and the section roots (`/`, `/project`,
   `/budget`, `/schedule`, `/settings`) have an id; legacy URLs (`/work-items…`, `/budget/vendors…`, …)
   never do, so code cannot emit them (D-24 is a type error). `routeUrl()` accepts served ids only;
@@ -233,7 +233,7 @@ Used by the capability map, the reachability rule and the journey targets of the
 
 | Part                                         | Plan story | Status  |
 | -------------------------------------------- | ---------- | ------- |
-| Route map in `shared/`, `routeUrl()`, redirects, walk test, server route helpers | 0.10 | Done (#2201). Every target page served by #2252; 79 `done`, 10 page-served query maps, 1 planned conditional redirect (Route Map › Rollout stage; Deviation Log 2026-11-25) |
+| Route map in `shared/`, `routeUrl()`, redirects, walk test, server route helpers | 0.10 | Done (#2201). Every target page served by #2252; 80 `done`, 10 page-served query maps, 0 planned; the auto-itemize conditional redirect built in #2262 (Route Map › Rollout stage; Deviation Log 2026-11-27) |
 | h1, browser title, breadcrumb, back link, history hygiene | 0.11a–c | 0.11a done (#2202: Tasks, Purchases, Milestones, the shared `Breadcrumbs`/`useDocumentTitle`/origin helpers, `replace` in `SubNav`/`useTableState`); 0.11b done (#2203: Money pages, the page-label registry `PAGE_LABEL_KEYS`, the `PageLayout` breadcrumbs slot, the edit-like and document-start history rules, the DataTable row-click guard); 0.11c done (#2204: Site diary, Photos and the photo viewer's own back link, Settings, sign-in, Not found and No access; deep links through `/login?next=` and SSO `?redirect=`, the shared `safeAppPath` in-app path rule, `useDocumentTitle` `section`/`house` options, `objectNames` `null` = skip) |
 | Query maps (§3.3)                             | per story  | Done: 11 maps; 1 live redirect map (#2202, `/schedule?view=calendar`) and 10 page-served maps, their final form (#2215, #2224, #2230/#2238, #2248) |
 | Sidebar and views from NavConfig, tab arrays removed | 0.12 | Done (#2205): `Sidebar` renders `navSections()`, one active entry from the route map (`resolveNavActive`), views nested while inside, interim Money views (`interimUntil: 'financing'`, removed by #2242), the ten tab arrays and `ScheduleSubNav` deleted with a guard test, `/settings` → Project setup (`done`) |
@@ -257,3 +257,4 @@ Used by the capability map, the reachability rule and the journey targets of the
 | 2026-10-10 | §3.3 (query maps) | §3.3 said redirects carry the query string with target-defined keys winning, but did not say what happens to the key a query map matched; carried as-is it would leave `?view=calendar` on `/schedule/calendar`. | #2202: query maps consume the keys they match; all other pairs and the hash are carried. Recorded on the Route Map page. |
 | 2026-10-10 | §1 (Money views) | §1 lists Money's views as Invoices · Financing, but Financing is built in story 4.10 and story 0.12 removes the Money tab row, the only navigation entry of Funding sources, Grants and the Bank report. | #2205: interim views (`interimUntil: 'financing'`) keep the three in the sidebar under Money until Financing is served; recorded as a staging note under §1. The target is unchanged. |
 | 2026-11-25 | Status, §1 (staging), §2 (staged rollout), §3.4 (`/companies/:id`), Implementation status | #2262 (P6.3). The status said "in progress" with the phone shell "still the target"; §1 described the interim Money views as current; §3.4 listed `/companies/:id` as an interim redirect until story 1.7; the table listed the phone/tablet shell as Planned and query maps as "10 planned". | Status final (implemented, EPIC-21). §1 and §3.4 in past tense with the convention kept (no NavConfig view sets `interimUntil`; `grep -n "interimUntil:" client/src/navigation/navConfig.ts` finds only the type). Table rows Done with issue numbers. **Not built:** the conditional redirect `/budget/invoices/:id/auto-itemize/:documentId (Paperless or AI off)` stays `planned`. The 2026-10-10 row left it to "the story that rebuilds Split with AI"; EPIC-21 had no such story and no story's acceptance criteria named it. In-app entries to the page show only when Paperless and AI are configured, so only a typed or bookmarked URL reaches it with an integration off, and the page then shows the translated API error. |
+| 2026-11-27 | Status, §2 (staged rollout), Implementation status | #2262 (P6.3). The owner decided in-session to build the auto-itemize conditional redirect; this supersedes the 2026-11-25 row's **Not built** note (that row is kept as written). | `/budget/invoices/:id/auto-itemize/:documentId (Paperless or AI off)` is `done` in `shared/src/routes/routeMap.ts`; `client/src/App.tsx` wraps the Split with AI route in `RouteGate` (`liveConditionalRules('invoiceAutoItemize')`). With Paperless or AI off the gate replace-redirects to the invoice's `?tab=cost`, carrying the query and hash; it renders nothing while the two lookups load and fails open if a lookup fails. Counts 80 done, 10 interim (page-served), 0 planned. |

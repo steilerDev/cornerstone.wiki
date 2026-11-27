@@ -730,15 +730,17 @@ Note: opacity 0.5 on text is exempt from contrast minimums for disabled controls
 
 ### Touch Target Sizes
 
-All interactive elements on mobile and tablet must meet the 44px minimum touch target:
+All interactive elements on phone widths must meet the 44px minimum touch target, written as the token `var(--touch-target-min)` (never a literal `44px`):
 
 ```css
-@media (max-width: 1024px) {
+@media (max-width: 767px) {
   .button {
-    min-height: 44px;
+    min-height: var(--touch-target-min);
   }
 }
 ```
+
+The hit-area patterns (size or centred `::before`/`::after` overlay), the overlay rule and the exemptions (inline prose links, Gantt and month-grid items, the unfocused skip link, the BudgetBar chart marked `data-chart="budget-bar"`) are defined in Architecture › Frontend Conventions › Accessibility (#2261) and checked by `e2e/fixtures/a11y.ts`.
 
 ### NavLink Active State (CSS Modules + React Router)
 
@@ -1517,7 +1519,7 @@ Labels come from the union key sets (manual types the canonical type words, auto
 
 **Status**: implemented in #2226 (full spec: comments on issue #2226; deviations in the Deviation Log). New shared components: `AreaLink` (`components/AreaLink/`) and `PhotoDetailsPanel` (`components/photos/`), both approved `allowedAdditions`. Helpers, not counted: `SpotSelectGrid` (`components/SpotThumbnail/`), `PhotoBulkTagSheet` (`components/photos/PhotoStrip/`), the App-root `PhotoDialogsProvider` / `usePhotoDialogs()` (Annotate in the spot viewer and the bulk dialog open through it) and `useImmersiveShell`. Retired: `PhotoMetadataSidepanel`. No new token: every colour on the dark photo surface is a `--color-photo-*` token; the Photos page itself uses semantic tokens only.
 
-**AreaLink.** The one link from a photo surface to an area (`NavAnchor` to `routeUrl('areas')` for now; the P5.7 switch to `routeUrl('area', { id })` changes only this file). Passes `useOriginState()`. Accessible name: the visible area name, then a visually hidden ", open in Areas". Default tone: inherits the text colour, underline `--color-border-strong`, hover `--color-primary` with a `currentColor` underline, focus `--shadow-focus`. `tone="onPhoto"`: `--color-photo-link`, underline `currentColor`, no hover colour change. Used in the Photos page area headings and bands, the details panel and the entry-page viewer. Row and band hosts pass `className` for a 44px hit height (`min-height: 2.75rem`).
+**AreaLink.** The one link from a photo surface to an area: a `NavAnchor` to `routeUrl('area', { id })` (the Area page, since #2251). Passes `useOriginState()`. Accessible name: the visible area name, then the visually hidden suffix ", open area" (`photos:spots.areaLinkSuffix`); for a plain-text name the link carries the joined name as `aria-label` ("‹name›, open area"), otherwise the suffix is an `srOnly` span. Default tone: inherits the text colour, underline `--color-border-strong`, hover `--color-primary` with a `currentColor` underline, focus `--shadow-focus`. `tone="onPhoto"`: `--color-photo-link`, underline `currentColor`, no hover colour change. Used in the Photos page area headings and bands, the details panel and the entry-page viewer. Row and band hosts pass `className` for a 44px hit height (`min-height: 2.75rem`).
 
 **Spots matrix and the 'No area' group.** Groups come from `buildSpotGroups`; the 'No area' group is a normal group, always last, with no banner, warning or Tidy-up. Table (from 768px): a band `th scope="rowgroup"` labelled "No area" (sticky label) with a quiet "Select photos" text button (44px, `--color-primary` text, underline on hover, `--shadow-focus`), and a row header showing "‹n› photos". Phones: the group chips (`FilterChipGroup`, "All" plus one chip per group) and cards; the 'No area' card heading carries the count and the same text button. Every cell of the 'No area' row links to the whole group at that cell's latest photo (see the Deviation Log). A live region announces the shown group when the chip changes.
 
@@ -1616,7 +1618,7 @@ Labels come from the union key sets (manual types the canonical type words, auto
 
 **Strip (seven facts, in order).** When · Where · Who · Expected cost · Waits for · Holds up · Documents (only when the Documents gate allows it).
 - **When** is `wide` and carries the Late / Held up badge (a text label, never colour only) beside the dates; actual dates win over planned. Links to the Timing tab.
-- **Where** links to the Areas list (interim, as `AreaLink`, until the area page is served), carrying origin state. Without an area it is an empty fact (en dash plus sr-only "Not set") that opens the **Who and where** card in edit mode; **Who** with nothing set does the same.
+- **Where** links to the Area page (`routeUrl('area', { id })`, the area path as a compact `AreaBreadcrumb`), carrying origin state. Without an area it is an empty fact (en dash plus sr-only "Not set") that opens the **Who and where** card in edit mode; **Who** with nothing set does the same.
 - **Expected cost** is a plain tab fact (no `figureKind`; only Holds up has one). A covering grant's name is a `.remark` (`--font-size-sm`, `--color-text-secondary`, inline-block so the hover underline skips it) after the figure, "+n more" when several grants cover it. The grant is a remark, not a separate fact.
 - **Waits for** shows the first unfinished predecessor's title plus a `.remark` "+n more", or "Nothing" (the same reading as the Tasks list column); **Holds up** is a count ("2 tasks") or "Nothing". Both link to Timing; Holds up carries `data-figure="holds-up"` only when it has a count.
 - **Documents** is a `button` fact (label "Documents", value the count) opening the side sheet (full screen below 768px).
@@ -2443,3 +2445,9 @@ Dated 2026-11-25. Statements corrected so the guide describes the shipped code; 
 - (W3) Detail template called `DocumentsPanelButton` the interim host "for pages that do not show the strip yet". The task, purchase and offer/invoice pages use the strip fact; the button's only hosts are the Financing cards. (Its code docblock still uses the word "interim"; the clean-repo sweep #2263 owns code comments.)
 - (W4) Home (H7) and Photos (D7) interim links: resolution lines added under each entry.
 - (W5) Template coverage: the guide had no section for `RelatedList`, `EntityPicker`, `OverflowMenu`, `MoneyFigure`, `BudgetBar`, `CostBreakdownTable`, the cost-line components, or the pages built in #2237–#2252. Sections added from the component sources and the stories' acceptance criteria: Related lists and the entity picker, Overflow menu, Money overview, Cost lines, Money › Invoices and the offer and invoice page, Money › Financing and the bank report, Company page, Lists on the object list, Milestone page, Area page, Documents page. The Schedule section now names `ReschedulePanel`. The Table of Contents now lists every component section.
+
+Added 2026-11-27 (re-audit after #2251 and #2261 landed on `beta`):
+
+- (W6) AreaLink paragraph said it links to `routeUrl('areas')` "for now", that a P5.7 switch would follow, and that its hidden suffix is ", open in Areas". It links to `routeUrl('area', { id })` since #2251, and the suffix is ", open area" (`client/src/components/AreaLink/AreaLink.tsx`, `en/photos.json` `spots.areaLinkSuffix`). The historical (D7) entry is kept as written.
+- (W7) Task page › Where said it links to the Areas list as an interim `AreaLink`. It links to the Area page (`useTaskSummaryFacts.tsx`, `routeUrl('area', { id })`).
+- (W8) Touch Target Sizes showed a literal `min-height: 44px` under `max-width: 1024px` for mobile and tablet. #2261 states the rule for phone widths with `var(--touch-target-min)` and defines the overlay rule and exemptions in Architecture; the snippet now uses the token and points there.

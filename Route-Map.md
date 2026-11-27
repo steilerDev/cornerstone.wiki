@@ -14,8 +14,8 @@ not served as the map says. A route change edits `routeMap.ts`, `routemap.json` 
 pull request.
 
 The tables below show each entry's **final** target. [Rollout stage](#rollout-stage) lists the entries
-that are not yet served exactly as their final target (10 page-served query maps and 1 planned
-conditional redirect).
+that are not served by the router (10 page-served query maps, served by their pages). No entry is
+planned.
 
 ## How to read the tables
 
@@ -40,7 +40,7 @@ Redirects are client-side, use `replace`, carry the query string, and never chai
 | Pages after the change                   | 43 (31 kept or moved incl. `/` and `*`, 12 new) |
 | Path redirects                           | 31    |
 | Query maps                               | 11 (1 live, 10 page-served) |
-| Conditional redirects                    | 5 (4 live, 1 planned) |
+| Conditional redirects                    | 5 (5 live) |
 | Permanent URLs                           | 5 (`/project/work-items/:id`, `/project/household-items/:id`, `/project/milestones/:id`, `/budget/vendors/:id`, `/companies/:id`) |
 
 ## Rollout stage
@@ -51,13 +51,13 @@ target page is still missing is `planned` (or `interim`), and the story that bui
 `done` and deletes `interim` in the same pull request.
 
 Counted with `for s in done interim planned; do grep -c "stage: '$s'" shared/src/routes/routeMap.ts; done`
-(2026-11-25, #2262):
+(2026-11-27, #2262):
 
 | Stage     | Count | Meaning                                                                                                  |
 | --------- | ----- | -------------------------------------------------------------------------------------------------------- |
-| `done`    | 79    | Served exactly as the tables below say                                                                   |
+| `done`    | 80    | Served exactly as the tables below say                                                                   |
 | `interim` | 10    | Served, not by the router: all 10 are page-served query maps (`interim: 'page'`), which is their final form |
-| `planned` | 1     | Not served: the conditional redirect `/budget/invoices/:id/auto-itemize/:documentId (Paperless or AI off)` |
+| `planned` | 0     | None                                                                                                     |
 
 **Page-served query maps are final, not pending work.** A query map whose base path is a **page** is
 served by that page itself (`stage: 'interim'`, `interim: 'page'`): the router cannot apply it, because
@@ -66,13 +66,11 @@ served by that page itself (`stage: 'interim'`, `interim: 'page'`): the router c
 [Page-served query maps](#page-served-query-maps). Code can link only to served route ids (`routeUrl()`
 rejects planned ones at compile time and run time).
 
-**The one planned entry.** No EPIC-21 story's acceptance criteria covered the auto-itemize conditional
-redirect (it was left to "the story that rebuilds Split with AI", which the epic did not contain; see the
-Deviation Log). The Split with AI page stays served at its URL in all configurations. Every in-app entry
-to it is shown only when Paperless and AI are configured (`DocumentsPanel` passes `onItemize` only when
-`autoItemizeEnabled`), so only a bookmarked or typed URL reaches it with an integration off, and the page
-then shows the translated API error
-(`PAPERLESS_NOT_CONFIGURED` or the LLM error) in its error state.
+**The auto-itemize conditional redirect (#2262).** The Split with AI route sits inside a `RouteGate`
+layout route (`client/src/App.tsx`, `liveConditionalRules('invoiceAutoItemize')`). When Paperless or AI
+is not configured, the gate replace-redirects to the invoice's `?tab=cost`; the incoming query and hash
+are carried (`resolveRedirect`, `carries: ['*']`). While the Paperless status and config lookups load,
+the gate renders nothing. If a lookup fails, it fails open and renders the page.
 
 ### Interim targets
 
@@ -134,7 +132,8 @@ Also changed: `/` now lands on `/project/overview` in one hop (it took two: `/` 
 `/project/overview`); redirects now carry the query string and the hash; and the Paperless-off
 conditional on `/budget/invoices/new/paperless` is live (client `RouteGate`). The member guard on
 `/settings/users` and `/settings/backups` (#2200) is checked against the map's `guard`. The other three
-conditional redirects stay planned (see ADR-038 Deviation Log).
+conditional redirects stayed planned at #2201; all are served now (AI off #2241, Documents #2252,
+auto-itemize #2262).
 
 ## Section ownership of the existing prefixes
 
@@ -278,13 +277,13 @@ query map, used by both the router and `resolveLocation`.
 
 ### Conditional redirects
 
-5 entries: 4 live (`done`), 1 planned (auto-itemize, see [Rollout stage](#rollout-stage)).
+5 entries, all live (`done`). The auto-itemize redirect is live since #2262 (see [Rollout stage](#rollout-stage)).
 
 | Current URL | After | Change | Section | Guard | Gate | Permanent | Query carried | Note |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | `/budget/invoices/new/paperless (Paperless off)` | `/budget/invoices?create=1` | conditional | Money | member | paperless | — | all query parameters | When Paperless is not configured: the New invoice dialog opens instead; nobody sees configuration text. |
 | `/budget/invoices/new/paperless (AI off)` | `/budget/invoices?create=1` | conditional | Money | member | paperless | — | all query parameters | Live since #2241: the New invoice dialog opens with the document (?documentId carried) picked and its date, company and title pre-filled. |
-| `/budget/invoices/:id/auto-itemize/:documentId (Paperless or AI off)` | `/budget/invoices/:id?tab=cost` | conditional | Money | member | paperless+ai | — | all query parameters | When Paperless or AI is not configured: the record's Cost tab opens (grid entry is available there). |
+| `/budget/invoices/:id/auto-itemize/:documentId (Paperless or AI off)` | `/budget/invoices/:id?tab=cost` | conditional | Money | member | paperless+ai | — | all query parameters | When Paperless or AI is not configured: the record's Cost tab opens (grid entry is available there). Live since #2262 (client `RouteGate`). |
 | `/documents (Paperless off)` | `/` | conditional | Documents | member | paperless | — | all query parameters | When Paperless is not configured: Home; the Documents nav item is not rendered. |
 | `/settings/users, /settings/backups, /settings/integrations (member)` | `* (No access)` | conditional | Settings | admin | none | — | all query parameters | Role guard: members get the "No access" page in place (URL kept, no redirect) with "Back to Home" (D-23; built in #2200 for users/backups). |
 
@@ -374,3 +373,4 @@ mounts, the page rewrites the URL with one `replace` navigation (`legacyInvoices
 | 2026-10-28 | Rollout stage, Interim targets, Redirects (`/project/household-items/:id/edit`, `/household-items/:id/edit`) | #2249 (P5.5). Both purchase edit URLs were `interim`: the first still rendered `HouseholdItemEditPage`, the legacy one redirected to it. | Stage `done` and `interim` removed for both in `shared/src/routes/routeMap.ts` (`routemap.json` notes say "Served (#2249)"); both are live one-hop redirects to `?edit=overview`, and the edit page is deleted. The Interim targets table is empty and replaced by a sentence. Stage counts recounted with `grep -c "stage: '<s>'"`: 76 done, 10 interim (all page-served query maps), 4 planned. |
 | 2026-11-13 | Rollout stage, Areas paragraph, Pages kept (`/photos`), New pages (`/areas/:id`) | #2251 (P5.7). `area` was `planned`; `/photos` carried `area` and its note said area row headers link to the Areas index; the `/areas/:id` row listed interim consumers to switch. | `area` `done` and `photos` `carries: ['areaId']` in `shared/src/routes/routeMap.ts`; `routemap.json` notes match. Counts recounted with `grep -c "stage: '<s>'"`: 77 done, 10 interim, 3 planned (1 new page `documents`, 2 conditional redirects). Mirrored on the Architecture and API Contract Deviation Logs. |
 | 2026-11-25 | Header, Summary, Rollout stage, Newly served in #2201, Companies paragraph, Query maps, Conditional redirects, Page-served query maps, every table's Note and Query carried columns | #2262 (P6.3). Counts were last recorded at #2251 (77 / 10 / 3); #2252 served `documents` and its Paperless-off conditional without updating this page. The intro said most target pages did not exist yet; the Query maps count still listed one planned map after #2248; the openOnly map had no page-served description; the Company page paragraph and row still pointed to a later redesign that shipped in #2244; 39 Note cells lagged their `routemap.json` notes and 11 Query carried cells lagged `routeMap.ts` `carries` (for example list pages still listing the retired `page` / `pageSize`). | Recounted with `for s in done interim planned; do grep -c "stage: '$s'" shared/src/routes/routeMap.ts; done`: 79 done, 10 interim (all page-served, final form), 1 planned (the auto-itemize conditional, not built in EPIC-21: no story claimed it). Rollout stage rewritten as a standing convention; Note cells copied from `routemap.json`, Query carried cells from `routeMap.ts`; openOnly subsection added. No `routeMap.ts` / `routemap.json` change. |
+| 2026-11-27 | Header, Summary, Rollout stage, Newly served in #2201, Conditional redirects | #2262 (P6.3), owner decision in-session: build the auto-itemize conditional redirect instead of leaving it planned (supersedes the 2026-11-25 row's "not built in EPIC-21"). The page described it as the one planned entry, and the Split with AI page showed the API error with an integration off. | Stage `done` in `shared/src/routes/routeMap.ts` (`routemap.json` has no stage); the route is wrapped in `RouteGate` in `client/src/App.tsx`. Recounted with `for s in done interim planned; do grep -c "stage: '$s'" shared/src/routes/routeMap.ts; done`: 80 done, 10 interim (page-served), 0 planned. Conditional redirects 5 live. |
