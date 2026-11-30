@@ -2974,6 +2974,22 @@ App-wide WCAG 2.1 AA conventions. No capability, route or pattern-baseline count
   `${id}-label` when the label has no id). The clear button is named "Clear selection: {title}"
   (`aria.clearSelectionOf`). The container gets no `id` and is not an `<output>` (implicit
   `role="status"`) or a read-only `<input>`.
+- **Silent reload: `aria-busy` (#2285 review, refinement PR #2387).** A list container carries
+  `aria-busy="true"` only while a silent background reload runs, that is, while the rows already on
+  screen stay mounted and a re-fetch replaces them. It is never set on the first load (the `Skeleton`
+  carries its own loading state) or on a retry after a load error (the list is in its loading state).
+  While idle the attribute is absent, never `"false"`: write `aria-busy={flag || undefined}`. Current
+  hosts:
+  - `TreeTable` `busy` (the Areas index): `AreasPage` passes the `refreshing` field of `useAreasIndex`,
+    which counts in-flight `refetch` calls (superseded ones included) and is true only while
+    `status === 'ready'`;
+  - `ReferenceList` `refreshing` (Settings › Project setup: cost categories, purchase categories, photo
+    orientations): `ManagePage` passes the `refreshing` field of `useReferenceListData`, true around the
+    re-fetch after a `REORDER_SET_MISMATCH` reorder failure;
+  - `TradesManager` (the Trades sheet) sets it on its list itself from `useTrades`:
+    `isLoading && !isInitialLoading`.
+
+  A new list with a silent reload follows the same rule and adds itself here.
 - **Unit guards.** `client/src/styles/a11yStatic.test.ts` (focus indicators, control borders, the
   forced-colours rule and the viewport meta) and `client/src/styles/tokenContrast.test.ts` (token
   contrast rows, the removed focus tokens and the frozen `KNOWN_BELOW_AA = []`).
