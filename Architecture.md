@@ -53,7 +53,7 @@ Cornerstone is a full-stack TypeScript web application deployed as a single Dock
 | Testing (unit/integration) | Jest (ts-jest)            | 30.x              |
 | Testing (E2E)              | Playwright                | 1.63.x            |
 | Language                   | TypeScript                | ~6.0              |
-| Runtime                    | Node.js                   | 24 LTS (>= 24.11) |
+| Runtime                    | Node.js                   | 24 LTS (>= 24.15) |
 | Container                  | Docker (DHI Alpine)       | --                |
 
 See individual ADRs for detailed rationale: [ADR Index](ADR-Index)
