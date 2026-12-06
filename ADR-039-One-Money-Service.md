@@ -128,7 +128,12 @@ All amounts are computed in integer cents (§1), so every sum is exact.
 - **Only explicitly listed items are eligible.** Eligible cost = the expected cost of the lines of the
   work items and household items linked to the grant (`work_item_subsidies`,
   `household_item_subsidies`), optionally narrowed by its cost categories
-  (`subsidy_program_categories`, with `includes_no_category_items` for uncategorised lines). A grant
+  (`subsidy_program_categories`, with `includes_no_category_items` for uncategorised lines):
+  - no categories and the flag off: every line;
+  - no categories and the flag on ("No category" alone): **only** lines without a category (#2395);
+  - categories: the lines in them, plus lines without a category when the flag is on.
+
+  The same filter applies to percentage and legacy fixed grants. A grant
   with no linked items contributes 0 — there is **no project-wide grant**. The UI requires at least one
   item when a grant is added; the API keeps accepting a grant without items so existing data stays valid.
 - **The payout is not tracked.** `received` is a status (the end marker), not an amount; no received
@@ -158,7 +163,8 @@ All amounts are computed in integer cents (§1), so every sum is exact.
   so they always add up to the project total.
 - **Capped.** A grant is capped when its uncapped payout exceeds its payout in the worst scenario. The
   legacy `oversubscribedSubsidies` and breakdown `subsidyAdjustments` lists are derived from this.
-- **Rejected grants** are ignored everywhere (they are not listed, not counted and not possible).
+- **Rejected grants** are ignored by the engine: they count 0 and are not possible grants. They are still
+  **listed** on Financing, on an item's Cost tab and in the Tasks and Purchases row chips (#2395).
 
 ### 4. The verdict (strict, §2.0 #23)
 
@@ -387,3 +393,4 @@ several areas (O6). Their UI answers are in the plan §7.6.
 | 2026-10-25 | §5 (per-line Paid, tagged progress payments) | #2237 phase 0 spread a tagged progress payment over all lines of its record, while the funding-source pages (Rail B) count it to the tagged source; escalated as a principle-5 question. | Owner chose to align with tagged payments. Steps 4–6: a tagged payment goes to the record's lines of its source (by itemized cents); with no such line it stays in the untagged split; reconciliation and rounding land in the untagged part. The remaining differences from the funding-source pages (own funds, unmatched tags, over-itemizing, rounding) are listed. Totals unchanged. Mirrored in API Contract › EPIC-21 contract 25 rule 6. |
 | 2026-10-25 | §5 (source filter) | #2237 server QA read "does not change the attribution" as the filtered total staying at the project Paid. | Clarified: the filtered breakdown total follows the surviving lines plus Not yet split; headline and facts are never filtered (contract 25 rules 2–4). |
 | 2026-11-25 | Status, §1 (`subsidySummary`), §7 | #2262 (P6.3). The status listed only the server (#2228) as implemented and UI adoption as future stories; §1 named the old grants page as the last `subsidySummary` consumer "until 4.10"; §7 said Financing, the Invoices footer and the Money headline "do not exist yet" and were `PENDING_SURFACES`, and called the Money overview's Left to spend row interim "until 4.5". | Status final with the implementing stories (#2228, #2232, #2230, #2237–#2239, #2242, #2244, #2246, #2251). §1: no client page reads `subsidySummary` since #2242 (the field stays in the response). §7: `PENDING_SURFACES = []` (`e2e/fixtures/figureSurfaces.ts`), registered surfaces listed by group; the interim row was replaced by the headline in #2237. |
+| 2026-12-06 | §3 (category filter, rejected grants) | #2395. The engine treated a grant with only "No category" (`includes_no_category_items` on, no categories) as covering **every** line of its items. The page did not define that case, and said rejected grants are not listed, while Financing and the Cost tab list them. | Bug fix: such a grant covers only lines without a category, so its amount drops, and Left to spend drops with it when the grant is approved or received. The three filter cases are written out. Rejected grants: the engine ignores them, the UI lists them. No stored data changes. |

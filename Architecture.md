@@ -1714,6 +1714,10 @@ UndoToast, ConfirmDialog):
     has Undo), `onConfirm`, `onCancel`, `returnFocusRef`, `testIdPrefix`. The title is "Delete ‹name›?"
     from one name expression per object, the same from a list and from the record page. Mount it only
     while open: the counts load on mount and come only from `GET /api/delete-impact/:entityType/:id`.
+    When that response carries `blockers` (#2395, today only a grant's linked tasks), the dialog says so
+    before any click: the blocker text is the lead and the `actionDisabledReason`, so Delete stays visible
+    but `aria-disabled` and sends nothing, and the "can't be undone" line is left out. The `409` handling
+    (`blocked`) stays for a reference added while the dialog is open.
     Only `ReferenceList`, `AttentionList` (draft discard) and the wrapper call `useDeleteImpact` directly.
   - **No key deletes a record (AC4).** The Delete/Backspace key never deletes a record. `PhotoCard`'s
     Delete-key branch and its delete button are removed; detail-page `Delete` shortcuts only open the
@@ -1980,8 +1984,11 @@ layout, so #2233 tests only the structural rules).
   A special option (the grant's "No category") becomes a chip of its own. Used by the grant dialog, the
   Eligibility card and the Work picker.
 - **`GrantChips`** (`components/Badge/`): the grant chip in the Tasks and Purchases title cells
-  (`ItemGrantChip` on list rows; rejected grants never sent): first chip "‹name› · ‹rate›", "+n" for more,
-  an `srOnly` sibling naming them all; chips are not links. A legacy fixed grant shows its amount.
+  (`ItemGrantChip` on list rows): first chip "‹name› · ‹rate›", "+n" for more, an `srOnly` sibling naming
+  them all (also the "+n" `title`); chips are not links. A legacy fixed grant shows its amount. Rejected
+  grants are sent last with their `status` (#2395), so the chips and the Cost tab's "Grants (n)" agree:
+  in the list of names one reads "‹name› · Rejected", and when all are rejected the first chip has no rate
+  and a Rejected status badge follows it. The page strip's Expected cost remark leaves rejected grants out.
 - **`DocumentsPanel`** gains `initialView` (`list` or `picker`, applied each time it opens);
   `useDocumentsPanel` gains `openLink()` (full mode only); `DocumentsPanelButton` gains `linkAction`,
   a "Link" button after the count that opens the picker (Financing cards).
@@ -2472,6 +2479,7 @@ primitives (`SearchPicker`, `OverflowMenu`, the Undo toast); neither is a parall
   | `orientation`    | `fetchOrientations({ search })` (server)                                                                              | name, description                                 |
   | `trade`          | `fetchTrades` once, filtered on the client                                                                            | translated name                                   |
   | `category`       | `fetchHouseholdItemCategories` once, filtered on the client                                                           | translated name                                   |
+  | `costCategory`   | `fetchBudgetCategories` once, filtered on the client (#2395); never a create row                                      | translated name                                   |
   | `task`           | `listWorkItems({ q, pageSize: 15 })`                                                                                  | title, area path, status word                     |
   | `taskOrPurchase` | `GET /api/search?types=work_item,household_item` from 2 characters                                                    | title, "Task" / "Purchase" · area path            |
   | `document`       | `listPaperlessDocuments` (server); documents already linked are not listed                                            | title, correspondent · date                       |
@@ -2479,7 +2487,10 @@ primitives (`SearchPicker`, `OverflowMenu`, the Undo toast); neither is a parall
   | `grant`          | `fetchSubsidyPrograms` once (`loadGrantOptions`), filtered on the client (`filterOptionsByLabel`; #2248)             | name                                              |
   | `taskOrMilestone` | tasks searched on the server, milestones from `loadMilestoneOptions` once, filtered on the client (`searchTaskOrMilestoneOptions`; #2249). Values are `predecessorValue`s (`work_item:<id>` / `milestone:<id>`) | title, kind word ("Task" / "Milestone")           |
 
-  Trades and categories filter on the client because their built-in rows are shown translated: a server
+  `category` means **purchase** categories; `costCategory` means the **cost** categories of Settings ›
+  Project setup, which are created only there (PLT-105), so it is not in `ENTITY_CREATE_KINDS`.
+
+  Trades and both category kinds filter on the client because their built-in rows are shown translated: a server
   `LIKE` cannot match the German name of a built-in trade. Matching folds case and accents
   (`foldSearchText`) and checks both the translated and the stored name. `excludeIds`, `noneLabel` (the
   special option with value `''`, e.g. "No area") and `specialOptions` work for every kind.
@@ -2489,7 +2500,7 @@ primitives (`SearchPicker`, `OverflowMenu`, the Undo toast); neither is a parall
   `assignedVendorId` / `assignedUserId` pair; the API is unchanged.
 - **Create modes** (`create`). `'auto'` (default) adds the "New ‹kind› ‹text›" row: company and who
   through `CompanyCreateProvider`, area, orientation, trade and category through `TagCreateProvider`
-  (`request(kind, returnFocus, name)`, the typed text pre-fills Name); the task kinds have none. `'off'`
+  (`request(kind, returnFocus, name)`, the typed text pre-fills Name); `costCategory` and the task kinds have none. `'off'`
   hides it. A function `(query) → Promise<EntityOption | null>` replaces the provider (an ObjectForm child
   step resolves `null` after opening the child), and an object `{ getLabel, onCreate, show?,
   showWhenEmpty? }` is a host-defined row (the Paperless review page's "New company ‹extracted name›").
@@ -3817,3 +3828,4 @@ in place.
 | 2026-12-06 | Authentication (cookie flags, authentication hook, new Personal API tokens), Documents page (Linked filter) | #2394 and #2393 design. The page said `SameSite=Strict` and a `preHandler` hook; the code sets `Lax` and uses `preValidation`. | Wiki was outdated: both corrected. Token conventions and the Linked filter mapping added ahead of the implementation. |
 | 2026-12-06 | App shell and top bar (why the top bar sits outside `.mainContent`), Home (page frame, extended shared components) | #2391. The page named `PageLayout maxWidth="column"` (an 880 px column) and had no way to make a column sticky inside `.mainContent`. | Design change: `PageLayout` has one width and no `maxWidth` prop, Home splits into two stacks from a 64rem page, and `data-sticky-column` opts a page out of the `.mainContent` overflow from 1024 px. Source of truth: `PageLayout.tsx`, `HomePage.module.css`, `AppShell.module.css`. Layout rules: Style Guide › Page widths. |
 | 2026-12-06 | Frontend Conventions › Object list (Parts, URL state, new Fixed grouping, Template extensions, Companies, Per-list defaults), Documents page (route, List, `ObjectListCheckboxFilter`) | #2393, owner decision. The page described the Companies trade chips, More trades menu, optional Group by, Trade column and Sort by trade, and the Documents Tags and Hide already linked filters. It said a card row has exactly three facts. | Companies is always grouped by trade through `fixedGroup`, which loads every row and opens all groups during a search; Documents has Type and Linked. `retiredParams` and filter `values` clean old URLs; `chips.overflow` and `ObjectListCheckboxFilter` are deleted; a card row has two or three facts. |
+| 2026-12-06 | Grammar foundations (`DeleteConfirmDialog`), `GrantChips`, Entity picker kinds | #2395. The grant form used picker kind `category` (purchase categories) for cost categories, so every pick failed with 400. The page said rejected grants are never sent to `GrantChips`, and that the dialog learns about a blocking reference only from the `409`. | Bug fix and design change: new kind `costCategory` without a create row; chips include rejected grants, last and marked; `blockers` from contract 19 disable Delete before the click. |

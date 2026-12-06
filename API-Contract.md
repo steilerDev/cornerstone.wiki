@@ -1167,7 +1167,7 @@ interface WorkItemPageVendor extends VendorSummary {
 interface WorkItemPageDetail extends Omit<WorkItemDetail, 'assignedVendor'> {
   assignedVendor: WorkItemPageVendor | null;
   expectedCost: number | null; // as WorkItemListRow.expectedCost; null without cost lines
-  grants: ItemGrantChip[]; // as WorkItemListRow.grants (rejected excluded, by name then id)
+  grants: ItemGrantChip[]; // as WorkItemListRow.grants (rejected last, then by name, id)
   waitsFor: WorkItemWaitsFor | null; // as WorkItemListRow.waitsFor
   holdsUp: AttentionHoldsUp | null; // as WorkItemListRow.holdsUp (computeHoldsUp)
 }
@@ -1319,7 +1319,7 @@ Returns a paginated, filterable, sortable list of work items.
 | `sortBy`           | string  | `created_at` | Sort field. One of: `title`, `status`, `start_date`, `end_date`, `created_at`, `updated_at`, `expected_cost` (#2245: rows without budget lines (`expectedCost: null`) last in both directions; ties break on `createdAt` then `id`) |
 | `sortOrder`        | string  | `desc`       | Sort direction: `asc` or `desc`                                                                                                                                                                                                                                                                                                                                                                             |
 
-**Grant chips (#2242):** every row carries `grants` (`ItemGrantChip[]`: `{ id, name, reductionType, rate }`): the grants linked to the task, rejected grants excluded, ordered by name then id, `[]` when none. One batched query per response. The field is optional in the shared type (`WorkItemSummary.grants?`): it is **always sent on GET list rows and absent from every other response** that returns a work item summary.
+**Grant chips (#2242):** every row carries `grants` (`ItemGrantChip[]`: `{ id, name, reductionType, rate, status }`, `status` = the grant's `application_status`): every grant linked to the task, rejected grants included and last (#2395), otherwise ordered by name then id, `[]` when none. One batched query per response. The field is optional in the shared type (`WorkItemSummary.grants?`): it is **always sent on GET list rows and absent from every other response** that returns a work item summary.
 
 **List rows (#2245, contract 16).** The route answers through `workItemService.listWorkItemRows` (always the in-memory path, so time windows, shown-date filters and the `expected_cost` sort share one pass). Rows are `WorkItemListRow` (`shared/src/types/workItem.ts`), which extends `WorkItemSummary` with **required** fields. These fields are sent **only** by this endpoint; every other response that returns a work item summary keeps `WorkItemSummary`. `listWorkItems` (used by the Home counts) keeps returning `WorkItemSummary` and runs no money computation; it shares the filter builder, so it honours `milestoneId` too.
 
@@ -5947,7 +5947,7 @@ A subsidy program (UI: "grant") as returned by every endpoint below (`SubsidyPro
 | `applicationDeadline` | string \| null | Stored as sent (not validated as a date) |
 | `maximumAmount` | number \| null | Cap on the grant amount, > 0, or null for no cap |
 | `applicableCategories` | `BudgetCategory[]` | The budget categories the grant applies to ([Budget Category Response Shape](#budget-category-response-shape)), ordered by category `sortOrder`, then name |
-| `includesNoCategoryItems` | boolean | Whether cost lines without a budget category also qualify |
+| `includesNoCategoryItems` | boolean | Whether cost lines without a budget category qualify. With no `applicableCategories`, `true` means **only** those lines qualify and `false` means every line does (#2395) |
 | `createdBy` | `UserSummary` \| null | null when the creating user was deleted |
 
 ### Subsidy Program Endpoints
@@ -6095,7 +6095,7 @@ Unknown fields are stripped by AJV (`removeAdditional`), not rejected; a body le
 
 #### `DELETE /api/subsidy-programs/:id`
 
-Deletes a subsidy program, its category links, its purchase links (`household_item_subsidies`) and its document links. `GET /api/delete-impact/subsidy_program/:id` (contract 19) returns these counts in advance.
+Deletes a subsidy program, its category links, its purchase links (`household_item_subsidies`) and its document links. `GET /api/delete-impact/subsidy_program/:id` (contract 19) returns the purchase and document link counts in advance, and the linked tasks that block the delete as `blockers` (#2395).
 
 **Response** (204 No Content): Empty body.
 
@@ -6118,8 +6118,8 @@ Deletes a subsidy program, its category links, its purchase links (`household_it
 
 The response is `{ overview: BudgetOverview; money: MoneySummary }`. All fields are **computed** (not
 stored). `money` is the money service's figure set (ADR-039, [EPIC-21 contract 2](#2-money-service-fields--implemented-2228-story-31-))
-and is what UI reads. `overview.subsidySummary` stays for its last consumer, `SubsidyProgramsPage`
-(until story 4.10). Types: `shared/src/types/budgetOverview.ts`.
+and is what UI reads. `overview.subsidySummary` stays in the response; no
+client page reads it since #2242. Types: `shared/src/types/budgetOverview.ts`.
 
 ```typescript
 interface BudgetOverviewResponse {
@@ -6152,7 +6152,7 @@ interface OversubscribedSubsidy {
 **Notes on subsidy (grant) figures** (derived from the money service since #2228, ADR-039 §3):
 
 - A grant counts only when its status is `approved` or `received`. `eligible` and `applied` grants are **possible**, not counted (`money.possibleGrants`); `rejected` grants are ignored everywhere. `activeSubsidyCount` still counts every non-rejected grant.
-- A grant applies to the lines of the work items **and household items** linked to it, narrowed by its categories (none = every line; otherwise the line's category is in the set, or the line has no category and the grant `includes_no_category_items`). A grant with no linked items pays 0.
+- A grant applies to the lines of the work items **and household items** linked to it, narrowed by its categories (no categories and `includes_no_category_items` off = every line; otherwise the line's category is in the set, or the line has no category and the grant `includes_no_category_items`, so the flag alone = only lines without a category, #2395). A grant with no linked items pays 0.
 - Percentage grants pay `rate × min(eligible cost, maximum_amount)`. Legacy fixed grants are shown unchanged: per linked item, `reduction_value` is split equally over that item's eligible lines (largest remainder, ties by line id) and each part is capped at the line's cost in the scenario; the sum is the uncapped payout; `maximum_amount` (if set) caps the payout, spread over the lines weighted by their capped parts (largest remainder); a linked item with no eligible line pays 0.
 - `minTotalPayback` / `maxTotalPayback` are the **best / worst scenarios** (unlinked lines at the low / high end of their margin; linked lines, offers included, at face value), not a min and a max of separate computations. `totalReductions` is the expected scenario. A grant is listed in `oversubscribedSubsidies` when its uncapped payout exceeds its payout in the worst scenario.
 
@@ -8471,7 +8471,7 @@ interface HouseholdItemPageDetail extends Omit<HouseholdItemDetail, 'vendor'> {
   categoryEntry: HouseholdItemPageCategory;
   budgets: HouseholdItemBudgetLine[]; // as GET /api/household-items/:householdItemId/budgets
   expectedCost: number | null; // as HouseholdItemListRow.expectedCost; null without cost lines
-  grants: ItemGrantChip[]; // as HouseholdItemListRow.grants (rejected excluded)
+  grants: ItemGrantChip[]; // as HouseholdItemListRow.grants (rejected last)
   waitsFor: PurchaseWaitsFor | null; // null when every predecessor is finished, or there are none
 }
 ```
@@ -8557,7 +8557,7 @@ run per request), then paged, so `expected_cost`/`invoiced` sorts, the engine-va
 and `totals` cover every row, not just the page. Null dates and amounts sort **last in both directions**;
 ties break by `name`, then `id`.
 
-**Grant chips (#2242):** every row carries `grants` (`ItemGrantChip[]`: `{ id, name, reductionType, rate }`): the grants linked to the purchase, rejected grants excluded, ordered by name then id, `[]` when none. One batched query per page. The field is optional in the shared type (`HouseholdItemSummary.grants?`): it is **always sent on GET list rows (`HouseholdItemListRow.grants`, required) and absent from every other response** that returns a household item summary.
+**Grant chips (#2242):** every row carries `grants` (`ItemGrantChip[]`: `{ id, name, reductionType, rate, status }`, `status` = the grant's `application_status`): every grant linked to the purchase, rejected grants included and last (#2395), otherwise ordered by name then id, `[]` when none. One batched query per page. The field is optional in the shared type (`HouseholdItemSummary.grants?`): it is **always sent on GET list rows (`HouseholdItemListRow.grants`, required) and absent from every other response** that returns a household item summary.
 
 **Response** (200 OK, `HouseholdItemListRowsResponse`):
 
@@ -13232,7 +13232,7 @@ shortened, so they do not add up to the totals):
 | 1 | `best` / `worst` | Scenarios, not an order: every **unlinked** line at `gross × (1 ∓ margin)` (own ±20%, professional ±10%, quote ±5%, invoice 0%; unknown confidence = own estimate). Linked lines are face value in all three. Grants are recomputed per scenario, so a grant figure's `best` is usually below its `worst`, and a per-item share of a capped grant can have `best` above `worst`. |
 | 2 | `notYetSplit` | Per record of all four statuses: `amount − Σ itemized_amount`, counted when ≥ 1.00; over-itemized = 0; refunds never touch cost. `recordCount` = counted records. Same in all scenarios. |
 | 3 | `expectedCost` | `Σ line cost + notYetSplit.amount`, per scenario. |
-| 4 | Grants | Every non-`rejected` grant is computed. Eligible lines = the lines of its linked work items and household items (`work_item_subsidies`, `household_item_subsidies`) that pass its category filter (no categories = every line; else category in the set, or no category and `includes_no_category_items`). No linked items = 0. **Percentage**: `round(min(eligibleCost, cap) × rate / 100)` (cap only when `maximum_amount` is set). **Legacy fixed**: per linked item, `reduction_value` split equally over its eligible lines (largest remainder, ties by line id), each part capped at the line's cost in the scenario; `uncappedPayout` = Σ of these line-capped parts; payout = `min(uncappedPayout, maximum_amount)` when a cap is set. `eligibleItemCount` counts every linked item. `capped` = `uncappedPayout.worst > expected.worst` (for a fixed grant the per-line cap alone never sets it). `counted` = `approved` or `received`. |
+| 4 | Grants | Every non-`rejected` grant is computed. Eligible lines = the lines of its linked work items and household items (`work_item_subsidies`, `household_item_subsidies`) that pass its category filter (no categories and `includes_no_category_items` off = every line; else category in the set, or no category and `includes_no_category_items`; the flag alone = only lines without a category, #2395). No linked items = 0. **Percentage**: `round(min(eligibleCost, cap) × rate / 100)` (cap only when `maximum_amount` is set). **Legacy fixed**: per linked item, `reduction_value` split equally over its eligible lines (largest remainder, ties by line id), each part capped at the line's cost in the scenario; `uncappedPayout` = Σ of these line-capped parts; payout = `min(uncappedPayout, maximum_amount)` when a cap is set. `eligibleItemCount` counts every linked item. `capped` = `uncappedPayout.worst > expected.worst` (for a fixed grant the per-line cap alone never sets it). `counted` = `approved` or `received`. |
 | 4 | `grants[]` | Every non-rejected grant, ordered by name, id. |
 | 4 | `expectedGrants` / `possibleGrants` | Σ payouts of counted / not-counted grants, per scenario. Possible grants are never added to any other figure. |
 | 5 | Pro rata | A payout is split over its eligible lines by cost, largest remainder in cents (ties by line id), so shares add up exactly; zero eligible cost = equal split. Fixed grants: the payout is split over the lines **weighted by their capped parts** (largest remainder, ties by line id); without a cap each line keeps its capped part. A linked item with no eligible line pays 0. Item, area and type shares sum line shares of **counted** grants. `afterGrants = expectedCost − expectedGrants` at every level. |
@@ -14782,12 +14782,13 @@ A read-only dry run of a DELETE: it tells the confirmation dialog (ConfirmDialog
 foundations) what else the delete would remove or detach, **before** the user confirms. Each count mirrors
 exactly what the matching DELETE does when it succeeds: its FK cascades and set-nulls, and the rows the
 delete service removes itself (polymorphic links). Anything that makes the DELETE fail with `409` (a
-reference that blocks it) is **not** an effect; the dialog learns about blockers from the DELETE's own
-`409`. Trades, cost categories and purchase categories have no entry: their DELETE returns `409` whenever
+reference that blocks it) is **not** an effect. The dialog learns about blockers from the DELETE's own
+`409`, or, for `subsidy_program`, in advance from the optional `blockers` field (below). Trades, cost categories and purchase categories have no entry: their DELETE returns `409` whenever
 anything references them, so a successful delete affects nothing else.
 
 Shared types (`shared/src/types/deleteImpact.ts`): `DELETE_IMPACT_ENTITY_TYPES`, `DeleteImpactEntityType`,
-`DELETE_IMPACT_KINDS`, `DeleteImpactKind`, `DeleteImpactEffect`, `DeleteImpactResponse`.
+`DELETE_IMPACT_KINDS`, `DeleteImpactKind`, `DeleteImpactEffect`, `DELETE_BLOCKER_KINDS`,
+`DeleteBlockerKind`, `DeleteBlocker`, `DeleteImpactResponse`.
 
 **Auth required**: yes (member or admin).
 
@@ -14812,6 +14813,20 @@ Shared types (`shared/src/types/deleteImpact.ts`): `DELETE_IMPACT_ENTITY_TYPES`,
 - `id` echoes the path value (a milestone id as a string).
 - Kinds with a zero count are **omitted**; `effects: []` means nothing else is affected.
 - Within a type, effects appear in the fixed order of the table below.
+- `blockers` (optional, #2395): `{ kind: DeleteBlockerKind; count: number }[]`, what would make the DELETE
+  answer `409` right now. Only `subsidy_program` sends it, with the one kind `grantTasks` (linked tasks).
+  The key is **absent** when nothing is reported, never `[]`. Absent does not promise that the DELETE
+  succeeds: other types do not report blockers, and a task can be linked after the read, so the client
+  keeps its `409` handling. `effects` are the same with or without blockers.
+
+```json
+{
+  "entityType": "subsidy_program",
+  "id": "grant-1",
+  "effects": [{ "kind": "purchasesUnlinked", "count": 1 }],
+  "blockers": [{ "kind": "grantTasks", "count": 2 }]
+}
+```
 
 | `entityType` | Exists check (else `404`) | Effects, in order (`kind`: what the DELETE does) | Blocks the DELETE (`409`), not an effect |
 | --- | --- | --- | --- |
@@ -14819,19 +14834,21 @@ Shared types (`shared/src/types/deleteImpact.ts`): `DELETE_IMPACT_ENTITY_TYPES`,
 | `orientation` | `orientations.id` | `photosLoseOrientation`: photos with this `orientation_id` (set null) | none |
 | `vendor` | `vendors.id` | `contacts`: `vendor_contacts` (cascade); `tasksUnassigned`: `work_items.assigned_vendor_id` (set null); `purchasesUnassigned`: `household_items.vendor_id` (set null); `costLinesUnassigned`: `household_item_budgets.vendor_id` (set null) | invoices; `work_item_budgets` lines with this vendor |
 | `invoice` | `invoices.id` (any vendor) | `progressPayments`: `invoice_deposits` (cascade); `costLinesUnlinked`: `invoice_budget_lines` rows (cascade; the cost lines themselves stay); `documentLinks`: `document_links` with `entity_type = 'invoice'` (deleted by the service) | none |
-| `subsidy_program` | `subsidy_programs.id` | `purchasesUnlinked`: `household_item_subsidies` (cascade); `documentLinks` (`entity_type = 'subsidy_program'`) | `work_item_subsidies` links |
+| `subsidy_program` | `subsidy_programs.id` | `purchasesUnlinked`: `household_item_subsidies` (cascade); `documentLinks` (`entity_type = 'subsidy_program'`) | `work_item_subsidies` links; reported in `blockers` as `grantTasks` |
 | `budget_source` | `budget_sources.id` | `progressPaymentsUnassigned`: `invoice_deposits.budget_source_id` (set null); `documentLinks` (`entity_type = 'budget_source'`) | work-item and household-item cost lines; the discretionary source |
 | `milestone` | `milestones.id` | `tasksUnlinked`: `milestone_work_items` (cascade); `dependencies`: `work_item_milestone_deps`, tasks waiting on the milestone (cascade); `purchaseDependencies`: `household_item_deps` with `predecessor_type = 'milestone'` (deleted by the service) | none |
 | `work_item` | `work_items.id` | `costLines`: `work_item_budgets` (cascade); `invoiceLinks`: `invoice_budget_lines` on those cost lines (cascade); `subtasks`: `work_item_subtasks` (cascade); `notes`: `work_item_notes` (cascade); `taskDependencies`: `work_item_dependencies` where the task is predecessor **or** successor (cascade); `milestoneLinks`: `milestone_work_items` (cascade); `milestoneWaits`: `work_item_milestone_deps` (cascade); `purchaseDependencies`: `household_item_deps` with `predecessor_type = 'work_item'` (deleted by the service); `grantLinks`: `work_item_subsidies` (cascade); `documentLinks` (`entity_type = 'work_item'`) | none |
 | `household_item` | `household_items.id` | `costLines`: `household_item_budgets` (cascade); `invoiceLinks`: `invoice_budget_lines` on those cost lines (cascade); `notes`: `household_item_notes` (cascade); `taskDependencies`: the purchase's own "waits for" rows in `household_item_deps` (`household_item_id` = this purchase; each predecessor is a task or a milestone; cascade). The kind name is shared with `work_item`, where it counts task-to-task dependencies; on a purchase it counts what the purchase waits for; `grantLinks`: `household_item_subsidies` (cascade); `documentLinks` (`entity_type = 'household_item'`) | none |
 | `diary_entry` | `diary_entries.id` | `photos`: photos with `entity_type = 'diary_entry'` (files and rows deleted by the service) | none |
 
-**Blockers stay out of this endpoint (decision A5, #2218).** The Areas index asked for its blocking task
-and purchase counts here. They are not added: blockers are not effects, and the page already holds them
+**Blockers are never effects (decision A5, #2218; first `blockers` use #2395).** The Areas index asked for its blocking task
+and purchase counts here. They were not added: blockers are not effects, and the page already holds them
 exactly (the client roll-up of contract 10's direct `total` counts equals the `AREA_IN_USE` condition). A
 stale `409 AREA_IN_USE` makes the page refetch and show the blocked state. A screen that must show
-blockers without holding such counts gets a separate `blockers` field through the architect, never a new
-effect kind.
+blockers without holding such counts gets them in the separate `blockers` field through the architect,
+never as a new effect kind. The grant page is the first such screen: it holds only a combined count of
+covered tasks and purchases (`coveredItemCount`), and only tasks block. A further type needs the same
+justification and a parity test: `blockers` is present exactly when the DELETE answers `409`.
 
 Not reported: rows that only belong to the record's own configuration and disappear with it
 (`subsidy_program_categories`). A diary entry's effects are returned for automatic entries too, because
@@ -15415,3 +15432,4 @@ in place.
 | 2026-11-25 | Vendor examples (`GET` / `POST` / `PATCH /api/vendors`, contacts) | #2262 (P6.3, privacy scan). Synthetic example phone numbers and e-mail addresses matched the privacy scanner's patterns. | Synthetic example values rewritten to pass the privacy scanner (`555-01xx`, `plumbing.example.com`); each vendor keeps the same values across its examples. |
 | 2026-12-06 | Authentication (overview, Session Cookie, new API Token (Bearer)), Personal API tokens (new), `DELETE /api/users/:id`, CalDAV/CardDAV authentication, Error Codes; `GET /api/paperless/documents` (`onlyLinked`, probe note) | #2394 and #2393 design. Two entries disagreed with reality: the session cookie was documented as `SameSite=Strict` while the code sets `Lax`, and Paperless-ngx was said to always send `all`, which it omits for API version 10. | Wiki was outdated: corrected to `Lax` and to the paths without `all` (the code already handles both). New contracts added ahead of the implementation; the DAV lookup starts refusing deactivated users in #2394. |
 | 2026-12-06 | `GET /api/vendors` (`scopeTotal` note) | #2393. The note called `tradeId` the trade chip's scope and said the Companies list pages by infinite scroll. | The page has no trade chips and loads all companies at once; the note says so. The endpoint is unchanged. |
+| 2026-12-06 | Contract 19 (`blockers`, `subsidy_program` row, decision A5); grant chips on task and purchase rows and pages; Subsidy Program object and DELETE; grant category rule (Budget Overview, contract 2 rule 4); `overview.subsidySummary` note | #2395. The delete dialog of a grant could not name its blocking tasks before the click; chips left out rejected grants while the Cost tab listed them; "No category" alone was computed as every line. The `subsidySummary` note still named a page deleted in #2242. | Contract change: optional `blockers` (additive, `grantTasks` only) under A5's own exception; `ItemGrantChip.status`, rejected grants included and last. Bug fix: the flag alone means only lines without a category (ADR-039 §3). Wiki was outdated: no client page reads `subsidySummary`. |
