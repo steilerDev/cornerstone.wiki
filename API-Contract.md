@@ -3699,10 +3699,11 @@ then paged. Every sort breaks ties by `name` ascending, then `id` ascending, so 
 }
 ```
 
-`scopeTotal` (number, #2246): the number of companies matching only `tradeId` (the trade chip), ignoring
-`q`: the Companies list heading's "of m". Without `tradeId` it is the count of all companies. Always sent.
-The Companies list (ObjectList template, #2246) pages with `pageSize=100` (infinite scroll) and keeps
-`page`/`pageSize` out of its own URL.
+`scopeTotal` (number, #2246): the number of companies matching only `tradeId`, ignoring `q`. Without
+`tradeId` it is the count of all companies. Always sent. Since #2393 the Companies list sends neither
+`tradeId` nor `sortBy=trade` (both stay in the API), so its heading's "of m" is all companies. It reads
+every page with `pageSize=100` before it renders its trade groups, and keeps `page`/`pageSize` out of its
+own URL.
 
 `firstContactPhone` (string | null): phone of the first contact person (by creation order) with a non-blank phone; `null` when none has one. List endpoint only. The UI shows it when the vendor has no phone of its own (a `phone` that is `null` or blank after trimming).
 
@@ -15413,3 +15414,4 @@ in place.
 | 2026-11-25 | EPIC-21 section (heading, status banner, contract table), contracts 12, 13, 15, contract 6 (client-side targets) | #2262 (P6.3). The section was titled "Planned contracts" with a banner listing only some entries as implemented; table rows 4, 8 and 13 had no implemented mark; contracts 12 and 15 were still "Planned" although their stories (4.12, 5.4, 5.5; 4.9) had merged; contract 13 pointed to "contract 12's query"; contract 6 said a `paperless_document` search result opens Paperless until route `documents` is built (#2252 built it). | Heading renamed to "EPIC-21 (UX restructure) contracts" (anchor `#epic-21-ux-restructure-contracts`; every link in the wiki updated); banner states the final status of every contract; every row marked. Contract 12: not built; the Site diary tabs use `GET /api/diary-entries` with `vendorId` / `areaId` / `dateFrom` / `dateTo` (contract 23) through `useCompanyDiary` and `useObjectDiary`. Contract 15: not built; #2241 pre-fills empty fields in the client from the picked document (or `GET /api/paperless/documents/:id` for a carried `documentId`) with a single exact folded company match (`findCompanyByName`), no candidates list. Contract 6: the result opens `routeUrl('documents', undefined, { doc })` (`searchResultTarget.ts`). Source of truth: the code. |
 | 2026-11-25 | Vendor examples (`GET` / `POST` / `PATCH /api/vendors`, contacts) | #2262 (P6.3, privacy scan). Synthetic example phone numbers and e-mail addresses matched the privacy scanner's patterns. | Synthetic example values rewritten to pass the privacy scanner (`555-01xx`, `plumbing.example.com`); each vendor keeps the same values across its examples. |
 | 2026-12-06 | Authentication (overview, Session Cookie, new API Token (Bearer)), Personal API tokens (new), `DELETE /api/users/:id`, CalDAV/CardDAV authentication, Error Codes; `GET /api/paperless/documents` (`onlyLinked`, probe note) | #2394 and #2393 design. Two entries disagreed with reality: the session cookie was documented as `SameSite=Strict` while the code sets `Lax`, and Paperless-ngx was said to always send `all`, which it omits for API version 10. | Wiki was outdated: corrected to `Lax` and to the paths without `all` (the code already handles both). New contracts added ahead of the implementation; the DAV lookup starts refusing deactivated users in #2394. |
+| 2026-12-06 | `GET /api/vendors` (`scopeTotal` note) | #2393. The note called `tradeId` the trade chip's scope and said the Companies list pages by infinite scroll. | The page has no trade chips and loads all companies at once; the note says so. The endpoint is unchanged. |

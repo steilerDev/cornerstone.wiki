@@ -2016,7 +2016,7 @@ their own grammar.
   page-specific through props: `fetchPage`, `title(item)` (`{ text, to, isUserText? }`),
   `renderSecondary` (area and company chips under the title, table surface only; a card row has
   exactly two lines, so cards carry those chips in `facts`), `columns`, `renderStatus`, `renderCommand` (table only,
-  never primary), `rowMenu`, exactly three `facts` for the two-line card row, `expandable` child rows,
+  never primary), `rowMenu`, two or three `facts` (`ObjectListFacts`, #2393) for the two-line card row, `expandable` child rows,
   `bulkActions` (children of `SelectionActionBar`, at most 3, never primary; omitted = no checkboxes),
   `summary` (footer sum row), `searchingAll` and `scopeTotal`. The template owns no page data.
 - **Two surfaces, one mount.** The table and the two-line card list are both mounted and switch on the
@@ -2030,7 +2030,7 @@ their own grammar.
   `target` attribute**) stretched over the row with `::after`; checkbox, chips, status, command, ⋯ and the
   expand toggle sit above it (`--z-raised`). Middle-click, Ctrl/⌘-click and "Open in new tab" work.
 - **URL state** (`objectListUrl.ts`, `useObjectList`). Params: `q`, the chip param (`status` unless
-  configured otherwise, e.g. Companies' trade), `group`, `sortBy` + `sortOrder`, and the configured filter
+  configured otherwise), `group`, `sortBy` + `sortOrder`, and the configured filter
   params, written verbatim (existing serialisations keep working). Rules:
   - every write is `setSearchParams(…, { replace: true })` and keeps the params it does not own
     (`create`, `trades`, `payment`, …);
@@ -2038,7 +2038,8 @@ their own grammar.
     group option, no `sortBy` = the default sort; a group or sort equal to its default is removed, but a
     pressed chip is always written explicitly (the starting chip and `all` included);
   - **unknown values are removed** once with a `replace` navigation (a chip, group, sort key or order
-    outside the config); `page` and `pageSize` are **ignored and dropped**, so old bookmarks still open;
+    outside the config, a filter value outside its def's `values`, any `group` on a list without
+    `groupBy`, and every `retiredParams` name); `page` and `pageSize` are **ignored and dropped**, so old bookmarks still open;
   - Clear filters removes `q`, the chip param and every filter param in one write and keeps sort and
     group, so the chip returns to the list's starting chip (WRK-009);
   - search is a local draft (`useSearchDraft`) with a 300 ms debounce, Enter flushes, Clear filters
@@ -2083,6 +2084,14 @@ their own grammar.
   rows (API Contract › `GET /api/work-items` › Grouping). **Open state**: a `done` group starts collapsed while another
   non-empty group exists (open when it is the only one); toggles are kept per list and group option in
   `sessionStorage` (`objectList:${listKey}:${group}`), restored on Back, never stored per user.
+- **Fixed grouping (`fixedGroup`, #2393; Companies by trade).** An `ObjectListGrouping` (`value`, `groupOf`,
+  `order`, `last`) that always applies: no Group by control and no `group` param. Not together with
+  `groupBy`. It needs every row, so `useObjectList` reads all 100-row batches in one load (one query for
+  the whole load, rows de-duplicated by key) before the list renders; there is no footer, no partial group
+  and no "Grouping needs all rows" text at any size. A failure in any batch is the first-load error with
+  Retry. The sort orders rows inside the groups, never the groups. **A search opens every group**: each
+  new `q` starts with all groups open, toggles during the search stay in component state, and clearing
+  the search restores the stored open state. Lists with `groupBy` keep collapsed groups during a search.
 - **Selection** (only with `bulkActions`): keys of loaded rows. Both surfaces have a select-all: the
   table's header checkbox (`TriStateCheckbox hideLabel`, named `labels.selectAll`) and, only while the
   list is narrow (`useContainerWide` false, the card surface), a visible "Select all" in the note row. They and the group checkboxes cover the loaded rows they contain, collapsed groups included, and the
@@ -2174,17 +2183,11 @@ their own grammar.
     Invoices' page so Tasks reuses them; labels come from props; Invoices' DOM and test ids are
     unchanged. Helper files in the counted `ObjectList/` folder, so the pattern baseline does not rise.
 - **Template extensions (#2246, additive; hosts that omit them are unchanged):**
-  - `chips.overflow` (`{ label, options }`): chip values that are valid but not shown as chips, offered
-    as a "More ‹…›" `OverflowMenu` `choice` group right after the chip group (inside `.chipRow`), the
-    current value checked. Picking an entry writes the same chip param. `normaliseListParams` accepts a
-    value from `options` **or** `overflow.options`, so a deep link to an overflow value survives; any
-    other value is removed as unknown. With no overflow options the menu is not rendered. Companies
-    uses it for the trades outside its top four;
   - `menuTriggerRef`: the host's ref for the page ⋯ trigger (default: the template's own), so a host
     sheet opened from ⋯ (Companies' Trades sheet) returns focus to it;
   - **`ObjectListSelectFilter`**: a native-select filter field with an "any" option that clears the
-    param and the options' load failure under it (`FormError`). Used by Tasks (Member, Milestone) and
-    Purchases (Category); no page builds its own select filter;
+    param and the options' load failure under it (`FormError`). Used by Tasks (Member, Milestone),
+    Purchases (Category) and Documents (Type, Linked); no page builds its own select filter;
   - **shared row and footer classes** (`styles/shared.module.css`): `.rowLink` (a link above the title's
     stretched link, `--z-raised`, 44 px target below 1024 px; the former Invoices `.companyLink` and Tasks
     `.relationLink` copies are deleted) and `.listFooter` / `.listFooterLabel` / `.listFooterFigure`
@@ -2196,6 +2199,10 @@ their own grammar.
     its blocked state (optional `blockedMessage`), errors are translated before they are exposed;
     `returnFocusRef` is the h1 on confirm and cancel; the host's `onDeleted` calls `list.refresh()` so
     counts and footers update. The row ⋯ is Open, Delete (no Edit entry).
+- **Template extensions (#2393):** `fixedGroup` (above); `retiredParams` (former URL params of a page,
+  ignored and removed); `ObjectListFilterDef.values` (allowed values; any other value is never read, so it
+  reaches neither the request nor the active count, and is removed); `ObjectListFacts` (two or three).
+  `chips.overflow` (#2246) and `ObjectListCheckboxFilter` (#2252) lost their last users and are deleted.
 - **`StatusMenu` `nameSuffix` (#2238):** for the `action` and `button` appearances, screen-reader-only
   context after the visible label (", ‹title›, ‹company›"), so a row's "Mark paid" has a unique
   accessible name that still starts with the visible text (WCAG 2.5.3); `chip` ignores it. Tests match
@@ -2271,20 +2278,21 @@ their own grammar.
     set), named "Totals" or "Totals (filtered)"; rendered only with `totalItems > 0`; no `data-figure`
     (partial sums over purchases);
   - zero Invoiced shows `formatCurrency(0)` muted; no cost lines shows Not set.
-- **Companies (#2246, fourth adopter).** `pages/VendorsPage/` (`VendorsPage`, `useCompaniesList`,
+- **Companies (#2246, fourth adopter; always grouped since #2393).** `pages/VendorsPage/` (`VendorsPage`, `useCompaniesList`,
   `useCompanyRows`, `companiesListUrl.ts`) over `GET /api/vendors`:
-  - trade chips (param `tradeId`): All plus the four trades with the most companies (ties A–Z by display
-    name), displayed A–Z; a selected trade outside them is a fifth, pressed chip; every other trade with
-    at least one company is in `chips.overflow` "More trades" (A–Z). A `tradeId` naming no trade with
-    companies is removed by `normaliseListParams` (no page effect). The page mounts the list only after
-    the trades' first response (`PageLayout` with the h1 and a `Skeleton` meanwhile), so a deep link is
-    not normalised against empty options; if trades fail, the list mounts without chips;
-  - no Filters panel; Group by None (default, flat A–Z) / Trade (client-side; the Trade column is hidden
-    through `hiddenColumnKeys` while grouped); Sort Name, Trade, Still to pay, Last on site, Date added,
-    Last updated;
-  - columns per capmap MNY-134: Trade, Phone (with Call), Contact persons, Last on site, Still to pay
+  - always grouped by trade (`fixedGroup`): trades A–Z by display name, "No trade" last, each heading with
+    its count after the search; every company is loaded first (Fixed grouping, above);
+  - no chips, no Filters panel and no Group by; Sort Name (default), Still to pay, Last on site, Date
+    added, Last updated, inside each group. `tradeId` is in `retiredParams`; `group` and an old
+    `sortBy=trade` are dropped as unknown; `trades=1` and `create` stay;
+  - the page mounts the list only after the trades' first response (`PageLayout` with the h1 and a
+    `Skeleton` meanwhile): the first fetch of a `?q=` link needs the trade names to match translated
+    trades. If trades fail, the list mounts with the error above it;
+  - columns per capmap MNY-134: Phone (with Call), Contact persons, Last on site, Still to pay
     (`data-figure="still-to-pay"`, `useCompanyRows.tsx`), Offers; hidden E-mail, Address, Notes, Date
-    added, Last updated. Card facts: Trade, Still to pay, Call;
+    added, Last updated. No Trade column: the group heading names the trade (`legacyColumnKeys` drops a
+    stored `trade`). Card facts: Still to pay, Call;
+  - the company page's Trade fact links to `/companies?q=<displayed trade name>` with origin state;
   - ⋯ › Trades opens the Trades sheet (`?trades=1`, 2 clicks; `menuTriggerRef` returns focus to ⋯).
 - **Milestones (#2246, fifth adopter).** `pages/MilestonesPage/` (`MilestonesPage`, `useMilestonesList`,
   `useMilestoneRows`, `milestonesListUrl.ts`) over `GET /api/milestones`, which returns every milestone
@@ -2315,7 +2323,7 @@ their own grammar.
   | Purchases (built, #2246) | Status; `server: true`, never disabled | None, Area, Company (client) | Delivered (only while another group has rows) | Planned · Ordered · Delivery scheduled · Delivered | none |
   | Invoices (built, #2238) | None | Status, Company | — | To pay · Offers · Paid · Submitted, plus All; URL values are the stored statuses `pending` · `quotation` · `paid` · `claimed` (`all`) | To pay (earliest open due first, overdue first, as MNY-055); Sort: Due date, Date, Amount, Company, Invoice number (no status sort: Group by Status) |
   | Milestones (built, #2246) | None — no Group by at all (AC6) | none | — | Upcoming · Reached | none |
-  | Companies (built, #2246) | None (flat A–Z) | Trade | — | trade chips (no status): the top 4 trades by company count (shown A–Z) plus All, the rest in a "More trades" menu (`chips.overflow`) | none |
+  | Companies (built, #2246; #2393) | Trade, always (`fixedGroup`: A–Z, No trade last) | none — no Group by control | — | none | none |
 
   "Starts collapsed" is the group option's `done` flag: such a group starts open when it is the only
   non-empty group (e.g. the Done chip pressed). Only Invoices has a starting chip, so "Searching all"
@@ -2829,27 +2837,24 @@ EPIC-08 `GET /api/paperless/documents` `excludeLinked`, `GET /api/paperless/docu
 Source of truth: `client/src/pages/DocumentsPage/`.
 
 - **Route and gate.** Route `documents` (`/documents`, section Documents, `guard: member`,
-  `gate: paperless`) is `done`; `carries` `q`, `type`, `tags`, `unlinked`, `sortBy`, `sortOrder`, `doc`.
+  `gate: paperless`) is `done`; `carries` `q`, `type`, `linked`, `sortBy`, `sortOrder`, `doc`.
   `App.tsx` wraps it in `<RouteGate rules={liveConditionalRules('documents')}>`: with Paperless off the
   conditional redirect `/documents (Paperless off)` → `/` applies (now `done`). The page still handles the
   status itself (`GET /api/paperless/status`): a skeleton while checking, "not configured" with the
   Integrations link, and an unreachable `role="alert"` state with Try again.
 - **List** (`useDocumentsList.tsx`, `documentRows.tsx`): `ObjectList` with **no `primary`** (documents are
   created in Paperless-ngx), `listKey: 'documents'`, search `q`, Filters Type (`ObjectListSelectFilter`,
-  options from `GET /api/paperless/document-types`), Tags and **Hide already linked** (`unlinked=1` →
-  `excludeLinked=true`; both through `ObjectListCheckboxFilter`; #2393 replaces Tags and this box with one
-  Linked filter: All, Already linked → `onlyLinked=true`, Not yet linked → `excludeLinked=true`), sort Added (default) · Created ·
+  options from `GET /api/paperless/document-types`) and **Linked** (#2393, `ObjectListSelectFilter`, param
+  `linked`: absent = All, `yes` = Already linked → `onlyLinked=true`, `no` = Not yet linked →
+  `excludeLinked=true`, any other value dropped). There is no tag filter; the former `tags` and `unlinked`
+  params are `retiredParams`, with no alias. The Link document picker keeps its tag chips and
+  "Hide already-linked documents". Sort Added (default) · Created ·
   Modified · Title · Archive no. Rows: the title link (to `?doc=<id>`, opening the details panel), the
   **Linked** badge from `GET /api/document-links/linked-ids` (reloaded after every link change; the list
   itself is not refetched, so rows and focus stay), Type, Tags, Created, Added, Modified and Archive no.
   columns, three card facts (Type, Created, Tags); no row ⋯ and no selection (a document is created,
   edited and deleted in Paperless-ngx). With `PAPERLESS_FILTER_TAG` set the note row names the tag the
   list is limited to.
-- **`ObjectListCheckboxFilter`** (`components/ObjectList/ObjectListCheckboxFilter.tsx`, a helper file in
-  the counted folder, so no new shared component): a Filters-panel field bound to one URL param, `mode`
-  `single` (one box writing `options[0].value` or null) or `multi` (checked values comma-joined in option
-  order, null when none); URL values that are not options are ignored for rendering; a local draft keeps a
-  router transition from reverting a box mid-click. Each box's testid is `${testIdPrefix}-${value}`.
 - **Details panel** (`?doc=<id>`). Opening a row pushes `doc`, so Back closes the panel and a shared URL
   reopens it; closing removes it with `replace` and returns focus to the row's title on the visible
   surface. A value that is not a positive integer, or a document that answers 404, is removed and
@@ -3811,3 +3816,4 @@ in place.
 | 2026-11-27 | Frontend Conventions › One schema per object (cost category hook), Figure consistency › Schedule surfaces (#2247); re-audit of Accessibility (#2261) | #2262 (P6.3). The Schedule surfaces bullet said the `PENDING_SURFACES` "Reschedule preview" entry "moves into the registry", as future work. The owner decision on inline category create (PLT-105) was not recorded. | The bullet states that the Reschedule preview is registered (`SCHEDULE_RESCHEDULE_PREVIEW_SURFACE`) and `PENDING_SURFACES` is empty (`e2e/fixtures/figureSurfaces.ts` line 533). Owner decision (#2262, 2026-11-27, PLT-105) added next to the cost category hook: cost categories are created only in Project setup; the cost line form keeps a category select without inline create. Accessibility (#2261) re-checked against `e2e/fixtures/a11y.ts` and `client/src/components/BudgetBar/BudgetBar.tsx` on `beta` (44 px rule, overlay rule, exemption (d) `data-chart="budget-bar"`): no drift. |
 | 2026-12-06 | Authentication (cookie flags, authentication hook, new Personal API tokens), Documents page (Linked filter) | #2394 and #2393 design. The page said `SameSite=Strict` and a `preHandler` hook; the code sets `Lax` and uses `preValidation`. | Wiki was outdated: both corrected. Token conventions and the Linked filter mapping added ahead of the implementation. |
 | 2026-12-06 | App shell and top bar (why the top bar sits outside `.mainContent`), Home (page frame, extended shared components) | #2391. The page named `PageLayout maxWidth="column"` (an 880 px column) and had no way to make a column sticky inside `.mainContent`. | Design change: `PageLayout` has one width and no `maxWidth` prop, Home splits into two stacks from a 64rem page, and `data-sticky-column` opts a page out of the `.mainContent` overflow from 1024 px. Source of truth: `PageLayout.tsx`, `HomePage.module.css`, `AppShell.module.css`. Layout rules: Style Guide › Page widths. |
+| 2026-12-06 | Frontend Conventions › Object list (Parts, URL state, new Fixed grouping, Template extensions, Companies, Per-list defaults), Documents page (route, List, `ObjectListCheckboxFilter`) | #2393, owner decision. The page described the Companies trade chips, More trades menu, optional Group by, Trade column and Sort by trade, and the Documents Tags and Hide already linked filters. It said a card row has exactly three facts. | Companies is always grouped by trade through `fixedGroup`, which loads every row and opens all groups during a search; Documents has Type and Linked. `retiredParams` and filter `values` clean old URLs; `chips.overflow` and `ObjectListCheckboxFilter` are deleted; a card row has two or three facts. |
