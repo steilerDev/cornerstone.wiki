@@ -7772,7 +7772,7 @@ filter tag; `offset = (page − 1) × pageSize`):
    length equals `count`.
 2. **`totalItems`**: with a usable `all`, the number of its ids that are not linked. Otherwise
    `count − Σ count(GET /api/documents/?<params>&id__in=<chunk>&page_size=1)` over the linked ids in
-   chunks of 100 (parallel). `linkedInResult = count − totalItems`.
+   chunks of 100 (at most 4 in parallel). `linkedInResult = count − totalItems`.
 3. `offset ≥ totalItems` → empty `documents`, no further call.
 4. **Page, no `query` and a usable `all`**: `all` is in list order, so the page's ids are the unlinked
    ids of `all` sliced at `[offset, offset + pageSize)`. One `GET /api/documents/?<params>&id__in=<ids>&page_size=<n>`
@@ -7801,7 +7801,7 @@ filter tag, are not counted.
 1. Build `params` as for the plain listing (this resolves the filter tag, so an unresolvable tag is `502`).
 2. No linked ids → empty `documents`, `totalItems: 0`, `totalPages: 0`, no document request.
 3. One `GET /api/documents/?<params>&id__in=<chunk>&page=1&page_size=100&truncate_content=true` per 100 linked
-   ids, in parallel. `params` carries `query`, `documentType`, `correspondent`, `tags` and the filter tag.
+   ids, at most 4 in parallel. `params` carries `query`, `documentType`, `correspondent`, `tags` and the filter tag.
    Any failed chunk fails the request.
 4. Merge the rows, sort them in Cornerstone (below), `totalItems` = number of rows, slice the page, and
    resolve tag, correspondent and type names for that page only.

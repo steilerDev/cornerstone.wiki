@@ -2036,8 +2036,8 @@ their own grammar.
 - **Title link.** The row title is a `NavAnchor` (real `href`, origin state for "Back to ‹list›", **no
   `target` attribute**) stretched over the row with `::after`; checkbox, chips, status, command, ⋯ and the
   expand toggle sit above it (`--z-raised`). Middle-click, Ctrl/⌘-click and "Open in new tab" work.
-- **URL state** (`objectListUrl.ts`, `useObjectList`). Params: `q`, the chip param (`status` unless
-  configured otherwise), `group`, `sortBy` + `sortOrder`, and the configured filter
+- **URL state** (`objectListUrl.ts`, `useObjectList`). Params: `q`, the chip param (`status`),
+  `group`, `sortBy` + `sortOrder`, and the configured filter
   params, written verbatim (existing serialisations keep working). Rules:
   - every write is `setSearchParams(…, { replace: true })` and keeps the params it does not own
     (`create`, `trades`, `payment`, …);
@@ -2209,7 +2209,8 @@ their own grammar.
 - **Template extensions (#2393):** `fixedGroup` (above); `retiredParams` (former URL params of a page,
   ignored and removed); `ObjectListFilterDef.values` (allowed values; any other value is never read, so it
   reaches neither the request nor the active count, and is removed); `ObjectListFacts` (two or three).
-  `chips.overflow` (#2246) and `ObjectListCheckboxFilter` (#2252) lost their last users and are deleted.
+  `chips.overflow` (#2246) and `ObjectListCheckboxFilter` (#2252) lost their last users and are deleted,
+  and so are `chips.param` and `chips.ariaLabel`.
 - **`StatusMenu` `nameSuffix` (#2238):** for the `action` and `button` appearances, screen-reader-only
   context after the visible label (", ‹title›, ‹company›"), so a row's "Mark paid" has a unique
   accessible name that still starts with the visible text (WCAG 2.5.3); `chip` ignores it. Tests match
