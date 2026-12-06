@@ -121,7 +121,7 @@ Cornerstone supports two authentication methods:
 1. **Local authentication** -- Email/password login for the initial admin account (setup flow) and as a fallback
 2. **OIDC authentication** -- OpenID Connect sign-in for **existing** accounts. By default OIDC never creates accounts (opt-in just-in-time provisioning of `member` accounts via `OIDC_JIT_PROVISIONING`, default `false`; see ADR-035's #2142 amendment): a first OIDC login links the provider identity to the existing account whose email matches the provider's verified email claim (see `GET /api/auth/oidc/callback` and [ADR-035](ADR-035-OIDC-Account-Linking))
 
-All authenticated API requests use a server-side session. The session token is delivered as an HttpOnly cookie (`cornerstone_session`). There are no bearer tokens or API keys.
+All authenticated API requests use a server-side session. The session token is delivered as an HttpOnly cookie (`cornerstone_session`). Agents and scripts can use a personal API token instead (see [API Token (Bearer)](#api-token-bearer)).
 
 ### Session Cookie
 
@@ -129,12 +129,32 @@ All authenticated API requests use a server-side session. The session token is d
 | -------- | -------------------------------------------------------------------------------- |
 | Name     | `cornerstone_session`                                                            |
 | HttpOnly | `true`                                                                           |
-| SameSite | `Strict`                                                                         |
+| SameSite | `Lax`                                                                            |
 | Secure   | Configurable via `SECURE_COOKIES` env var (default: `true`)                      |
 | Path     | `/`                                                                              |
 | Max-Age  | Configurable via `SESSION_DURATION` env var (default: `604800` seconds = 7 days) |
 
 The cookie is set on successful login (local or OIDC) and cleared on logout.
+
+### API Token (Bearer)
+
+`Authorization: Bearer cst_<64 hex>` authenticates an `/api/*` request as the token's user, with that
+user's current role and no session ([ADR-041](ADR-041-Personal-API-Tokens); implementation: #2394). Where an
+endpoint below says "No valid session", a valid token counts as well unless the route is session-only.
+
+| Request | Result |
+| --- | --- |
+| Public route (health, config, `/api/auth/*`) | The header is ignored |
+| Bearer value starting with `cst_` | The token alone decides; the session cookie is not read, also when the token is invalid |
+| Any other `Authorization` value | Ignored; the session cookie decides |
+| Invalid, revoked or expired token, or deactivated user | `401 UNAUTHORIZED`, the same body as with no credential |
+| More than `AUTH_RATE_LIMIT_MAX` failed token attempts per client in `AUTH_RATE_LIMIT_WINDOW` | Further failed attempts get `429 RATE_LIMIT_EXCEEDED` with `Retry-After`; valid tokens keep working |
+| Valid token on a session-only route | `403 SESSION_REQUIRED`, before body validation and role checks |
+
+Session-only (everything the token policy does not list, ADR-041 §3): API token, password and DAV token
+management, `PATCH /api/users/me`, creating, changing, deactivating and unlocking users, and creating,
+deleting and restoring backups. `GET /api/users`, `GET /api/users/me`, preferences, `GET /api/backups` and
+`GET /api/backups/scheduler-status` accept tokens.
 
 ### Environment Variables (Auth)
 
@@ -143,7 +163,7 @@ The cookie is set on successful login (local or OIDC) and cleared on logout.
 | `SESSION_DURATION`       | `604800`     | Session lifetime in seconds (default: 7 days)                                         |
 | `SECURE_COOKIES`         | `true`       | Set `Secure` flag on cookies; set to `false` for local dev without TLS                |
 | `TRUST_PROXY`            | `false`      | Trust `X-Forwarded-*` headers from a reverse proxy                                    |
-| `AUTH_RATE_LIMIT_MAX`    | `20`         | Login endpoint rate limit: max requests per IP per window (positive integer)          |
+| `AUTH_RATE_LIMIT_MAX`    | `20`         | Login endpoint: max requests per IP per window; also the max failed API token attempts (#2394) |
 | `AUTH_RATE_LIMIT_WINDOW` | `15 minutes` | Login endpoint rate limit: time window (`ms`-library format, e.g. `15 minutes`, `1h`) |
 | `OIDC_ISSUER`            | (none)       | OIDC provider issuer URL (e.g., `https://auth.example.com/realms/main`)               |
 | `OIDC_CLIENT_ID`         | (none)       | OIDC client ID                                                                        |
@@ -687,6 +707,44 @@ Changes the current user's password. Only available for local auth users.
 
 ---
 
+#### Personal API tokens (`/api/users/me/api-tokens`, session only)
+
+Design: [ADR-041](ADR-041-Personal-API-Tokens). Implementation: #2394. Table: [`api_tokens`](Schema#api_tokens).
+A user manages only their own tokens; admins have no access to other users' tokens.
+
+```ts
+interface ApiToken {
+  id: string;
+  name: string;
+  hint: string; // last 4 characters of the secret
+  createdAt: string;
+  expiresAt: string | null; // null = no expiry
+  lastUsedAt: string | null; // accurate to 5 minutes
+  isExpired: boolean; // server clock
+}
+```
+
+| Method | Path | Request | Response |
+| --- | --- | --- | --- |
+| `GET` | `/api/users/me/api-tokens` | — | `200` `{ "tokens": ApiToken[], "limit": 20 }`, newest first, expired ones included |
+| `POST` | `/api/users/me/api-tokens` | `{ "name": string, "expiresInDays": 30 \| 90 \| 365 \| null }` | `201` `{ "token": ApiToken, "secret": "cst_…" }` with `Cache-Control: no-store`. The only response that ever contains the secret |
+| `DELETE` | `/api/users/me/api-tokens/:id` | — | `204`; revokes at once, no Undo |
+
+- `name`: required, 1 to 100 characters after trimming, need not be unique.
+- `expiresInDays`: **required**; `null` means no expiry. `expiresAt` = now + n × 24 h. The JSON schema is
+  an `enum` **without** `type`: with `type: ["integer", "null"]` AJV coerces `""` to `null`, which would
+  create a token that never expires.
+
+| HTTP Status | Error Code | When |
+| --- | --- | --- |
+| 400 | `VALIDATION_ERROR` | Invalid or missing `name` or `expiresInDays` |
+| 401 | `UNAUTHORIZED` | No valid credential |
+| 403 | `SESSION_REQUIRED` | Called with an API token |
+| 404 | `NOT_FOUND` | `DELETE`: unknown id, or another user's token |
+| 409 | `API_TOKEN_LIMIT_REACHED` | `POST`: the user already has 20 tokens; `details: { "limit": 20 }` |
+
+---
+
 #### `GET /api/users`
 
 Returns a list of all users. Supports search filtering.
@@ -965,6 +1023,7 @@ Deactivates a user account (soft delete). Sets `deactivated_at` and invalidates 
 
 - This is a soft delete: the user record is retained with `deactivated_at` set to the current timestamp
 - All active sessions for the deactivated user are deleted immediately
+- The user's API tokens and DAV token stop working immediately (#2394). They are kept, not deleted
 - Deactivated users cannot log in. Local login returns `ACCOUNT_DEACTIVATED` for an account with a password and `INVALID_CREDENTIALS` for one without (OIDC-provisioned or SSO-only, see `POST /api/auth/login`); the OIDC callback redirects with `account_deactivated`
 - An already-deactivated user can be "re-deleted" without error (idempotent)
 
@@ -7317,6 +7376,8 @@ All error codes are defined as an `ErrorCode` string literal union type in `@cor
 | `INVALID_CREDENTIALS`               | 401         | Authentication failed             | Wrong email/password on login or password change                                                                                                                                                                                                    |
 | `ACCOUNT_DEACTIVATED`               | 401         | Account disabled                  | Deactivated account with a password attempting local login (an account without a password gets `INVALID_CREDENTIALS`)                                                                                                                               |
 | `ACCOUNT_LOCKED`                    | 423         | Account temporarily locked        | Local login after too many failed attempts; `details.lockedUntil` carries the unlock timestamp                                                                                                                                                      |
+| `SESSION_REQUIRED`                  | 403         | Needs a signed-in session         | A session-only route called with an API token (#2394) |
+| `API_TOKEN_LIMIT_REACHED`           | 409         | Too many API tokens               | `POST /api/users/me/api-tokens` with 20 existing tokens (#2394) |
 | `RATE_LIMIT_EXCEEDED`               | 429         | Too many requests                 | Login endpoint rate limit exceeded (`AUTH_RATE_LIMIT_MAX` per `AUTH_RATE_LIMIT_WINDOW`), or the password-hashing queue is full on any scrypt endpoint                                                                                               |
 | `SELF_DEACTIVATION`                 | 409         | Cannot deactivate self            | Admin trying to deactivate their own account                                                                                                                                                                                                        |
 | `LAST_ADMIN`                        | 409         | Cannot remove last admin          | Attempting to demote or deactivate the only remaining admin                                                                                                                                                                                         |
@@ -7549,7 +7610,7 @@ closed**: it never falls back to unfiltered results.
 
 | Read | Tag configured and resolved | Tag configured but unresolvable (not found, lookup error or timeout) | No tag configured |
 | --- | --- | --- | --- |
-| `GET /api/paperless/documents` (list and full-text search, also with `excludeLinked`: every upstream call of that mechanism carries the tag) | restricted to the tag (`tags__id__all`) | `502 PAPERLESS_ERROR` | unfiltered |
+| `GET /api/paperless/documents` (list and full-text search, also with `excludeLinked` or `onlyLinked`: every upstream call of that mechanism carries the tag) | restricted to the tag (`tags__id__all`) | `502 PAPERLESS_ERROR` | unfiltered |
 | By-id reads: `GET /api/paperless/documents/:id`, `…/:id/thumb`, `…/:id/preview`, and every read built on the single-document fetch (`getDocument`: invoice auto-itemize and its preview) | a document without the tag returns `404 NOT_FOUND`, the same shape as a missing document | `502 PAPERLESS_ERROR` | any document |
 | Command search, Paperless group (EPIC-21 contract 6) | restricted to the tag | group `status: "unavailable"` | unfiltered |
 | Linked-document metadata (bulk fetch, `getDocuments`): `GET /api/document-links` (by entity; the by-document form makes no Paperless call and carries no document metadata), `GET /api/source-reports`, `POST /api/source-reports/generate-content` | a linked document without the tag is treated like a missing one: its metadata is `null` (see each endpoint) | every linked document is treated as missing (all metadata `null`); the request still succeeds | any document |
@@ -7640,6 +7701,7 @@ Search and browse documents in Paperless-ngx.
 | `sortBy`        | string | `created` | Sort field: `created`, `added`, `modified`, `title`, `archive_serial_number` |
 | `sortOrder`     | string | `desc`    | Sort direction: `asc` or `desc`                                              |
 | `excludeLinked` | boolean | `false`  | Hide documents linked to any record (#2252, see "Hide already linked" below) |
+| `onlyLinked`    | boolean | `false`  | Return only documents linked to at least one record (#2393, see "Already linked only" below). Not together with `excludeLinked` |
 
 **Response** (200 OK):
 
@@ -7703,8 +7765,9 @@ linked document anywhere, the request is the plain listing (no extra upstream ca
 Mechanism (with `params` = the Paperless-ngx filters and ordering of the plain listing, including the
 filter tag; `offset = (page − 1) × pageSize`):
 
-1. **Probe**: one `GET /api/documents/?<params>&page=1&page_size=1` → `count` and `all` (Paperless-ngx
-   returns the ids of the whole filtered result in `all`). `all` is used only when it is an array whose
+1. **Probe**: one `GET /api/documents/?<params>&page=1&page_size=1` → `count` and, if sent, `all` (the ids
+   of the whole filtered result). Current Paperless-ngx omits `all` for API version 10, so the paths without
+   it (below) are the ones that run. `all` is used only when it is an array whose
    length equals `count`.
 2. **`totalItems`**: with a usable `all`, the number of its ids that are not linked. Otherwise
    `count − Σ count(GET /api/documents/?<params>&id__in=<chunk>&page_size=1)` over the linked ids in
@@ -7726,11 +7789,33 @@ Upstream calls: one probe, 0 or ⌈linked ids / 100⌉ count calls, one page cal
 applies), plus the tag, correspondent and type name lookups of the plain listing. Changes in
 Paperless-ngx between these calls can shift a page like any concurrent change does in the plain listing.
 
+**Already linked only (`onlyLinked=true`, #2393, ADR-015 §8):**
+
+The counterpart of `excludeLinked`, with the same meaning of "linked". Absent or `false` changes nothing.
+`onlyLinked` and `excludeLinked` both `true` is `400 VALIDATION_ERROR`. The result is exact: `documents` holds
+only linked documents and `totalItems` / `totalPages` count those that Paperless-ngx still returns under the
+other parameters and the filter tag. Links to documents that were deleted in Paperless-ngx, or that lack the
+filter tag, are not counted.
+
+1. Build `params` as for the plain listing (this resolves the filter tag, so an unresolvable tag is `502`).
+2. No linked ids → empty `documents`, `totalItems: 0`, `totalPages: 0`, no document request.
+3. One `GET /api/documents/?<params>&id__in=<chunk>&page=1&page_size=100&truncate_content=true` per 100 linked
+   ids, in parallel. `params` carries `query`, `documentType`, `correspondent`, `tags` and the filter tag.
+   Any failed chunk fails the request.
+4. Merge the rows, sort them in Cornerstone (below), `totalItems` = number of rows, slice the page, and
+   resolve tag, correspondent and type names for that page only.
+
+Sort: the `sortBy` key, then `id`, both in the `sortOrder` direction. `created` compares as a date string,
+`added` and `modified` as instants, `archive_serial_number` as a number, `title` with one fixed
+`Intl.Collator`. Missing values come last in both directions. The order is total, so pages are stable, also
+with `query`. Title order can differ slightly from the plain listing, which uses the Paperless-ngx database
+collation. `searchHit.rank` is relative to its chunk.
+
 **Error responses:**
 
 | HTTP Status | Error Code                 | When                                 |
 | ----------- | -------------------------- | ------------------------------------ |
-| 400         | `VALIDATION_ERROR`         | A parameter has an invalid value (e.g. `pageSize` above 100, `excludeLinked` not a boolean, `tags` not a comma-separated id list). Validated before the Paperless-ngx check, so it also answers when Paperless-ngx is not configured |
+| 400         | `VALIDATION_ERROR`         | A parameter has an invalid value (e.g. `pageSize` above 100, `excludeLinked` or `onlyLinked` not a boolean, both `true`, `tags` not a comma-separated id list). Validated before the Paperless-ngx check, so it also answers when Paperless-ngx is not configured |
 | 503         | `PAPERLESS_NOT_CONFIGURED` | Paperless-ngx integration not set up |
 | 502         | `PAPERLESS_UNREACHABLE`    | Cannot connect to Paperless-ngx      |
 | 502         | `PAPERLESS_ERROR`          | Paperless-ngx returned an error, or the configured filter tag cannot be resolved |
@@ -12325,7 +12410,7 @@ subscribe to the project schedule and the company contacts. It is registered und
   The username is ignored (clients send the user's e-mail); the password is the user's **DAV token**, looked
   up in `users.dav_token`. The session cookie is not used (`/dav/*` is outside the session-auth hook, which
   guards `/api/*` only).
-- Any failure (no header, not `Basic`, no `:token` part, unknown token) is `401` with the standard error
+- Any failure (no header, not `Basic`, no `:token` part, unknown token, deactivated user (#2394)) is `401` with the standard error
   shape (`UNAUTHORIZED`) and the header `WWW-Authenticate: Basic realm="Cornerstone DAV"` (required by iOS).
 - Every signed-in user can create their own token; DAV access is not role-restricted (members and admins
   see the same read-only data).
@@ -12426,7 +12511,7 @@ opts in. Token creation is limited (below).
 | `DELETE` | `/api/users/me/dav/token`   | `204`; revokes the token |
 | `GET`    | `/api/users/me/dav/profile` | `200` `application/x-apple-aspen-config` with `Content-Disposition: attachment; filename="Cornerstone.mobileconfig"`: an Apple configuration profile with CalDAV and CardDAV accounts (host, port and TLS from `EXTERNAL_URL`, else from the request; principal `/dav/principals/default/`; the token as password). `404` (`NOT_FOUND`) when the user has no token |
 
-All four return `401` without a session.
+All four return `401` without a session and `403 SESSION_REQUIRED` for an API token (#2394).
 
 ---
 
@@ -15327,3 +15412,4 @@ in place.
 | 2026-11-25 | `POST /api/budget-sources`, `PATCH /api/budget-sources/:id` (`totalAmount` rows) | #2367/#2368. Both rows said "Must be > 0". POST accepted any positive amount (`exclusiveMinimum: 0`, service `<= 0`), and PATCH required 0.01 (`minValue = isDiscretionary ? 0 : 0.01`), so a sub-cent amount could be created but not saved again. | Code fixed in #2367/#2368 (PR #2369). Both endpoints now require at least 0.01, which matches the client dialog and card rule `financing.errors.amountMinimum`. Own funds keeps `>= 0` on PATCH. No new error code and no shape change. |
 | 2026-11-25 | EPIC-21 section (heading, status banner, contract table), contracts 12, 13, 15, contract 6 (client-side targets) | #2262 (P6.3). The section was titled "Planned contracts" with a banner listing only some entries as implemented; table rows 4, 8 and 13 had no implemented mark; contracts 12 and 15 were still "Planned" although their stories (4.12, 5.4, 5.5; 4.9) had merged; contract 13 pointed to "contract 12's query"; contract 6 said a `paperless_document` search result opens Paperless until route `documents` is built (#2252 built it). | Heading renamed to "EPIC-21 (UX restructure) contracts" (anchor `#epic-21-ux-restructure-contracts`; every link in the wiki updated); banner states the final status of every contract; every row marked. Contract 12: not built; the Site diary tabs use `GET /api/diary-entries` with `vendorId` / `areaId` / `dateFrom` / `dateTo` (contract 23) through `useCompanyDiary` and `useObjectDiary`. Contract 15: not built; #2241 pre-fills empty fields in the client from the picked document (or `GET /api/paperless/documents/:id` for a carried `documentId`) with a single exact folded company match (`findCompanyByName`), no candidates list. Contract 6: the result opens `routeUrl('documents', undefined, { doc })` (`searchResultTarget.ts`). Source of truth: the code. |
 | 2026-11-25 | Vendor examples (`GET` / `POST` / `PATCH /api/vendors`, contacts) | #2262 (P6.3, privacy scan). Synthetic example phone numbers and e-mail addresses matched the privacy scanner's patterns. | Synthetic example values rewritten to pass the privacy scanner (`555-01xx`, `plumbing.example.com`); each vendor keeps the same values across its examples. |
+| 2026-12-06 | Authentication (overview, Session Cookie, new API Token (Bearer)), Personal API tokens (new), `DELETE /api/users/:id`, CalDAV/CardDAV authentication, Error Codes; `GET /api/paperless/documents` (`onlyLinked`, probe note) | #2394 and #2393 design. Two entries disagreed with reality: the session cookie was documented as `SameSite=Strict` while the code sets `Lax`, and Paperless-ngx was said to always send `all`, which it omits for API version 10. | Wiki was outdated: corrected to `Lax` and to the paths without `all` (the code already handles both). New contracts added ahead of the implementation; the DAV lookup starts refusing deactivated users in #2394. |

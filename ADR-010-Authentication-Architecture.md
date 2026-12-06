@@ -255,9 +255,18 @@ container) can afford about 128 MiB per login, and the login rate limit bounds h
   legacy, and let rehash-on-login migrate rows. Dropping a set from the accepted list locks out every
   account still on it.
 
+### 2026-12-06 (#2394): API tokens, cookie flag and hook stage
+
+- [ADR-041](ADR-041-Personal-API-Tokens) adds personal API tokens as a second credential for `/api/*`.
+- §8 chose `SameSite=Strict`; the code sets `Lax`. `Lax` still withholds the cookie from cross-site `POST`,
+  `PATCH`, `PUT` and `DELETE` requests.
+- §5 chose a `preHandler` hook; the code uses `preValidation`, so a request without a credential gets `401`
+  before its body is validated.
+
 ## Deviation Log
 
 | Date       | Section                      | Deviation                                                                                                                                                                                                                                                                                            | Resolution                                                                                                                                                   |
 | ---------- | ---------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | 2026-10-02 | Amendment 2026-10-02 (#2122) | PR #2170 review. The amendment said concurrent logins add up and the container needs that headroom. The code caps scrypt derivations at two with a FIFO semaphore. The amendment also did not mention the extra dummy verification on a failed legacy-hash login, or the compare-and-swap on rehash. | Added the "Concurrency cap" bullet, the legacy-failure dummy verification, and the compare-and-swap. The memory consequence is corrected to the capped peak. |
 | 2026-10-02 | Amendment 2026-10-02 (#2122) | PR #2170 round 2 added a bound of 50 on the scrypt wait queue, with fail-fast `PasswordHashingBusyError` (429 `RATE_LIMIT_EXCEEDED`), and moved `recordFailedLogin` ahead of the legacy dummy verification. The amendment described the queue as unbounded.                                          | Added the queue bound, the 429, the reasoning and the lockout ordering to the Concurrency cap bullet and to Consequences.                                    |
+| 2026-12-06 | 5. Route Protection, 8. Cookie Flags | #2394 design. The ADR said `preHandler` and `SameSite=Strict`; the code uses `preValidation` and `Lax`. | The ADR was outdated; recorded in the 2026-12-06 amendment. |

@@ -94,7 +94,7 @@ See [ADR-007: Project Structure](ADR-007-Project-Structure) for the full directo
 
 See [ADR-010: Authentication Architecture](ADR-010-Authentication-Architecture) for detailed rationale.
 
-**Two authentication flows:**
+**Two sign-in flows** (agents use a personal API token instead, see below):
 
 1. **Local authentication**: Email/password login for the initial admin account (setup flow) and as a fallback. Passwords hashed with Node's built-in `crypto.scrypt` at N = 2^17, r = 8, p = 1 (OWASP minimum); legacy N = 2^14 hashes still verify and are rehashed on the next successful login (ADR-010, Amendments).
 2. **OIDC authentication**: OpenID Connect via `openid-client` v6 as the primary mechanism. Supports any standard provider (Keycloak, Auth0, Okta, Google, Azure AD, Authentik). By default OIDC signs in **existing** accounts only and never self-registers: the callback resolves by `oidc_subject`, else links the account whose email matches the provider's **verified** email claim (case-insensitive, ambiguous = no match), else rejects. The operator can opt in to just-in-time provisioning with `OIDC_JIT_PROVISIONING=true` (default `false`, #2142): a verified email that matches no account then creates a `member` account (`auth_provider = 'oidc'`, no password), except when the email is ambiguous or initial setup has not run. There is no domain/email allow-list, so the flag is only safe with a provider that restricts sign-in. A linked local account keeps its password and `auth_provider`; the API exposes `oidcLinked`. See [ADR-035](ADR-035-OIDC-Account-Linking).
@@ -103,15 +103,25 @@ See [ADR-010: Authentication Architecture](ADR-010-Authentication-Architecture) 
 
 - Server-side sessions stored in the `sessions` SQLite table
 - Session token: 256-bit `crypto.randomBytes` hex string, delivered as an HttpOnly cookie (`cornerstone_session`)
-- Cookie flags: `HttpOnly=true`, `SameSite=Strict`, `Secure=true` (configurable for dev)
+- Cookie flags: `HttpOnly=true`, `SameSite=Lax`, `Secure=true` (configurable for dev)
 - 7-day lifetime (configurable via `SESSION_DURATION` env var)
 - Lazy cleanup of expired sessions (hourly interval)
 - Instant invalidation on user deactivation (all sessions deleted)
 
 **Route protection (Fastify hooks):**
 
-- **Authentication hook** (`authenticate`): Global `preHandler` on all `/api/*` routes. Reads session cookie, validates session, loads user. Exempts public routes (health, auth/me, setup, login, OIDC endpoints).
+- **Authentication hook** (`server/src/plugins/auth.ts`): Global `preValidation` hook on all `/api/*` routes. Reads an API token (`Authorization: Bearer cst_…`, #2394) or else the session cookie, validates session, loads user. Exempts public routes (health, auth/me, setup, login, OIDC endpoints).
 - **Authorization decorator** (`requireRole('admin')`): Route-level `preHandler` that checks `user.role`. Returns 403 for insufficient permissions.
+
+**Personal API tokens** ([ADR-041](ADR-041-Personal-API-Tokens), implementation: #2394):
+
+- A token acts as its user with the current role, on `/api/*` only. `apiTokenService` creates, lists, revokes
+  and validates tokens; only the SHA-256 hash is stored (`api_tokens`).
+- **Deny by default.** `server/src/plugins/apiTokenPolicy.ts` lists the route families and single routes a
+  token may call; every other protected route answers `403 SESSION_REQUIRED`. **A new route family must be
+  added there or kept session-only on purpose**; a test over all registered routes fails until that is
+  decided. Never add a token check in a route handler.
+- Never log `request.headers`, a secret or its hash.
 
 **Roles:**
 
@@ -2825,7 +2835,8 @@ Source of truth: `client/src/pages/DocumentsPage/`.
 - **List** (`useDocumentsList.tsx`, `documentRows.tsx`): `ObjectList` with **no `primary`** (documents are
   created in Paperless-ngx), `listKey: 'documents'`, search `q`, Filters Type (`ObjectListSelectFilter`,
   options from `GET /api/paperless/document-types`), Tags and **Hide already linked** (`unlinked=1` →
-  `excludeLinked=true`; both through `ObjectListCheckboxFilter`), sort Added (default) · Created ·
+  `excludeLinked=true`; both through `ObjectListCheckboxFilter`; #2393 replaces Tags and this box with one
+  Linked filter: All, Already linked → `onlyLinked=true`, Not yet linked → `excludeLinked=true`), sort Added (default) · Created ·
   Modified · Title · Archive no. Rows: the title link (to `?doc=<id>`, opening the details panel), the
   **Linked** badge from `GET /api/document-links/linked-ids` (reloaded after every link change; the list
   itself is not refetched, so rows and focus stay), Type, Tags, Created, Added, Modified and Archive no.
@@ -3479,7 +3490,7 @@ All configuration is via environment variables:
 | `SESSION_DURATION`       | `604800`     | Session lifetime in seconds (default: 7 days)                                         |
 | `SECURE_COOKIES`         | `true`       | Set `Secure` flag on cookies; set to `false` for local dev without TLS                |
 | `TRUST_PROXY`            | `false`      | Trust `X-Forwarded-*` headers from a reverse proxy                                    |
-| `AUTH_RATE_LIMIT_MAX`    | `20`         | Login endpoint rate limit: max requests per IP per window (positive integer)          |
+| `AUTH_RATE_LIMIT_MAX`    | `20`         | Login endpoint: max requests per IP per window; also the max failed API token attempts (#2394) |
 | `AUTH_RATE_LIMIT_WINDOW` | `15 minutes` | Login endpoint rate limit: time window (`ms`-library format, e.g. `15 minutes`, `1h`) |
 | `OIDC_ISSUER`            | (none)       | OIDC provider issuer URL                                                              |
 | `OIDC_CLIENT_ID`         | (none)       | OIDC client ID                                                                        |
@@ -3795,3 +3806,4 @@ in place.
 | 2026-11-25 | Frontend Conventions › Accessibility (44 px hit areas: overlay rule, exemption (d) marker) | #2261 (P6.2) review: exemption (d) named the BudgetBar by `data-testid="budget-bar"`, a constant test id that is duplicated on pages that render several BudgetBars. The overlay rule said an overlay counts only when its host has `overflow: visible`, which skipped overlays whose overflow-clipped host is not their containing block and so does not clip them. | Marker is now `data-chart="budget-bar"`, with the rule that exemption markers on shared components that render more than once per page use a `data-*` attribute other than `data-testid`. Overlay rule corrected: an overlay counts unless it has `pointer-events: none`, or its host is both its containing block (positioned, transformed, filtered or contained) and overflow-clipped. Source of truth: `client/src/components/BudgetBar/BudgetBar.tsx`, `e2e/fixtures/a11y.ts`. |
 | 2026-11-25 | UX Restructure (heading, status, records table), Frontend Conventions › Phone bar (New sheet), Openers, Context pre-fill, Detail template (`DocumentsPanelButton`), Money service (legacy fields), Home (interim targets), Figure consistency (rendered level, standing rule) | #2262 (P6.3) final pass. The section was titled "in progress" and called most of the epic planned; the phone bar said Diary entry is the New sheet's first row "until P2.3"; the openers list named Home and Schedule menus "until 3.3" / "until its story" that no longer exist; context pre-fill said "area pages arrive with story 1.11" and omitted the purchase page and the Schedule chart; `DocumentsPanelButton` was described as the trigger of the task, purchase and invoice pages; `subsidySummary` was kept "for `SubsidyProgramsPage` (until story 4.10)"; the Home interim-targets table still had an "Until" column; the figure consistency rule listed per-story progress and "moves its `PENDING_SURFACES` entry"; the records table counted contracts 19–24. | Every statement checked against the code and made final: Log now tiles (#2222); openers list as shipped; pre-fill providers `useCreateContext` on the company, task, purchase, area pages, Calendar and Schedule; `DocumentsPanelButton` hosts are only `FinancingSourceCard` / `FinancingGrantCard`; no client reads `subsidySummary` since #2242; former interim targets kept as a record; `PENDING_SURFACES` empty, standing rule names `PROJECT_SURFACES` / `SUBJECT_SURFACES` and the guard list; contracts 19–26 with 12 and 15 not implemented. |
 | 2026-11-27 | Frontend Conventions › One schema per object (cost category hook), Figure consistency › Schedule surfaces (#2247); re-audit of Accessibility (#2261) | #2262 (P6.3). The Schedule surfaces bullet said the `PENDING_SURFACES` "Reschedule preview" entry "moves into the registry", as future work. The owner decision on inline category create (PLT-105) was not recorded. | The bullet states that the Reschedule preview is registered (`SCHEDULE_RESCHEDULE_PREVIEW_SURFACE`) and `PENDING_SURFACES` is empty (`e2e/fixtures/figureSurfaces.ts` line 533). Owner decision (#2262, 2026-11-27, PLT-105) added next to the cost category hook: cost categories are created only in Project setup; the cost line form keeps a category select without inline create. Accessibility (#2261) re-checked against `e2e/fixtures/a11y.ts` and `client/src/components/BudgetBar/BudgetBar.tsx` on `beta` (44 px rule, overlay rule, exemption (d) `data-chart="budget-bar"`): no drift. |
+| 2026-12-06 | Authentication (cookie flags, authentication hook, new Personal API tokens), Documents page (Linked filter) | #2394 and #2393 design. The page said `SameSite=Strict` and a `preHandler` hook; the code sets `Lax` and uses `preValidation`. | Wiki was outdated: both corrected. Token conventions and the Linked filter mapping added ahead of the implementation. |

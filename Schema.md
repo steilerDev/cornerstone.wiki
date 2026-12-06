@@ -79,6 +79,52 @@ Stores server-side session data for authenticated users.
 - **ON DELETE CASCADE**: When a user is deleted (or if hard-delete is ever used), all their sessions are automatically cleaned up.
 - **`expires_at` index**: Supports periodic cleanup queries (`DELETE FROM sessions WHERE expires_at < datetime('now')`).
 
+### `api_tokens`
+
+Personal API tokens for agents and scripts ([ADR-041](ADR-041-Personal-API-Tokens); implementation: #2394).
+Separate from `users.dav_token`.
+
+| Column | Type | Constraints | Description |
+| --- | --- | --- | --- |
+| `id` | TEXT | PRIMARY KEY | UUID; used to revoke |
+| `user_id` | TEXT | NOT NULL REFERENCES users(id) ON DELETE CASCADE | Owner; the token acts as this user |
+| `name` | TEXT | NOT NULL | Label chosen by the user (1 to 100 characters, checked by the API) |
+| `token_hash` | TEXT | NOT NULL UNIQUE | Hex SHA-256 of the whole secret. The secret itself is never stored |
+| `token_hint` | TEXT | NOT NULL | Last 4 characters of the secret, to tell tokens apart |
+| `created_at` | TEXT | NOT NULL | ISO 8601 timestamp |
+| `expires_at` | TEXT | nullable | ISO 8601 timestamp; NULL = no expiry |
+| `last_used_at` | TEXT | nullable | ISO 8601 timestamp; written at most every 5 minutes; NULL = never used |
+
+**Indexes:** the UNIQUE constraint on `token_hash` serves the lookup on every token request;
+`idx_api_tokens_user_id` (`user_id`) serves the list and the limit of 20 per user.
+
+**Design rationale:** revoking deletes the row, so there is no `revoked_at`. Expired rows stay until the user
+revokes them, so the list can show them. Deactivating a user keeps the rows; validity is read live from
+`users.deactivated_at`.
+
+#### Migration File (0050 -- API Tokens)
+
+`server/src/db/migrations/0050_api_tokens.sql` (issue #2394)
+
+```sql
+CREATE TABLE api_tokens (
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  name TEXT NOT NULL,
+  token_hash TEXT NOT NULL UNIQUE,
+  token_hint TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  expires_at TEXT,
+  last_used_at TEXT
+);
+
+CREATE INDEX idx_api_tokens_user_id ON api_tokens (user_id);
+
+-- Rollback:
+-- DROP INDEX IF EXISTS idx_api_tokens_user_id;
+-- DROP TABLE IF EXISTS api_tokens;
+```
+
 ### Migration File
 
 `server/src/db/migrations/0001_create_users_and_sessions.sql`
@@ -3160,3 +3206,4 @@ ALTER TABLE photos ADD COLUMN annotated_at TEXT;
 | 2026-10-27 | `budget_sources` (`is_discretionary` design note, new Migration 0049), Migration 0021 seed note | #2242 architect review (PR #2343): data-only migration 0049 renames the system source from "Discretionary Funding" to "Own funds", but the Schema page had no section for it and still described the row by its old name. | The design note names the row Own funds (seeded name and rename stated); new section documents migration 0049 (who, write, timestamps, non-destructive and idempotent), following the 0048 precedent. No structural change. Source of truth: `server/src/db/migrations/0049_own_funds_name.sql`. |
 | 2026-10-27 | `diary_entries` (Metadata JSON shapes › Automatic entries) | #2243 (story 4.11): `status_changed.revertOf` was reserved and never written. | `revertOf` is now written by Revert submission (`sourceReportService.revertSubmission`): the submission `batchId` it reverts. A revert's events carry their own new `batchId` and the submission's `budgetSourceId`. No DDL change, no migration. |
 | 2026-11-25 | `users` (email collation note), Migration File (0005) rollback comment | #2262 (P6.3, privacy scan). Synthetic example values matched the privacy scanner's e-mail and phone patterns (a case-sensitivity e-mail pair on a non-example domain, a migration number range). | Synthetic example values rewritten to pass the privacy scanner (`example.com` addresses, "0001 through 0004"). No meaning changed. |
+| 2026-12-06 | `api_tokens` (new), Migration 0050 | #2394 design (decision, not drift). | Table and migration documented ahead of the implementation. |
