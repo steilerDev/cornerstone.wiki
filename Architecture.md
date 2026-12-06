@@ -856,7 +856,9 @@ no drawer, no floating menu button and no overlay.
   `height`. A `position: sticky` bar inside `.mainContent` would stick to a box that never scrolls, so
   it would scroll away with the page. The bar is the first child of the non-scrolling `.shellColumn`,
   so it sticks to the viewport. `.mainContent` keeps `overflow-y: auto` because it contains horizontal
-  overflow of wide pages. Never move the bar into `.mainContent`.
+  overflow of wide pages. Never move the bar into `.mainContent`. A page that needs a sticky column
+  marks it `data-sticky-column`; from 1024 px the shell then sets `.mainContent` to
+  `overflow: visible`. Such a page must not be wider than the viewport (today only History).
 - **Shell breakpoint 1023/1024**: the switch is the single JS media query `TOP_BAR_MEDIA_QUERY`
   (`client/src/navigation/breadcrumbSlot.ts`). The shell CSS (`AppShell`, `Sidebar`, `TopBar`,
   `BottomBar`, `Sheet`, `MoreSheet`) has no width breakpoint of its own; `Sheet` only centres its panel
@@ -3198,7 +3200,8 @@ attention count come from **one** server computation (HTTP surface:
 
 Home (`/`, route id `home`, `client/src/pages/HomePage/`) answers "What needs me?". It replaced the
 dashboard grid (`/project/overview` and `/project` are now one-hop redirects to `/`; Route Map). The page
-uses `PageLayout maxWidth="column"` (one 880 px reading column, left aligned) with the h1 "Home", the
+uses `PageLayout` (two stacks side by side from a 64rem page, else one column; Style Guide › Page widths)
+with the h1 "Home", the
 subtitle "‹house› · ‹long date›" (date from the device's local day) and a page ⋯ menu: **Customize…**
 and **What moved where** (`HOME_HELP_URL`, a docs-site page opened in a new tab; there is no in-app help
 route).
@@ -3271,7 +3274,7 @@ The Still to pay tile links to `routeUrl('invoices')`, whose default chip is To 
   link, context, sentence, notes, actions, nested children) — attention rows and week items.
 - **`FeedGroup`** gains `headingLevel`, `headingRef`, `collapse`, `list={false}` (non-list body) and `busy`.
 - **`FilterChipGroup variant="navigate"`** (chips that are links; since #2251 a link option takes `leading`,
-  a node rendered `aria-hidden` before the label, e.g. the Area page's sub-area colour dots), **`PageLayout`** `maxWidth="column"` and
+  a node rendered `aria-hidden` before the label, e.g. the Area page's sub-area colour dots), **`PageLayout`**
   `subtitle`, and the Badge maps `attentionTier`, `criticalLine`, `budgetVerdict`, `criticalSignal`
   (`useStatusBadgeVariants`).
 
@@ -3807,3 +3810,4 @@ in place.
 | 2026-11-25 | UX Restructure (heading, status, records table), Frontend Conventions › Phone bar (New sheet), Openers, Context pre-fill, Detail template (`DocumentsPanelButton`), Money service (legacy fields), Home (interim targets), Figure consistency (rendered level, standing rule) | #2262 (P6.3) final pass. The section was titled "in progress" and called most of the epic planned; the phone bar said Diary entry is the New sheet's first row "until P2.3"; the openers list named Home and Schedule menus "until 3.3" / "until its story" that no longer exist; context pre-fill said "area pages arrive with story 1.11" and omitted the purchase page and the Schedule chart; `DocumentsPanelButton` was described as the trigger of the task, purchase and invoice pages; `subsidySummary` was kept "for `SubsidyProgramsPage` (until story 4.10)"; the Home interim-targets table still had an "Until" column; the figure consistency rule listed per-story progress and "moves its `PENDING_SURFACES` entry"; the records table counted contracts 19–24. | Every statement checked against the code and made final: Log now tiles (#2222); openers list as shipped; pre-fill providers `useCreateContext` on the company, task, purchase, area pages, Calendar and Schedule; `DocumentsPanelButton` hosts are only `FinancingSourceCard` / `FinancingGrantCard`; no client reads `subsidySummary` since #2242; former interim targets kept as a record; `PENDING_SURFACES` empty, standing rule names `PROJECT_SURFACES` / `SUBJECT_SURFACES` and the guard list; contracts 19–26 with 12 and 15 not implemented. |
 | 2026-11-27 | Frontend Conventions › One schema per object (cost category hook), Figure consistency › Schedule surfaces (#2247); re-audit of Accessibility (#2261) | #2262 (P6.3). The Schedule surfaces bullet said the `PENDING_SURFACES` "Reschedule preview" entry "moves into the registry", as future work. The owner decision on inline category create (PLT-105) was not recorded. | The bullet states that the Reschedule preview is registered (`SCHEDULE_RESCHEDULE_PREVIEW_SURFACE`) and `PENDING_SURFACES` is empty (`e2e/fixtures/figureSurfaces.ts` line 533). Owner decision (#2262, 2026-11-27, PLT-105) added next to the cost category hook: cost categories are created only in Project setup; the cost line form keeps a category select without inline create. Accessibility (#2261) re-checked against `e2e/fixtures/a11y.ts` and `client/src/components/BudgetBar/BudgetBar.tsx` on `beta` (44 px rule, overlay rule, exemption (d) `data-chart="budget-bar"`): no drift. |
 | 2026-12-06 | Authentication (cookie flags, authentication hook, new Personal API tokens), Documents page (Linked filter) | #2394 and #2393 design. The page said `SameSite=Strict` and a `preHandler` hook; the code sets `Lax` and uses `preValidation`. | Wiki was outdated: both corrected. Token conventions and the Linked filter mapping added ahead of the implementation. |
+| 2026-12-06 | App shell and top bar (why the top bar sits outside `.mainContent`), Home (page frame, extended shared components) | #2391. The page named `PageLayout maxWidth="column"` (an 880 px column) and had no way to make a column sticky inside `.mainContent`. | Design change: `PageLayout` has one width and no `maxWidth` prop, Home splits into two stacks from a 64rem page, and `data-sticky-column` opts a page out of the `.mainContent` overflow from 1024 px. Source of truth: `PageLayout.tsx`, `HomePage.module.css`, `AppShell.module.css`. Layout rules: Style Guide › Page widths. |
