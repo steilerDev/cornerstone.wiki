@@ -730,7 +730,8 @@ interface ApiToken {
 | `POST` | `/api/users/me/api-tokens` | `{ "name": string, "expiresInDays": 30 \| 90 \| 365 \| null }` | `201` `{ "token": ApiToken, "secret": "cst_…" }` with `Cache-Control: no-store`. The only response that ever contains the secret |
 | `DELETE` | `/api/users/me/api-tokens/:id` | — | `204`; revokes at once, no Undo |
 
-- `name`: required, 1 to 100 characters after trimming, need not be unique.
+- `name`: required, 1 to 100 characters after trimming, no control characters (U+0000-U+001F, U+007F), need
+  not be unique.
 - `expiresInDays`: **required**; `null` means no expiry. `expiresAt` = now + n × 24 h. The JSON schema is
   an `enum` **without** `type`: with `type: ["integer", "null"]` AJV coerces `""` to `null`, which would
   create a token that never expires.
@@ -15433,3 +15434,4 @@ in place.
 | 2026-12-06 | Authentication (overview, Session Cookie, new API Token (Bearer)), Personal API tokens (new), `DELETE /api/users/:id`, CalDAV/CardDAV authentication, Error Codes; `GET /api/paperless/documents` (`onlyLinked`, probe note) | #2394 and #2393 design. Two entries disagreed with reality: the session cookie was documented as `SameSite=Strict` while the code sets `Lax`, and Paperless-ngx was said to always send `all`, which it omits for API version 10. | Wiki was outdated: corrected to `Lax` and to the paths without `all` (the code already handles both). New contracts added; the DAV lookup refuses deactivated users. |
 | 2026-12-06 | `GET /api/vendors` (`scopeTotal` note) | #2393. The note called `tradeId` the trade chip's scope and said the Companies list pages by infinite scroll. | The page has no trade chips and loads all companies at once; the note says so. The endpoint is unchanged. |
 | 2026-12-06 | Contract 19 (`blockers`, `subsidy_program` row, decision A5); grant chips on task and purchase rows and pages; Subsidy Program object and DELETE; grant category rule (Budget Overview, contract 2 rule 4); `overview.subsidySummary` note | #2395. The delete dialog of a grant could not name its blocking tasks before the click; chips left out rejected grants while the Cost tab listed them; "No category" alone was computed as every line. The `subsidySummary` note still named a page deleted in #2242. | Contract change: optional `blockers` (additive, `grantTasks` only) under A5's own exception; `ItemGrantChip.status`, rejected grants included and last. Bug fix: the flag alone means only lines without a category (ADR-039 §3). Wiki was outdated: no client page reads `subsidySummary`. |
+| 2026-12-07 | Personal API tokens (`name` rule) | #2394 (PR #2402). The rule gave only the length; the endpoint also refuses control characters inside the trimmed name. | Wiki was outdated: rule added. |
