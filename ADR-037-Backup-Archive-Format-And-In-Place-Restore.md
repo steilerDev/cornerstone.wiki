@@ -121,6 +121,19 @@ server keeps serving the old data.
    entry as the root and rejects any entry with a different root, any entry with no second segment, and
    any `SymbolicLink` or `Link` entry. A rejected entry fails the restore after extraction. node-tar
    already blocks `..` and absolute paths; the filter is defence in depth.
+   - **A failed write fails the restore (#2405).** By default node-tar only warns when it cannot write an
+     entry (for example on a full disk), and the swap would then replace good files with an incomplete
+     set. Any such problem fails the restore with "Backup archive could not be extracted".
+   - **A failed extraction drains before cleanup.** After the first failed write, nothing more is
+     written, but tar reads the archive to its end before the error is thrown. Only then is staging
+     deleted. node-tar's own `strict` mode is not used here: it rejects at once and keeps extracting, so
+     the delete would race with new files and could leave a partly filled staging directory on a full
+     disk.
+   - **Owners, times and special bits are dropped.** Files belong to the server's user and get the
+     current time, so a volume that refuses `chown` or `utimes` does not fail a good restore. Modes keep
+     only the permission bits (no setuid, setgid or sticky), and the owner always gets read and write
+     access (plus search on directories), so a read-only directory in the archive does not block its
+     own children.
 4. Delete any reserved name that came out of the archive (prevents a `lost+found` or marker collision).
 5. Resolve the database by the precedence in §7, rename it to `staging/<dbName>`, and delete every other
    snapshot and the manifest.
@@ -218,7 +231,12 @@ A `swapped` marker is never rolled back; that is a caller error.
 - **Newer-version check:** the greatest applied migration name must not sort after the greatest bundled
   migration file (`listMigrationFiles()` in `server/src/db/migrate.ts`, shared with `runMigrations`).
   Otherwise the restore fails with "Backup is from a newer version of Cornerstone". An older level is
-  fine, because startup runs the pending migrations.
+  fine, because it is upgraded next.
+- **Pending migrations run on the staged copy (#2405)**, with the same SQL functions as at startup. A
+  failure fails the restore with "Backup database could not be upgraded" and the live data stays. Before,
+  startup ran them after the swap, when the old data was already deleted, so a failing migration left a
+  server that could not start. Startup still runs the migrations and finds nothing pending. They run
+  synchronously, so the server does not answer requests while they run.
 
 There is **no fallback**. If the chosen database fails validation, the restore fails. Silently falling
 back to the live copy in a v1 archive would reinstate defect (c) invisibly.
@@ -285,8 +303,8 @@ All recovery actions are idempotent, so a crash during recovery is recovered by 
   - an `ENOSPC` on a later flip rolls back. The rollback deletes staging before any marker write
     (§5 step 0a). A rollback from `moving-aside` writes no marker. A rollback from `moving-in` writes
     its next marker only after deleting the restored entries.
-- **Synchronous validation is accepted.** `PRAGMA quick_check` on the staged database (§6) runs on the
-  event loop and blocks request handling for its duration, which grows with database size. This is
+- **Synchronous validation is accepted.** `PRAGMA quick_check` and the pending migrations (§6) run on the
+  event loop and block request handling for their duration, which grows with database size. This is
   accepted rather than moved to a worker thread.
   - On success, it runs after the `202` and right before a planned `process.exit(0)`. The service is
     already restarting, so blocking costs nothing extra.
@@ -357,3 +375,4 @@ before restoring.
 | 2026-10-02 | §5 marker writes and rollback                      | PR #2169 hardened the swap after this ADR was written: every flip persists to disk before memory is updated, and `rollbackSwap` first makes the disk marker agree with the in-memory phase. That closes a data-loss path when a flip's rename lands but the directory `fsync` throws. The ADR described neither, and it said the rollback keeps "its current phase".                                                                             | Added "Disk first, memory second", rollback step 0 and its failure semantics, the reworded "rollback itself throws" paragraph, and the `ENOSPC` note in §9. Step 0 is specified as a write only when the disk is ahead, the form the PR #2169 review requires (finding D1).                                                                                           |
 | 2026-10-02 | §1 file modes, §4 pre-pass, §5 rollback step 0, §9 | PR #2169 review round 1 (architect D1, security S1/S2). Step 0 always rewrote the marker, which is redundant at startup, and on a volume that staging had just filled it turned every startup recovery into `ENOSPC`. Archives and the restore working directories were created with the default (umask-derived) modes. Phase A extracted the archive without bounding the entry count or the extracted size, and validation runs synchronously. | Step 0 now deletes staging first and rewrites the marker only when the disk phase differs (0a/0b). Added the pre-pass (1,000,000-entry cap, free-space check on header-declared sizes, new message "Not enough free disk space to restore this backup"), the file modes (0600 files, 0700 directories), and the recorded acceptance of the synchronous `quick_check`. |
 | 2026-10-02 | §4 step 2 (pre-pass)                               | PR #2169 review round 2. The implementation also rejects an archive with zero entries, because `tar.list` resolves without an error on non-tar input. The pre-pass description named only an unreadable archive and the entry cap.                                                                                                                                                                                                               | The zero-entry rejection and the reason for it are added to the pre-pass list.                                                                                                                                                                                                                                                                                        |
+| 2026-12-07 | §4 step 3 (extraction), §6 (migrations) | #2405, PR #2406. A failed write during extraction was only a node-tar warning, so the restore went on and then deleted the originals. Pending migrations ran at the next start, after the old data was gone. | Design change: a failed write fails the restore, and the extraction drains before staging is deleted; owners, times and special permission bits are dropped; pending migrations run on the staged copy before the swap. Source of truth: `server/src/services/backupService.ts`. |
