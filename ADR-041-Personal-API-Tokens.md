@@ -52,6 +52,7 @@ Session-only as a result:
 | `POST /api/users/me/password`, `PATCH /api/users/me` | Account and credentials |
 | `/api/users/me/dav/*` (all) | `profile` contains the DAV token; the others manage it |
 | `POST /api/users`, `PATCH`/`DELETE /api/users/:id`, `POST /api/users/:id/unlock` | An admin token could create a second admin with a known password, or change an email and take the account over through OIDC linking. Either would outlive the revoked token |
+| `GET /api/backups/:filename/download`, `POST /api/backups/upload` (#2405) | A backup contains all data and credentials; an uploaded one can be restored |
 | `POST /api/backups`, `DELETE /api/backups/:filename`, `POST /api/backups/:filename/restore` | Backups are the way back from a misbehaving agent. Creating is included because `BACKUP_RETENTION` deletes the oldest archives, so repeated creation can push out every good one |
 
 Login, logout, setup and the OIDC routes are public routes: they ignore the token (§2, rule 1).
@@ -76,7 +77,7 @@ Written after a successful validation, only when the stored value is `NULL` or a
 - **Undo tokens**: bound to the user id, not to the credential. A user can undo in the browser what their agent did, and the reverse. Both are the same person with the same rights.
 - **Logs**: Fastify's request serializer logs no headers. Code must never log `request.headers`, the secret or its hash.
 - **Password change and OIDC**: neither revokes tokens. Disabling a person at the identity provider does not either; an admin deactivates the account in Cornerstone.
-- **Restore**: a restore brings back the credentials of the archive, as it does for sessions and passwords. A token revoked after the backup works again, so tokens must be reviewed after a restore. Purging them was rejected: it would stop every agent in a normal recovery.
+- **Restore**: a restore of a local backup brings back the API and DAV tokens of the archive, as it does for passwords. Sessions are not part of a backup, and an uploaded backup loses its tokens ([ADR-042](ADR-042-Backup-Download-And-Upload) §6). A token revoked after the backup works again, so tokens must be reviewed after a restore. Purging them was rejected: it would stop every agent in a normal recovery.
 
 ### 7. Limits and administration
 

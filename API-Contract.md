@@ -153,7 +153,7 @@ endpoint below says "No valid session", a valid token counts as well unless the 
 
 Session-only (everything the token policy does not list, ADR-041 §3): API token, password and DAV token
 management, `PATCH /api/users/me`, creating, changing, deactivating and unlocking users, and creating,
-deleting and restoring backups. `GET /api/users`, `GET /api/users/me`, preferences, `GET /api/backups` and
+downloading, uploading, deleting and restoring backups. `GET /api/users`, `GET /api/users/me`, preferences, `GET /api/backups` and
 `GET /api/backups/scheduler-status` accept tokens.
 
 ### Environment Variables (Auth)
@@ -7422,6 +7422,12 @@ All error codes are defined as an `ErrorCode` string literal union type in `@cor
 | `PAYLOAD_TOO_LARGE`                 | 413         | Payload too large                 | Photo upload exceeds `PHOTO_MAX_FILE_SIZE_MB`, or Fastify body/multipart limits are exceeded                                                                                                                                                        |
 | `BACKUP_IN_PROGRESS`                | 409         | Backup/restore running            | Another backup or restore is already in progress                                                                                                                                                                                                    |
 | `BACKUP_NOT_FOUND`                  | 404         | Backup not found                  | The named backup archive does not exist in `BACKUP_DIR`                                                                                                                                                                                             |
+| `BACKUP_INVALID`                    | 400         | Not a Cornerstone backup          | `POST /api/backups/upload` (#2405) |
+| `BACKUP_DAMAGED`                    | 400         | Backup file is damaged            | `POST /api/backups/upload` (#2405) |
+| `BACKUP_NEWER_VERSION`              | 400         | Backup from a newer version       | `POST /api/backups/upload` (#2405) |
+| `BACKUP_UPLOAD_IN_PROGRESS`         | 409         | Another upload is running         | `POST /api/backups/upload` (#2405) |
+| `BACKUP_UPLOAD_TOO_LARGE`           | 413         | Backup file is too large          | `POST /api/backups/upload` (#2405) |
+| `BACKUP_UPLOAD_NO_SPACE`            | 507         | Not enough space for the upload   | `POST /api/backups/upload` (#2405) |
 | `BACKUP_FAILED`                     | 500         | Backup failed                     | Creating the backup archive failed                                                                                                                                                                                                                  |
 | `RESTORE_FAILED`                    | 500         | Restore failed                    | Restoring from a backup archive failed                                                                                                                                                                                                              |
 | `LLM_NOT_CONFIGURED`                | 503         | LLM not configured                | LLM-backed endpoint called while the `LLM_*` variables are not set                                                                                                                                                                                  |
@@ -12536,7 +12542,9 @@ Create a manual backup of the application data.
   "backup": {
     "filename": "cornerstone-backup-2026-03-22T020000Z.tar.gz",
     "createdAt": "2026-03-22T02:00:00.000Z",
-    "sizeBytes": 1234567
+    "sizeBytes": 1234567,
+    "source": "local",
+    "uploadedAt": null
   }
 }
 ```
@@ -12567,11 +12575,18 @@ List all available backup archives, sorted newest-first.
     {
       "filename": "cornerstone-backup-2026-03-22T020000Z.tar.gz",
       "createdAt": "2026-03-22T02:00:00.000Z",
-      "sizeBytes": 1234567
+      "sizeBytes": 1234567,
+      "source": "local",
+      "uploadedAt": null
     }
-  ]
+  ],
+  "upload": { "maxBytes": 21474836480 }
 }
 ```
+
+**`BackupMeta`** (#2405): `filename`, `createdAt` (when the backup was made), `sizeBytes`, `source`
+(`"local" | "upload"`) and `uploadedAt` (`string | null`). `upload.maxBytes` is the upload limit in bytes
+(`BACKUP_UPLOAD_MAX_SIZE_MB`). `BACKUP_RETENTION` counts and deletes local backups only.
 
 **Error responses**:
 
@@ -12655,6 +12670,53 @@ Restore application data from a backup archive. The server will restart after in
 
 ---
 
+### `GET /api/backups/:filename/download`
+
+Download a backup, local or uploaded (#2405, [ADR-042](ADR-042-Backup-Download-And-Upload)). The file is sent
+exactly as stored.
+
+**Auth required**: Yes (admin session; an API token gets `403 SESSION_REQUIRED`)
+
+**Response** (200 OK): the archive as a stream, with `Content-Type: application/gzip`, `Content-Length`,
+`Content-Disposition: attachment; filename="<filename>"`, `Cache-Control: private, no-store`,
+`Accept-Ranges: none` and `X-Content-Type-Options: nosniff`. There is no `HEAD` route.
+
+| Status | Code               | Condition                                                                        |
+| ------ | ------------------ | -------------------------------------------------------------------------------- |
+| 403    | `FORBIDDEN`        | Non-admin user, or `Sec-Fetch-Site` is `cross-site` or `same-site`               |
+| 404    | `BACKUP_NOT_FOUND` | Invalid name, no such file, not a regular file, or a backup still being written  |
+
+---
+
+### `POST /api/backups/upload`
+
+Upload a backup made elsewhere (#2405, [ADR-042](ADR-042-Backup-Download-And-Upload)). It is checked and added
+to the list; nothing is restored.
+
+**Auth required**: Yes (admin session; an API token gets `403 SESSION_REQUIRED`)
+
+**Request**: the raw file as the body, `Content-Type: application/gzip`. `Content-Length` is optional.
+
+**Response** (201 Created): `{ "backup": BackupMeta }` with `source: "upload"`.
+
+| Status | Code                        | Condition |
+| ------ | --------------------------- | --------- |
+| 400    | `BACKUP_INVALID`            | Not a Cornerstone backup: no gzip or tar file, forbidden entry, no database or not a Cornerstone database, invalid manifest, or an archive limit exceeded |
+| 400    | `BACKUP_DAMAGED`            | Cut off or altered: gzip or tar error after the first entry, unexpected end, or failed database integrity check |
+| 400    | `BACKUP_NEWER_VERSION`      | Made by a newer version; `details: { "backupVersion": string \| null, "currentVersion": string \| null }` |
+| 403    | `FORBIDDEN`                 | Non-admin user |
+| 409    | `BACKUP_UPLOAD_IN_PROGRESS` | Another upload is running |
+| 413    | `BACKUP_UPLOAD_TOO_LARGE`   | Larger than the limit; `details: { "maxBytes": number }` |
+| 415    | `VALIDATION_ERROR`          | Missing or other `Content-Type` |
+| 500    | `BACKUP_FAILED`             | `BACKUP_DIR` cannot be written |
+| 507    | `BACKUP_UPLOAD_NO_SPACE`    | Not enough free space on the backup volume |
+
+A refused upload leaves no file behind. A browser may show the error only after it has sent the whole file, so
+the client checks the size and the gzip signature first. A `413` without this error body comes from a reverse
+proxy.
+
+---
+
 ### `DELETE /api/backups/:filename`
 
 Delete a specific backup archive.
@@ -12721,7 +12783,8 @@ interface BackupSchedulerStatusResponse {
 | ------------------ | ---------- | ----------------------------------------------------------------------- |
 | `BACKUP_DIR`       | `/backups` | Backup destination directory (must not be app data dir or subdirectory) |
 | `BACKUP_CADENCE`   | (none)     | Cron expression for automatic backups (e.g., `0 2 * * *`)               |
-| `BACKUP_RETENTION` | (none)     | Maximum number of backup archives to retain                             |
+| `BACKUP_RETENTION` | (none)     | Maximum number of local backup archives to retain; uploads do not count |
+| `BACKUP_UPLOAD_MAX_SIZE_MB` | `20480` | Maximum size of an uploaded backup in MB (positive integer, #2405) |
 
 ---
 
@@ -13721,7 +13784,7 @@ cannot drift):
 | `ai` | `LLM_BASE_URL`, `LLM_API_KEY`, `LLM_MODEL` | `LLM_PROVIDER`, `LLM_REQUEST_TIMEOUT_MS`, `LLM_MAX_TOKENS` |
 | `singleSignOn` | `OIDC_ISSUER`, `OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET` | `OIDC_JIT_PROVISIONING` |
 | `calendarContacts` | none | none |
-| `backups` | `BACKUP_CADENCE` | `BACKUP_RETENTION`, `BACKUP_DIR` |
+| `backups` | `BACKUP_CADENCE` | `BACKUP_RETENTION`, `BACKUP_DIR`, `BACKUP_UPLOAD_MAX_SIZE_MB` |
 | `diaryEvents` | none | `DIARY_AUTO_EVENTS` |
 | `money` | none | `CURRENCY`, `VAT_RATE` |
 | `photos` | none | `PHOTO_STORAGE_PATH`, `PHOTO_MAX_FILE_SIZE_MB` |
@@ -13741,7 +13804,7 @@ cannot drift):
   "calendarContacts": { "davUrl": "https://house.example.test/dav/", "env": { "required": [], "optional": [] } },
   "backups": { "enabled": true, "cadence": "0 2 * * *", "retention": 10,
     "lastRun": { "timestamp": "2026-10-17T02:00:00.000Z", "success": true }, "nextRun": "2026-10-19T02:00:00.000Z",
-    "env": { "required": ["BACKUP_CADENCE"], "optional": ["BACKUP_RETENTION", "BACKUP_DIR"] } },
+    "env": { "required": ["BACKUP_CADENCE"], "optional": ["BACKUP_RETENTION", "BACKUP_DIR", "BACKUP_UPLOAD_MAX_SIZE_MB"] } },
   "diaryEvents": { "enabled": true, "env": { "required": [], "optional": ["DIARY_AUTO_EVENTS"] } },
   "money": { "currency": "EUR", "vatRate": 0.19, "env": { "required": [], "optional": ["CURRENCY", "VAT_RATE"] } },
   "photos": { "storagePath": "/app/data/photos", "maxFileSizeBytes": 20971520, "env": { "required": [], "optional": ["PHOTO_STORAGE_PATH", "PHOTO_MAX_FILE_SIZE_MB"] } },
@@ -15436,3 +15499,4 @@ in place.
 | 2026-12-06 | Contract 19 (`blockers`, `subsidy_program` row, decision A5); grant chips on task and purchase rows and pages; Subsidy Program object and DELETE; grant category rule (Budget Overview, contract 2 rule 4); `overview.subsidySummary` note | #2395. The delete dialog of a grant could not name its blocking tasks before the click; chips left out rejected grants while the Cost tab listed them; "No category" alone was computed as every line. The `subsidySummary` note still named a page deleted in #2242. | Contract change: optional `blockers` (additive, `grantTasks` only) under A5's own exception; `ItemGrantChip.status`, rejected grants included and last. Bug fix: the flag alone means only lines without a category (ADR-039 §3). Wiki was outdated: no client page reads `subsidySummary`. |
 | 2026-12-07 | Personal API tokens (`name` rule) | #2394 (PR #2402). The rule gave only the length; the endpoint also refuses control characters inside the trimmed name. | Wiki was outdated: rule added. |
 | 2026-12-07 | `POST /api/backups/:filename/restore` (Restore process) | #2405, PR #2406. A file that could not be written during extraction did not stop the restore, and pending migrations ran only after the swap. | Design change: both now reject the restore before the swap, and the existing data stays. Details: ADR-037 §4 and §6. |
+| 2026-12-07 | Backup & Restore Endpoints (`GET /api/backups`, download and upload (new), Configuration), Error Codes, API Token (Bearer) | #2405 (decision, not drift). | Download and upload contracts added. |

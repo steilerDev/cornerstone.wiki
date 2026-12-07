@@ -58,7 +58,7 @@ v2 archives share a root. `archiveStem` is the archive filename without `.tar.gz
   An existing, operator-provided `BACKUP_DIR` keeps its mode, and so do archives written before this
   change.
 
-The archive holds the whole database, including password hashes and sessions, so no other local user
+The archive holds the whole database, including password hashes and DAV tokens (sessions are removed since #2405), so no other local user
 may read it. Off-host sync tools must run as the container's UID or as root; the backup guide explains
 this.
 
@@ -130,10 +130,9 @@ server keeps serving the old data.
      the delete would race with new files and could leave a partly filled staging directory on a full
      disk.
    - **Owners, times and special bits are dropped.** Files belong to the server's user and get the
-     current time, so a volume that refuses `chown` or `utimes` does not fail a good restore. Modes keep
-     only the permission bits (no setuid, setgid or sticky), and the owner always gets read and write
-     access (plus search on directories), so a read-only directory in the archive does not block its
-     own children.
+     current time, so a volume that refuses `chown` or `utimes` does not fail a good restore. Files get
+     mode 0600 and directories 0700, whatever the archive says (ADR-042 §4), so a read-only directory in
+     the archive does not block its own children.
 4. Delete any reserved name that came out of the archive (prevents a `lost+found` or marker collision).
 5. Resolve the database by the precedence in §7, rename it to `staging/<dbName>`, and delete every other
    snapshot and the manifest.
@@ -237,6 +236,10 @@ A `swapped` marker is never rolled back; that is a caller error.
   startup ran them after the swap, when the old data was already deleted, so a failing migration left a
   server that could not start. Startup still runs the migrations and finds nothing pending. They run
   synchronously, so the server does not answer requests while they run.
+- **The staged database leaves WAL mode before it is closed (#2405).** `PRAGMA journal_mode = DELETE` must
+  return `delete`; otherwise the restore fails. `close()` alone reports no error when its checkpoint fails
+  (for example on a full disk) and leaves committed data in a `-wal` file. Nothing deletes a sidecar of
+  the chosen database. Startup switches back to WAL.
 
 There is **no fallback**. If the chosen database fails validation, the restore fails. Silently falling
 back to the live copy in a v1 archive would reinstate defect (c) invisibly.
@@ -376,3 +379,4 @@ before restoring.
 | 2026-10-02 | §1 file modes, §4 pre-pass, §5 rollback step 0, §9 | PR #2169 review round 1 (architect D1, security S1/S2). Step 0 always rewrote the marker, which is redundant at startup, and on a volume that staging had just filled it turned every startup recovery into `ENOSPC`. Archives and the restore working directories were created with the default (umask-derived) modes. Phase A extracted the archive without bounding the entry count or the extracted size, and validation runs synchronously. | Step 0 now deletes staging first and rewrites the marker only when the disk phase differs (0a/0b). Added the pre-pass (1,000,000-entry cap, free-space check on header-declared sizes, new message "Not enough free disk space to restore this backup"), the file modes (0600 files, 0700 directories), and the recorded acceptance of the synchronous `quick_check`. |
 | 2026-10-02 | §4 step 2 (pre-pass)                               | PR #2169 review round 2. The implementation also rejects an archive with zero entries, because `tar.list` resolves without an error on non-tar input. The pre-pass description named only an unreadable archive and the entry cap.                                                                                                                                                                                                               | The zero-entry rejection and the reason for it are added to the pre-pass list.                                                                                                                                                                                                                                                                                        |
 | 2026-12-07 | §4 step 3 (extraction), §6 (migrations) | #2405, PR #2406. A failed write during extraction was only a node-tar warning, so the restore went on and then deleted the originals. Pending migrations ran at the next start, after the old data was gone. | Design change: a failed write fails the restore, and the extraction drains before staging is deleted; owners, times and special permission bits are dropped; pending migrations run on the staged copy before the swap. Source of truth: `server/src/services/backupService.ts`. |
+| 2026-12-07 | §1, §4, §6 | #2405, [ADR-042](ADR-042-Backup-Download-And-Upload) (decision, not drift). | Snapshots are copied without sessions, the manifest gets an optional `appVersion`, archives are written under a temporary name and renamed, the entry check refuses every type except files and directories, every restore deletes all sessions, and the staged database leaves WAL mode before it is closed. Restored files get mode 0600 and directories 0700 (before: the permission bits of the archive), the archive is opened with `O_NOFOLLOW`, and the pre-pass also checks the free inodes. |
