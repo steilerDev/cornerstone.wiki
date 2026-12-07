@@ -429,7 +429,11 @@ font-family:
   sans-serif;
 ```
 
-This is set globally in `client/src/styles/index.css` and should not be overridden per-component.
+This is set globally in `client/src/styles/index.css` and should not be overridden per-component. The one exception is code-like text:
+
+| Token | Value | Usage |
+| --- | --- | --- |
+| `--font-family-mono` | `ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, 'Liberation Mono', 'Courier New', monospace` | One-time secrets, token hints, variable names and key caps (#2394) |
 
 ### Font Sizes
 
@@ -1440,6 +1444,10 @@ Rows with an empty description (the Backspace twin) are hidden.
 **Baseline.** `IntegrationsPage` enters at `destinations: 0` (the analyzer counts only react-router `Link`/`NavLink` tags and array literals with `to`; `NavAnchor` does not count), `primaryButtons: 0`, `searchFields: 0`. `ProfilePage` and `BackupsPage` do not rise.
 
 **E2E sizes.** Column 343 / 640 / 640px at 375 / 768 / 1200px, two columns of 444px at 1280px (the last card spans both); card padding 16 / 24 / 24px; card gap 24px; nine `section` cards in the order above; docs link, in-app links, Check again and Try again at least 44px on touch; no `role="tablist"`, `role="dialog"`, `form`, `input` or `.btnPrimary`; zero `button` elements when Paperless is reachable; no horizontal overflow down to 320px. Test ids: `integrations-page`, `integrations-intro`, `integrations-status`, `integrations-retry`; per card `integration-‹anchor›`, `-status`, `-fact-‹name›`, `-env`, `-docs`, `-recheck` (Paperless), `-link` (in-app link).
+
+### One-time secrets (#2394)
+
+**One-time secrets (`SecretReveal`, `components/DavAccessCard/SecretReveal.tsx`).** A secret that is shown once (DAV password, API token) uses `SecretReveal`: an optional user-text heading line, a `.bannerWarning` in plain words, and the value in `--font-family-mono` (`--font-size-xs`, `user-select: all`, `word-break: break-all`). Copy ("Copied" for 2 s) and Done or Hide are `btnSecondaryCompact` with a 44 px minimum height below 1024 px, stacked at full width below 768 px. The `role="status"` wrapper holds the heading and warning only; never announce the secret. Focus goes to Copy when the panel appears and to the stable action when it is dismissed. Revoking uses `ConfirmDialog` with `irreversible`, never an Undo toast.
 
 ### Capture screen (#2221)
 

@@ -110,10 +110,10 @@ See [ADR-010: Authentication Architecture](ADR-010-Authentication-Architecture) 
 
 **Route protection (Fastify hooks):**
 
-- **Authentication hook** (`server/src/plugins/auth.ts`): Global `preValidation` hook on all `/api/*` routes. Reads an API token (`Authorization: Bearer cst_…`, #2394) or else the session cookie, validates session, loads user. Exempts public routes (health, auth/me, setup, login, OIDC endpoints).
+- **Authentication hook** (`server/src/plugins/auth.ts`): Global `preValidation` hook on all `/api/*` routes, decided by the matched route pattern (`routeOptions.url`). Reads an API token (`Authorization: Bearer cst_…`, #2394) or else the session cookie, validates session, loads user. Exempts public routes (health, auth/me, setup, login, OIDC endpoints).
 - **Authorization decorator** (`requireRole('admin')`): Route-level `preHandler` that checks `user.role`. Returns 403 for insufficient permissions.
 
-**Personal API tokens** ([ADR-041](ADR-041-Personal-API-Tokens), implementation: #2394):
+**Personal API tokens** ([ADR-041](ADR-041-Personal-API-Tokens), implemented in #2394):
 
 - A token acts as its user with the current role, on `/api/*` only. `apiTokenService` creates, lists, revokes
   and validates tokens; only the SHA-256 hash is stored (`api_tokens`).
@@ -202,10 +202,10 @@ The setup page is only accessible when `setupRequired` is true. After setup comp
 #### Plugin Registration Order (Updated)
 
 ```
-config -> errorHandler -> compress -> db -> auth -> routes -> static
+config -> errorHandler -> compress -> cookie -> multipart -> db -> helmet -> rate-limit -> auth -> routes -> static
 ```
 
-The `auth` plugin registers after `db` (needs database access for session lookups) and before routes (to protect all route handlers by default).
+The `auth` plugin registers after `db` (session and API token lookups), after `rate-limit` (it calls `fastify.createRateLimit` for failed API token attempts, #2394) and before routes (to protect all route handlers by default).
 
 ### Database
 
@@ -274,8 +274,10 @@ Error classes are defined in `server/src/errors/AppError.ts`. The `ErrorCode` ty
 #### Plugin Registration Order
 
 ```
-config -> errorHandler -> db -> routes
+config -> errorHandler -> … -> routes
 ```
+
+Full order: [Plugin Registration Order (Updated)](#plugin-registration-order-updated).
 
 The error handler registers after config (to access `NODE_ENV` for production mode detection) but before routes (to catch errors from all route handlers).
 
@@ -1468,6 +1470,21 @@ links, reloads, the legacy redirects and the E2E entry points keep working.
   navigates; one request at a time, and a request whose page is left resolves `null`. Because only
   `App.tsx` imports the provider, `ObjectForm` stays out of the capture page's import closure, so the
   pattern baseline counts no extra primary button there.
+- **Create an API token (`ApiTokenCreateProvider`, #2394)**: Settings › Account › API access
+  (`pages/ProfilePage/ApiTokensCard.tsx`) opens "New API token" in place with `useApiTokenCreate()`
+  (`request(returnFocus)`, `isCreating`), which imports only the context. The provider (rendered once by
+  `App.tsx`, directly inside `TagCreateProvider`) renders the `ObjectForm` with `useApiTokenFormSchema`, never
+  navigates, and resolves with the `CreateApiTokenResponse`, or `null` on Cancel, when the page is left, or
+  while another request is open. The secret passes through a ref in the provider and then lives only in the
+  card's state, never in storage or the URL. While it is shown, a `beforeunload` guard is active.
+- **Form button text (#2394)**: the optional `ObjectFormSchema` fields `submitLabel` and `submittingLabel`
+  (already translated) replace "Save" and "Saving…" where saving does more than store a record, such as
+  "Create token".
+- **One-time secrets (`SecretReveal`, `components/DavAccessCard/SecretReveal.tsx`, #2394)**: the one panel for
+  a secret that is shown once, used by `DavAccessCard` and the API access card. All strings come from props;
+  `testIdPrefix` names the test ids. The secret sits outside the `role="status"` element. Copy uses the async
+  clipboard, then a textarea fallback, then an error message. The host clears the secret in `onHide`, moves
+  the focus and announces "Copied" through `onCopiedChange`. Visual rules: Style Guide › One-time secrets.
 - **Capture upload engine (`client/src/capture/`, #2221)**: every photo the capture screen takes in
   (camera, library, native camera app, drop) is written to the browser's IndexedDB **before** any network
   call, shown at once, and uploaded in the background, so uploads survive leaving the screen, a reload
@@ -3830,3 +3847,4 @@ in place.
 | 2026-12-06 | App shell and top bar (why the top bar sits outside `.mainContent`), Home (page frame, extended shared components) | #2391. The page named `PageLayout maxWidth="column"` (an 880 px column) and had no way to make a column sticky inside `.mainContent`. | Design change: `PageLayout` has one width and no `maxWidth` prop, Home splits into two stacks from a 64rem page, and `data-sticky-column` opts a page out of the `.mainContent` overflow from 1024 px. Source of truth: `PageLayout.tsx`, `HomePage.module.css`, `AppShell.module.css`. Layout rules: Style Guide › Page widths. |
 | 2026-12-06 | Frontend Conventions › Object list (Parts, URL state, new Fixed grouping, Template extensions, Companies, Per-list defaults), Documents page (route, List, `ObjectListCheckboxFilter`) | #2393, owner decision. The page described the Companies trade chips, More trades menu, optional Group by, Trade column and Sort by trade, and the Documents Tags and Hide already linked filters. It said a card row has exactly three facts. | Companies is always grouped by trade through `fixedGroup`, which loads every row and opens all groups during a search; Documents has Type and Linked. `retiredParams` and filter `values` clean old URLs; `chips.overflow` and `ObjectListCheckboxFilter` are deleted; a card row has two or three facts. |
 | 2026-12-06 | Grammar foundations (`DeleteConfirmDialog`), `GrantChips`, Entity picker kinds | #2395. The grant form used picker kind `category` (purchase categories) for cost categories, so every pick failed with 400. The page said rejected grants are never sent to `GrantChips`, and that the dialog learns about a blocking reference only from the `409`. | Bug fix and design change: new kind `costCategory` without a create row; chips include rejected grants, last and marked; `blockers` from contract 19 disable Delete before the click. |
+| 2026-12-07 | Plugin Registration Order (both), Authentication hook, Dialog routes (`ApiTokenCreateProvider`, form button text, `SecretReveal`) | #2394. The registration order left out cookie, multipart, helmet and rate-limit. | Order corrected; `auth` now registers after `rate-limit`. Token status changed to implemented and the new client parts documented. |

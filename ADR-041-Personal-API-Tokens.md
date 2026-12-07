@@ -2,7 +2,7 @@
 
 ## Status
 
-Accepted (design; implementation: #2394)
+Accepted (implemented: #2394)
 
 Extends [ADR-010](ADR-010-Authentication-Architecture), which knew only the session cookie.
 
@@ -71,7 +71,7 @@ Written after a successful validation, only when the stored value is `NULL` or a
 
 ### 6. Interactions
 
-- **DAV**: separate credentials. `/dav/*` accepts only the DAV token through Basic; `/api/*` accepts only API tokens through Bearer. #2394 also makes the DAV lookup refuse deactivated users, which it did not do; without that, deactivation would not cut off all of a user's credentials.
+- **DAV**: separate credentials. `/dav/*` accepts only the DAV token through Basic; `/api/*` accepts only API tokens through Bearer. Both lookups refuse deactivated users, so deactivation cuts off all of a user's credentials.
 - **CSRF**: the session cookie is `SameSite=Lax`. A browser never adds a Bearer token by itself, so token requests have no CSRF exposure. No CORS headers are sent, so a page on another origin cannot send the header. Enabling CORS later needs a review of this ADR.
 - **Undo tokens**: bound to the user id, not to the credential. A user can undo in the browser what their agent did, and the reverse. Both are the same person with the same rights.
 - **Logs**: Fastify's request serializer logs no headers. Code must never log `request.headers`, the secret or its hash.

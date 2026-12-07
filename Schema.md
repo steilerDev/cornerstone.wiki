@@ -81,7 +81,7 @@ Stores server-side session data for authenticated users.
 
 ### `api_tokens`
 
-Personal API tokens for agents and scripts ([ADR-041](ADR-041-Personal-API-Tokens); implementation: #2394).
+Personal API tokens for agents and scripts ([ADR-041](ADR-041-Personal-API-Tokens); implemented in #2394).
 Separate from `users.dav_token`.
 
 | Column | Type | Constraints | Description |
