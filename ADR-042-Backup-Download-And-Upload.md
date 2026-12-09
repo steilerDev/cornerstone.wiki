@@ -70,13 +70,15 @@ The upload has its own lock, not the backup/restore lock, so a slow upload never
 One shared entry check is used by the upload scan, the restore pre-pass and the extraction:
 
 - only regular files and directories; links, devices, FIFOs and unknown types are refused, not skipped;
-- one common root directory; no absolute path, empty, `.` or `..` segment, backslash or NUL.
+- one common root directory; no absolute path, empty, `.` or `..` segment, backslash, or control character (U+0000 to U+001F, U+007F);
+- no link target on a file or directory entry (`linkpath`, also when set by an extended header). A genuine archive has none, and node-tar can wait for ever for such a target.
 
 The restore also has these rules, for every archive:
 
 - The archive is opened with `O_NOFOLLOW`, for the pre-pass and again for the extraction.
 - The pre-pass compares the number of entries with the free inodes of the data volume. A file system that reports 0 inodes or 0 blocks is not checked for that value.
 - Restored files get mode 0600 and directories 0700, whatever the archive says. The data directory belongs to the app alone.
+- **Watchdog.** The pre-pass and the extraction fail when they make no progress for 120 seconds. Progress means bytes read from the archive or a new entry reached, so a slow disk with a large backup keeps going. A stalled run fails in Phase A, before anything is swapped, and the current data stays.
 
 The restore fixes that this needs (a failed write fails the restore, migrations before the swap) shipped first, for every archive: ADR-037 §4 and §6.
 
@@ -105,7 +107,7 @@ SQLite's own `hard_heap_limit` has no effect, because better-sqlite3 is built wi
 5. Run the pending migrations.
 6. The complete schema equals a reference database with all migrations.
 7. Every `photos.id` is a lowercase UUID and every `photos.mime_type` is an allowed image type. The id becomes a directory name that is read and deleted, and the type is sent as `Content-Type`. The photo routes accept only UUIDs as well.
-   At least one active admin exists (`role = 'admin'`, not deactivated). Without one, for example in a backup made before set-up, the set-up page could be open after the restore and the first visitor would become admin.
+   At least one active admin (`role = 'admin'`, not deactivated) who can sign in exists: an OIDC admin (`auth_provider = 'oidc'` or an OIDC subject), whether or not OIDC is configured on this server, because the owner may set it up after moving; or a local admin whose password hash login would accept (`scrypt`, the parameter sets login accepts, 16-byte salt, 64-byte key; one check in `server/src/services/scryptHash.ts`, shared with login). Without such an admin the set-up page could be open after the restore, and the first visitor would become admin.
 8. Delete all sessions and API tokens, and clear all DAV tokens. Then count that none is left.
 9. Leave WAL mode, then close (ADR-037 §6).
 
