@@ -101,14 +101,15 @@ untouched**: staging is removed, the error is logged as `RESTORE_FAILED`, the lo
 server keeps serving the old data.
 
 1. `mkdir dataDir/.restore-staging-<ts>` (not recursive, mode 0700).
-2. **Pre-pass (`preflightArchive`).** `tar.list` reads the archive's headers without writing anything.
+2. **Pre-pass (`preflightArchive`).** node-tar's pull parser (`tar.Parser`, `push`/`next`) reads the
+   archive's headers without writing anything; a gzip file is gunzipped first, a plain tar is read as it is.
    Each entry header declares its size, and extraction cannot write more than that, so the sum of the
    declared sizes is the exact extracted size. A gzip bomb is therefore caught before a byte lands on
    disk. The restore fails:
-   - with "Backup archive could not be extracted" if the archive is unreadable, has zero entries, or
-     has more than `RESTORE_MAX_ENTRIES` (1,000,000) entries. A zero count also covers a file that is
-     not a tar archive at all: `tar.list` resolves without an error on non-tar input and simply reports
-     no entries;
+   - with "Backup archive could not be extracted" if the archive is unreadable, has no end-of-archive
+     marker, has zero entries, or has more than `RESTORE_MAX_ENTRIES` (1,000,000) entries. The marker
+     and the zero count cover a file that is not a tar archive at all, which the parser does not report
+     as an error by itself;
    - with "Not enough free disk space to restore this backup" if
      `sum(declared sizes) + entries × 4 KiB + 64 MiB` is greater than `statfs(dataDir).bavail × bsize`.
      The 4 KiB is one filesystem block per file or directory. The 64 MiB margin covers the marker writes
@@ -117,18 +118,19 @@ server keeps serving the old data.
    There is no fixed byte cap. A cap would reject legitimate large instances, and choosing its value is
    a product decision; the free-space check is the limit that actually matters.
 
-3. `tar.extract({ cwd: staging, strip: 1, filter })`. The filter records the first segment of the first
-   entry as the root and rejects any entry with a different root, any entry with no second segment, and
-   any `SymbolicLink` or `Link` entry. A rejected entry fails the restore after extraction. node-tar
-   already blocks `..` and absolute paths; the filter is defence in depth.
+3. `tar.extract({ input, cwd: staging, strip: 1, filter, onwarn })`, with `input` the archive opened
+   with `O_NOFOLLOW`. The filter applies the shared entry check of ADR-042 §4 (one root, only files and
+   directories, no link target, no unsafe path). A rejected entry fails the restore after extraction.
+   node-tar already blocks `..` and absolute paths; the filter is defence in depth.
    - **A failed write fails the restore (#2405).** By default node-tar only warns when it cannot write an
      entry (for example on a full disk), and the swap would then replace good files with an incomplete
      set. Any such problem fails the restore with "Backup archive could not be extracted".
    - **A failed extraction drains before cleanup.** After the first failed write, nothing more is
      written, but tar reads the archive to its end before the error is thrown. Only then is staging
-     deleted. node-tar's own `strict` mode is not used here: it rejects at once and keeps extracting, so
-     the delete would race with new files and could leave a partly filled staging directory on a full
-     disk.
+     deleted. node-tar's own `strict` mode is not used here: it turns the first problem into an error
+     that ends the call, while the restore needs the run to settle first. Under tar 7 strict mode
+     rejected at once and kept extracting, so the delete raced with new files; this rule keeps
+     that from coming back with any tar version.
    - **Owners, times and special bits are dropped.** Files belong to the server's user and get the
      current time, so a volume that refuses `chown` or `utimes` does not fail a good restore. Files get
      mode 0600 and directories 0700, whatever the archive says (ADR-042 §4), so a read-only directory in
@@ -380,3 +382,4 @@ before restoring.
 | 2026-10-02 | §4 step 2 (pre-pass)                               | PR #2169 review round 2. The implementation also rejects an archive with zero entries, because `tar.list` resolves without an error on non-tar input. The pre-pass description named only an unreadable archive and the entry cap.                                                                                                                                                                                                               | The zero-entry rejection and the reason for it are added to the pre-pass list.                                                                                                                                                                                                                                                                                        |
 | 2026-12-07 | §4 step 3 (extraction), §6 (migrations) | #2405, PR #2406. A failed write during extraction was only a node-tar warning, so the restore went on and then deleted the originals. Pending migrations ran at the next start, after the old data was gone. | Design change: a failed write fails the restore, and the extraction drains before staging is deleted; owners, times and special permission bits are dropped; pending migrations run on the staged copy before the swap. Source of truth: `server/src/services/backupService.ts`. |
 | 2026-12-07 | §1, §4, §6 | #2405, [ADR-042](ADR-042-Backup-Download-And-Upload) (decision, not drift). | Snapshots are copied without sessions, the manifest gets an optional `appVersion`, archives are written under a temporary name and renamed, the entry check refuses every type except files and directories, every restore deletes all sessions, and the staged database leaves WAL mode before it is closed. Restored files get mode 0600 and directories 0700 (before: the permission bits of the archive), the archive is opened with `O_NOFOLLOW`, and the pre-pass also checks the free inodes. |
+| 2026-12-10 | §4 steps 2 and 3 | PR #2413 moved node-tar from 7 to 8. The page named `tar.list`, the `SymbolicLink`/`Link` filter and tar 7's strict-mode behaviour. | Design change, same protections: the pre-pass uses the pull parser and also requires the end-of-archive marker; the extraction gets the archive as `input` and the shared entry check of ADR-042 §4. |

@@ -61,7 +61,7 @@ The upload has its own lock, not the backup/restore lock, so a slow upload never
 
 **Refusing an upload early.** The server answers and removes its temp files at once, so a new upload can start. A browser that is still sending does not read the answer, and closing the connection would make it report a network error instead of the reason. Node drains a request body by itself only if nobody has read from it, not one that was read halfway. So `discardRequestBody` reads the rest and drops it, within limits: 2 GiB, 10 minutes, and 120 seconds without data. Past a limit it closes the connection. Once the answer has been sent, Node's keep-alive timeout (72 seconds in Fastify) replaces the 120 seconds. The request is never piped or read with `for await`, because both destroy it on an early exit.
 
-**Parser errors.** A damaged archive can raise several errors, some after the first one has ended the upload or the restore. An `error` event without a listener ends the process. Every tar parser, in the upload and in the restore, therefore keeps an `error` listener for its whole life, also during cleanup.
+**Parser errors.** Since tar 8 (#2413) the upload and the restore pre-pass use node-tar's pull parser: the code gives it input with `push()` and asks for events with `next()`. A damaged archive makes those calls throw, inside our own `try`, so no late `error` event can end the process, and the parser needs no listener. The extraction uses `tar.extract({ input })`; its problems arrive in `onwarn` or as the rejection of that call.
 
 **Cancel.** If the client cancels during the check, or before the answer is delivered, the file is not kept.
 
@@ -69,9 +69,9 @@ The upload has its own lock, not the backup/restore lock, so a slow upload never
 
 One shared entry check is used by the upload scan, the restore pre-pass and the extraction:
 
-- only regular files and directories; links, devices, FIFOs and unknown types are refused, not skipped;
+- only regular files and directories; links, devices, FIFOs and unknown types are refused, not skipped (node-tar marks an entry type it does not know with `ignore`; such an entry is refused);
 - one common root directory; no absolute path, empty, `.` or `..` segment, backslash, or control character (U+0000 to U+001F, U+007F);
-- no link target on a file or directory entry (`linkpath`, also when set by an extended header). A genuine archive has none, and node-tar can wait for ever for such a target.
+- no link target on a file or directory entry (`linkpath`, also when set by an extended header). A genuine archive has none. tar 8 ignores such a target, but other tar programs may not, and tar 7 could wait for ever for it. The check reads the target wherever an entry can carry it: the parsed entry, the header block and the extended headers (`entryLinkTarget`).
 
 The restore also has these rules, for every archive:
 
