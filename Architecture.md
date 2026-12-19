@@ -94,7 +94,7 @@ See [ADR-007: Project Structure](ADR-007-Project-Structure) for the full directo
 
 See [ADR-010: Authentication Architecture](ADR-010-Authentication-Architecture) for detailed rationale.
 
-**Two sign-in flows** (agents use a personal API token instead, see below):
+**Two sign-in flows** (agents use a personal API token or, through MCP, an OAuth access token instead, see below):
 
 1. **Local authentication**: Email/password login for the initial admin account (setup flow) and as a fallback. Passwords hashed with Node's built-in `crypto.scrypt` at N = 2^17, r = 8, p = 1 (OWASP minimum); legacy N = 2^14 hashes still verify and are rehashed on the next successful login (ADR-010, Amendments).
 2. **OIDC authentication**: OpenID Connect via `openid-client` v6 as the primary mechanism. Supports any standard provider (Keycloak, Auth0, Okta, Google, Azure AD, Authentik). By default OIDC signs in **existing** accounts only and never self-registers: the callback resolves by `oidc_subject`, else links the account whose email matches the provider's **verified** email claim (case-insensitive, ambiguous = no match), else rejects. The operator can opt in to just-in-time provisioning with `OIDC_JIT_PROVISIONING=true` (default `false`, #2142): a verified email that matches no account then creates a `member` account (`auth_provider = 'oidc'`, no password), except when the email is ambiguous or initial setup has not run. There is no domain/email allow-list, so the flag is only safe with a provider that restricts sign-in. A linked local account keeps its password and `auth_provider`; the API exposes `oidcLinked`. See [ADR-035](ADR-035-OIDC-Account-Linking).
@@ -122,6 +122,8 @@ See [ADR-010: Authentication Architecture](ADR-010-Authentication-Architecture) 
   added there or kept session-only on purpose**; a test over all registered routes fails until that is
   decided. Never add a token check in a route handler.
 - Never log `request.headers`, a secret or its hash.
+- The auth hook knows a third credential, the OAuth access token `Bearer csat_…`, accepted only inside an
+  MCP tool call (`request.authMethod = 'oauth'`); see [MCP server and OAuth](#mcp-server-and-oauth).
 
 **Roles:**
 
@@ -206,6 +208,48 @@ config -> errorHandler -> compress -> cookie -> multipart -> db -> helmet -> rat
 ```
 
 The `auth` plugin registers after `db` (session and API token lookups), after `rate-limit` (it calls `fastify.createRateLimit` for failed API token attempts, #2394) and before routes (to protect all route handlers by default).
+
+### MCP server and OAuth
+
+Design: [ADR-043](ADR-043-MCP-Server-And-OAuth-Authorization-Server) (not yet implemented). Contracts:
+[API Contract › MCP and OAuth](API-Contract#mcp-and-oauth-adr-043); tables: [Schema › OAuth](Schema#oauth-adr-043).
+
+- **What:** a remote MCP server at `/mcp` (Streamable HTTP, stateless, JSON responses) inside the Fastify
+  process, and Cornerstone as its own OAuth 2.1 authorization server: RFC 9728 and RFC 8414 metadata,
+  dynamic client registration for public clients, authorization code + PKCE S256, loopback redirects with
+  any port, refresh-token rotation, RFC 7009 revocation, `iss` in authorization responses. Opt-in:
+  `MCP_ENABLED=true` and a usable `EXTERNAL_URL` (the issuer; the resource is `<EXTERNAL_URL>/mcp`).
+- **Dependency:** `@modelcontextprotocol/server` 2.x (`createMcpHandler`, low-level `Server`), bridged to
+  Fastify by our own code (no Express, Hono or `@modelcontextprotocol/node`). The OAuth server is our own
+  code; no OAuth library.
+- **Layout:** `server/src/plugins/oauthPolicy.ts` (scope → route policy), `server/src/routes/oauth*.ts`
+  (metadata, `/oauth/*`, consent and Connected apps API), `server/src/services/oauthService.ts` (clients,
+  grants, tokens, cleanup), `server/src/mcp/` (endpoint, `toolRegistry.ts`, `toolCatalog.ts`,
+  `toolExclusions.ts`). `/.well-known/*`, `/oauth/*` and `/mcp` are outside `/api/` on purpose (protocol
+  endpoints with RFC- or MCP-defined shapes); the consent and Connected apps endpoints are session-only
+  `/api/` routes.
+- **Consent:** `/oauth/authorize` validates and redirects to the SPA page `/connect` (route
+  `oauthConsent`, behind `AuthGuard`, so local and OIDC sign-in work). The page posts the decision as
+  JSON and navigates to the returned `redirectUrl`; no form post, so CSP `form-action 'self'` stays.
+  Consent is shown on every authorization. Connected apps (list + Revoke) live on Settings › Account next
+  to the API tokens card.
+- **Scopes:** `project` (what personal API tokens reach, minus the file routes, plus `GET /api/config`)
+  and `admin` (user administration; backup create, delete, restore), offered only to admins and unchecked
+  by default. Never reachable: password, own account (also through `PATCH /api/users/:id` on oneself),
+  API and DAV tokens, backup download and upload, the consent and grant routes.
+- **Tokens:** opaque, SHA-256 hashed (as ADR-041): `csac_` code (2 min), `csat_` access (1 h), `csrt_`
+  refresh (30 days, rotated, reuse deletes the grant); grants last at most 365 days. Validity, role and
+  deactivation are read live. Demoting an admin strips `admin` from their grants.
+- **Tools:** one per catalogued `/api` route, collected by an `onRoute` hook in `buildApp()`, named from
+  method + path (`get_work_items_by_id`), input schema merged from params, query and body. A tool call is
+  `app.inject()` with the caller's `csat_` token **and** a per-boot dispatch marker; the `/api` auth hook
+  accepts `csat_` only with that marker, so the same policy, validation, roles, history and Undo apply as
+  in the app, and the token is useless against `/api/*` directly. **A new `/api` route needs an entry in
+  `server/src/mcp/toolCatalog.ts` or `toolExclusions.ts`**; the parity test fails until it has one. No
+  tool moves file bytes.
+- **CORS:** only on the three metadata documents (`*`, GET). `/mcp` refuses a foreign `Origin` with 403.
+- **Audit:** one log line per tool call (tool, client, grant, user, status, duration; never arguments).
+  History shows the user, not the client.
 
 ### Database
 
@@ -3533,7 +3577,8 @@ All configuration is via environment variables:
 | `OIDC_CLIENT_ID`         | (none)       | OIDC client ID                                                                        |
 | `OIDC_CLIENT_SECRET`     | (none)       | OIDC client secret                                                                    |
 | `OIDC_JIT_PROVISIONING`  | `false`      | Opt-in: create a `member` account when an OIDC sign-in matches no account             |
-| `EXTERNAL_URL`           | (none)       | Public base URL (e.g., `https://cornerstone.example.com`); OIDC callback origin       |
+| `EXTERNAL_URL`           | (none)       | Public base URL (e.g., `https://cornerstone.example.com`); OIDC callback origin; OAuth issuer for MCP (ADR-043) |
+| `MCP_ENABLED`            | `false`      | Opt-in: serve `/mcp` and the OAuth endpoints; needs a usable `EXTERNAL_URL` (ADR-043 §2) |
 
 OIDC is enabled when `OIDC_ISSUER`, `OIDC_CLIENT_ID`, and `OIDC_CLIENT_SECRET` are all set — **three**
 variables, not four (`server/src/plugins/config.ts`, `oidcEnabled`). If any of the three is missing,
@@ -3860,3 +3905,4 @@ in place.
 | 2026-12-06 | Grammar foundations (`DeleteConfirmDialog`), `GrantChips`, Entity picker kinds | #2395. The grant form used picker kind `category` (purchase categories) for cost categories, so every pick failed with 400. The page said rejected grants are never sent to `GrantChips`, and that the dialog learns about a blocking reference only from the `409`. | Bug fix and design change: new kind `costCategory` without a create row; chips include rejected grants, last and marked; `blockers` from contract 19 disable Delete before the click. |
 | 2026-12-07 | Plugin Registration Order (both), Authentication hook, Dialog routes (`ApiTokenCreateProvider`, form button text, `SecretReveal`) | #2394. The registration order left out cookie, multipart, helmet and rate-limit. | Order corrected; `auth` now registers after `rate-limit`. Token status changed to implemented and the new client parts documented. |
 | 2026-12-07 | Backup & Restore (env table, restore, Download and upload) | #2405 (decision, not drift). | New conventions added; pending migrations run before the swap. |
+| 2026-12-19 | Authentication (new MCP server and OAuth subsection, sign-in flows line), Configuration (`MCP_ENABLED`, `EXTERNAL_URL`) | ADR-043 design (decision, not drift). | Documented ahead of the implementation. |

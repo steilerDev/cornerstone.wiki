@@ -1,0 +1,462 @@
+# ADR-043: MCP Server and OAuth Authorization Server
+
+## Status
+
+Proposed (design for the "MCP server with OAuth" epic; not implemented)
+
+Extends [ADR-010](ADR-010-Authentication-Architecture) and amends [ADR-041](ADR-041-Personal-API-Tokens) (see §12).
+
+Designed against the **MCP specification revision 2026-07-28** (the current revision; authorization in
+`basic/authorization/*`, transport in `basic/transports/streamable-http`). Where 2026-07-28 differs from
+2025-11-25, both are served (§9), because the primary client may still speak 2025-era MCP.
+
+## Context
+
+The owner wants AI agents to work with Cornerstone through the Model Context Protocol (MCP). The primary
+client is the Docker sandboxes (`sbx`) MCP gateway on the owner's host. `sbx mcp add <name> --url
+https://<host>/mcp` discovers RFC 9728 and RFC 8414 metadata, **requires a `registration_endpoint`**
+(Dynamic Client Registration) unless a client id is supplied by hand, treats the client as public only
+when `token_endpoint_auth_methods_supported` contains `none`, runs an authorization-code flow with a
+loopback redirect in the host browser, stores and refreshes the tokens, validates `--scope` values against
+`scopes_supported`, and calls the server's revocation through its `<name>-revoke-auth` tool. Claude clients
+(desktop, claude.ai, Claude Code) are secondary.
+
+Confirmed product decisions (owner): one remote MCP server in the Fastify process at `/mcp` (Streamable
+HTTP, stateless); tool calls dispatched in-process through `app.inject()` as the consenting user;
+Cornerstone is its own OAuth 2.1 authorization server (RFC 9728, RFC 8414, code + PKCE S256, RFC 7591 for
+public clients, loopback redirects with any port, refresh rotation, RFC 7009, `scopes_supported`); login
+and consent through the normal app login and a consent page in the SPA; Connected apps with Revoke on
+Settings › Account; two scopes ("All project data", default; "Administration", admins only, off by
+default); one tool per REST route plus a hand-written catalog and a parity test; no file bytes through
+MCP; existing REST routes, sessions and personal API tokens unchanged.
+
+Facts this design rests on (latest `beta`): 233 non-HEAD `/api` routes (206 token-allowed, 18
+session-only, 9 public, `server/src/test-helpers/apiTokenRoutes.ts`), none with `summary`; the auth hook
+(`server/src/plugins/auth.ts`) only looks at `/api/*` routes; helmet sets CSP `form-action 'self'`; no
+CORS; no `application/x-www-form-urlencoded` parser; `EXTERNAL_URL`/`TRUST_PROXY` logic in
+`server/src/services/publicAddress.ts`.
+
+## Decision
+
+### 1. Dependencies
+
+| Package | Version | Use |
+| --- | --- | --- |
+| `@modelcontextprotocol/server` | `2.6.0` (exact pin; take the latest 2.x at implementation) | MCP protocol: `createMcpHandler`, low-level `Server` |
+
+It brings `@modelcontextprotocol/core` (same version), `zod` `^4.2.0` (4.6.7 today) and
+`@opentelemetry/api` `~1.9.0` — all pure JavaScript, all runtime (`server` `dependencies`), so
+`npm audit --omit=dev` must stay at 0 when it is added.
+
+**Not used:**
+
+- **`@modelcontextprotocol/sdk` 1.x (1.32.3).** Its latest protocol is 2025-11-25, and it pulls Express 5,
+  Hono, `cors`, `express-rate-limit`, `jose` and more into the runtime image. Its OAuth server helpers
+  (`server/auth/router.js`: `mcpAuthRouter`, `authorizationHandler`, `tokenHandler`,
+  `clientRegistrationHandler`, `revocationHandler`) are **Express routers** — verified in the package.
+- **`@modelcontextprotocol/node`** (`toNodeHandler`): depends on `hono` and `@hono/node-server`. The bridge
+  from Fastify to the SDK's web-standard handler is about 30 lines of our own code (§9).
+- **`@modelcontextprotocol/fastify`**: only creates a Fastify app and adds Host-header validation; it does
+  not implement MCP.
+- **A hand-written JSON-RPC handler**: the 2026-07-28 revision removed `initialize`, added
+  `server/discover`, per-request `_meta` envelopes, `Mcp-Method`/`Mcp-Name` header checks, `resultType`,
+  `CacheableResult` and new error codes, while 2025-era clients still need the old handshake. Keeping two
+  protocol eras correct by hand is more code and more risk than one pure-JS dependency.
+- **No OAuth library.** The authorization server is our own code on Fastify (§4–§7). The SDK v2 server
+  package has no authorization-server helpers, the v1 helpers need Express, and `openid-client` is a
+  client library. The required subset (code + PKCE S256, refresh rotation, DCR for public clients,
+  revocation, two metadata documents) is small and is specified here exactly.
+- **No `@fastify/cors`, no `@fastify/formbody`.** The two CORS headers (§10) and the form parser (§5) are
+  set by hand, scoped to the routes that need them.
+
+### 2. Enablement, issuer and resource
+
+- New environment variable **`MCP_ENABLED`** (`true`/`false`, case-insensitive, default `false`; any other
+  value fails startup). MCP and the OAuth server are on only when `MCP_ENABLED=true` **and** `EXTERNAL_URL`
+  is usable. Otherwise every route of this ADR answers `404` (the Connected apps list still works, §8).
+- `EXTERNAL_URL` is usable when it parses, has no path other than `/`, no query or fragment, and is
+  `https:` — or `http:` while `SECURE_COOKIES=false` (the operator's existing "no TLS" switch; startup logs
+  a warning). With `MCP_ENABLED=true` and an unusable `EXTERNAL_URL`, startup logs an error and MCP stays
+  off; the app itself starts.
+- **Why `EXTERNAL_URL` is required.** The issuer and the resource identifier must be stable: tokens are
+  bound to the resource (RFC 8707) and clients key their registration by issuer. The request-derived
+  fallback used by OIDC depends on `TRUST_PROXY` and can yield the container's internal origin
+  (Architecture › Configuration).
+- `base` = `EXTERNAL_URL` origin without trailing slash. **Issuer** = `base`. **Resource** (canonical MCP
+  server URI) = `base + "/mcp"`.
+
+### 3. Endpoints and the `/api/` convention
+
+| Path | Why outside `/api/` |
+| --- | --- |
+| `/.well-known/oauth-protected-resource/mcp` and `/.well-known/oauth-protected-resource` (same document) | RFC 9728 fixes the path |
+| `/.well-known/oauth-authorization-server` | RFC 8414 fixes the path |
+| `/oauth/authorize`, `/oauth/token`, `/oauth/register`, `/oauth/revoke` | OAuth protocol endpoints: OAuth error shape (`{ "error", "error_description" }`), form bodies, no session |
+| `/mcp` | MCP endpoint: JSON-RPC bodies, Bearer only |
+
+These are a documented exception to "all endpoints under `/api/`": they are protocol endpoints whose shapes
+are fixed by RFCs or the MCP spec. The auth hook only handles `/api/*`, so none of them is in
+`PUBLIC_ROUTES`; each does its own authentication. The SPA-facing consent and Connected apps endpoints
+**are** under `/api/` with the standard error shape (§7, §8). The SPA fallback is unaffected: the paths are
+registered routes.
+
+### 4. Client registration (RFC 7591) and its hardening
+
+`POST /oauth/register`, JSON body. Public clients only.
+
+- **Accepted metadata:** `redirect_uris` (required, 1 to 10, each at most 2000 characters),
+  `client_name` (optional), `grant_types` (default `["authorization_code","refresh_token"]`; must include
+  `authorization_code`; only those two), `response_types` (default/only `["code"]`),
+  `token_endpoint_auth_method` (default/only `none`), `application_type` (`native` default, or `web`).
+  All other fields (`client_uri`, `logo_uri`, `software_id`, `scope`, `contacts`, …) are accepted and
+  **ignored**, not stored, and not echoed. No `client_secret`, no `registration_access_token`, no RFC 7592
+  management.
+- **Redirect URI rules:**
+  - Loopback: `http://127.0.0.1:<port>/<path>`, `http://[::1]:<port>/<path>`, `http://localhost:<port>/<path>`.
+    At authorization time the **port is ignored** (RFC 8252 §7.3); scheme, host and path must match.
+  - `https://<host>/<path>` (web clients such as claude.ai): exact string match.
+  - Private-use schemes (RFC 8252 §7.1, e.g. `cursor://…`): scheme `^[a-z][a-z0-9+.-]*$`, not one of
+    `http`, `https`, `javascript`, `data`, `file`, `vbscript`, `about`, `blob`, `ws`, `wss`, `ftp`; exact match.
+  - Never: a fragment, userinfo, plain `http` to a non-loopback host, or a relative URI.
+- **`client_name` sanitising:** trimmed; control characters, bidi controls (U+202A–U+202E,
+  U+2066–U+2069), zero-width characters (U+200B–U+200D, U+FEFF) removed; 1 to 100 characters, else
+  stored as NULL ("Unnamed app" in the UI). It is never trusted (§7).
+- **Client id:** `csc_` + 16 random bytes hex. Not a secret.
+- **Abuse limits** (the endpoint is open to the internet):
+  - Rate limit 10 registrations per hour per client key (the global `normalizeIP` key, `/64` for IPv6).
+  - At most **50 pending clients** (never used in an authorization) at a time; above that `429`
+    `{ "error": "temporarily_unavailable" }` with `Retry-After: 3600`.
+  - Cleanup (§6) deletes a pending client 24 h after registration, and a client without grants 90 days
+    after its last use.
+- **Client ID Metadata Documents (CIMD) are left out for now.** CIMD is a SHOULD in 2026-07-28 and DCR
+  is deprecated there, but DCR stays in the spec for at least 12 months and every target client (sbx,
+  Claude clients) still registers dynamically when the metadata does not advertise
+  `client_id_metadata_document_supported`. CIMD makes the server fetch arbitrary HTTPS URLs on request of
+  an unauthenticated party, which on a self-hosted server in a home network is a server-side request
+  forgery surface (private ranges, DNS rebinding, slow servers) that needs its own hardening. The schema
+  leaves room for it (`oauth_clients.registration_type`). Revisit when a primary client stops supporting
+  DCR.
+
+### 5. Authorization endpoint, consent and tokens
+
+**`GET /oauth/authorize`** (server route, no session needed):
+
+1. Unknown `client_id`, or `redirect_uri` that does not match a registered one (or missing while more
+   than one is registered) → **no redirect**: `302` to the SPA `/connect?error=invalid_client` or
+   `?error=invalid_redirect_uri` (RFC 6749 §4.1.2.1).
+2. Further errors redirect to the `redirect_uri` with `error`, `state` (when given) and `iss`:
+   `response_type` not `code` → `unsupported_response_type`; `code_challenge` missing or
+   `code_challenge_method` not `S256` → `invalid_request`; unknown scope value → `invalid_scope`;
+   `resource` given and not equal to the resource (scheme and host compared case-insensitively, one
+   trailing slash ignored) → `invalid_target`; a parameter given twice → `invalid_request`.
+3. Otherwise store an `oauth_authorization_requests` row (15 minutes) and `302` to
+   `/connect?request=<id>` (SPA route `oauthConsent`).
+
+- Missing `scope` means `project`. Missing `resource` means the resource (2026-07-28 makes it a client
+  MUST; we accept its absence). `state` is optional and echoed unchanged. Other parameters (`prompt`,
+  `nonce`, …) are ignored.
+- **The consent page is in the SPA**, behind `AuthGuard`. A signed-out user is sent to
+  `/login?next=/connect?request=…` and comes back after local or OIDC sign-in.
+- The page reads `GET /api/oauth/authorization-requests/:id` and submits
+  `POST /api/oauth/authorization-requests/:id/decision`, which returns `{ "redirectUrl" }`; the page then
+  calls `window.location.assign(redirectUrl)`.
+  - **No form POST, so CSP `form-action 'self'` is not involved** (it governs form submissions and, in
+    some browsers, their redirects; a script navigation is not one). Helmet's CSP stays unchanged.
+  - **CSRF:** the decision is a JSON `POST` with the `SameSite=Lax` session cookie, like every other
+    mutation of the app. A cross-site page cannot send the cookie with a `POST`, and a `text/plain` form
+    body fails the route's object schema. Clickjacking is blocked by `X-Frame-Options: SAMEORIGIN`.
+  - The request id (`csq_` + 32 random bytes hex) is bound to the first signed-in user who reads it;
+    for anyone else it is `404`.
+  - Both routes are **session-only** (not in the token policy, so an API token or an OAuth token gets
+    `403 SESSION_REQUIRED`): an agent can never approve its own consent.
+- **Consent is shown on every authorization.** There is no silent re-approval of a known client, because
+  with open registration any client can claim any name.
+- **Allow** creates an `oauth_grants` row (not yet active) and an authorization code, deletes the request
+  and returns `redirect_uri?code=…&state=…&iss=<issuer>`. **Deny** returns `…?error=access_denied&state=…&iss=…`.
+  `iss` is always sent (RFC 9207); the metadata says `authorization_response_iss_parameter_supported: true`.
+- **Scopes at consent:** `project` is always granted. `admin` is offered only when the client requested it
+  **and** the user is an admin; the box is **unchecked** by default. A member requesting `admin` gets
+  `project` (the token response's `scope` tells the client).
+
+**`POST /oauth/token`** (`application/x-www-form-urlencoded`; parser registered only in the OAuth plugin's
+encapsulated context, duplicate parameters → `invalid_request`; responses carry `Cache-Control: no-store`):
+
+| `grant_type` | Required | Checks |
+| --- | --- | --- |
+| `authorization_code` | `code`, `client_id`, `code_verifier`; `redirect_uri` if it was in the authorization request | Code live and unused, issued to this client; `BASE64URL(SHA-256(code_verifier))` equals the challenge; `redirect_uri` equal; `resource`, if given, equal to the grant's |
+| `refresh_token` | `refresh_token`, `client_id` | Token live and unused, of this client; `scope`, if given, a subset of the grant's (narrows the new access token only); `resource`, if given, equal |
+
+Success: `200 { "access_token", "token_type": "Bearer", "expires_in": 3600, "refresh_token", "scope" }`.
+Exchanging a code activates the grant and **deletes the user's other grants for the same client** (a
+re-authorization replaces the old connection instead of piling up rows).
+
+### 6. Token model
+
+**Opaque tokens, SHA-256 hashed, looked up in SQLite** — the ADR-041 model. JWTs were rejected: every
+request already reads the user row (live role and deactivation), so a self-contained token saves nothing,
+revocation would still need a lookup, and a signing key would need storage and rotation.
+
+| Credential | Format | Stored | Lifetime |
+| --- | --- | --- | --- |
+| Client id | `csc_` + 32 hex | plain (`oauth_clients.id`) | §4 cleanup |
+| Authorization request id | `csq_` + 64 hex | plain (`oauth_authorization_requests.id`), like session ids | 15 min |
+| Authorization code | `csac_` + 64 hex | SHA-256 hex | 2 min, single use |
+| Access token | `csat_` + 64 hex | SHA-256 hex | 1 h |
+| Refresh token | `csrt_` + 64 hex | SHA-256 hex | 30 days, single use (rotated) |
+| Grant | — | `oauth_grants` row | idle: ends when its last refresh token expires (30 days without use); absolute: 365 days |
+
+- All prefixes differ from `cst_` (personal API tokens), so the auth hook and secret scanners can tell
+  them apart. 256-bit random secrets need no slow hash and no constant-time compare (ADR-041 §1 applies
+  unchanged).
+- **Rotation and reuse detection:** a refresh request marks the presented refresh token `used_at` and
+  issues a new access and refresh token. Presenting a **used** refresh token (or a used code) is treated
+  as theft: the whole grant is deleted, `invalid_grant`. There is no grace window; a client that lost the
+  response of a refresh must ask the user again. Simple, and acceptable for 1-5 users.
+- **Limits:** 20 grants per user (consent answers `409 OAUTH_GRANT_LIMIT_REACHED`); 50 pending clients (§4).
+- **Revoke** (Connected apps, or RFC 7009 with a refresh token) deletes the grant; its codes, access and
+  refresh tokens go with it (`ON DELETE CASCADE`), so the next `/mcp` call gets `401`. RFC 7009 with an
+  access token deletes only that token. The client row stays (other grants, cleanup).
+- **Deactivated user:** validation joins `users.deactivated_at IS NULL`, so every token stops at once; the
+  rows stay (as ADR-041). Deleting the user row cascades.
+- **Role downgrade:** the effective scope is the token's scope ∩ the grant's scope, and admin routes
+  still run `requireRole('admin')`. **Demoting an admin removes `admin` from all of that user's grants in
+  the same transaction** (`userService.updateUserById`), so a later re-promotion does not silently revive
+  the agent's admin access; it needs a new consent.
+- **Cleanup** runs in the existing hourly session cleanup: expired authorization requests; expired codes
+  and access tokens; used or expired refresh tokens older than 30 days; grants past `expires_at`, grants
+  with no live refresh token, and inactive grants older than 15 minutes; clients per §4.
+- **Password change, OIDC changes:** no effect on grants (ADR-041 §6). **Restore** brings back the grants
+  of the archive; a client's newest refresh token is then usually unknown, so clients re-authorize, and
+  grants revoked after the backup work again — review Connected apps after a restore, as for API tokens.
+
+### 7. Consent page content (unverified client names)
+
+The SPA shows, in this order: "‹client name›" as plain text (React text node, no markup, no link) with
+the note "Name given by the app itself — Cornerstone cannot verify it"; where the browser will be sent
+(loopback: "an app on this computer" plus the address; https: the host in bold; private scheme: the
+scheme); when the client registered ("today", or the date); the scopes with the Administration box; Allow
+and Deny. No logo, no `client_uri` link. The page never auto-submits.
+
+### 8. Scopes and the route policy
+
+| Scope | Meaning | Reaches |
+| --- | --- | --- |
+| `project` | All project data (default, always granted) | Every route the personal-token policy allows (`apiTokenPolicy.ts`), **minus** the file-transfer routes (§11), **plus** `GET /api/config` (public) |
+| `admin` | Administration (admins only, unchecked by default) | `POST /api/users`, `PATCH /api/users/:id`, `DELETE /api/users/:id`, `POST /api/users/:id/unlock`, `POST /api/backups`, `DELETE /api/backups/:filename`, `POST /api/backups/:filename/restore` |
+
+**Never reachable with an OAuth token** (403 `SESSION_REQUIRED`): `POST /api/users/me/password`,
+`PATCH /api/users/me`, `/api/users/me/api-tokens*`, `/api/users/me/dav/*`, `GET
+/api/backups/:filename/download`, `POST /api/backups/upload`, `/api/oauth/*`,
+`/api/users/me/oauth-grants*` — and **`PATCH /api/users/:id` when `:id` is the caller's own id** (that is an
+own-account edit through the admin route: an e-mail change could take the account over through OIDC
+linking). The check sits in the auth hook, which sees `request.params` at `preValidation`.
+
+- New `server/src/plugins/oauthPolicy.ts`: `isOAuthRouteAllowed(method, route, scopes, params, userId)`
+  → `'allowed' | 'insufficient_scope' | 'session_required'`. A route is allowed only if it is a **tool
+  route** (§11 registry) and its scope is held. `project` routes reuse `isApiTokenRouteAllowed`; the admin
+  list and the self-edit rule are explicit. Role checks stay in the routes (`requireRole`).
+- `scopes_supported` is `["project","admin"]` in **both** metadata documents. Listing `admin` in the
+  resource metadata makes a client without `--scope` request both; consent still grants `admin` only when
+  the admin ticks it. This also keeps `sbx mcp add … --scope admin` valid whichever document sbx checks.
+  `offline_access` is not used: refresh tokens are always issued.
+
+### 9. Auth integration and in-process dispatch
+
+**`/mcp` authentication** (own `preHandler`, not the `/api` hook): `Authorization: Bearer csat_…` only.
+Missing, other scheme, `cst_` token, unknown, expired or revoked → `401` with
+`WWW-Authenticate: Bearer resource_metadata="<base>/.well-known/oauth-protected-resource/mcp", scope="project"`
+(plus `error="invalid_token"` when a token was sent). Failed `csat_` attempts count on the ADR-041 failure
+limiter (`AUTH_RATE_LIMIT_*`, 429 + `Retry-After`). A valid token records `last_used_at` on the grant and the
+client (at most every 5 minutes).
+
+**Dispatch: re-present the bearer, plus a process-local dispatch marker.**
+A `tools/call` runs `app.inject({ method, url, query, payload, headers })` with
+`Authorization: Bearer <the same csat_ token>`, `x-cornerstone-mcp-dispatch: <secret>` and
+`remoteAddress: <the caller's IP>`; no cookie.
+
+- The `/api` auth hook gains a third Bearer kind: a `csat_` value decides alone (the cookie is not read,
+  as for `cst_`). It is accepted **only** when the request also carries the dispatch header equal to a
+  32-byte secret generated at boot and held in memory (compared with `timingSafeEqual`); otherwise `401`.
+  It then validates the token exactly as `/mcp` does, applies `isOAuthRouteAllowed`, and sets
+  `request.user`, `request.authMethod = 'oauth'` and `request.oauth = { grantId, clientId, scopes }`.
+- **Why re-present instead of a trusted internal identity:** the route policy, scope check and live user
+  lookup run in the same hook for every request, so there is one enforcement point. A trusted header that
+  *carries* a user id would let any bug that forwards a client header impersonate any user. The marker
+  carries nothing; leaking it alone grants nothing, because a valid token is still required.
+- **Why the marker at all:** audience binding. A token issued for `<base>/mcp` must not work as a general
+  REST credential (2026-07-28 "Token Handling"); without the marker a `csat_` token sent straight to
+  `/api/*` gets `401`.
+- `remoteAddress` makes per-route rate limits key on the real client, not on `127.0.0.1`.
+- Never log the marker, the token or `request.headers` (ADR-041 §6).
+
+### 10. MCP endpoint
+
+- `POST /mcp` only. `GET` and `DELETE` → `405` with `Allow: POST` (2026-07-28 removed the GET stream;
+  2025-era stateless servers answer 405).
+- Order: **Origin check** (an `Origin` header other than `base` → `403`; the spec MUST, and it blocks
+  browser pages) → rate limit (**300 requests per minute** per client key) → auth (§9) → SDK.
+- Bridge: build a web `Request` (URL `base + "/mcp"`, method, headers without `cookie`) and call
+  `handler.fetch(request, { parsedBody: request.body, authInfo })` of
+  `createMcpHandler(factory, { legacy: 'stateless', responseMode: 'json' })`; copy status, headers and
+  body to the reply. Fastify parses the JSON (default 1 MiB limit); non-JSON → `415`.
+- **Protocol versions:** whatever the SDK serves: 2026-07-28 (per-request `_meta`, `server/discover`,
+  `MCP-Protocol-Version` and `Mcp-Method`/`Mcp-Name` header checks) and 2025-era clients
+  (2025-11-25, 2025-06-18, 2025-03-26) statelessly with `initialize`. No `Mcp-Session-Id`.
+- `responseMode: 'json'`: no SSE; tool calls are synchronous injects. Capabilities: `tools` without
+  `listChanged`; no resources, prompts, logging or sampling. `subscriptions/listen` is not offered
+  (`maxSubscriptions` set to the SDK minimum, verified at implementation).
+- **Scope step-up:** a `tools/call` of an admin tool by an admin whose token lacks `admin` gets HTTP
+  `403` with `WWW-Authenticate: Bearer error="insufficient_scope", scope="project admin",
+  resource_metadata="…"`, so the client can re-authorize. A member calling it gets a tool error
+  (`FORBIDDEN`).
+- **CORS:** none on `/mcp`, `/oauth/token`, `/oauth/register`, `/oauth/revoke` and `/oauth/authorize`. The
+  three metadata documents send `Access-Control-Allow-Origin: *` (GET only, no credentials): they are
+  public and contain no secrets. Browser-based MCP clients are therefore not supported (the Origin check
+  would refuse them anyway); all target clients are native or server-side.
+- **Logging/audit:** one info line per `tools/call`: tool name, `clientId`, `grantId`, `userId`, HTTP status
+  of the inject, duration. Never the arguments or results. History records the **user** as actor, as for
+  API tokens and sessions; it does **not** record the client. Recording it would need a column on every
+  history-bearing table; the Connected apps list shows last use per client instead.
+
+### 11. Tool registry
+
+- **Collection:** `buildApp()` adds an `onRoute` hook **before** the first route registration; it records
+  every route under `/api/` (method, pattern without trailing slash, `schema.params`, `schema.querystring`,
+  `schema.body`). The registry freezes at `onReady`.
+- **Catalog:** `server/src/mcp/toolCatalog.ts`, keyed `'METHOD /api/pattern'`:
+  `{ summary: string; scope?: 'admin'; hints?: { readOnlyHint?, destructiveHint?, idempotentHint?,
+  openWorldHint? }; input?: JSONSchema | 'none' }`. English only (agent-facing, not UI; i18n rules do
+  not apply).
+- **Exclusions:** `server/src/mcp/toolExclusions.ts`, same key, `{ reason, note }`, `reason` one of
+  `file-transfer`, `session-only`, `auth-flow`, `infrastructure`.
+  - `file-transfer`: `GET /api/photos/:id/file`, `GET /api/photos/:id/thumbnail`, `POST /api/photos`,
+    `PUT /api/photos/:id/annotation`, `GET /api/paperless/documents/:id/thumb`,
+    `GET /api/paperless/documents/:id/preview`, `POST /api/paperless/documents`.
+    `DELETE /api/photos/:id/annotation` stays a tool: it moves no bytes.
+  - `session-only`: every route in the never list (§8), including `GET /api/users/me/dav/profile`.
+  - `auth-flow`: `/api/auth/*`. `infrastructure`: `GET /api/health`, `GET /api/health/ready`.
+- **Name:** derived, never hand-written: lower-case method + the literal path segments after `/api/`
+  (kebab-case and camelCase → snake_case, joined by `_`; parameter segments dropped) + `_by_id` when the
+  path ends in a parameter. Examples: `GET /api/work-items` → `get_work_items`;
+  `GET /api/work-items/:id` → `get_work_items_by_id`;
+  `DELETE /api/vendors/:vendorId/invoices/:invoiceId/deposits/:id` → `delete_vendors_invoices_deposits_by_id`;
+  `POST /api/undo/:token` → `post_undo_by_id`. Over today's 233 routes the scheme is collision-free and the
+  longest name has 43 characters. Limit: `^[a-z0-9_]{1,48}$` (48 leaves room for a client-side server
+  prefix within the common 64-character model limit).
+- **Input schema:** `{ type: 'object', properties, required, additionalProperties: false }` merged from
+  path params (each required; a path parameter without a `params` schema becomes `{ "type": "string" }`),
+  then querystring properties, then the body:
+  - an object body whose property names do not collide with params or query is flattened;
+  - any other body (array, primitive, or a name collision) goes under the property `body`.
+  - The tool keeps the route's real parameter names (`token`, not `id`), and the registry remembers
+    which property goes where.
+  - Schema-less routes: the catalog's `input` is required — `'none'` (no inputs besides path params) or
+    a hand-written schema for a handler that reads undocumented query or body fields.
+  - The route's own AJV validation still runs on dispatch; the tool schema is guidance.
+- **Annotations:** defaults from the method — `GET`: `readOnlyHint: true`; `DELETE`:
+  `destructiveHint: true, idempotentHint: true`; `PATCH`/`PUT`: `destructiveHint: false, idempotentHint:
+  true`; `POST`: `destructiveHint: false, idempotentHint: false`; `openWorldHint: false`. The catalog
+  overrides them (e.g. `openWorldHint: true` for `/api/paperless/*` and the LLM routes; `destructiveHint:
+  true` for restore and merge). `title` = summary.
+- **Description:** `summary` + newline + `METHOD /api/pattern` + "Requires the Administration scope." for
+  admin tools.
+- **`tools/list`:** only the tools the caller may call (scope ∩ current role; admin tools need both),
+  sorted by name, **50 per page**, opaque `nextCursor` (base64url of the offset and a hash of the visible
+  set; a stale or invalid cursor → JSON-RPC `-32602`). 2026-07-28 cache hints: `cacheScope: "private"`,
+  `ttlMs: 300000`.
+- **`tools/call` result:** dispatch per §9, then:
+  - 2xx with a JSON body: `content: [{ type: "text", text: <body as JSON> }]`, `structuredContent:
+    <body>` (on 2025-era requests only when the body is an object). Undo tokens in bodies pass through.
+  - `204` or empty: `content: [{ type: "text", text: "{\"status\":204}" }]`, `structuredContent:
+    { status: 204 }`.
+  - 4xx/5xx: `isError: true`, text and `structuredContent` = `{ status, error: { code, message, details? } }`
+    (the standard error shape), so the model can correct its input.
+  - A non-JSON success body → `isError: true` with `{ status, error: { code: "NON_JSON_RESPONSE" } }`;
+    it means the route belongs on the exclusion list.
+  - Unknown or hidden tool name → JSON-RPC `-32602`.
+- **Parity test** (`server/src/mcp/toolRegistry.test.ts`, builds the app): every collected non-HEAD `/api`
+  route is in exactly one of catalog and exclusions; no catalog or exclusion key without a route; names
+  unique and within the limit; every schema-less catalog entry has `input`; every `GET` tool is
+  `readOnlyHint: true`; every admin-scope tool is one of the §8 admin routes and vice versa; every
+  `session-only` exclusion is refused by `isOAuthRouteAllowed`. In production a route without an entry is
+  not exposed and logged as an error at startup (fail closed).
+
+### 12. Amendments to ADR-041
+
+- §2 rule 3 ("a Bearer value without the `cst_` prefix is ignored") now has one exception: a `csat_`
+  value is an OAuth access token and decides alone (§9 above).
+- §3's policy is reused as the `project` scope of OAuth; `apiTokenPolicy.ts` remains the single list of
+  what tokens reach. Backups create/delete/restore and user administration stay session-only for
+  personal tokens; they are reachable only through OAuth with the `admin` scope.
+- §6 CORS note: CORS is now sent on the three OAuth metadata documents only. `/api/*` still sends none.
+- Context: "OAuth is out of scope" is superseded by this ADR.
+
+### 13. Server-side report PDF (later story, outline only)
+
+- **Where the builder moves:** the content builders of `client/src/lib/reportPdf/` (data → pdfmake
+  document definition, part plan, geometry, naming) move to a new `shared/src/reportPdf/` with no
+  renderer import: a document definition is plain JSON. The renderers stay per side: the browser keeps
+  pdfmake's browser build; the server uses pdfmake's Node printer, and pdf-lib for merging attachments
+  fetched from Paperless.
+- **Dependencies:** `pdfmake` (0.3.x; pdfkit, linebreak, xmldoc, `@noble/hashes`,
+  `@pdfmake/svg-to-pdfkit`) and `pdf-lib` become `server` `dependencies` — pure JS, already shipped in the
+  client bundle, but now part of the audited server tree; `npm audit --omit=dev` must stay 0. Fonts:
+  the Roboto files from pdfmake's font bundle, read from `node_modules` at startup (no new asset in git).
+- **Strings:** the report namespace JSON (all locales) is read by the server from the same files the
+  client bundles; the builder keeps its injection-only locale contract.
+- **Endpoint:** `POST /api/source-reports/paperless-upload` (data family, so token- and `project`-scope
+  reachable), body = the wizard's report input + `{ title, tags?, correspondent?, documentType? }` →
+  `202 { "taskIds": string[], "parts": [{ "fileName", "sizeBytes" }] }`. No PDF bytes in the response; the
+  agent finds the documents in Paperless.
+
+### 14. Implementation order
+
+1. OAuth server: migration 0051, metadata, DCR, authorize, token, revoke, cleanup, consent and
+   Connected apps API, auth hook `csat_` path.
+2. SPA: consent page (`oauthConsent`) and the Connected apps card on Settings › Account.
+3. MCP endpoint, tool registry, catalog, exclusions, parity test.
+4. Server-side report PDF (§13).
+
+## Threats for security review
+
+| Threat | Design answer |
+| --- | --- |
+| Open DCR abuse (row flooding, resource use) | §4 rate limit, 50 pending cap, 24 h expiry, small accepted metadata, no stored URLs other than redirects |
+| Consent phishing via client names | §7: name marked unverified, redirect target shown, consent on every authorization, never auto-submits, sanitised names |
+| Redirect URI attacks (open redirect, code interception) | Exact match except the loopback port; invalid client or URI never redirects; PKCE S256 mandatory; `iss` in every response (mix-up) |
+| Code or refresh token theft and replay | Hashed storage; 2-min single-use codes bound to client, PKCE and redirect; refresh rotation with reuse → grant deleted |
+| Access token replay against `/api/*` (audience) | §9 dispatch marker; `resource` checked at authorize and token time |
+| Confused deputy (tokens passed through to other services) | `/mcp` accepts only our own `csat_` tokens; the server never forwards a client token to Paperless or the LLM |
+| Scope escalation after a role change | Admin routes keep `requireRole`; demotion strips `admin` from grants (§6); `admin` offered only to admins |
+| Agent reaching credential-management routes | Never list (§8) incl. own-account edit via `PATCH /api/users/:id`; consent routes session-only, so an agent cannot approve itself |
+| CSRF on consent | JSON POST + `SameSite=Lax`; request bound to the first viewer; frame-busting via `SAMEORIGIN` |
+| DNS rebinding / browser access to `/mcp` | Origin check; no CORS; Bearer only, cookies ignored |
+| Spoofed dispatch marker | Carries no identity; needs a valid token too; random per boot; never logged |
+| Mass agent actions with `admin` | Owner accepted: an admin agent can create users (with passwords) and create, delete and restore backups (ADR-041 §3 listed why these were session-only). Revoke is immediate; Connected apps shows last use |
+
+## Alternatives considered
+
+- **Authorization page rendered by the server** (HTML form posting to `/oauth/authorize`): a second UI
+  stack, and the redirect after the POST runs into CSP `form-action 'self'`, which would need relaxing to
+  arbitrary loopback and https targets.
+- **JWT access tokens:** see §6.
+- **Trusted internal identity for the inject:** see §9.
+- **Accepting personal API tokens (`cst_`) at `/mcp`:** convenient for header-configured clients, but it
+  mixes two credential models on one resource, bypasses consent and scopes, and breaks the audience rule.
+  Left out; a header-based client can still use OAuth.
+- **CIMD now:** see §4.
+- **Hand-picked tool names:** readable, but drift-prone across 200+ routes; the derived scheme is
+  mechanical and collision-checked.
+
+## Consequences
+
+- Any MCP client that supports DCR and PKCE connects without manual client setup; sbx works with
+  `sbx mcp add cornerstone --url https://cornerstone.example.com/mcp`.
+- About 207 tools today (206 token-allowed routes minus 7 file routes, plus 7 admin routes and
+  `GET /api/config`); a new `/api` route fails the parity test until it has a catalog entry or an
+  exclusion.
+- MCP is opt-in (`MCP_ENABLED`) and needs `EXTERNAL_URL`.
+- A lost refresh response forces a new consent (no grace window).
+- An OAuth token cannot be used with `curl` against `/api/*`; scripts keep using personal API tokens.
+- New wiki surfaces: [API Contract › MCP and OAuth](API-Contract#mcp-and-oauth-adr-043),
+  [Schema › OAuth](Schema#oauth-adr-043), [Architecture › MCP server and OAuth](Architecture#mcp-server-and-oauth).

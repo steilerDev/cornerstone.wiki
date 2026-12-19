@@ -41,3 +41,4 @@ Architectural Decision Records for the Cornerstone project. Each ADR documents a
 | [ADR-040](ADR-040-System-Events)                            | System Events: Metadata Parameters, Write-Time De-duplication, Backfill    | Accepted (implemented: EPIC-21; W1, W3, W4 in #2209, W2 milestones in #2199, §2–§6 and §8 in #2223; History page in #2224; object History tabs #2239–#2250) |
 | [ADR-041](ADR-041-Personal-API-Tokens)                      | Personal API Tokens: Bearer Credential, SHA-256 Lookup, Deny-by-Default Policy | Accepted (implemented: #2394) |
 | [ADR-042](ADR-042-Backup-Download-And-Upload)               | Backup Download and Upload: Streamed Check, Untrusted Archives, Retention  | Accepted (implemented: #2405) |
+| [ADR-043](ADR-043-MCP-Server-And-OAuth-Authorization-Server) | MCP Server and OAuth Authorization Server: Stateless /mcp, Own OAuth 2.1 AS, Route-Derived Tools | Proposed |

@@ -6,6 +6,8 @@ Accepted (implemented: #2394)
 
 Extends [ADR-010](ADR-010-Authentication-Architecture), which knew only the session cookie.
 
+**Amended by [ADR-043](ADR-043-MCP-Server-And-OAuth-Authorization-Server)** (MCP server with OAuth, proposed): a `Bearer csat_…` value is an OAuth access token and is no longer ignored by rule 3 of §2; the §3 policy doubles as the OAuth `project` scope; CORS is sent on the OAuth metadata documents only (§6); "OAuth is out of scope" below is superseded. See ADR-043 §12.
+
 ## Context
 
 An agent or script can call `/api/*` only with a browser session, which needs a password or an OIDC sign-in. The DAV token is no alternative: it is limited to `/dav/*`, one per user, stored in plain text (an Apple profile must be able to show it again) and has no expiry. The owner wants a user to create a token that lets an agent act as that user.

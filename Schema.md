@@ -3171,6 +3171,181 @@ ALTER TABLE photos ADD COLUMN annotated_at TEXT;
 
 ---
 
+## OAuth (ADR-043)
+
+Tables of the OAuth authorization server behind the MCP endpoint ([ADR-043](ADR-043-MCP-Server-And-OAuth-Authorization-Server)).
+Designed, not yet implemented. Migration `0051_oauth.sql`. Secrets follow ADR-041: only the hex SHA-256 of a
+code or token is stored. Scope values are `project` and `admin`, stored as a space-separated string in
+canonical order (`project` or `project admin`).
+
+### `oauth_clients`
+
+One row per dynamically registered client (RFC 7591). Public clients only; no secret.
+
+| Column | Type | Constraints | Description |
+| --- | --- | --- | --- |
+| `id` | TEXT | PRIMARY KEY | The `client_id`: `csc_` + 32 hex characters (random). Not a secret |
+| `client_name` | TEXT | nullable | Sanitised name given by the client (1 to 100 characters); NULL = none or unusable. Never trusted |
+| `redirect_uris` | TEXT | NOT NULL | JSON array of 1 to 10 validated redirect URIs (ADR-043 §4) |
+| `grant_types` | TEXT | NOT NULL | JSON array, subset of `authorization_code`, `refresh_token`; always contains `authorization_code` |
+| `application_type` | TEXT | NOT NULL DEFAULT 'native' CHECK(application_type IN ('native','web')) | From the registration request |
+| `registration_type` | TEXT | NOT NULL DEFAULT 'dynamic' CHECK(registration_type IN ('dynamic')) | How the client came in. Only `dynamic` today; CIMD support would add a value (a CHECK change rebuilds the table in SQLite) |
+| `created_at` | TEXT | NOT NULL | ISO 8601 |
+| `last_used_at` | TEXT | nullable | ISO 8601; set when an authorization request of this client reaches consent, and on token use (at most every 5 minutes). NULL = pending |
+
+**Indexes:** none besides the primary key. The table is capped (50 pending clients; clients without grants
+expire after 90 days) and cleanup scans it whole once an hour.
+
+### `oauth_authorization_requests`
+
+A validated `GET /oauth/authorize` waiting for the user's decision on the SPA consent page.
+
+| Column | Type | Constraints | Description |
+| --- | --- | --- | --- |
+| `id` | TEXT | PRIMARY KEY | `csq_` + 64 hex characters (random), in the consent page URL. Stored plain, like session ids |
+| `client_id` | TEXT | NOT NULL REFERENCES oauth_clients(id) ON DELETE CASCADE | Requesting client |
+| `user_id` | TEXT | nullable, REFERENCES users(id) ON DELETE CASCADE | Bound to the first signed-in user who reads the request; NULL until then |
+| `redirect_uri` | TEXT | NOT NULL | Effective redirect URI, including the actual loopback port |
+| `redirect_uri_given` | INTEGER | NOT NULL CHECK(redirect_uri_given IN (0,1)) | 1 = the request carried `redirect_uri`, so the token request must repeat it |
+| `scope` | TEXT | NOT NULL | Requested scopes (normalised; `project` when absent) |
+| `state` | TEXT | nullable | Echoed unchanged |
+| `code_challenge` | TEXT | NOT NULL | PKCE S256 challenge |
+| `resource` | TEXT | NOT NULL | Canonical resource (`<EXTERNAL_URL>/mcp`) |
+| `created_at` | TEXT | NOT NULL | ISO 8601 |
+| `expires_at` | TEXT | NOT NULL | `created_at` + 15 minutes |
+
+**Indexes:** `idx_oauth_authorization_requests_expires_at` (`expires_at`) for cleanup. The row is deleted
+when the user decides.
+
+### `oauth_grants`
+
+One user's consent for one client: the unit shown in Connected apps and deleted by Revoke.
+
+| Column | Type | Constraints | Description |
+| --- | --- | --- | --- |
+| `id` | TEXT | PRIMARY KEY | UUID |
+| `user_id` | TEXT | NOT NULL REFERENCES users(id) ON DELETE CASCADE | The consenting user; tokens act as this user |
+| `client_id` | TEXT | NOT NULL REFERENCES oauth_clients(id) ON DELETE CASCADE | The client |
+| `scope` | TEXT | NOT NULL | Granted scopes. Demoting the user to `member` rewrites it to `project` |
+| `resource` | TEXT | NOT NULL | Audience the tokens are bound to |
+| `redirect_uri` | TEXT | NOT NULL | Copied from the request; checked at code exchange |
+| `redirect_uri_given` | INTEGER | NOT NULL CHECK(redirect_uri_given IN (0,1)) | Copied from the request |
+| `code_challenge` | TEXT | NOT NULL | Copied from the request; checked at code exchange |
+| `created_at` | TEXT | NOT NULL | ISO 8601, the consent |
+| `activated_at` | TEXT | nullable | ISO 8601, code exchanged. NULL = consented but not yet exchanged (deleted after 15 minutes) |
+| `last_used_at` | TEXT | nullable | ISO 8601, last token use at `/mcp` or the token endpoint (at most every 5 minutes) |
+| `expires_at` | TEXT | NOT NULL | Absolute end: `created_at` + 365 days |
+
+**Indexes:** `idx_oauth_grants_user_id` (`user_id`) for the Connected apps list, the 20-per-user limit and
+the demotion rewrite; `idx_oauth_grants_client_id` (`client_id`) for "delete this user's other grants of
+the client" at activation and client cleanup.
+
+### `oauth_tokens`
+
+Authorization codes, access tokens and refresh tokens of a grant.
+
+| Column | Type | Constraints | Description |
+| --- | --- | --- | --- |
+| `id` | TEXT | PRIMARY KEY | UUID |
+| `grant_id` | TEXT | NOT NULL REFERENCES oauth_grants(id) ON DELETE CASCADE | Owning grant |
+| `kind` | TEXT | NOT NULL CHECK(kind IN ('code','access','refresh')) | Secret prefixes `csac_`, `csat_`, `csrt_` |
+| `token_hash` | TEXT | NOT NULL UNIQUE | Hex SHA-256 of the whole secret |
+| `scope` | TEXT | NOT NULL | Scopes of this token; an access token may be narrower than the grant. Effective scope = this ∩ the grant's |
+| `created_at` | TEXT | NOT NULL | ISO 8601 |
+| `expires_at` | TEXT | NOT NULL | code + 2 min, access + 1 h, refresh + 30 days |
+| `used_at` | TEXT | nullable | Codes and refresh tokens: when consumed. A second use deletes the grant (reuse detection). Always NULL for access tokens |
+
+**Indexes:** the UNIQUE constraint on `token_hash` serves every lookup; `idx_oauth_tokens_grant_id`
+(`grant_id`); `idx_oauth_tokens_expires_at` (`expires_at`) for cleanup.
+
+**Design rationale:**
+
+- **One token table** instead of three: the three kinds share lookup, expiry, single use and cascade; the
+  grant holds what the code exchange checks (PKCE challenge, redirect URI).
+- **Revoke deletes the grant**, so every token of it goes by cascade; there is no `revoked_at`.
+- **Used refresh tokens are kept** (until 30 days after creation) so a replay is recognised as reuse rather
+  than as an unknown token.
+- **Validity is read live**: the access-token lookup joins `oauth_grants` (`activated_at IS NOT NULL`,
+  `expires_at > now`) and `users` (`deactivated_at IS NULL`). Deactivating a user keeps the rows, as for
+  `api_tokens`.
+- **`ON DELETE CASCADE` from `users` and `oauth_clients`**: deleting either removes everything below it.
+
+#### Migration File (0051 -- OAuth)
+
+`server/src/db/migrations/0051_oauth.sql`
+
+```sql
+CREATE TABLE oauth_clients (
+  id TEXT PRIMARY KEY,
+  client_name TEXT,
+  redirect_uris TEXT NOT NULL,
+  grant_types TEXT NOT NULL,
+  application_type TEXT NOT NULL DEFAULT 'native' CHECK (application_type IN ('native', 'web')),
+  registration_type TEXT NOT NULL DEFAULT 'dynamic' CHECK (registration_type IN ('dynamic')),
+  created_at TEXT NOT NULL,
+  last_used_at TEXT
+);
+
+CREATE TABLE oauth_authorization_requests (
+  id TEXT PRIMARY KEY,
+  client_id TEXT NOT NULL REFERENCES oauth_clients(id) ON DELETE CASCADE,
+  user_id TEXT REFERENCES users(id) ON DELETE CASCADE,
+  redirect_uri TEXT NOT NULL,
+  redirect_uri_given INTEGER NOT NULL CHECK (redirect_uri_given IN (0, 1)),
+  scope TEXT NOT NULL,
+  state TEXT,
+  code_challenge TEXT NOT NULL,
+  resource TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  expires_at TEXT NOT NULL
+);
+
+CREATE INDEX idx_oauth_authorization_requests_expires_at ON oauth_authorization_requests (expires_at);
+
+CREATE TABLE oauth_grants (
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  client_id TEXT NOT NULL REFERENCES oauth_clients(id) ON DELETE CASCADE,
+  scope TEXT NOT NULL,
+  resource TEXT NOT NULL,
+  redirect_uri TEXT NOT NULL,
+  redirect_uri_given INTEGER NOT NULL CHECK (redirect_uri_given IN (0, 1)),
+  code_challenge TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  activated_at TEXT,
+  last_used_at TEXT,
+  expires_at TEXT NOT NULL
+);
+
+CREATE INDEX idx_oauth_grants_user_id ON oauth_grants (user_id);
+CREATE INDEX idx_oauth_grants_client_id ON oauth_grants (client_id);
+
+CREATE TABLE oauth_tokens (
+  id TEXT PRIMARY KEY,
+  grant_id TEXT NOT NULL REFERENCES oauth_grants(id) ON DELETE CASCADE,
+  kind TEXT NOT NULL CHECK (kind IN ('code', 'access', 'refresh')),
+  token_hash TEXT NOT NULL UNIQUE,
+  scope TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  expires_at TEXT NOT NULL,
+  used_at TEXT
+);
+
+CREATE INDEX idx_oauth_tokens_grant_id ON oauth_tokens (grant_id);
+CREATE INDEX idx_oauth_tokens_expires_at ON oauth_tokens (expires_at);
+
+-- Rollback:
+-- DROP TABLE IF EXISTS oauth_tokens;
+-- DROP TABLE IF EXISTS oauth_grants;
+-- DROP TABLE IF EXISTS oauth_authorization_requests;
+-- DROP TABLE IF EXISTS oauth_clients;
+```
+
+**Backups:** the four tables are part of the database snapshot like `api_tokens`; see ADR-043 §6 for what
+a restore means for connected apps.
+
+---
+
 ## Deviation Log
 
 | Date       | Page Section                                                                 | Deviation                                                                                                                                                                                                                                                                                                                                                                                               | Resolution                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
@@ -3210,3 +3385,4 @@ ALTER TABLE photos ADD COLUMN annotated_at TEXT;
 | 2026-11-25 | `users` (email collation note), Migration File (0005) rollback comment | #2262 (P6.3, privacy scan). Synthetic example values matched the privacy scanner's e-mail and phone patterns (a case-sensitivity e-mail pair on a non-example domain, a migration number range). | Synthetic example values rewritten to pass the privacy scanner (`example.com` addresses, "0001 through 0004"). No meaning changed. |
 | 2026-12-06 | `api_tokens` (new), Migration 0050 | #2394 design (decision, not drift). | Table and migration documented ahead of the implementation. |
 | 2026-12-06 | `subsidy_programs` (`maximum_amount`, `includes_no_category_items`) | #2395. Both columns exist in `schema.ts` but were missing from the table. | Wiki was outdated: rows added, with the category rule of ADR-039 §3. No schema change. |
+| 2026-12-19 | New OAuth section (`oauth_clients`, `oauth_authorization_requests`, `oauth_grants`, `oauth_tokens`, migration 0051) | ADR-043 design (decision, not drift). | Tables documented ahead of the implementation. |

@@ -146,6 +146,7 @@ endpoint below says "No valid session", a valid token counts as well unless the 
 | --- | --- |
 | Public route (health, config, `/api/auth/*`) | The header is ignored |
 | Bearer value starting with `cst_` | The token alone decides; the session cookie is not read, also when the token is invalid |
+| Bearer value starting with `csat_` (OAuth access token, ADR-043) | Accepted only inside an MCP tool call; sent directly it gets `401 UNAUTHORIZED`. See [MCP and OAuth](#mcp-and-oauth-adr-043) |
 | Any other `Authorization` value | Ignored; the session cookie decides |
 | Invalid, revoked or expired token, or deactivated user | `401 UNAUTHORIZED`, the same body as with no credential |
 | More than `AUTH_RATE_LIMIT_MAX` failed token attempts per client in `AUTH_RATE_LIMIT_WINDOW` | Further failed attempts get `429 RATE_LIMIT_EXCEEDED` with `Retry-After`; valid tokens keep working |
@@ -1088,6 +1089,9 @@ unauthenticated request gets `401` before body validation runs. Role checks (`re
 | `GET /api/auth/oidc/callback` | Must work without auth (OIDC provider callback)        |
 
 Admin-only routes additionally check `user.role === 'admin'` via a `requireRole('admin')` decorator.
+
+The OAuth and MCP endpoints (`/.well-known/oauth-*`, `/oauth/*`, `/mcp`) are outside `/api/`, so this hook
+does not see them; each authenticates itself ([MCP and OAuth](#mcp-and-oauth-adr-043)).
 
 ---
 
@@ -7434,6 +7438,10 @@ All error codes are defined as an `ErrorCode` string literal union type in `@cor
 | `LLM_UNREACHABLE`                   | 502         | LLM provider unreachable          | Network failure calling the LLM provider (`details` suppressed from the response)                                                                                                                                                                   |
 | `LLM_INVALID_RESPONSE`              | 502         | LLM invalid response              | LLM returned output that cannot be parsed/validated (`details` suppressed)                                                                                                                                                                          |
 | `LLM_UPSTREAM_ERROR`                | 502         | LLM upstream error                | LLM provider returned an error status (`details` suppressed)                                                                                                                                                                                        |
+| `OAUTH_REQUEST_NOT_FOUND`           | 404         | Authorization request not found   | Consent API: unknown, expired, already decided, or another user's authorization request (ADR-043) |
+| `OAUTH_SCOPE_NOT_GRANTABLE`         | 403         | Scope cannot be granted           | Consent API: `admin` chosen but not offered to this user or not requested by the client (ADR-043) |
+| `OAUTH_GRANT_LIMIT_REACHED`         | 409         | Too many connected apps           | Consent API `allow` with 20 grants; `details: { "limit": 20 }` (ADR-043) |
+| `OAUTH_INSUFFICIENT_SCOPE`          | 403         | Token lacks a scope               | An OAuth access token without `admin` on an admin route; at `/mcp` with a `WWW-Authenticate` step-up challenge (ADR-043) |
 
 **Clients translate by `code`, never by `message`.** `code` is the stable contract. `message` is untranslated English developer text for logs and API consumers, and the UI must not render it. The client maps `code` to copy through `translateApiError()` (`errors.json`), or through a page-specific `t()` key where a generic code (typically `CONFLICT`) has a page-specific meaning. In `client/src`, an ESLint `no-restricted-syntax` rule rejects reading `.error.message` from an API error body, including destructuring `message` from it (#2129). `ApiClientError#message` carries the same server text; the lint rule does not see it, so code review enforces that one.
 
@@ -15342,6 +15350,277 @@ in memory against loaded ids and never interpolated.
 
 ---
 
+## MCP and OAuth (ADR-043)
+
+Design: [ADR-043](ADR-043-MCP-Server-And-OAuth-Authorization-Server). Tables: [Schema › OAuth](Schema#oauth-adr-043).
+Not yet implemented. Examples use `https://cornerstone.example.com` as `EXTERNAL_URL`.
+
+**Enablement.** Everything in this section except the Connected apps list exists only when
+`MCP_ENABLED=true` and `EXTERNAL_URL` is usable (ADR-043 §2); otherwise these paths answer `404`.
+
+**Convention exception.** `/.well-known/*`, `/oauth/*` and `/mcp` are outside `/api/` and do not use the
+standard error shape: the OAuth endpoints answer RFC 6749 errors `{ "error": string, "error_description"?: string }`,
+and `/mcp` answers JSON-RPC (HTTP-level `401`/`403`/`405`/`415`/`429` before the SDK use the standard
+shape). The consent and Connected apps endpoints are normal `/api/` routes, **session only** (an API or
+OAuth token gets `403 SESSION_REQUIRED`).
+
+```ts
+type OAuthScope = 'project' | 'admin'; // OAUTH_SCOPES tuple in @cornerstone/shared
+```
+
+### Metadata documents
+
+`GET /.well-known/oauth-protected-resource/mcp` and `GET /.well-known/oauth-protected-resource` (identical,
+RFC 9728). Public; `Access-Control-Allow-Origin: *`; `Cache-Control: max-age=3600`.
+
+```json
+{
+  "resource": "https://cornerstone.example.com/mcp",
+  "authorization_servers": ["https://cornerstone.example.com"],
+  "scopes_supported": ["project", "admin"],
+  "bearer_methods_supported": ["header"],
+  "resource_name": "Cornerstone"
+}
+```
+
+`GET /.well-known/oauth-authorization-server` (RFC 8414). Public; same headers.
+
+```json
+{
+  "issuer": "https://cornerstone.example.com",
+  "authorization_endpoint": "https://cornerstone.example.com/oauth/authorize",
+  "token_endpoint": "https://cornerstone.example.com/oauth/token",
+  "registration_endpoint": "https://cornerstone.example.com/oauth/register",
+  "revocation_endpoint": "https://cornerstone.example.com/oauth/revoke",
+  "scopes_supported": ["project", "admin"],
+  "response_types_supported": ["code"],
+  "response_modes_supported": ["query"],
+  "grant_types_supported": ["authorization_code", "refresh_token"],
+  "token_endpoint_auth_methods_supported": ["none"],
+  "revocation_endpoint_auth_methods_supported": ["none"],
+  "code_challenge_methods_supported": ["S256"],
+  "authorization_response_iss_parameter_supported": true
+}
+```
+
+No `/.well-known/openid-configuration` and no `client_id_metadata_document_supported` (CIMD is not
+supported, ADR-043 §4).
+
+### `POST /oauth/register`
+
+Dynamic client registration (RFC 7591), JSON body, public clients only. Rate limit 10 per hour per client.
+
+Request (fields not listed are ignored):
+
+```json
+{
+  "redirect_uris": ["http://127.0.0.1/callback"],
+  "client_name": "Example agent gateway",
+  "grant_types": ["authorization_code", "refresh_token"],
+  "response_types": ["code"],
+  "token_endpoint_auth_method": "none",
+  "application_type": "native"
+}
+```
+
+`201`:
+
+```json
+{
+  "client_id": "csc_0123456789abcdef0123456789abcdef",
+  "client_id_issued_at": 1766102400,
+  "client_name": "Example agent gateway",
+  "redirect_uris": ["http://127.0.0.1/callback"],
+  "grant_types": ["authorization_code", "refresh_token"],
+  "response_types": ["code"],
+  "token_endpoint_auth_method": "none",
+  "application_type": "native"
+}
+```
+
+`client_name` is the sanitised value (absent when none). Redirect URI rules: ADR-043 §4.
+
+| HTTP | `error` | When |
+| --- | --- | --- |
+| 400 | `invalid_redirect_uri` | Missing, more than 10, too long, or not allowed by the rules |
+| 400 | `invalid_client_metadata` | `grant_types`, `response_types`, `token_endpoint_auth_method` or `application_type` outside the supported values; body not an object |
+| 429 | `temporarily_unavailable` | Rate limit, or 50 pending clients; `Retry-After` set |
+
+### `GET /oauth/authorize`
+
+Query: `response_type=code`, `client_id`, `redirect_uri` (optional when exactly one is registered),
+`code_challenge`, `code_challenge_method=S256`, `scope` (optional, space-separated, default `project`),
+`state` (optional), `resource` (optional, must equal `https://cornerstone.example.com/mcp`). Rate limit 30
+per minute per client.
+
+| Outcome | Response |
+| --- | --- |
+| Valid | `302` to `/connect?request=csq_…` (SPA consent page) |
+| Unknown `client_id` | `302` to `/connect?error=invalid_client` (never to the redirect URI) |
+| `redirect_uri` not registered (loopback: port ignored), or missing with several registered | `302` to `/connect?error=invalid_redirect_uri` |
+| `response_type` not `code` | `302` to `redirect_uri?error=unsupported_response_type&state=…&iss=…` |
+| PKCE missing or not `S256`, duplicate parameter | `302` to `redirect_uri?error=invalid_request&…` |
+| Unknown scope value | `302` to `redirect_uri?error=invalid_scope&…` |
+| `resource` not this server | `302` to `redirect_uri?error=invalid_target&…` |
+
+`iss` is `https://cornerstone.example.com` in every redirect to the client (RFC 9207).
+
+### Consent API (SPA, session only)
+
+```ts
+interface OAuthAuthorizationRequestView {
+  id: string; // csq_…
+  client: {
+    id: string;
+    name: string | null; // unverified; null = "Unnamed app"
+    registeredAt: string;
+    applicationType: 'native' | 'web';
+  };
+  redirect: {
+    kind: 'loopback' | 'https' | 'private-scheme';
+    display: string; // loopback: "127.0.0.1:53682"; https: host; private-scheme: "scheme:"
+  };
+  requestedScopes: OAuthScope[];
+  grantableScopes: OAuthScope[]; // 'admin' only when requested and the user is an admin
+  expiresAt: string;
+}
+```
+
+| Method | Path | Request | Response |
+| --- | --- | --- | --- |
+| `GET` | `/api/oauth/authorization-requests/:id` | — | `200` `OAuthAuthorizationRequestView`. Binds the request to the caller on first read |
+| `POST` | `/api/oauth/authorization-requests/:id/decision` | `{ "decision": "allow" \| "deny", "scopes"?: OAuthScope[] }` | `200` `{ "redirectUrl": string }`; the page navigates there with `window.location.assign` |
+
+- `scopes` is used only with `allow`; it must contain `project` and only values from `grantableScopes`.
+  Omitted = `["project"]`.
+- `allow`: `redirectUrl` = `redirect_uri?code=csac_…&state=…&iss=…`. `deny`:
+  `redirect_uri?error=access_denied&state=…&iss=…`. The request is deleted in both cases.
+
+| HTTP | Code | When |
+| --- | --- | --- |
+| 400 | `VALIDATION_ERROR` | `decision` missing or invalid; `scopes` without `project` or with an unknown value |
+| 401 | `UNAUTHORIZED` | No session |
+| 403 | `SESSION_REQUIRED` | Called with an API or OAuth token |
+| 403 | `OAUTH_SCOPE_NOT_GRANTABLE` | `scopes` contains `admin` but it is not in `grantableScopes` |
+| 404 | `OAUTH_REQUEST_NOT_FOUND` | Unknown, expired, already decided, or bound to another user |
+| 409 | `OAUTH_GRANT_LIMIT_REACHED` | `allow` while the user has 20 grants; `details: { "limit": 20 }` |
+| 404 | `NOT_FOUND` | MCP disabled |
+
+SPA route: `oauthConsent` (`/connect`, carries `request` and `error`; ADR-043 §5 and §7). The `error`
+values `invalid_client` and `invalid_redirect_uri` are shown without any redirect.
+
+### `POST /oauth/token`
+
+`application/x-www-form-urlencoded`. Responses carry `Cache-Control: no-store` and `Pragma: no-cache`.
+Rate limit 60 per minute per client; failed code and refresh-token attempts also count on the
+`AUTH_RATE_LIMIT_*` failure limiter.
+
+Authorization code: `grant_type=authorization_code`, `code`, `client_id`, `code_verifier`,
+`redirect_uri` (required when the authorization request had it), `resource` (optional).
+Refresh: `grant_type=refresh_token`, `refresh_token`, `client_id`, `scope` (optional subset), `resource`
+(optional).
+
+`200`:
+
+```json
+{
+  "access_token": "csat_…",
+  "token_type": "Bearer",
+  "expires_in": 3600,
+  "refresh_token": "csrt_…",
+  "scope": "project"
+}
+```
+
+| HTTP | `error` | When |
+| --- | --- | --- |
+| 400 | `invalid_request` | Missing or duplicate parameter, wrong content type |
+| 400 | `invalid_client` | Unknown `client_id`, or the code/token belongs to another client |
+| 400 | `invalid_grant` | Code or refresh token unknown, expired or used (a used one deletes the grant); PKCE or `redirect_uri` mismatch; user deactivated |
+| 400 | `invalid_scope` | `scope` not a subset of the grant's |
+| 400 | `invalid_target` | `resource` not the grant's |
+| 400 | `unsupported_grant_type` | Any other `grant_type` |
+| 429 | `temporarily_unavailable` | Rate limit; `Retry-After` set |
+
+### `POST /oauth/revoke`
+
+RFC 7009, `application/x-www-form-urlencoded`: `token`, `token_type_hint` (optional), `client_id`.
+`200` with an empty body for a refresh token (deletes its grant), an access token (deletes that token), or
+an unknown token. `400 invalid_client` when the token belongs to another client; `400 invalid_request`
+when `token` or `client_id` is missing.
+
+### `POST /mcp`
+
+MCP Streamable HTTP, stateless, JSON responses only (no SSE). `GET` and `DELETE` → `405` with
+`Allow: POST`. Protocol versions: 2026-07-28 and the 2025-era revisions the SDK serves (ADR-043 §10).
+Rate limit 300 requests per minute per client.
+
+Request headers: `Authorization: Bearer csat_…` (required), `Content-Type: application/json`, the
+headers the client's protocol revision requires (`MCP-Protocol-Version`, `Mcp-Method`, `Mcp-Name`).
+
+| HTTP | Header / body | When |
+| --- | --- | --- |
+| 401 | `WWW-Authenticate: Bearer resource_metadata="https://cornerstone.example.com/.well-known/oauth-protected-resource/mcp", scope="project"` (+ `error="invalid_token"` when a token was sent); body `UNAUTHORIZED` | No, unknown, expired or revoked token; a `cst_` personal token; user deactivated |
+| 403 | body `FORBIDDEN` | `Origin` header present and not `https://cornerstone.example.com` |
+| 403 | `WWW-Authenticate: Bearer error="insufficient_scope", scope="project admin", resource_metadata="…"`; body `OAUTH_INSUFFICIENT_SCOPE` | `tools/call` of an admin tool by an admin whose token lacks `admin` |
+| 415 | body `VALIDATION_ERROR` | Body not JSON |
+| 429 | body `RATE_LIMIT_EXCEEDED`, `Retry-After` | Rate limit, or too many failed tokens |
+| 200 / 202 / 400 | JSON-RPC | Everything else, answered by the SDK (`202` for notifications; `400` for header or version mismatches) |
+
+**Tools.** One tool per `/api` route in the catalog (ADR-043 §11). `tools/list` returns only the tools the
+caller may call, sorted by name, 50 per page with `nextCursor`. Name = lower-case method + literal path
+segments in snake_case + `_by_id` when the path ends in a parameter, e.g. `get_work_items_by_id`.
+`inputSchema` merges path params, query and body (an object body is flattened unless a name collides; then
+it sits under `body`).
+
+`tools/call` result:
+
+| Route outcome | Result |
+| --- | --- |
+| 2xx JSON | `content: [{ "type": "text", "text": "<body>" }]`, `structuredContent: <body>` |
+| 204 / empty | `content: [{ "type": "text", "text": "{\"status\":204}" }]`, `structuredContent: { "status": 204 }` |
+| 4xx / 5xx | `isError: true`, text and `structuredContent` `{ "status": number, "error": { "code", "message", "details"? } }` |
+| Non-JSON success | `isError: true`, `{ "status": number, "error": { "code": "NON_JSON_RESPONSE", "message": … } }` |
+| Unknown or hidden tool | JSON-RPC error `-32602` |
+
+`NON_JSON_RESPONSE` appears only inside a tool result, never as an HTTP error code, so it is not an
+`ErrorCode` value.
+
+### Connected apps (`/api/users/me/oauth-grants`, session only)
+
+```ts
+interface OAuthGrant {
+  id: string;
+  clientId: string;
+  clientName: string | null; // unverified
+  redirectDisplay: string; // as OAuthAuthorizationRequestView.redirect.display
+  scopes: OAuthScope[];
+  createdAt: string;
+  lastUsedAt: string | null; // accurate to 5 minutes
+  expiresAt: string; // absolute end
+}
+```
+
+| Method | Path | Request | Response |
+| --- | --- | --- | --- |
+| `GET` | `/api/users/me/oauth-grants` | — | `200` `{ "grants": OAuthGrant[], "limit": 20, "mcpUrl": string \| null }`, newest first, active grants only. `mcpUrl` = `https://cornerstone.example.com/mcp`, or `null` when MCP is disabled (the list still works so old grants can be revoked) |
+| `DELETE` | `/api/users/me/oauth-grants/:id` | — | `204`; deletes the grant and all its tokens at once, no Undo |
+
+| HTTP | Code | When |
+| --- | --- | --- |
+| 401 | `UNAUTHORIZED` | No session |
+| 403 | `SESSION_REQUIRED` | Called with an API or OAuth token |
+| 404 | `NOT_FOUND` | `DELETE`: unknown id or another user's grant |
+
+### OAuth access tokens on `/api/*`
+
+A `Bearer csat_…` value sent straight to `/api/*` gets `401 UNAUTHORIZED`: the tokens are bound to
+`/mcp` and work on `/api/*` only inside a tool call (ADR-043 §9). Inside a tool call the route policy of
+ADR-043 §8 applies: `403 SESSION_REQUIRED` for the never list, `403 OAUTH_INSUFFICIENT_SCOPE` for an admin
+route without the `admin` scope.
+
+---
+
 ## Deviation Log
 
 This log records where the page drifted from the implementation and how the drift was resolved. It
@@ -15500,3 +15779,4 @@ in place.
 | 2026-12-07 | Personal API tokens (`name` rule) | #2394 (PR #2402). The rule gave only the length; the endpoint also refuses control characters inside the trimmed name. | Wiki was outdated: rule added. |
 | 2026-12-07 | `POST /api/backups/:filename/restore` (Restore process) | #2405, PR #2406. A file that could not be written during extraction did not stop the restore, and pending migrations ran only after the swap. | Design change: both now reject the restore before the swap, and the existing data stays. Details: ADR-037 §4 and §6. |
 | 2026-12-07 | Backup & Restore Endpoints (`GET /api/backups`, download and upload (new), Configuration), Error Codes, API Token (Bearer) | #2405 (decision, not drift). | Download and upload contracts added. |
+| 2026-12-19 | New section MCP and OAuth; Error Codes (four `OAUTH_*` codes); API Token (Bearer); Route Protection | ADR-043 design (decision, not drift). | Contracts documented ahead of the implementation. |
