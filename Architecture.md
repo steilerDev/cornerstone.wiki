@@ -2600,7 +2600,9 @@ primitives (`SearchPicker`, `OverflowMenu`, the Undo toast); neither is a parall
     focus returns to the opener). A disabled action is `aria-disabled` with its reason as the
     description. The empty state repeats the action. Rows: an optional `leading` node (#2251, rendered
     `aria-hidden` before the title, e.g. an area colour dot), one stretched title link (`NavAnchor` with the
-    host's origin state, user text), status `Badge`s from `useStatusBadgeVariants`, a muted facts line,
+    host's origin state, user text; a row whose title is a translated fallback, such as "Unnamed app" on
+    Connected apps, sets `titleIsUserText: false` (default `true`, #2422), so it carries no `lang` and no
+    `.userText`), status `Badge`s from `useStatusBadgeVariants`, a muted facts line,
     a right-aligned amount (the host adds `data-figure` when it is a registry figure), an Edit icon only
     when the relation has attributes (`onEdit`), and a row ⋯ with the host's `menuItems` then Remove.
     **Copy props (#2252):** `removeLabel` replaces the Remove item's label (default `common`
@@ -3917,3 +3919,4 @@ in place.
 | 2026-12-20 | MCP server and OAuth, Configuration (`MCP_ENABLED`) | ADR-043 owner decisions (decision, not drift): MCP on by default; grants and refresh tokens without time limit. | Enable rule, default and token lifetimes updated before implementation. |
 | 2026-12-20 | Backend plugin order (`auth`), Configuration (`AUTH_RATE_LIMIT_MAX`, `AUTH_RATE_LIMIT_WINDOW`) | Drift found in the PR #2427 review: the rows named only failed API tokens, but the one failure counter also counts failed OAuth access tokens and failed `POST /oauth/token` grants. | Rows and plugin-order note now name all three. |
 | 2026-12-20 | MCP server and OAuth (Layout, Tools) | #2423 implementation spec (decision, not drift). | `server/src/mcp/` file list completed; policy checks the static catalog with registry ⊆ policy; fail closed in every environment; role filter for `tools/list` (ADR-043 §11). |
+| 2026-12-20 | Entity picker and related lists (`RelatedList` anatomy) | #2422 (decision, not drift): Connected apps shows the translated "Unnamed app" when a client has no name, but RelatedList marked every title as user text (`lang` + `.userText`), which the user-text rule forbids on translated strings. | New optional row flag `RelatedListRow.titleIsUserText` (default `true`); `false` renders the title without `useUserText`. CLAUDE.md RelatedList bullet updated. |

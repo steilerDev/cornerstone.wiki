@@ -15368,8 +15368,8 @@ Order of checks while MCP is **inactive**:
 - `/api/users/me/oauth-grants*` (Connected apps): unchanged, so old grants can be listed and revoked.
 - A `Bearer csat_…` value is refused with `401` everywhere, also inside the auth hook.
 
-The consent page path `/connect` is a server constant (`/oauth/authorize` redirects there) until #2422 adds
-the route id `oauthConsent` to the shared route map; from then on the server builds it with `routeUrl`.
+The consent page is the route id `oauthConsent` (`/connect`) of the shared route map; `/oauth/authorize`
+redirects there with a relative URL built by `routeUrl('oauthConsent', …)` (#2422).
 
 **Body limits:** `16 KiB` for `application/x-www-form-urlencoded` bodies (`/oauth/token`, `/oauth/revoke`),
 `64 KiB` for `POST /oauth/register`. A larger body gets **`400`** (not `413`) in the OAuth error shape:
@@ -15850,3 +15850,4 @@ in place.
 | 2026-12-20 | API Token (failed-attempt row), Environment Variables (Auth), Error Codes (`RATE_LIMIT_EXCEEDED`) | Drift found in the PR #2427 review: the rows named only failed API tokens, but the one failure counter also counts failed OAuth access tokens and failed `POST /oauth/token` grants. | Rows now name all three. |
 | 2026-12-20 | MCP and OAuth (`POST /mcp` › Tools) | #2423 implementation spec (decision, not drift): the section left the tool annotations, the `body` wrapper case, unknown arguments and the role filter unstated. | Added: default annotations table (all four hints always sent), `body` is the wrapper only for a non-flattened body, body-level combinators not in the tool schema, unknown arguments rejected, `tools/list` filters by scope and role, `title`/`description` shape (ADR-043 §11). |
 | 2026-12-20 | MCP and OAuth (`POST /mcp` › Tools) | #2423 dev-team-lead review: a path argument of `.` or `..` would be normalised by the URL into a different endpoint. | Added: such an argument is refused with `bad-path-param` (ADR-043 §11). |
+| 2026-12-20 | MCP and OAuth (consent page path) | #2422 added the route id `oauthConsent` (decision, not drift). | The sentence no longer calls `/connect` a server constant; the redirect is built with `routeUrl`. |

@@ -96,8 +96,8 @@ It brings `@modelcontextprotocol/core` (same version), `zod` `^4.2.0` (4.6.7 tod
   any other check; the consent API (`/api/oauth/*`) passes the auth hook first (`401` without credential,
   `403 SESSION_REQUIRED` with a token) and then answers `404`; `csat_` tokens get `401` everywhere; the
   Connected apps list and Revoke keep working (§8), so old grants can be revoked.
-- **Seam:** the consent page path `/connect` is a server constant until #2422 adds the route id
-  `oauthConsent` to the shared route map; the server then builds it with `routeUrl`.
+- **Consent URL:** the consent page is the route id `oauthConsent` (`/connect`) of the shared route
+  map; the server builds the consent URL with `routeUrl('oauthConsent', …)` (#2422).
 - **Why `EXTERNAL_URL` is required.** The issuer and the resource identifier must be stable: tokens are
   bound to the resource (RFC 8707) and clients key their registration by issuer. The request-derived
   fallback used by OIDC depends on `TRUST_PROXY` and can yield the container's internal origin
@@ -618,3 +618,4 @@ A `tools/call` runs `app.inject({ method, url, query, payload, headers })` with
 | --- | --- | --- | --- |
 | 2026-12-20 | Context, §8, §11, Consequences | #2423 implementation spec (decision, not drift): schema-less definition; body-level keywords dropped on flatten; per-parameter string default for path params; `requiredRoles` from `requireRole()`; static-catalog policy check with registry ⊆ policy; fail closed in every environment with problem codes; all four hints; `body` wrapper rule; unknown arguments rejected; summary rules; seams `splitToolArguments` / `isToolVisible`; counts 237 routes, 207 tools, 30 exclusions | §11 left these open or ambiguous; #2421 added 4 routes after the design count of 233 |
 | 2026-12-20 | §11 (argument split) | #2423 dev-team-lead review: a path argument of `.` or `..` would be normalised into a different endpoint | `splitToolArguments` refuses it with `bad-path-param` |
+| 2026-12-20 | §2 (Seam), §5 | #2422 added the route id `oauthConsent` (decision, not drift). | The seam is closed: the server builds `/connect?request=…` and `/connect?error=…` with `routeUrl('oauthConsent', …)`; bullet renamed "Consent URL". |

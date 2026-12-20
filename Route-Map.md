@@ -36,8 +36,8 @@ Redirects are client-side, use `replace`, carry the query string, and never chai
 
 | Measure                                  | Count |
 | ---------------------------------------- | ----- |
-| Entries                                  | 90    |
-| Pages after the change                   | 43 (31 kept or moved incl. `/` and `*`, 12 new) |
+| Entries                                  | 91    |
+| Pages after the change                   | 44 (31 kept or moved incl. `/` and `*`, 13 new) |
 | Path redirects                           | 31    |
 | Query maps                               | 11 (1 live, 10 page-served) |
 | Conditional redirects                    | 5 (5 live) |
@@ -51,11 +51,11 @@ target page is still missing is `planned` (or `interim`), and the story that bui
 `done` and deletes `interim` in the same pull request.
 
 Counted with `for s in done interim planned; do grep -c "stage: '$s'" shared/src/routes/routeMap.ts; done`
-(2026-11-27, #2262):
+(2026-12-20, #2422):
 
 | Stage     | Count | Meaning                                                                                                  |
 | --------- | ----- | -------------------------------------------------------------------------------------------------------- |
-| `done`    | 80    | Served exactly as the tables below say                                                                   |
+| `done`    | 81    | Served exactly as the tables below say                                                                   |
 | `interim` | 10    | Served, not by the router: all 10 are page-served query maps (`interim: 'page'`), which is their final form |
 | `planned` | 0     | None                                                                                                     |
 
@@ -148,7 +148,7 @@ auto-itemize #2262).
 | `/companies`                         | Companies | new prefix; was `/settings/vendors`                                       |
 | `/areas`, `/history`, `/documents`   | secondary group | new prefixes                                                        |
 | `/settings/*`                        | Settings | Project setup, Account, Users, Backups, Integrations                       |
-| `/setup`, `/login`                   | —        | outside the shell                                                          |
+| `/setup`, `/login`, `/connect`       | —        | outside the shell (`/connect` is inside `AuthGuard`)                       |
 
 ### Pages kept or moved
 
@@ -190,7 +190,7 @@ auto-itemize #2262).
 
 ### New pages
 
-12 entries.
+13 entries.
 
 | Current URL | After | Change | Section | Guard | Gate | Permanent | Query carried | Note |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -206,6 +206,7 @@ auto-itemize #2262).
 | `/history` | `/history` | new | History | member | none | — | `q`, `type`, `object`, `dateFrom`, `dateTo`, `include` | History page (#2224): all system events newest first, grouped by day, bank-report submissions as one row; filters type, object, date, search; 'Include site diary entries'; sidebar secondary group. |
 | `/documents` | `/documents` | new | Documents | member | paperless | — | `q`, `type`, `linked`, `sortBy`, `sortOrder`, `doc` | Documents page (#2252): the Paperless library on the ObjectList template (search, Type and Linked filters, sort; no primary); linked=yes is Already linked, linked=no is Not yet linked, absent is All; since #2393 tags and unlinked are dropped from the URL; ?doc=<id> opens the details side panel (metadata, content preview, Open in Paperless, 'Linked to' with Unlink/Undo and 'Link to…' for tasks and purchases). Only when Paperless is configured, else the conditional redirect below. Reached from the sidebar secondary group, the More sheet, the Documents panel's 'Browse all' and command-search document results. |
 | `/settings/integrations` | `/settings/integrations` | new | Settings | admin | none | — | — | NEW Settings › Integrations (admin, read-only status of Paperless, AI, SSO, DAV, backups, currency/VAT, events, photo storage, proxy). The only place environment-variable names appear. |
+| `/connect` | `/connect` | new | Auth | member | none | — | `request`, `error` | Consent page of the OAuth server (ADR-043 §5, §7; #2422). Behind AuthGuard, outside the app shell, no NavConfig entry. /oauth/authorize sends the browser here with ?request=<id>, or ?error=invalid_client\|invalid_redirect_uri (shown without any redirect). |
 
 ### Path redirects
 
@@ -375,3 +376,4 @@ mounts, the page rewrites the URL with one `replace` navigation (`legacyInvoices
 | 2026-11-25 | Header, Summary, Rollout stage, Newly served in #2201, Companies paragraph, Query maps, Conditional redirects, Page-served query maps, every table's Note and Query carried columns | #2262 (P6.3). Counts were last recorded at #2251 (77 / 10 / 3); #2252 served `documents` and its Paperless-off conditional without updating this page. The intro said most target pages did not exist yet; the Query maps count still listed one planned map after #2248; the openOnly map had no page-served description; the Company page paragraph and row still pointed to a later redesign that shipped in #2244; 39 Note cells lagged their `routemap.json` notes and 11 Query carried cells lagged `routeMap.ts` `carries` (for example list pages still listing the retired `page` / `pageSize`). | Recounted with `for s in done interim planned; do grep -c "stage: '$s'" shared/src/routes/routeMap.ts; done`: 79 done, 10 interim (all page-served, final form), 1 planned (the auto-itemize conditional, not built in EPIC-21: no story claimed it). Rollout stage rewritten as a standing convention; Note cells copied from `routemap.json`, Query carried cells from `routeMap.ts`; openOnly subsection added. No `routeMap.ts` / `routemap.json` change. |
 | 2026-11-27 | Header, Summary, Rollout stage, Newly served in #2201, Conditional redirects | #2262 (P6.3), owner decision in-session: build the auto-itemize conditional redirect instead of leaving it planned (supersedes the 2026-11-25 row's "not built in EPIC-21"). The page described it as the one planned entry, and the Split with AI page showed the API error with an integration off. | Stage `done` in `shared/src/routes/routeMap.ts` (`routemap.json` has no stage); the route is wrapped in `RouteGate` in `client/src/App.tsx`. Recounted with `for s in done interim planned; do grep -c "stage: '$s'" shared/src/routes/routeMap.ts; done`: 80 done, 10 interim (page-served), 0 planned. Conditional redirects 5 live. |
 | 2026-12-06 | New pages (`/companies`, `/documents`) | #2393, owner decision. `/companies` carried `tradeId` and `group` for the trade chips and Group by; `/documents` carried `tags` and `unlinked`. | The controls are removed. `/companies` carries `q`, `sortBy`, `sortOrder`, `create`, `trades`; `/documents` carries `q`, `type`, `linked`, `sortBy`, `sortOrder`, `doc`. The pages drop the four former params with one `replace`, with no alias. |
+| 2026-12-20 | Summary, Rollout stage, Section ownership, New pages | #2422 (EPIC-22, 22.2) adds the OAuth consent page; the server built `/connect` from a constant (ADR-043 §2 seam). | New route id `oauthConsent` (`/connect`, section Auth, guard member, `stage: done`, carries `request`, `error`) in `shared/src/routes/routeMap.ts` and `routemap.json`; the server builds the URL with `routeUrl`. Recounted with `for s in done interim planned; do grep -c "stage: '$s'" shared/src/routes/routeMap.ts; done`: 81 done, 10 interim, 0 planned; 91 entries, 44 pages (13 new). |
