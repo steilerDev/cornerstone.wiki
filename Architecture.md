@@ -212,9 +212,9 @@ The `auth` plugin registers after `db` (session and API token lookups), after `r
 ### MCP server and OAuth
 
 Design: [ADR-043](ADR-043-MCP-Server-And-OAuth-Authorization-Server). **Status:** shipped are the OAuth
-server (#2421: metadata, registration, authorize, token, revoke, consent and Connected apps API) and the
-consent page and Connected apps card (#2422); open are the tool registry (#2423, in review) and the `/mcp`
-endpoint (#2424). Contracts:
+server (#2421: metadata, registration, authorize, token, revoke, consent and Connected apps API), the tool
+registry (#2423), the consent page and Connected apps card (#2422) and the `/mcp` endpoint (#2424).
+Open: the server-side report PDF tool (ADR-043 §13). Contracts:
 [API Contract › MCP and OAuth](API-Contract#mcp-and-oauth-adr-043); tables: [Schema › OAuth](Schema#oauth-adr-043).
 
 - **What:** a remote MCP server at `/mcp` (Streamable HTTP, stateless, JSON responses) inside the Fastify
@@ -224,12 +224,18 @@ endpoint (#2424). Contracts:
   `MCP_ENABLED` is not `false` (default `true`) and `EXTERNAL_URL` is usable (the issuer; the resource is
   `<EXTERNAL_URL>/mcp`). Without it MCP is inactive with one startup log line (`error` if
   `MCP_ENABLED=true` was set explicitly); the app always starts.
-- **Dependency:** `@modelcontextprotocol/server` 2.x (`createMcpHandler`, low-level `Server`), bridged to
-  Fastify by our own code (no Express, Hono or `@modelcontextprotocol/node`). The OAuth server is our own
+- **Dependency:** `@modelcontextprotocol/server` 2.6.0 (exact pin; `createMcpHandler`, `isLegacyRequest`,
+  `WebStandardStreamableHTTPServerTransport`, low-level `Server`), bridged to Fastify by our own code (no
+  Express, Hono or `@modelcontextprotocol/node`); `@modelcontextprotocol/client` 2.6.0 is an `e2e`
+  devDependency only. The OAuth server is our own
   code; no OAuth library.
 - **Layout:** `server/src/plugins/oauthPolicy.ts` (scope → route policy), `server/src/routes/oauth*.ts`
   (metadata, `/oauth/*`, consent and Connected apps API), `server/src/services/oauthService.ts` (clients,
-  grants, tokens, cleanup), `server/src/mcp/` (endpoint; `types.ts` definitions; `toolCatalog.ts` and
+  grants, tokens, cleanup), `server/src/mcp/` (endpoint: `mcpEndpoint.ts` the Fastify routes and hooks, `mcpBridge.ts` Fastify ↔
+  web `Request`/`Response` and the two protocol legs, `mcpServer.ts` the low-level `Server` factory
+  (`tools/list`, `tools/call`), `mcpToolCall.ts` argument split, dispatch inject and result mapping,
+  `mcpAuth.ts` bearer parsing, challenges and the step-up check, `mcpCursor.ts` the `tools/list` cursor,
+  `mcpLogging.ts` the dispatch-request test for log suppression; registry: `types.ts` definitions; `toolCatalog.ts` and
   `toolExclusions.ts` the hand-written lists; `toolRoutes.ts` route keys and `isToolRouteKey`;
   `toolNames.ts` name derivation; `toolSchema.ts` input schema and `splitToolArguments`;
   `toolRegistry.ts` collector, `isToolVisible` and `app.mcpTools`). `/.well-known/*`, `/oauth/*` and `/mcp` are outside `/api/` on purpose (protocol
@@ -258,8 +264,24 @@ endpoint (#2424). Contracts:
   routes that policy allows. Registry defects fail closed in every environment: the route is hidden, one
   `error` line is logged, the app still starts. `tools/list` filters by scope and by the role a route's
   `requireRole()` records. No tool moves file bytes.
+- **`/mcp` request pipeline** (as built, #2424; order = API Contract › `POST /mcp`): an encapsulated
+  plugin-level `onRequest` hook answers `404` while MCP is inactive and `403` for a foreign `Origin`; then
+  `GET`/`HEAD`/`DELETE`/`PUT`/`PATCH`/`OPTIONS` reach a route that answers `405` (`Allow: POST`); `POST`
+  runs the route's `onRequest` chain `[limitRoute, authenticate, requireJson]`. `limitRoute` is
+  `fastify.rateLimit({ max: 300, timeWindow: '1 minute' })` placed first by hand: the plugin's own
+  route-config hook would be appended **after** the route's `onRequest` hooks, i.e. after auth.
+  Authentication sits in `onRequest`, not `preHandler`, because Fastify reads and parses the body (and
+  raises `413` / invalid JSON) before `preHandler`; so the body of an unauthenticated request is never
+  parsed. The handler then runs the admin step-up check and the bridge. Every `/mcp` response carries
+  `Cache-Control: no-store`.
 - **CORS:** only on the three metadata documents (`*`, GET). `/mcp` refuses a foreign `Origin` with 403.
-- **Audit:** one log line per tool call (tool, client, grant, user, status, duration; never arguments).
+- **Audit and logging:** one log line per tool call (tool, client, grant, user, status, duration; never
+  argument values or results; argument errors name argument names only). Fastify's own "incoming
+  request" / "request completed" lines are off for a dispatched tool-call inject — `disableRequestLogging`
+  is a function (`isMcpDispatchRequest`, `mcpLogging.ts`) that is true only when the dispatch header holds
+  **this boot's marker**, so an outside request cannot switch off its own logs — because the inject's URL
+  carries the arguments. Error lines carry only `err` and the request id, never `request.url` or the
+  body.
   History shows the user, not the client.
 
 ### Database
@@ -3931,3 +3953,4 @@ in place.
 | 2026-12-20 | Entity picker and related lists (`RelatedList` anatomy) | #2422 (decision, not drift): Connected apps shows the translated "Unnamed app" when a client has no name, but RelatedList marked every title as user text (`lang` + `.userText`), which the user-text rule forbids on translated strings. | New optional row flag `RelatedListRow.titleIsUserText` (default `true`); `false` renders the title without `useUserText`. CLAUDE.md RelatedList bullet updated. |
 | 2026-12-20 | MCP server and OAuth (status), Static Asset Serving (dev proxy) | PR #2429 review: the section still called ADR-043 "not yet implemented" after #2421 merged; the dev proxy line named only `/api/*`, so `/oauth/*`, the OAuth discovery documents and `/mcp` hit the SPA dev server. | Status line lists shipped (#2421, #2422) and open (#2423, #2424) parts; the dev proxy line lists the four path filters added in #2422. |
 | 2026-12-20 | Static Asset Serving (dev proxy) | PR #2429 round-2 review: the dev proxy line did not say which `EXTERNAL_URL` makes the OAuth flow work under `npm run dev` (round-1 finding 1 asked for it). | Added the dev settings `EXTERNAL_URL=http://localhost:5173` and `SECURE_COOKIES=false` with the reason. |
+| 2026-12-20 | MCP server and OAuth (status, dependency, layout, `/mcp` pipeline, audit and logging) | #2424 shipped the `/mcp` endpoint; the section still listed #2423 as in review and #2424 as open, named no endpoint modules, and did not state the hook order or the request-log rule. | Status updated; `server/src/mcp/` endpoint modules listed; pipeline recorded as built (plugin-level 404/Origin hook, 405 route, `onRequest` chain `[limitRoute, authenticate, requireJson]`, why the rate limit is placed by hand and why auth is in `onRequest`); logging rule (marker-matched request-log suppression, error lines without URL or body). |

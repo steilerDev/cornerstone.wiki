@@ -15613,7 +15613,7 @@ body of an unauthenticated request is never parsed.
 | 5 | 401 | see below; body `UNAUTHORIZED` | No header, another scheme, a bare `Bearer`; unknown, expired or revoked token; a `cst_` personal token; user deactivated |
 | 5 | 429 | body `RATE_LIMIT_EXCEEDED`, `Retry-After` | Too many failed `Bearer <value>` attempts (ADR-041 failure limiter) |
 | 6 | 415 | body `VALIDATION_ERROR` | Content type not JSON |
-| 7 | 413 | body `VALIDATION_ERROR` | Body over 1 MiB |
+| 7 | 413 | body `PAYLOAD_TOO_LARGE` | Body over 1 MiB |
 | 7 | 400 | body `VALIDATION_ERROR` | Malformed JSON |
 | 8 | 403 | `WWW-Authenticate: Bearer error="insufficient_scope", scope="project admin", resource_metadata="https://cornerstone.example.com/.well-known/oauth-protected-resource/mcp"`; body `OAUTH_INSUFFICIENT_SCOPE` | `tools/call` (any message of a batch) of an admin-scope tool by an **admin** whose token lacks `admin` |
 | 9 | 200 / 202 | JSON-RPC | Answered by the SDK (`202` for notifications) |
@@ -15878,3 +15878,4 @@ in place.
 | 2026-12-20 | MCP and OAuth (`POST /mcp` › Tools) | #2423 dev-team-lead review: a path argument of `.` or `..` would be normalised by the URL into a different endpoint. | Added: such an argument is refused with `bad-path-param` (ADR-043 §11). |
 | 2026-12-20 | MCP and OAuth (consent page path) | #2422 added the route id `oauthConsent` (decision, not drift). | The sentence no longer calls `/connect` a server constant; the redirect is built with `routeUrl`. |
 | 2026-12-20 | MCP and OAuth (intro status, `POST /mcp`) | #2424 implementation spec and SDK 2.6.0 probe (decision, not drift): the section listed only `200`/`202`/`400` from the SDK, placed no 405/413/415/400 in an order, named no 405 body, gave one combined `401` challenge, listed only the 2025 revisions, said nothing on batches, empty 2xx bodies other than 204, non-object bodies on 2025-era, argument-error shape or response size, and listed a step-up row whose member case contradicted `-32602` | Numbered check order (auth before body parsing); 405 body `VALIDATION_ERROR` with `Allow: POST`; 406/404 `-32601`/400 `-32020`/413 rows; both `WWW-Authenticate` strings and which one counts on the failure limiter; revisions incl. 2024-11-05 and 2024-10-07; batches; `Cache-Control: no-store`, no CORS, no response cap; `structuredContent` and empty-body rules; argument-error shape; `-32602` for every invisible tool except the admin step-up (ADR-043 §9–§11) |
+| 2026-12-20 | MCP and OAuth (`POST /mcp`, check 7) | #2424 as built: the `413` row named body `VALIDATION_ERROR`, but the error handler maps `FST_ERR_CTP_BODY_TOO_LARGE` to `PAYLOAD_TOO_LARGE` for every route. | Row corrected to `PAYLOAD_TOO_LARGE`; the code follows the app-wide mapping. |
