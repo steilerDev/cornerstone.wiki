@@ -15359,10 +15359,12 @@ MCP is active: `MCP_ENABLED` is not `false` (default `true`) and `EXTERNAL_URL` 
 
 Order of checks while MCP is **inactive**:
 
-- `/.well-known/oauth-*`, `/oauth/*` and `/mcp`: `404` with the standard error body
-  (`{ "error": { "code": "NOT_FOUND", … } }`) before anything else (no rate limit, no body parsing).
+- `/.well-known/oauth-*`, `/oauth/*` and `/mcp`: `404` with the standard `/api` error shape
+  (`{ "error": { "code": "NOT_FOUND", … } }`, **not** the RFC 6749 shape) and `Cache-Control: no-store`,
+  before anything else (no rate limit, no body parsing).
 - `/api/oauth/*` (consent API): the auth hook runs first — no credential `401 UNAUTHORIZED`, an API or
-  OAuth token `403 SESSION_REQUIRED`; a valid session then gets `404 NOT_FOUND`.
+  OAuth token `403 SESSION_REQUIRED`. With a valid session, schema validation runs next (an invalid body,
+  params or query gets `400 VALIDATION_ERROR`), and only then the activation check answers `404 NOT_FOUND`.
 - `/api/users/me/oauth-grants*` (Connected apps): unchanged, so old grants can be listed and revoked.
 - A `Bearer csat_…` value is refused with `401` everywhere, also inside the auth hook.
 
@@ -15370,8 +15372,9 @@ The consent page path `/connect` is a server constant (`/oauth/authorize` redire
 the route id `oauthConsent` to the shared route map; from then on the server builds it with `routeUrl`.
 
 **Body limits:** `16 KiB` for `application/x-www-form-urlencoded` bodies (`/oauth/token`, `/oauth/revoke`),
-`64 KiB` for `POST /oauth/register`; larger bodies get `413` with
-`{ "error": "invalid_request" }`.
+`64 KiB` for `POST /oauth/register`. A larger body gets **`400`** (not `413`) in the OAuth error shape:
+`{ "error": "invalid_request" }` on `/oauth/token` and `/oauth/revoke`,
+`{ "error": "invalid_client_metadata" }` on `/oauth/register`.
 
 **Convention exception.** `/.well-known/*`, `/oauth/*` and `/mcp` are outside `/api/` and do not use the
 standard error shape: the OAuth endpoints answer RFC 6749 errors `{ "error": string, "error_description"?: string }`,
@@ -15453,13 +15456,17 @@ Request (fields not listed are ignored):
 }
 ```
 
+Defaults when a field is omitted: `grant_types` `["authorization_code", "refresh_token"]`,
+`response_types` `["code"]`, `token_endpoint_auth_method` `"none"`, `application_type` `"native"`. The
+response always echoes the effective values.
+
 `client_name` is the sanitised value (absent when none): trimmed; C0 and C1 control characters, bidi
 controls (U+202A–U+202E, U+2066–U+2069), LRM/RLM/ALM (U+200E, U+200F, U+061C) and zero-width characters
 (U+200B–U+200D, U+2060, U+FEFF) removed. Redirect URI rules: ADR-043 §4.
 
 | HTTP | `error` | When |
 | --- | --- | --- |
-| 400 | `invalid_client_metadata` | Body not an object; `redirect_uris` missing or not an array; `grant_types`, `response_types`, `token_endpoint_auth_method` or `application_type` outside the supported values |
+| 400 | `invalid_client_metadata` | Body not an object or larger than 64 KiB; `redirect_uris` missing or not an array; `grant_types`, `response_types`, `token_endpoint_auth_method` or `application_type` outside the supported values |
 | 400 | `invalid_redirect_uri` | `redirect_uris` is an array with 0 or more than 10 entries, or an entry that is not a string, is longer than 2000 characters, contains whitespace or control characters, or breaks the rules of ADR-043 §4 |
 | 429 | `temporarily_unavailable` | Rate limit, or 50 pending clients; `Retry-After` set |
 
@@ -15558,7 +15565,7 @@ is revoked, or the user is deactivated. No `refresh_token_expires_in` is sent.
 
 | HTTP | `error` | When |
 | --- | --- | --- |
-| 400 | `invalid_request` | Missing or duplicate parameter, wrong content type |
+| 400 | `invalid_request` | Missing or duplicate parameter, wrong content type, body larger than 16 KiB |
 | 400 | `invalid_client` | Unknown `client_id` |
 | 400 | `invalid_grant` | Code or refresh token unknown, expired, used (a used one deletes the grant) or issued to another client (RFC 6749 §5.2); PKCE or `redirect_uri` mismatch; user deactivated |
 | 400 | `invalid_scope` | `scope` not a subset of the grant's |
@@ -15807,3 +15814,4 @@ in place.
 | 2026-12-19 | New section MCP and OAuth; Error Codes (four `OAUTH_*` codes); API Token (Bearer); Route Protection | ADR-043 design (decision, not drift). | Contracts documented ahead of the implementation. |
 | 2026-12-20 | MCP and OAuth (Enablement, `POST /oauth/token`, Connected apps `OAuthGrant`) | ADR-043 owner decisions (decision, not drift): `MCP_ENABLED` defaults to on; grants and refresh tokens have no time limit. | `OAuthGrant.expiresAt` removed; enablement rule and refresh-token note updated before implementation. |
 | 2026-12-20 | MCP and OAuth (Enablement order, body limits, `POST /oauth/register` errors and name sanitising, consent decision scopes, `POST /oauth/token` errors and validation order, `POST /oauth/revoke`); Error Codes | #2421 implementation spec found the contract disagreeing with the story ACs: missing `redirect_uris` was filed under `invalid_redirect_uri`; a non-grantable `admin` was a `403 OAUTH_SCOPE_NOT_GRANTABLE`; another client's code or refresh token was `invalid_client`; the inactive-MCP order, revoke rate limit and body limits were unstated. | Wiki corrected to the confirmed defaults: `invalid_client_metadata` for a missing/non-array `redirect_uris`; non-grantable `admin` dropped silently and `OAUTH_SCOPE_NOT_GRANTABLE` removed; `invalid_grant` per RFC 6749 §5.2 (revoke keeps `invalid_client`, RFC 7009 §2.1); hardening rules added. ADR-043 amended to match. |
+| 2026-12-20 | MCP and OAuth (Enablement order, Body limits, `POST /oauth/register` defaults and errors, `POST /oauth/token` errors) | #2421 code review. The section said oversized OAuth bodies get `413`, did not say the inactive-MCP `404` carries `Cache-Control: no-store` and not the RFC 6749 shape, put the consent API's `404` before schema validation, and gave the registration defaults only in ADR-043. | Wiki corrected to the implemented behaviour: oversized bodies `400 invalid_request` (token, revoke) / `400 invalid_client_metadata` (register); inactive `404` uses the standard `NOT_FOUND` shape with `no-store`; consent API order auth → schema `400 VALIDATION_ERROR` → `404`; defaults listed (`grant_types` `["authorization_code","refresh_token"]`). |

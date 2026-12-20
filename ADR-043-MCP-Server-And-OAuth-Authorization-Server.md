@@ -147,7 +147,7 @@ registered routes.
 - **Client id:** `csc_` + 16 random bytes hex. Not a secret.
 - **Abuse limits** (the endpoint is open to the internet):
   - Rate limit 10 registrations per hour per client key (the global `normalizeIP` key, `/64` for IPv6).
-  - Body limit 64 KiB (`413`).
+  - Body limit 64 KiB (larger: `400 invalid_client_metadata`).
   - At most **50 pending clients** (never used in an authorization) at a time; above that `429`
     `{ "error": "temporarily_unavailable" }` with `Retry-After: 3600`.
   - Cleanup (§6) deletes a pending client 24 h after registration, and a client without grants 90 days
