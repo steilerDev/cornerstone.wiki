@@ -31,7 +31,8 @@ default); one tool per REST route plus a hand-written catalog and a parity test;
 MCP; existing REST routes, sessions and personal API tokens unchanged.
 
 Facts this design rests on (latest `beta`): 233 non-HEAD `/api` routes (206 token-allowed, 18
-session-only, 9 public, `server/src/test-helpers/apiTokenRoutes.ts`), none with `summary`; the auth hook
+session-only, 9 public, `server/src/test-helpers/apiTokenRoutes.ts`; 237 after #2421 added 4
+session-only OAuth routes), none with `summary`; the auth hook
 (`server/src/plugins/auth.ts`) only looks at `/api/*` routes; helmet sets CSP `form-action 'self'`; no
 CORS; no `application/x-www-form-urlencoded` parser; `EXTERNAL_URL`/`TRUST_PROXY` logic in
 `server/src/services/publicAddress.ts`.
@@ -331,7 +332,11 @@ linking). The check sits in the auth hook, which sees `request.params` at `preVa
 
 - New `server/src/plugins/oauthPolicy.ts`: `isOAuthRouteAllowed(method, route, scopes, params, userId)`
   → `'allowed' | 'insufficient_scope' | 'session_required'`. A route is allowed only if it is a **tool
-  route** (§11 registry) and its scope is held. `project` routes reuse `isApiTokenRouteAllowed`; the admin
+  route** and its scope is held. "Tool route" is checked against the **static** catalog
+  (`isToolRouteKey` in `server/src/mcp/toolRoutes.ts`: key in `toolCatalog.ts` and not in
+  `toolExclusions.ts`), not the per-app registry, so the policy stays a pure function; a non-tool route →
+  `session_required`. In turn the registry exposes a route only when this policy allows it with
+  `['project','admin']`, so the registry is always a subset of the policy (§11). `project` routes reuse `isApiTokenRouteAllowed`; the admin
   list and the self-edit rule are explicit. Role checks stay in the routes (`requireRole`).
 - `scopes_supported` is `["project","admin"]` in **both** metadata documents. Listing `admin` in the
   resource metadata makes a client without `--scope` request both; consent still grants `admin` only when
@@ -400,11 +405,19 @@ A `tools/call` runs `app.inject({ method, url, query, payload, headers })` with
 
 - **Collection:** `buildApp()` adds an `onRoute` hook **before** the first route registration; it records
   every route under `/api/` (method, pattern without trailing slash, `schema.params`, `schema.querystring`,
-  `schema.body`). The registry freezes at `onReady`.
+  `schema.body`, and the roles of a `requireRole()` preHandler). The registry freezes at `onReady`.
+- **Files:** `server/src/mcp/types.ts` (definitions), `toolCatalog.ts`, `toolExclusions.ts`,
+  `toolRoutes.ts` (`toolRouteKey`, `isToolRouteKey`), `toolNames.ts` (name derivation),
+  `toolSchema.ts` (input schema and `splitToolArguments`), `toolRegistry.ts` (collector, freeze,
+  `isToolVisible`, `app.mcpTools`).
 - **Catalog:** `server/src/mcp/toolCatalog.ts`, keyed `'METHOD /api/pattern'`:
   `{ summary: string; scope?: 'admin'; hints?: { readOnlyHint?, destructiveHint?, idempotentHint?,
   openWorldHint? }; input?: JSONSchema | 'none' }`. English only (agent-facing, not UI; i18n rules do
   not apply).
+  - **Summary rules:** one line, starts with an upper-case letter, 8–100 characters, no trailing period,
+    no `TODO`. Nouns use the glossary's English canon first and the API word once in parentheses where it
+    differs ("List tasks (work items) with filters, sorting and paging"); status words use the canon.
+  - `hints` lists only the hints that differ from the method default.
 - **Exclusions:** `server/src/mcp/toolExclusions.ts`, same key, `{ reason, note }`, `reason` one of
   `file-transfer`, `session-only`, `auth-flow`, `infrastructure`.
   - `file-transfer`: `GET /api/photos/:id/file`, `GET /api/photos/:id/thumbnail`, `POST /api/photos`,
@@ -418,28 +431,60 @@ A `tools/call` runs `app.inject({ method, url, query, payload, headers })` with
   path ends in a parameter. Examples: `GET /api/work-items` → `get_work_items`;
   `GET /api/work-items/:id` → `get_work_items_by_id`;
   `DELETE /api/vendors/:vendorId/invoices/:invoiceId/deposits/:id` → `delete_vendors_invoices_deposits_by_id`;
-  `POST /api/undo/:token` → `post_undo_by_id`. Over today's 233 routes the scheme is collision-free and the
+  `POST /api/undo/:token` → `post_undo_by_id`. Over the 237 routes of #2423 the scheme is collision-free and the
   longest name has 43 characters. Limit: `^[a-z0-9_]{1,48}$` (48 leaves room for a client-side server
   prefix within the common 64-character model limit).
 - **Input schema:** `{ type: 'object', properties, required, additionalProperties: false }` merged from
-  path params (each required; a path parameter without a `params` schema becomes `{ "type": "string" }`),
-  then querystring properties, then the body:
-  - an object body whose property names do not collide with params or query is flattened;
-  - any other body (array, primitive, or a name collision) goes under the property `body`.
+  path params (each required; any path parameter without a property schema — no `params` schema, or a
+  `params` schema that lacks it — becomes `{ "type": "string" }`), then querystring properties, then the
+  body:
+  - an object body whose property names do not collide with params or query is flattened (always, also
+    when it has body-level combinators); body-level `anyOf`/`oneOf`/`allOf`/`not`/`if`/`then`/`else`/
+    `minProperties`/`maxProperties`/`dependentRequired` are **dropped** from the tool schema, because some
+    model APIs reject combinators at a tool's top level. The route's validation still enforces them, and
+    the summary states such a rule in words;
+  - any other body (array, primitive, or a name collision) goes under the property `body`. `body` is the
+    wrapper only when the body is **not** flattened: a flattened body may itself contain a field named
+    `body` (the diary routes do). The registry's input map, not the property name, decides where an
+    argument goes.
   - The tool keeps the route's real parameter names (`token`, not `id`), and the registry remembers
     which property goes where.
-  - Schema-less routes: the catalog's `input` is required — `'none'` (no inputs besides path params) or
-    a hand-written schema for a handler that reads undocumented query or body fields.
-  - The route's own AJV validation still runs on dispatch; the tool schema is guidance.
-- **Annotations:** defaults from the method — `GET`: `readOnlyHint: true`; `DELETE`:
-  `destructiveHint: true, idempotentHint: true`; `PATCH`/`PUT`: `destructiveHint: false, idempotentHint:
-  true`; `POST`: `destructiveHint: false, idempotentHint: false`; `openWorldHint: false`. The catalog
-  overrides them (e.g. `openWorldHint: true` for `/api/paperless/*` and the LLM routes; `destructiveHint:
-  true` for restore and merge). `title` = summary.
+  - **Schema-less** = the route declares neither `schema.querystring` nor `schema.body` (a `params`
+    schema does not count). For those the catalog's `input` is required — `'none'` (no inputs besides
+    path params) or a hand-written schema for a handler that reads undocumented query or body fields. A
+    route with a querystring or body schema must not carry `input` (one source of truth).
+  - The route's own AJV validation still runs on dispatch; the tool schema is guidance. Because AJV is
+    configured with `removeAdditional: true`, unknown top-level arguments would be silently dropped, so
+    `splitToolArguments` rejects them first (below).
+- **Argument split:** `splitToolArguments(tool, args)` (pure, `toolSchema.ts`) maps arguments to path,
+  query and payload via the input map; it fails with `not-an-object`, `unknown-argument` (all unknown
+  top-level names, checked first), `missing-path-param` or `bad-path-param`. Nested objects are left to the
+  route. The caller (§10) turns a failure into a tool error.
+- **Annotations:** all four hints are **always emitted** (MCP's own defaults for omitted hints are
+  `destructiveHint: true`, `openWorldHint: true`). Defaults from the method:
+
+  | Method | `readOnlyHint` | `destructiveHint` | `idempotentHint` | `openWorldHint` |
+  | --- | --- | --- | --- | --- |
+  | `GET` | true | false | true | false |
+  | `POST` | false | false | false | false |
+  | `PUT`, `PATCH` | false | false | true | false |
+  | `DELETE` | false | true | true | false |
+
+  The catalog overrides them (e.g. `openWorldHint: true` for `/api/paperless/*`, the LLM routes,
+  `GET /api/search` and `GET /api/document-links`; `readOnlyHint: true` for POSTs that write nothing such
+  as `POST /api/schedule`; `destructiveHint: true` for restore, merge, Undo, batch revert and
+  auto-itemize). A `GET` tool is always read-only, and a read-only tool is never destructive. `title` =
+  summary.
 - **Description:** `summary` + newline + `METHOD /api/pattern` + "Requires the Administration scope." for
   admin tools.
 - **`tools/list`:** only the tools the caller may call (scope ∩ current role; admin tools need both),
-  sorted by name, **50 per page**, opaque `nextCursor` (base64url of the offset and a hash of the visible
+  decided by `isToolVisible(tool, { scopes, role })` (`toolRegistry.ts`): the tool's `requiredScope`
+  (`admin` for the §8 admin routes, else `project`) must be held, and its `requiredRoles` must include the
+  caller's role. `requiredRoles` comes from the route's `requireRole()` preHandler, which records its roles
+  in a module `WeakMap` (`requiredRolesOf(fn)` in `plugins/auth.ts`; `null` = any role). Three
+  `project`-scope tools are admin-role only (`GET /api/backups`, `GET /api/backups/scheduler-status`,
+  `GET /api/settings/integrations`). The registry is `app.mcpTools` (`list()`, `get(name)`). The visible tools
+  are sorted by name, **50 per page**, opaque `nextCursor` (base64url of the offset and a hash of the visible
   set; a stale or invalid cursor → JSON-RPC `-32602`). 2026-07-28 cache hints: `cacheScope: "private"`,
   `ttlMs: 300000`.
 - **`tools/call` result:** dispatch per §9, then:
@@ -456,8 +501,17 @@ A `tools/call` runs `app.inject({ method, url, query, payload, headers })` with
   route is in exactly one of catalog and exclusions; no catalog or exclusion key without a route; names
   unique and within the limit; every schema-less catalog entry has `input`; every `GET` tool is
   `readOnlyHint: true`; every admin-scope tool is one of the §8 admin routes and vice versa; every
-  `session-only` exclusion is refused by `isOAuthRouteAllowed`. In production a route without an entry is
-  not exposed and logged as an error at startup (fail closed).
+  `session-only` exclusion is refused by `isOAuthRouteAllowed`.
+- **Fail closed, the same in every environment** (no `NODE_ENV` branch): at `onReady` every registry
+  defect hides that route and logs one `error` line (`mcpTool`, `problem`, `detail`); startup never fails.
+  Problem codes: `both-lists`, `no-entry`, `unsupported-method`, `bad-summary`, `input-missing`,
+  `input-not-allowed`, `scope-mismatch`, `bad-hints`, `schema-collision`, `unsupported-schema`,
+  `bad-name`, `policy-refused` (§8 does not allow it), `duplicate-name` (every route sharing the name is
+  hidden) and `stale-entry` (a catalog or exclusion key without a route). An unexpected error while
+  freezing exposes no tools. The parity test is the development gate; the log line is the production
+  signal.
+- **Counts at #2423:** 237 non-HEAD `/api` routes = 207 tools + 30 exclusions (file-transfer 7,
+  session-only 15, auth-flow 6, infrastructure 2).
 
 ### 12. Amendments to ADR-041
 
@@ -544,9 +598,9 @@ A `tools/call` runs `app.inject({ method, url, query, payload, headers })` with
 
 - Any MCP client that supports DCR and PKCE connects without manual client setup; sbx works with
   `sbx mcp add cornerstone --url https://cornerstone.example.com/mcp`.
-- About 207 tools today (206 token-allowed routes minus 7 file routes, plus 7 admin routes and
-  `GET /api/config`); a new `/api` route fails the parity test until it has a catalog entry or an
-  exclusion.
+- 207 tools at #2423 (206 token-allowed routes minus 7 file routes, plus 7 admin routes and
+  `GET /api/config`) and 30 exclusions, over 237 routes; a new `/api` route fails the parity test until it
+  has a catalog entry or an exclusion, and until then is neither a tool nor reachable with an OAuth token.
 - MCP is on by default and becomes active as soon as `EXTERNAL_URL` is set (§2), which exposes the open
   registration endpoint on every such instance. Owner-accepted (§15).
 - A lost refresh response forces a new consent (no grace window).
@@ -556,3 +610,9 @@ A `tools/call` runs `app.inject({ method, url, query, payload, headers })` with
 - An OAuth token cannot be used with `curl` against `/api/*`; scripts keep using personal API tokens.
 - New wiki surfaces: [API Contract › MCP and OAuth](API-Contract#mcp-and-oauth-adr-043),
   [Schema › OAuth](Schema#oauth-adr-043), [Architecture › MCP server and OAuth](Architecture#mcp-server-and-oauth).
+
+## Deviation Log
+
+| Date | Section | What changed | Why |
+| --- | --- | --- | --- |
+| 2026-12-20 | Context, §8, §11, Consequences | #2423 implementation spec (decision, not drift): schema-less definition; body-level keywords dropped on flatten; per-parameter string default for path params; `requiredRoles` from `requireRole()`; static-catalog policy check with registry ⊆ policy; fail closed in every environment with problem codes; all four hints; `body` wrapper rule; unknown arguments rejected; summary rules; seams `splitToolArguments` / `isToolVisible`; counts 237 routes, 207 tools, 30 exclusions | §11 left these open or ambiguous; #2421 added 4 routes after the design count of 233 |

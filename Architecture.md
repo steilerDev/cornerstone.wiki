@@ -226,8 +226,10 @@ Design: [ADR-043](ADR-043-MCP-Server-And-OAuth-Authorization-Server) (not yet im
   code; no OAuth library.
 - **Layout:** `server/src/plugins/oauthPolicy.ts` (scope → route policy), `server/src/routes/oauth*.ts`
   (metadata, `/oauth/*`, consent and Connected apps API), `server/src/services/oauthService.ts` (clients,
-  grants, tokens, cleanup), `server/src/mcp/` (endpoint, `toolRegistry.ts`, `toolCatalog.ts`,
-  `toolExclusions.ts`). `/.well-known/*`, `/oauth/*` and `/mcp` are outside `/api/` on purpose (protocol
+  grants, tokens, cleanup), `server/src/mcp/` (endpoint; `types.ts` definitions; `toolCatalog.ts` and
+  `toolExclusions.ts` the hand-written lists; `toolRoutes.ts` route keys and `isToolRouteKey`;
+  `toolNames.ts` name derivation; `toolSchema.ts` input schema and `splitToolArguments`;
+  `toolRegistry.ts` collector, `isToolVisible` and `app.mcpTools`). `/.well-known/*`, `/oauth/*` and `/mcp` are outside `/api/` on purpose (protocol
   endpoints with RFC- or MCP-defined shapes); the consent and Connected apps endpoints are session-only
   `/api/` routes.
 - **Consent:** `/oauth/authorize` validates and redirects to the SPA page `/connect` (route
@@ -248,8 +250,11 @@ Design: [ADR-043](ADR-043-MCP-Server-And-OAuth-Authorization-Server) (not yet im
   `app.inject()` with the caller's `csat_` token **and** a per-boot dispatch marker; the `/api` auth hook
   accepts `csat_` only with that marker, so the same policy, validation, roles, history and Undo apply as
   in the app, and the token is useless against `/api/*` directly. **A new `/api` route needs an entry in
-  `server/src/mcp/toolCatalog.ts` or `toolExclusions.ts`**; the parity test fails until it has one. No
-  tool moves file bytes.
+  `server/src/mcp/toolCatalog.ts` or `toolExclusions.ts`**; the parity test fails until it has one. The
+  OAuth route policy allows only catalogued tool routes (static catalog), and the registry exposes only
+  routes that policy allows. Registry defects fail closed in every environment: the route is hidden, one
+  `error` line is logged, the app still starts. `tools/list` filters by scope and by the role a route's
+  `requireRole()` records. No tool moves file bytes.
 - **CORS:** only on the three metadata documents (`*`, GET). `/mcp` refuses a foreign `Origin` with 403.
 - **Audit:** one log line per tool call (tool, client, grant, user, status, duration; never arguments).
   History shows the user, not the client.
@@ -3911,3 +3916,4 @@ in place.
 | 2026-12-19 | Authentication (new MCP server and OAuth subsection, sign-in flows line), Configuration (`MCP_ENABLED`, `EXTERNAL_URL`) | ADR-043 design (decision, not drift). | Documented ahead of the implementation. |
 | 2026-12-20 | MCP server and OAuth, Configuration (`MCP_ENABLED`) | ADR-043 owner decisions (decision, not drift): MCP on by default; grants and refresh tokens without time limit. | Enable rule, default and token lifetimes updated before implementation. |
 | 2026-12-20 | Backend plugin order (`auth`), Configuration (`AUTH_RATE_LIMIT_MAX`, `AUTH_RATE_LIMIT_WINDOW`) | Drift found in the PR #2427 review: the rows named only failed API tokens, but the one failure counter also counts failed OAuth access tokens and failed `POST /oauth/token` grants. | Rows and plugin-order note now name all three. |
+| 2026-12-20 | MCP server and OAuth (Layout, Tools) | #2423 implementation spec (decision, not drift). | `server/src/mcp/` file list completed; policy checks the static catalog with registry ⊆ policy; fail closed in every environment; role filter for `tools/list` (ADR-043 §11). |

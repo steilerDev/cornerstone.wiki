@@ -15607,10 +15607,31 @@ headers the client's protocol revision requires (`MCP-Protocol-Version`, `Mcp-Me
 | 200 / 202 / 400 | JSON-RPC | Everything else, answered by the SDK (`202` for notifications; `400` for header or version mismatches) |
 
 **Tools.** One tool per `/api` route in the catalog (ADR-043 §11). `tools/list` returns only the tools the
-caller may call, sorted by name, 50 per page with `nextCursor`. Name = lower-case method + literal path
-segments in snake_case + `_by_id` when the path ends in a parameter, e.g. `get_work_items_by_id`.
-`inputSchema` merges path params, query and body (an object body is flattened unless a name collides; then
-it sits under `body`).
+caller may call — the token holds the tool's scope (`admin` for the admin routes, else `project`) **and**
+the caller's current role meets the route's `requireRole()` — sorted by name, 50 per page with
+`nextCursor`. Name = lower-case method + literal path segments in snake_case + `_by_id` when the path ends
+in a parameter, e.g. `get_work_items_by_id`. `title` = the one-line English summary; `description` =
+summary, newline, `METHOD /api/pattern`, plus "Requires the Administration scope." for admin tools.
+
+`inputSchema` is `{ "type": "object", "properties", "required", "additionalProperties": false }` merged
+from path params (always required; strings when the route gives no schema for them), query and body:
+
+- An object body is flattened into the top level unless a name collides with a path or query
+  parameter; then the whole body sits under the property `body`. `body` is the wrapper **only** in that
+  case: a flattened body may have its own field named `body` (e.g. `POST /api/diary-entries`).
+- Body-level combinators (`anyOf`, `minProperties`, …) are not part of the tool schema; the route still
+  enforces them and answers `400 VALIDATION_ERROR`.
+- Unknown top-level argument names are rejected with a tool error (`isError: true`) naming them; the
+  route is not called. (Routes themselves drop unknown body fields silently.)
+
+`annotations` always carry all four hints. Defaults by method (some tools override them):
+
+| Method | `readOnlyHint` | `destructiveHint` | `idempotentHint` | `openWorldHint` |
+| --- | --- | --- | --- | --- |
+| `GET` | `true` | `false` | `true` | `false` |
+| `POST` | `false` | `false` | `false` | `false` |
+| `PUT`, `PATCH` | `false` | `false` | `true` | `false` |
+| `DELETE` | `false` | `true` | `true` | `false` |
 
 `tools/call` result:
 
@@ -15826,3 +15847,4 @@ in place.
 | 2026-12-20 | Backup & Restore Endpoints (`POST /api/backups/upload` errors) | PR #2427 CI diagnosis: a database SQLite reports as corrupt could surface as `BACKUP_INVALID` depending on the step that hit it. | Contract now says such a file is `BACKUP_DAMAGED` at any step; forged schemas stay `BACKUP_INVALID`. ADR-042 §5 amended, together with the OAuth tables in step 8 and §6 (an uploaded backup loses all OAuth tokens, grants and pending requests). |
 | 2026-12-20 | MCP and OAuth (`GET /oauth/authorize` errors, consent API `404`) | PR #2427 follow-up (decision, not drift): stored redirect URIs were trusted as registered. | Re-validation before use added: `/oauth/authorize` without `redirect_uri`, the consent view and the decision classify the stored URI again (`invalid_redirect_uri` / `404 OAUTH_REQUEST_NOT_FOUND`, request deleted). Uploaded backups also delete `oauth_clients` (ADR-042 §5 step 8). |
 | 2026-12-20 | API Token (failed-attempt row), Environment Variables (Auth), Error Codes (`RATE_LIMIT_EXCEEDED`) | Drift found in the PR #2427 review: the rows named only failed API tokens, but the one failure counter also counts failed OAuth access tokens and failed `POST /oauth/token` grants. | Rows now name all three. |
+| 2026-12-20 | MCP and OAuth (`POST /mcp` › Tools) | #2423 implementation spec (decision, not drift): the section left the tool annotations, the `body` wrapper case, unknown arguments and the role filter unstated. | Added: default annotations table (all four hints always sent), `body` is the wrapper only for a non-flattened body, body-level combinators not in the tool schema, unknown arguments rejected, `tools/list` filters by scope and role, `title`/`description` shape (ADR-043 §11). |
