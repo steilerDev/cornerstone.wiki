@@ -4612,6 +4612,98 @@ Only deposits with `budgetSourceId === null` (untagged) OR `budgetSourceId === s
 
 ---
 
+#### `POST /api/source-reports/paperless-upload`
+
+Creates a bank report on the server — the same content, layout and split into parts as the Bank report
+wizard — and files it in Paperless-ngx. Story #2426, ADR-043 §13. MCP tool
+`post_source_reports_paperless_upload` (`openWorldHint: true`, not idempotent).
+
+**Auth required**: session, personal API token (`cst_`), or OAuth access token with the `project` scope
+inside an MCP tool call. Admins and members alike (as the wizard). **No file bytes in or out:** the
+response never carries PDF bytes, base64 or a file URL; the agent finds the documents in Paperless.
+
+**Request body** (`application/json`; unknown properties are dropped, as on every route):
+
+| Field | Type / validation | Default |
+| --- | --- | --- |
+| `type` | `"budget-overview"` \| `"claim"` \| `"proof-of-funds"`, required | — |
+| `sourceId` | string 1–100, required | — |
+| `language` | `"en"` \| `"de"`, required — the report language | — |
+| `title` | string 1–100, required — the Paperless title; parts get the report-language suffix "(n of m)" | — |
+| `includedInvoiceIds` | string[] (1–100 chars each), 1–1000 items | every invoice of the report. Unknown ids are dropped; none left → `400 EMPTY_SELECTION` |
+| `excludedLineIds` | string[], at most 1000 | `[]` |
+| `includeCoverLetter` | boolean | `true` when the source has a contact address or a reference, else `false`. `true` without either → `400 VALIDATION_ERROR` |
+| `coverLetter` | object `{ sender ≤300, recipient ≤300, reference ≤100, subject ≤200, body ≤4000, signature ≤200 }`, all optional strings | the generated letter. Sent while the cover letter is off → `400 VALIDATION_ERROR` |
+| `usageTexts` | object: key = invoice id (≤100 chars), value string ≤500; at most 1000 keys | the generated usage texts. Keys outside the selection are ignored |
+| `attachDocuments` | boolean | `true` |
+| `hiddenColumns` | unique array of `vendor`, `invoiceNumber`, `date`, `status`, `invoiceAmount`, `usage` (at most 6) | `[]`. `status` is ignored for `claim` and `proof-of-funds` |
+| `maxFileSizeMb` | number 1–1000; only with `attachDocuments: true` | none = one PDF. Bytes = `round(mb × 1,000,000)` |
+| `tags` | unique integer ≥ 1 [], at most 20 — Paperless tag ids | none. The filter tag (`PAPERLESS_FILTER_TAG`) is always added |
+| `correspondent` | integer ≥ 1 — Paperless correspondent id | none |
+| `documentType` | integer ≥ 1 — Paperless document type id | none |
+
+AI texts are not generated here: call `POST /api/source-reports/generate-content` first and pass its texts as
+`coverLetter.subject` / `coverLetter.body` and `usageTexts`.
+
+**Response `202 Accepted`** (Paperless consumes the files asynchronously):
+
+```json
+{
+  "taskIds": ["0b6a4f1e-0000-4000-8000-000000000001"],
+  "parts": [{ "fileName": "claim-synthetic-loan-a-2026-12-20.pdf", "sizeBytes": 183402 }],
+  "invoiceCount": 3,
+  "skippedDocuments": [{ "invoiceId": "inv-syn-2", "documentId": 12, "reason": "footnoteFetchFailed" }],
+  "warnings": [
+    { "kind": "partOverLimit", "partIndex": 1, "documentId": null, "sizeBytes": 6200000, "limitBytes": 5000000 }
+  ]
+}
+```
+
+- `taskIds[i]` is the Paperless consumption task of `parts[i]`; `parts` is in part order.
+- `skippedDocuments[].reason`: `footnoteFetchFailed` (could not be fetched, outside the filter tag, over
+  25 MB, or timed out) or `footnoteInvalidPdf` (not a readable, unencrypted PDF). Skipped documents are
+  also noted in the report itself.
+- `warnings[].kind`: `oversizedAttachment` · `reportExceedsLimit` · `partOverLimit`; `partIndex` (0-based)
+  and `documentId` are `null` where the kind has none. Ids and sizes only, never names or titles.
+- Every call files new documents (no duplicate check). The call never marks invoices as submitted.
+
+**Check order** (the first failing step answers; nothing is stored before step 9):
+
+1. Authentication and route policy → `401` / `403`.
+2. Body schema → `400 VALIDATION_ERROR`.
+3. Paperless configured → else `503 PAPERLESS_NOT_CONFIGURED`.
+4. One generation per process → else `429 RATE_LIMIT_EXCEEDED`, `Retry-After: 30`.
+5. Funding source → `404 NOT_FOUND`.
+6. Selection → `400 EMPTY_SELECTION`; cover-letter rules → `400 VALIDATION_ERROR`.
+7. Paperless ids: every `tags[]`, `correspondent` and `documentType` must exist (5 s each) → else
+   `400 VALIDATION_ERROR` with `details: { field, id }`; Paperless unreachable → `502
+   PAPERLESS_UNREACHABLE`; the filter tag must resolve → else `502 PAPERLESS_ERROR`.
+8. Build the content, fetch the attachments (filter-tag check, 15 s and 25 MB per document) and render
+   **every** part. Attachments over 75 MB in total → `413 PAYLOAD_TOO_LARGE`. Steps 1–8 over 45 s →
+   `502 PAPERLESS_UNREACHABLE` with `details: { stage: "prepare" }`. A render error → `500 INTERNAL_ERROR`.
+9. Upload the parts in order (20 s each). A failed upload → `502` (below); the parts uploaded before it
+   stay in Paperless.
+10. `202`.
+
+**Error responses:**
+
+| HTTP | Error code | When |
+| --- | --- | --- |
+| 400 | `VALIDATION_ERROR` | Body schema; cover-letter rules; an unknown Paperless id (`details: { field: "tags" \| "correspondent" \| "documentType", id }`) |
+| 400 | `EMPTY_SELECTION` | No invoice of the report left in the selection |
+| 401 | `UNAUTHORIZED` | No valid credential |
+| 403 | `OAUTH_INSUFFICIENT_SCOPE` | OAuth token without the `project` scope |
+| 404 | `NOT_FOUND` | Unknown `sourceId` |
+| 413 | `PAYLOAD_TOO_LARGE` | Attached documents over 75 MB in total; nothing stored |
+| 429 | `RATE_LIMIT_EXCEEDED` | Another report is being generated (`Retry-After: 30`) |
+| 500 | `INTERNAL_ERROR` | Render failure (also a missing font file); nothing stored |
+| 502 | `PAPERLESS_UNREACHABLE` | Paperless unreachable or too slow before the first upload (`details.stage: "prepare"` for the 45 s budget); nothing stored |
+| 502 | `PAPERLESS_UNREACHABLE` / `PAPERLESS_ERROR` | Upload of a part failed: `details: { uploadedTaskIds: string[], failedPart: number }` (1-based); the listed parts are stored |
+| 502 | `PAPERLESS_ERROR` | The filter tag does not resolve; nothing stored |
+| 503 | `PAPERLESS_NOT_CONFIGURED` | Paperless-ngx is not configured |
+
+---
+
 #### `POST /api/source-reports/generate-content`
 
 Generate AI-assisted report content: a cover letter and factual descriptions for invoices. Story #1901, revised by #1931.
@@ -15880,3 +15972,4 @@ in place.
 | 2026-12-20 | MCP and OAuth (intro status, `POST /mcp`) | #2424 implementation spec and SDK 2.6.0 probe (decision, not drift): the section listed only `200`/`202`/`400` from the SDK, placed no 405/413/415/400 in an order, named no 405 body, gave one combined `401` challenge, listed only the 2025 revisions, said nothing on batches, empty 2xx bodies other than 204, non-object bodies on 2025-era, argument-error shape or response size, and listed a step-up row whose member case contradicted `-32602` | Numbered check order (auth before body parsing); 405 body `VALIDATION_ERROR` with `Allow: POST`; 406/404 `-32601`/400 `-32020`/413 rows; both `WWW-Authenticate` strings and which one counts on the failure limiter; revisions incl. 2024-11-05 and 2024-10-07; batches; `Cache-Control: no-store`, no CORS, no response cap; `structuredContent` and empty-body rules; argument-error shape; `-32602` for every invisible tool except the admin step-up (ADR-043 §9–§11) |
 | 2026-12-20 | MCP and OAuth (`POST /mcp`, check 7) | #2424 as built: the `413` row named body `VALIDATION_ERROR`, but the error handler maps `FST_ERR_CTP_BODY_TOO_LARGE` to `PAYLOAD_TOO_LARGE` for every route. | Row corrected to `PAYLOAD_TOO_LARGE`; the code follows the app-wide mapping. |
 | 2026-12-20 | MCP and OAuth (`POST /mcp`, `tools/call` result) | PR #2430 review: the bad-arguments row named unknown names and `bad-path-param`, but `mcpToolCall.ts` also answers a missing path argument (`missing-path-param`). | Row lists the three `problem` values. ADR-043 §11 matches. |
+| 2026-12-20 | `POST /api/source-reports/paperless-upload` (new) | #2426 implementation spec (decision, not drift): ADR-043 §13 outlined the route with a 2-field response and no limits. | New section: request fields (incl. `coverLetter`, `usageTexts`, Paperless numeric ids), `202` response with `invoiceCount`, `skippedDocuments`, `warnings`, check order with nothing stored before the first upload, limits (25 MB per document, 75 MB total, one at a time, 5/15/20 s timeouts, 45 s pre-upload budget), partial-upload `502` details, no file bytes. |

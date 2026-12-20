@@ -572,7 +572,8 @@ A `tools/call` runs `app.inject({ method, url, query, payload, headers })` with
   freezing exposes no tools. The parity test is the development gate; the log line is the production
   signal.
 - **Counts at #2423:** 237 non-HEAD `/api` routes = 207 tools + 30 exclusions (file-transfer 7,
-  session-only 15, auth-flow 6, infrastructure 2).
+  session-only 15, auth-flow 6, infrastructure 2). **With #2426:** 238 routes = 208 tools + 30 exclusions
+  (`POST /api/source-reports/paperless-upload` is a tool, `openWorldHint: true`).
 
 ### 12. Amendments to ADR-041
 
@@ -584,23 +585,79 @@ A `tools/call` runs `app.inject({ method, url, query, payload, headers })` with
 - §6 CORS note: CORS is now sent on the three OAuth metadata documents only. `/api/*` still sends none.
 - Context: "OAuth is out of scope" is superseded by this ADR.
 
-### 13. Server-side report PDF (later story, outline only)
+### 13. Server-side report PDF (#2426)
 
-- **Where the builder moves:** the content builders of `client/src/lib/reportPdf/` (data → pdfmake
-  document definition, part plan, geometry, naming) move to a new `shared/src/reportPdf/` with no
-  renderer import: a document definition is plain JSON. The renderers stay per side: the browser keeps
-  pdfmake's browser build; the server uses pdfmake's Node printer, and pdf-lib for merging attachments
-  fetched from Paperless.
-- **Dependencies:** `pdfmake` (0.3.x; pdfkit, linebreak, xmldoc, `@noble/hashes`,
-  `@pdfmake/svg-to-pdfkit`) and `pdf-lib` become `server` `dependencies` — pure JS, already shipped in the
-  client bundle, but now part of the audited server tree; `npm audit --omit=dev` must stay 0. Fonts:
-  the Roboto files from pdfmake's font bundle, read from `node_modules` at startup (no new asset in git).
-- **Strings:** the report namespace JSON (all locales) is read by the server from the same files the
-  client bundles; the builder keeps its injection-only locale contract.
-- **Endpoint:** `POST /api/source-reports/paperless-upload` (data family, so token- and `project`-scope
-  reachable), body = the wizard's report input + `{ title, tags?, correspondent?, documentType? }` →
-  `202 { "taskIds": string[], "parts": [{ "fileName", "sizeBytes" }] }`. No PDF bytes in the response; the
-  agent finds the documents in Paperless.
+- **One implementation, engine injected.** The report builders (data → `ReportContent` → pdfmake
+  definition, column geometry, part plan, naming) **and** the two render orchestrations (single PDF with
+  attachments; split into parts: estimate, plan, render, verify, shift) and the attachment acquisition move
+  to `shared/src/reportPdf/`, published as the **subpath export `@cornerstone/shared/reportPdf`**, not the
+  main barrel. The shared code imports no renderer, no i18n library, no DOM and no `fetch`; it receives
+  `engine: ReportPdfEngine` (`renderDocument(definition) → Uint8Array`, pdf-lib's `PDFDocument`),
+  `fetchDocument(documentId, signal?) → Uint8Array | null`, `reportT: ReportT` and `ReportFormatters` (the
+  existing injection-only locale contract). Browser engine: `client/src/lib/reportPdf/loader.ts` (pdfmake
+  browser build + vfs fonts, lazy, as before). Server engine:
+  `server/src/services/reportPdf/reportPdfEngine.ts` (pdfmake Node printer). A second, server-only layout
+  implementation was rejected: about 2,400 lines of layout code would drift on the next fix.
+- **Subpath, not the main barrel:** every page imports `@cornerstone/shared`; the layout code and the
+  pdfmake types stay out of it (the client's main chunk does not grow; `shared/dist/index.d.ts` has no
+  `pdfmake` reference). Small app-wide pieces (report key sets, skip reasons, `formatCurrency` /
+  `formatDate`, locale tags) go to the main barrel. Resolution: `moduleResolution: "bundler"` (TypeScript,
+  all workspaces) and webpack 5 honour `exports`; Node resolves it at runtime; Jest maps the subpath to
+  `shared/src/reportPdf/index.ts` in the client and shared projects (`moduleNameMapper`, listed **before** the
+  `^@cornerstone/shared$` entry), while the server project resolves the built `shared/dist` as it does for
+  the main barrel.
+- **The document definition is built in-process, not serialised:** it carries pdfmake's `header`/`footer`
+  **functions**. (This section first called it "plain JSON"; nothing crosses a process boundary, so
+  functions are fine.)
+- **Server engine configuration (required):** `setUrlAccessPolicy(() => false)` (no remote image, font or
+  file is ever fetched by pdfmake; SSRF) and `setLocalAccessPolicy((path) => FONT_PATHS.has(path))` with
+  the 4 Roboto TTF paths only (no local file read through an `image` node; LFI). The builders never put
+  request text anywhere but `text` nodes, but the policies hold even if one did. Fonts are the Roboto files
+  of pdfmake's package (`node_modules/pdfmake/fonts/Roboto/`, no asset in git), **resolved lazily at the
+  first render** and cached (not at startup: `buildApp()` runs in hundreds of test files); a missing font
+  file is a `500` at that call plus one `error` log line.
+- **Dependencies:** `server` `dependencies` gain `pdfmake` **0.3.16**, `pdf-lib` **1.17.1** and `i18next`
+  **27.2.16**, exact pins, the same versions as `client` (`@types/pdfmake` 0.3.6 in client and shared dev).
+  All pure JS and already in the runtime image through `client` `dependencies`; `npm audit --omit=dev` stays
+  0. CI's `check-single-dep-version.sh` also checks `pdfmake pdf-lib i18next`: parity needs one version on
+  both sides. The parity test's text extractor `unpdf` **3.1.0** is a root `devDependency` (MIT, no
+  dependencies; its peers `pdfjs-dist` and the native `@napi-rs/canvas` are optional and must not be
+  installed — `npm ls @napi-rs/canvas` stays empty).
+- **Strings:** `i18next` on the server, not a hand-written translator: the report strings use plurals,
+  interpolation, `ns` options and the `en` fallback, and parity needs the client's exact semantics. The
+  server loads the same `client/src/i18n/{en,de}/{budget,common}.json` files: a server build step copies
+  them to `server/dist/i18n/`; under Jest the loader reads `client/src/i18n/`. No duplicate locale files.
+- **Parity test:** the same synthetic fixtures (en and de; attachments; parts; cover letter on/off; a hidden
+  column) are rendered in Node by pdfmake's **browser bundle** (`pdfmake/build/pdfmake` + `vfs_fonts`, the
+  files the wizard loads) and by the server engine, and compared by page count, per-page text (`unpdf`),
+  part count, part file names and attachment page count. It also asserts that the vfs font bytes equal the
+  TTF files the server reads (same metrics, so same line breaks). Real-browser output stays covered by the
+  wizard's E2E suite.
+- **Endpoint:** `POST /api/source-reports/paperless-upload` (data family: session, `cst_` token, or `csat_`
+  with `project`; no `requireRole`, as the wizard). Request = the wizard's report input as structured fields
+  (`coverLetter` object, `usageTexts` map; AI texts come from `POST /api/source-reports/generate-content`
+  first) + `{ title (1–100), tags?, correspondent?, documentType? }` (Paperless numeric ids, checked before
+  generation). Response **`202`** `{ taskIds, parts: [{ fileName, sizeBytes }], invoiceCount,
+  skippedDocuments, warnings }`: 202 because Paperless consumes the files asynchronously and nothing is
+  created in Cornerstone. No PDF bytes, base64 or file URL, ever. Contract: API Contract ›
+  `POST /api/source-reports/paperless-upload`.
+- **Synchronous, bounded.** No job table. Every part is rendered before the first upload, so any failure up
+  to then stores nothing; uploads run in part order and a failure answers `502` with
+  `details.uploadedTaskIds` and `details.failedPart` (no rollback: consumption is asynchronous). Limits
+  (constants, not settings): **25 MB** per attached document (counted while reading; a larger one is skipped
+  as `footnoteFetchFailed`); **75 MB** of attachments in total → `413`, nothing stored; **one generation per
+  process** → `429` with `Retry-After: 30`; timeouts **5 s** per metadata check, **15 s** per document
+  fetch, **20 s** per part upload; and a **45 s budget** from the request's start to the last rendered part,
+  after which the call answers `502 PAPERLESS_UNREACHABLE` (`details.stage: "prepare"`) with nothing stored.
+  Reasoning: the memory peak of a render is a few times the attachment bytes (raw bytes, pdf-lib's parsed
+  objects, the merged output), so 75 MB keeps it at a few hundred MB beside the app in one container; and
+  the budget keeps the part of the call that cannot be retried safely (no idempotency: every call files new
+  documents) inside the common 60 s reverse-proxy read timeout. Uploads are short (Paperless only queues
+  them). A call with many parts on a slow Paperless can still exceed a proxy timeout; the server then
+  finishes and files the report, and the docs say to check Paperless before repeating a call.
+- **No history row and no system event**, as the wizard's Paperless upload; never marks invoices
+  submitted. One `info` log line (parts, total bytes, skipped count, duration), never titles, names, ids or
+  content.
 
 ### 14. Implementation order
 
@@ -660,7 +717,7 @@ A `tools/call` runs `app.inject({ method, url, query, payload, headers })` with
 - Any MCP client that supports DCR and PKCE connects without manual client setup; sbx works with
   `sbx mcp add cornerstone --url https://cornerstone.example.com/mcp`.
 - 207 tools at #2423 (206 token-allowed routes minus 7 file routes, plus 7 admin routes and
-  `GET /api/config`) and 30 exclusions, over 237 routes; a new `/api` route fails the parity test until it
+  `GET /api/config`) and 30 exclusions, over 237 routes (208 tools over 238 routes with #2426); a new `/api` route fails the parity test until it
   has a catalog entry or an exclusion, and until then is neither a tool nor reachable with an OAuth token.
 - MCP is on by default and becomes active as soon as `EXTERNAL_URL` is set (§2), which exposes the open
   registration endpoint on every such instance. Owner-accepted (§15).
@@ -682,3 +739,4 @@ A `tools/call` runs `app.inject({ method, url, query, payload, headers })` with
 | 2026-12-20 | Status, §1, §9, §10, §11 | #2424 implementation spec and probe of `@modelcontextprotocol/server` 2.6.0 (decision, not drift): the §10 bridge config answers 2025-era requests as SSE; the check order left 405/415/413/400 unplaced; the member case (`FORBIDDEN` tool error) is unreachable because hidden tools are `-32602`; 2024 revisions, batches, request logs of dispatched injects, empty 2xx bodies, non-object bodies on 2025-era and the response size were unstated | §1: client package (e2e dev), verified footprint, hand-wired bridge. §10: rewritten — 405 body, check order with auth before body parsing, bridge with `legacy: 'reject'` + per-request JSON transport, `maxSubscriptions: 0`/`keepAliveMs: 0`, revisions incl. 2024, extra SDK statuses, batches accepted with reasoning, `-32602` for every invisible tool except the admin step-up, request-log suppression for marker-matched injects, no response cap with reasoning. §9: `/mcp` auth is an `onRequest` hook; `error="invalid_token"` and the failure count only for `Bearer <non-empty value>`. §11: `structuredContent` rule, `{ status: <actual> }`, argument-error shape (names only), cursor format |
 | 2026-12-20 | §10 (Logging/audit) | #2424 as built: the error handler logs only `err` (plus the request id binding), so no error line carries a URL at all; the earlier amendment said error lines of dispatched requests log the route pattern. | Correction to the earlier §10 amendment of this date: error lines carry only `err` and the request id, never `request.url` or the body. The safety goal is unchanged. |
 | 2026-12-20 | §10 (Bridge, Batches) | PR #2430 review: the Bridge bullet said the web `Request` carries "method, headers without `cookie`"; the code (`mcpBridge.ts` `isForwardedHeader`, `toWebRequest`) forwards only `content-type`, `accept` and `mcp-*` and always uses `POST`. | Bridge bullet states the header allow-list (never `authorization`, `host`, `cookie` or the dispatch marker) and the fixed method; Batches names the SDK constant that enforces 100. |
+| 2026-12-20 | §11 (counts), §13, Consequences | #2426 implementation spec (decision, not drift). §13 was an outline: it called the document definition plain JSON (it carries header/footer functions), read fonts at startup, named only pdfmake and pdf-lib, stated no limits, no partial-upload rule and a 2-field response | §13 rewritten: shared subpath `@cornerstone/shared/reportPdf` with injected engine, fetcher and translator (orchestrations included); definition built in-process; required URL/local access policies; fonts resolved lazily; `i18next` 27.2.16 as a server dependency with the client locale files copied at build; pdfmake 0.3.16 / pdf-lib 1.17.1 / `@types/pdfmake` 0.3.6, single-version CI check, `unpdf` 3.1.0 root dev; parity test incl. font-byte equality; 202 response with `invoiceCount`, `skippedDocuments`, `warnings`; limits 25 MB / 75 MB / one at a time / 5-15-20 s / 45 s pre-upload budget; 502 with `uploadedTaskIds`/`failedPart`. Counts 238 routes = 208 tools + 30 exclusions |
