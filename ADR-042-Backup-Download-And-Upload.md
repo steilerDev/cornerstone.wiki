@@ -117,7 +117,7 @@ SQLite's own `hard_heap_limit` has no effect, because better-sqlite3 is built wi
 9. Leave WAL mode, then close (ADR-037 §6).
 
 **A file SQLite cannot read is `damaged`, at any step.** When SQLite reports the file as corrupt
-(`SQLITE_CORRUPT`: page or b-tree corruption, found by `quick_check` or by any later read), the result is
+(`SQLITE_CORRUPT`: page or b-tree corruption, found by `quick_check` or by any later read; or `SQLITE_NOTADB`: not a database file. A `SQLITE_CORRUPT` whose message is "malformed database schema" is a forged schema and stays `invalid`), the result is
 `damaged` (`BACKUP_DAMAGED`), not `invalid`, whichever step hits it. A readable file whose schema or
 content is wrong (a forged schema, unknown migrations, a missing admin) stays `invalid`.
 
@@ -176,3 +176,4 @@ The manifest gets an optional `appVersion`, from the `APP_VERSION` environment v
 
 - **2026-12-20 (PR #2427, ADR-043):** §5 step 8 and §6 extended to the OAuth tables: an uploaded backup loses all OAuth tokens, grants and pending authorization requests, and the count check covers `oauth_tokens` and `oauth_grants`; `oauth_clients` stay. §5 now says that a file SQLite reports as corrupt is `damaged` at any step, while a readable file with a wrong schema stays `invalid`. Found by the CI diagnosis of PR #2427.
 - **2026-12-20 (PR #2427 follow-up):** §5 step 8 now also deletes `oauth_clients` (last, after tokens, grants and authorization requests; covered by the count check), and §6 says every MCP client must register again after an uploaded backup. Reason: client rows are trusted only when they came through registration or a local restore.
+- **2026-12-20 (PR #2427 review):** the damaged rule names `SQLITE_NOTADB` too, and states that a `SQLITE_CORRUPT` "malformed database schema" (a forged schema) stays `invalid`, as the code does.

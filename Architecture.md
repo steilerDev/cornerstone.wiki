@@ -207,7 +207,7 @@ The setup page is only accessible when `setupRequired` is true. After setup comp
 config -> errorHandler -> compress -> cookie -> multipart -> db -> helmet -> rate-limit -> auth -> routes -> static
 ```
 
-The `auth` plugin registers after `db` (session and API token lookups), after `rate-limit` (it calls `fastify.createRateLimit` for failed API token attempts, #2394) and before routes (to protect all route handlers by default).
+The `auth` plugin registers after `db` (session and API token lookups), after `rate-limit` (it calls `fastify.createRateLimit` for failed API token attempts, #2394, and failed OAuth access tokens and token grants, ADR-043) and before routes (to protect all route handlers by default).
 
 ### MCP server and OAuth
 
@@ -3574,8 +3574,8 @@ All configuration is via environment variables:
 | `SESSION_DURATION`       | `604800`     | Session lifetime in seconds (default: 7 days)                                         |
 | `SECURE_COOKIES`         | `true`       | Set `Secure` flag on cookies; set to `false` for local dev without TLS                |
 | `TRUST_PROXY`            | `false`      | Trust `X-Forwarded-*` headers from a reverse proxy                                    |
-| `AUTH_RATE_LIMIT_MAX`    | `20`         | Login endpoint: max requests per IP per window; also the max failed API token attempts (#2394) |
-| `AUTH_RATE_LIMIT_WINDOW` | `15 minutes` | Login endpoint rate limit: time window (`ms`-library format, e.g. `15 minutes`, `1h`) |
+| `AUTH_RATE_LIMIT_MAX`    | `20`         | Login endpoint: max requests per IP per window; also the max failed credential attempts: API tokens (`cst_`, #2394), OAuth access tokens (`csat_`) and `POST /oauth/token` grants (ADR-043) |
+| `AUTH_RATE_LIMIT_WINDOW` | `15 minutes` | Time window for `AUTH_RATE_LIMIT_MAX`: login and failed credential attempts (`ms`-library format, e.g. `15 minutes`, `1h`) |
 | `OIDC_ISSUER`            | (none)       | OIDC provider issuer URL                                                              |
 | `OIDC_CLIENT_ID`         | (none)       | OIDC client ID                                                                        |
 | `OIDC_CLIENT_SECRET`     | (none)       | OIDC client secret                                                                    |
@@ -3910,3 +3910,4 @@ in place.
 | 2026-12-07 | Backup & Restore (env table, restore, Download and upload) | #2405 (decision, not drift). | New conventions added; pending migrations run before the swap. |
 | 2026-12-19 | Authentication (new MCP server and OAuth subsection, sign-in flows line), Configuration (`MCP_ENABLED`, `EXTERNAL_URL`) | ADR-043 design (decision, not drift). | Documented ahead of the implementation. |
 | 2026-12-20 | MCP server and OAuth, Configuration (`MCP_ENABLED`) | ADR-043 owner decisions (decision, not drift): MCP on by default; grants and refresh tokens without time limit. | Enable rule, default and token lifetimes updated before implementation. |
+| 2026-12-20 | Backend plugin order (`auth`), Configuration (`AUTH_RATE_LIMIT_MAX`, `AUTH_RATE_LIMIT_WINDOW`) | Drift found in the PR #2427 review: the rows named only failed API tokens, but the one failure counter also counts failed OAuth access tokens and failed `POST /oauth/token` grants. | Rows and plugin-order note now name all three. |
