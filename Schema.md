@@ -3270,7 +3270,12 @@ Authorization codes, access tokens and refresh tokens of a grant.
   than as an unknown token.
 - **Cleanup** (hourly) deletes expired requests, codes and access tokens (`expires_at < now`), refresh tokens
   used more than 30 days ago, grants with `activated_at IS NULL` older than 15 minutes, and unused clients
-  (ADR-043 §6). Live refresh tokens and active grants are never deleted by time.
+  (ADR-043 §6), and **dead grants**: `activated_at IS NOT NULL` and no `oauth_tokens` row with
+  (`kind = 'access'` AND `expires_at > now`) or (`kind = 'refresh'` AND `used_at IS NULL`). This matches only
+  grants of clients registered without `refresh_token` (a refresh-capable grant always holds one unused
+  refresh token) and does not depend on the order of the other cleanup steps; exact statement in ADR-043 §6.
+  Live refresh tokens and grants that hold a live token are never deleted by time. No new index is needed:
+  the check uses `idx_oauth_tokens_grant_id`.
 - **Validity is read live**: the access-token lookup checks the token's `expires_at > now` and joins
   `oauth_grants` (`activated_at IS NOT NULL`; grants have no expiry) and `users` (`deactivated_at IS NULL`).
   Deactivating a user keeps the rows, as for `api_tokens`.
@@ -3395,3 +3400,4 @@ a restore means for connected apps.
 | 2026-12-19 | New OAuth section (`oauth_clients`, `oauth_authorization_requests`, `oauth_grants`, `oauth_tokens`, migration 0051) | ADR-043 design (decision, not drift). | Tables documented ahead of the implementation. |
 | 2026-12-20 | OAuth section (`oauth_grants.expires_at` removed, `oauth_tokens.expires_at` nullable, new partial index) | ADR-043 owner decisions (decision, not drift): grants and refresh tokens have no time limit. | Columns, CHECK, cleanup rules and migration updated before implementation. |
 | 2026-12-20 | `oauth_clients.grant_types` | PR #2427 architecture review: the column was described as stored metadata only, without saying it is enforced. | Column description now states the token-endpoint enforcement (ADR-043 §5). |
+| 2026-12-20 | OAuth (`oauth_tokens` cleanup rules) | PR #2427 follow-up (decision, not drift). | Dead-grant cleanup rule added (ADR-043 §6). |

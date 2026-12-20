@@ -218,7 +218,7 @@ Success: `200 { "access_token", "token_type": "Bearer", "expires_in": 3600, "ref
 **`grant_types` is enforced:** a client registered without `refresh_token` gets no refresh token at code
 exchange (`refresh_token` absent from the response) and `400 unauthorized_client` on a refresh request. That
 check runs after the unknown-client check and before anything is consumed, and it does not count as a
-failed credential. An active grant of such a client stops working when its last access token expires (1 h) and stays in Connected apps until it is removed by Revoke or user deletion (or replaced by the next code exchange of the same client).
+failed credential. An active grant of such a client stops working when its last access token expires (1 h); the hourly dead-grant rule (§6) then removes it, so it never lingers in Connected apps.
 Exchanging a code activates the grant and **deletes the user's other grants for the same client** (a
 re-authorization replaces the old connection instead of piling up rows).
 
@@ -263,7 +263,34 @@ revocation would still need a lookup, and a signing key would need storage and r
   expired codes and access tokens; superseded (used) refresh tokens 30 days after their `used_at` (until
   then a replay is recognised as reuse and deletes the grant; afterwards it is just an unknown token,
   `invalid_grant`); grants never activated 15 minutes after consent; clients per §4 (pending 24 h,
-  without grants 90 days after last use). It never deletes an active grant or its live refresh token.
+  without grants 90 days after last use); and dead grants (below). It never deletes a grant that holds a
+  live token, so a refresh-capable grant is never removed by time.
+- **Dead-grant rule:** the hourly cleanup deletes an **activated** grant (`activated_at IS NOT NULL`) that
+  has **no live access token and no live refresh token**. *Live access token* = a `kind = 'access'` row with
+  `expires_at > now`. *Live refresh token* = a `kind = 'refresh'` row with `used_at IS NULL` (refresh tokens
+  have no expiry). Codes are not considered. The rule only ever matches grants of clients registered without
+  `refresh_token` in `grant_types`: a refresh-capable grant gets a refresh token at activation, rotation marks
+  the old one used and inserts the new one in one transaction, and reuse detection deletes the whole grant, so
+  an activated refresh-capable grant always holds exactly one unused refresh token. The indefinite-grant
+  decision (§15) is unaffected. **Order:** the rule is independent of the other cleanup steps, because it
+  compares `expires_at > now` itself instead of relying on expired access tokens having been deleted first; it
+  may run before or after them, in the same transaction or not. The cascade removes the grant's remaining
+  (expired or used) token rows. **Precondition:** the code exchange sets `activated_at` and inserts the
+  access (and refresh) token in one transaction, and refresh rotation does the same, so the rule never sees
+  a grant between activation and its first token.
+
+  Exact statement (SQLite; `:now` is the cleanup's ISO 8601 timestamp, the format all `expires_at` values use):
+
+  ```sql
+  DELETE FROM oauth_grants
+  WHERE activated_at IS NOT NULL
+    AND NOT EXISTS (
+      SELECT 1 FROM oauth_tokens t
+      WHERE t.grant_id = oauth_grants.id
+        AND ((t.kind = 'access' AND t.expires_at > :now)
+          OR (t.kind = 'refresh' AND t.used_at IS NULL))
+    );
+  ```
 - **Password change, OIDC changes:** no effect on grants (ADR-041 §6). **Restore** brings back the grants
   of the archive; a client's newest refresh token is then usually unknown, so clients re-authorize, and
   grants revoked after the backup work again — review Connected apps after a restore, as for API tokens.
