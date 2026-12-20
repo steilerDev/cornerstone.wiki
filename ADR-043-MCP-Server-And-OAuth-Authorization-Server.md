@@ -91,8 +91,12 @@ It brings `@modelcontextprotocol/core` (same version), `zod` `^4.2.0` (4.6.7 tod
   optional feature; refusing to start would take the whole app (and the household's data) offline for a
   configuration slip in an add-on. The error level makes it visible in logs and monitoring, and the
   Connected apps card shows that MCP is inactive (`mcpUrl: null`).
-- Inactive means every route of this ADR answers `404`; the Connected apps list still works (§8), so old
-  grants can be revoked.
+- Inactive means: `/.well-known/oauth-*`, `/oauth/*` and `/mcp` answer `404` (standard error body) before
+  any other check; the consent API (`/api/oauth/*`) passes the auth hook first (`401` without credential,
+  `403 SESSION_REQUIRED` with a token) and then answers `404`; `csat_` tokens get `401` everywhere; the
+  Connected apps list and Revoke keep working (§8), so old grants can be revoked.
+- **Seam:** the consent page path `/connect` is a server constant until #2422 adds the route id
+  `oauthConsent` to the shared route map; the server then builds it with `routeUrl`.
 - **Why `EXTERNAL_URL` is required.** The issuer and the resource identifier must be stable: tokens are
   bound to the resource (RFC 8707) and clients key their registration by issuer. The request-derived
   fallback used by OIDC depends on `TRUST_PROXY` and can yield the container's internal origin
@@ -132,13 +136,18 @@ registered routes.
   - `https://<host>/<path>` (web clients such as claude.ai): exact string match.
   - Private-use schemes (RFC 8252 §7.1, e.g. `cursor://…`): scheme `^[a-z][a-z0-9+.-]*$`, not one of
     `http`, `https`, `javascript`, `data`, `file`, `vbscript`, `about`, `blob`, `ws`, `wss`, `ftp`; exact match.
-  - Never: a fragment, userinfo, plain `http` to a non-loopback host, or a relative URI.
-- **`client_name` sanitising:** trimmed; control characters, bidi controls (U+202A–U+202E,
-  U+2066–U+2069), zero-width characters (U+200B–U+200D, U+FEFF) removed; 1 to 100 characters, else
+  - Never: a fragment, userinfo, whitespace or control characters, plain `http` to a non-loopback host,
+    or a relative URI.
+  - Errors: `redirect_uris` missing or not an array → `invalid_client_metadata`; an array with 0 or more
+    than 10 entries, or any bad entry → `invalid_redirect_uri`.
+- **`client_name` sanitising:** trimmed; C0 and C1 control characters, bidi controls (U+202A–U+202E,
+  U+2066–U+2069), LRM/RLM/ALM (U+200E, U+200F, U+061C) and zero-width characters (U+200B–U+200D, U+2060,
+  U+FEFF) removed; 1 to 100 characters, else
   stored as NULL ("Unnamed app" in the UI). It is never trusted (§7).
 - **Client id:** `csc_` + 16 random bytes hex. Not a secret.
 - **Abuse limits** (the endpoint is open to the internet):
   - Rate limit 10 registrations per hour per client key (the global `normalizeIP` key, `/64` for IPv6).
+  - Body limit 64 KiB (`413`).
   - At most **50 pending clients** (never used in an authorization) at a time; above that `429`
     `{ "error": "temporarily_unavailable" }` with `Retry-After: 3600`.
   - Cleanup (§6) deletes a pending client 24 h after registration, and a client without grants 90 days
@@ -190,11 +199,15 @@ registered routes.
   and returns `redirect_uri?code=…&state=…&iss=<issuer>`. **Deny** returns `…?error=access_denied&state=…&iss=…`.
   `iss` is always sent (RFC 9207); the metadata says `authorization_response_iss_parameter_supported: true`.
 - **Scopes at consent:** `project` is always granted. `admin` is offered only when the client requested it
-  **and** the user is an admin; the box is **unchecked** by default. A member requesting `admin` gets
-  `project` (the token response's `scope` tells the client).
+  **and** the user is an admin; the box is **unchecked** by default. A decision that names `admin` when it
+  is not grantable (member, or not requested) has it **dropped silently**; the grant gets `project` and the
+  token response's `scope` tells the client. There is no error code for this.
 
 **`POST /oauth/token`** (`application/x-www-form-urlencoded`; parser registered only in the OAuth plugin's
-encapsulated context, duplicate parameters → `invalid_request`; responses carry `Cache-Control: no-store`):
+encapsulated context, duplicate parameters → `invalid_request`; body limit 16 KiB; responses carry
+`Cache-Control: no-store`). Every check below runs **before** the code or refresh token is marked used, so a
+malformed request never consumes a valid one. Unknown `client_id` → `invalid_client`; a code or refresh token
+issued to another client → `invalid_grant` (RFC 6749 §5.2):
 
 | `grant_type` | Required | Checks |
 | --- | --- | --- |
@@ -233,7 +246,9 @@ revocation would still need a lookup, and a signing key would need storage and r
   keeps the list short. Only Revoke frees a slot.
 - **Revoke** (Connected apps, or RFC 7009 with a refresh token) deletes the grant; its codes, access and
   refresh tokens go with it (`ON DELETE CASCADE`), so the next `/mcp` call gets `401`. RFC 7009 with an
-  access token deletes only that token. The client row stays (other grants, cleanup).
+  access token deletes only that token; with an authorization code it is a no-op `200` (the code expires
+  within 2 minutes). A token of another client → `invalid_client` (RFC 7009 §2.1). `/oauth/revoke` is rate
+  limited to 60 per minute per client. The client row stays (other grants, cleanup).
 - **Deactivated user:** validation joins `users.deactivated_at IS NULL`, so every token stops at once; the
   rows stay (as ADR-041). Deleting the user row cascades.
 - **Role downgrade:** the effective scope is the token's scope ∩ the grant's scope, and admin routes
@@ -447,6 +462,7 @@ A `tools/call` runs `app.inject({ method, url, query, payload, headers })` with
 | 4 | Personal `cst_` tokens at `/mcp` | Not accepted (§9) |
 | 5 | Grant lifetime | **Indefinite**: no idle expiry and no maximum age. A grant ends only by Revoke, user deactivation or deletion, or reuse detection. Refresh tokens have no time limit (still rotated, single use, reuse deletes the grant); access tokens 1 h, codes 2 min. The 20-grants limit stays. **Accepted risk:** a leaked live refresh token works until revoked or until the real client refreshes |
 | — | Consent on every authorization; `admin` scope risks | Confirmed as designed (§5, §8, threat table) |
+| — | #2421 contract defaults (2026-12-20) | Confirmed: `redirect_uris` error split (§4); non-grantable `admin` dropped silently, no `OAUTH_SCOPE_NOT_GRANTABLE` (§5); `invalid_grant` for another client's code or refresh token (§5); inactive-MCP check order (§2); hardening: revoke rate limit, name sanitising, validation before consumption, code revoke no-op, body limits 16 KiB / 64 KiB |
 
 ## Threats for security review
 

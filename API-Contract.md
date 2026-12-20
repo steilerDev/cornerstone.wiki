@@ -7439,7 +7439,6 @@ All error codes are defined as an `ErrorCode` string literal union type in `@cor
 | `LLM_INVALID_RESPONSE`              | 502         | LLM invalid response              | LLM returned output that cannot be parsed/validated (`details` suppressed)                                                                                                                                                                          |
 | `LLM_UPSTREAM_ERROR`                | 502         | LLM upstream error                | LLM provider returned an error status (`details` suppressed)                                                                                                                                                                                        |
 | `OAUTH_REQUEST_NOT_FOUND`           | 404         | Authorization request not found   | Consent API: unknown, expired, already decided, or another user's authorization request (ADR-043) |
-| `OAUTH_SCOPE_NOT_GRANTABLE`         | 403         | Scope cannot be granted           | Consent API: `admin` chosen but not offered to this user or not requested by the client (ADR-043) |
 | `OAUTH_GRANT_LIMIT_REACHED`         | 409         | Too many connected apps           | Consent API `allow` with 20 grants; `details: { "limit": 20 }` (ADR-043) |
 | `OAUTH_INSUFFICIENT_SCOPE`          | 403         | Token lacks a scope               | An OAuth access token without `admin` on an admin route; at `/mcp` with a `WWW-Authenticate` step-up challenge (ADR-043) |
 
@@ -15356,8 +15355,23 @@ Design: [ADR-043](ADR-043-MCP-Server-And-OAuth-Authorization-Server). Tables: [S
 Accepted, not yet implemented. Examples use `https://cornerstone.example.com` as `EXTERNAL_URL`.
 
 **Enablement.** Everything in this section except the Connected apps list exists only when
-MCP is active: `MCP_ENABLED` is not `false` (default `true`) and `EXTERNAL_URL` is usable (ADR-043 §2);
-otherwise these paths answer `404`.
+MCP is active: `MCP_ENABLED` is not `false` (default `true`) and `EXTERNAL_URL` is usable (ADR-043 §2).
+
+Order of checks while MCP is **inactive**:
+
+- `/.well-known/oauth-*`, `/oauth/*` and `/mcp`: `404` with the standard error body
+  (`{ "error": { "code": "NOT_FOUND", … } }`) before anything else (no rate limit, no body parsing).
+- `/api/oauth/*` (consent API): the auth hook runs first — no credential `401 UNAUTHORIZED`, an API or
+  OAuth token `403 SESSION_REQUIRED`; a valid session then gets `404 NOT_FOUND`.
+- `/api/users/me/oauth-grants*` (Connected apps): unchanged, so old grants can be listed and revoked.
+- A `Bearer csat_…` value is refused with `401` everywhere, also inside the auth hook.
+
+The consent page path `/connect` is a server constant (`/oauth/authorize` redirects there) until #2422 adds
+the route id `oauthConsent` to the shared route map; from then on the server builds it with `routeUrl`.
+
+**Body limits:** `16 KiB` for `application/x-www-form-urlencoded` bodies (`/oauth/token`, `/oauth/revoke`),
+`64 KiB` for `POST /oauth/register`; larger bodies get `413` with
+`{ "error": "invalid_request" }`.
 
 **Convention exception.** `/.well-known/*`, `/oauth/*` and `/mcp` are outside `/api/` and do not use the
 standard error shape: the OAuth endpoints answer RFC 6749 errors `{ "error": string, "error_description"?: string }`,
@@ -15439,12 +15453,14 @@ Request (fields not listed are ignored):
 }
 ```
 
-`client_name` is the sanitised value (absent when none). Redirect URI rules: ADR-043 §4.
+`client_name` is the sanitised value (absent when none): trimmed; C0 and C1 control characters, bidi
+controls (U+202A–U+202E, U+2066–U+2069), LRM/RLM/ALM (U+200E, U+200F, U+061C) and zero-width characters
+(U+200B–U+200D, U+2060, U+FEFF) removed. Redirect URI rules: ADR-043 §4.
 
 | HTTP | `error` | When |
 | --- | --- | --- |
-| 400 | `invalid_redirect_uri` | Missing, more than 10, too long, or not allowed by the rules |
-| 400 | `invalid_client_metadata` | `grant_types`, `response_types`, `token_endpoint_auth_method` or `application_type` outside the supported values; body not an object |
+| 400 | `invalid_client_metadata` | Body not an object; `redirect_uris` missing or not an array; `grant_types`, `response_types`, `token_endpoint_auth_method` or `application_type` outside the supported values |
+| 400 | `invalid_redirect_uri` | `redirect_uris` is an array with 0 or more than 10 entries, or an entry that is not a string, is longer than 2000 characters, contains whitespace or control characters, or breaks the rules of ADR-043 §4 |
 | 429 | `temporarily_unavailable` | Rate limit, or 50 pending clients; `Retry-After` set |
 
 ### `GET /oauth/authorize`
@@ -15492,8 +15508,10 @@ interface OAuthAuthorizationRequestView {
 | `GET` | `/api/oauth/authorization-requests/:id` | — | `200` `OAuthAuthorizationRequestView`. Binds the request to the caller on first read |
 | `POST` | `/api/oauth/authorization-requests/:id/decision` | `{ "decision": "allow" \| "deny", "scopes"?: OAuthScope[] }` | `200` `{ "redirectUrl": string }`; the page navigates there with `window.location.assign` |
 
-- `scopes` is used only with `allow`; it must contain `project` and only values from `grantableScopes`.
-  Omitted = `["project"]`.
+- `scopes` is used only with `allow`; it must contain `project`, and only `project` and `admin` are known
+  values. Omitted = `["project"]`. **A requested `admin` that is not in `grantableScopes`** (the user is a
+  member, or the client did not request it) **is dropped silently**; the grant gets `project`, and the token
+  response's `scope` tells the client.
 - `allow`: `redirectUrl` = `redirect_uri?code=csac_…&state=…&iss=…`. `deny`:
   `redirect_uri?error=access_denied&state=…&iss=…`. The request is deleted in both cases.
 
@@ -15502,10 +15520,9 @@ interface OAuthAuthorizationRequestView {
 | 400 | `VALIDATION_ERROR` | `decision` missing or invalid; `scopes` without `project` or with an unknown value |
 | 401 | `UNAUTHORIZED` | No session |
 | 403 | `SESSION_REQUIRED` | Called with an API or OAuth token |
-| 403 | `OAUTH_SCOPE_NOT_GRANTABLE` | `scopes` contains `admin` but it is not in `grantableScopes` |
 | 404 | `OAUTH_REQUEST_NOT_FOUND` | Unknown, expired, already decided, or bound to another user |
 | 409 | `OAUTH_GRANT_LIMIT_REACHED` | `allow` while the user has 20 grants; `details: { "limit": 20 }` |
-| 404 | `NOT_FOUND` | MCP disabled |
+| 404 | `NOT_FOUND` | MCP inactive (after the auth hook) |
 
 SPA route: `oauthConsent` (`/connect`, carries `request` and `error`; ADR-043 §5 and §7). The `error`
 values `invalid_client` and `invalid_redirect_uri` are shown without any redirect.
@@ -15513,6 +15530,9 @@ values `invalid_client` and `invalid_redirect_uri` are shown without any redirec
 ### `POST /oauth/token`
 
 `application/x-www-form-urlencoded`. Responses carry `Cache-Control: no-store` and `Pragma: no-cache`.
+**The request is validated completely (client, PKCE, `redirect_uri`, `scope`, `resource`) before the code or
+refresh token is marked used**, so a malformed request never burns a valid code or refresh token (a
+reuse of an already used one still deletes the grant).
 Rate limit 60 per minute per client; failed code and refresh-token attempts also count on the
 `AUTH_RATE_LIMIT_*` failure limiter.
 
@@ -15539,8 +15559,8 @@ is revoked, or the user is deactivated. No `refresh_token_expires_in` is sent.
 | HTTP | `error` | When |
 | --- | --- | --- |
 | 400 | `invalid_request` | Missing or duplicate parameter, wrong content type |
-| 400 | `invalid_client` | Unknown `client_id`, or the code/token belongs to another client |
-| 400 | `invalid_grant` | Code or refresh token unknown, expired or used (a used one deletes the grant); PKCE or `redirect_uri` mismatch; user deactivated |
+| 400 | `invalid_client` | Unknown `client_id` |
+| 400 | `invalid_grant` | Code or refresh token unknown, expired, used (a used one deletes the grant) or issued to another client (RFC 6749 §5.2); PKCE or `redirect_uri` mismatch; user deactivated |
 | 400 | `invalid_scope` | `scope` not a subset of the grant's |
 | 400 | `invalid_target` | `resource` not the grant's |
 | 400 | `unsupported_grant_type` | Any other `grant_type` |
@@ -15549,9 +15569,11 @@ is revoked, or the user is deactivated. No `refresh_token_expires_in` is sent.
 ### `POST /oauth/revoke`
 
 RFC 7009, `application/x-www-form-urlencoded`: `token`, `token_type_hint` (optional), `client_id`.
-`200` with an empty body for a refresh token (deletes its grant), an access token (deletes that token), or
-an unknown token. `400 invalid_client` when the token belongs to another client; `400 invalid_request`
-when `token` or `client_id` is missing.
+Rate limit 60 per minute per client. `200` with an empty body for a refresh token (deletes its grant), an
+access token (deletes that token), an authorization code (`csac_…`: no-op, the code simply expires), or an
+unknown token. `400 invalid_client` for an unknown `client_id` or a token issued to another client (RFC 7009
+§2.1: the server refuses to revoke a token not issued to the requesting client; there is no grant being
+redeemed, so `invalid_grant` would not fit); `400 invalid_request` when `token` or `client_id` is missing.
 
 ### `POST /mcp`
 
@@ -15784,3 +15806,4 @@ in place.
 | 2026-12-07 | Backup & Restore Endpoints (`GET /api/backups`, download and upload (new), Configuration), Error Codes, API Token (Bearer) | #2405 (decision, not drift). | Download and upload contracts added. |
 | 2026-12-19 | New section MCP and OAuth; Error Codes (four `OAUTH_*` codes); API Token (Bearer); Route Protection | ADR-043 design (decision, not drift). | Contracts documented ahead of the implementation. |
 | 2026-12-20 | MCP and OAuth (Enablement, `POST /oauth/token`, Connected apps `OAuthGrant`) | ADR-043 owner decisions (decision, not drift): `MCP_ENABLED` defaults to on; grants and refresh tokens have no time limit. | `OAuthGrant.expiresAt` removed; enablement rule and refresh-token note updated before implementation. |
+| 2026-12-20 | MCP and OAuth (Enablement order, body limits, `POST /oauth/register` errors and name sanitising, consent decision scopes, `POST /oauth/token` errors and validation order, `POST /oauth/revoke`); Error Codes | #2421 implementation spec found the contract disagreeing with the story ACs: missing `redirect_uris` was filed under `invalid_redirect_uri`; a non-grantable `admin` was a `403 OAUTH_SCOPE_NOT_GRANTABLE`; another client's code or refresh token was `invalid_client`; the inactive-MCP order, revoke rate limit and body limits were unstated. | Wiki corrected to the confirmed defaults: `invalid_client_metadata` for a missing/non-array `redirect_uris`; non-grantable `admin` dropped silently and `OAUTH_SCOPE_NOT_GRANTABLE` removed; `invalid_grant` per RFC 6749 §5.2 (revoke keeps `invalid_client`, RFC 7009 §2.1); hardening rules added. ADR-043 amended to match. |
