@@ -209,6 +209,13 @@ config -> errorHandler -> compress -> cookie -> multipart -> db -> helmet -> rat
 
 The `auth` plugin registers after `db` (session and API token lookups), after `rate-limit` (it calls `fastify.createRateLimit` for failed API token attempts, #2394, and failed OAuth access tokens and token grants, ADR-043) and before routes (to protect all route handlers by default).
 
+**Route plugin registration (#2431).** `server/src/app.ts` registers every route plugin as
+`withDisplayName(xRoutes)` (`server/src/plugins/pluginDisplayName.ts`). It sets Fastify's display name to the
+plugin's function name, so Fastify does not scan `require.cache` to name the plugin (slow under Jest). The
+plugin name stays the same. `server/src/app.pluginNames.test.ts` pins the number of registrations (59
+registrations of 58 distinct plugins; `invoiceDepositRoutes` is registered twice). A new route plugin is
+registered through `withDisplayName` and changes that count in the same PR.
+
 ### MCP server and OAuth
 
 Design: [ADR-043](ADR-043-MCP-Server-And-OAuth-Authorization-Server). **Status:** shipped are the OAuth
@@ -307,6 +314,15 @@ The database connection lifecycle is managed by a Fastify plugin (`server/src/pl
 4. **Shutdown**: The `onClose` hook closes the connection, flushing WAL to the main database file
 
 The plugin is registered first in the Fastify app to guarantee the database is available before any route handler executes. If migrations fail, the plugin throws and the server does not start.
+
+**Test-only migrated template (#2431).** `server/src/db/migrationTemplate.ts` holds a test hook,
+`setMigratedTemplateForTesting(on)`, which throws unless `NODE_ENV=test`. `server/src/test/setupTests.ts`
+switches it on for every server Jest suite. While it is on, the plugin opens a **new** database (a path
+that does not exist yet, or `:memory:`) from one migrated image built once per module registry, instead of
+replaying every migration. An existing database file still replays its pending migrations. Production never
+switches the hook on, so production always replays. A test that must exercise migration replay on a new
+database calls `setMigratedTemplateForTesting(false)` first; after `jest.resetModules()` the module state is
+fresh, so the hook is off and the plugin replays.
 
 #### SQL functions
 
@@ -3959,3 +3975,4 @@ in place.
 | 2026-12-20 | Static Asset Serving (dev proxy) | PR #2429 round-2 review: the dev proxy line did not say which `EXTERNAL_URL` makes the OAuth flow work under `npm run dev` (round-1 finding 1 asked for it). | Added the dev settings `EXTERNAL_URL=http://localhost:5173` and `SECURE_COOKIES=false` with the reason. |
 | 2026-12-20 | MCP server and OAuth (status, dependency, layout, `/mcp` pipeline, audit and logging) | #2424 shipped the `/mcp` endpoint; the section still listed #2423 as in review and #2424 as open, named no endpoint modules, and did not state the hook order or the request-log rule. | Status updated; `server/src/mcp/` endpoint modules listed; pipeline recorded as built (plugin-level 404/Origin hook, 405 route, `onRequest` chain `[limitRoute, authenticate, requireJson]`, why the rate limit is placed by hand and why auth is in `onRequest`); logging rule (marker-matched request-log suppression, error lines without URL or body). |
 | 2026-12-20 | MCP server and OAuth (`/mcp` request pipeline, audit and logging) | PR #2430 review: the pipeline bullet listed six methods for the `405` route, but the code refuses every method in `fastify.supportedMethods` except `POST`; it did not say how `/mcp/…` sub-paths are answered; the logging bullet omitted the SDK diagnostics rule. | Bullet states the full method set (incl. WebDAV methods, `QUERY`, `TRACE`, `HEAD` via the GET route, refused in `onRequest` before body parsing), the JSON `404` `ROUTE_NOT_FOUND` for `/mcp/…` in both not-found handlers, and SDK diagnostics at `debug` with the error name only. Source: `server/src/mcp/mcpEndpoint.ts`, `server/src/app.ts`, `server/src/mcp/mcpBridge.ts`. |
+| 2026-12-20 | Fastify Database Plugin (test-only migrated template), Plugin Registration Order (Updated) (route plugin registration) | PR #2435 review (#2431): the Jest speed-up added a test-only migrated-template shortcut to the db plugin and registers every route plugin through `withDisplayName`, and neither was documented. | Documented who switches the template hook on, when it replays (existing file, production, `setMigratedTemplateForTesting(false)`, after `jest.resetModules()`), and the route rule (`withDisplayName(xRoutes)`, count pinned in `app.pluginNames.test.ts`). Source: `server/src/db/migrationTemplate.ts`, `server/src/plugins/db.ts`, `server/src/plugins/pluginDisplayName.ts`, `server/src/app.ts`. |
