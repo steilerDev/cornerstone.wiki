@@ -3188,7 +3188,7 @@ One row per dynamically registered client (RFC 7591). Public clients only; no se
 | `id` | TEXT | PRIMARY KEY | The `client_id`: `csc_` + 32 hex characters (random). Not a secret |
 | `client_name` | TEXT | nullable | Sanitised name given by the client (1 to 100 characters); NULL = none or unusable. Never trusted |
 | `redirect_uris` | TEXT | NOT NULL | JSON array of 1 to 10 validated redirect URIs (ADR-043 §4) |
-| `grant_types` | TEXT | NOT NULL | JSON array, subset of `authorization_code`, `refresh_token`; always contains `authorization_code` |
+| `grant_types` | TEXT | NOT NULL | JSON array, subset of `authorization_code`, `refresh_token`; always contains `authorization_code`. **Enforced** at the token endpoint: without `refresh_token` the client gets no refresh tokens and a refresh request answers `unauthorized_client` (ADR-043 §5) |
 | `application_type` | TEXT | NOT NULL DEFAULT 'native' CHECK(application_type IN ('native','web')) | From the registration request |
 | `registration_type` | TEXT | NOT NULL DEFAULT 'dynamic' CHECK(registration_type IN ('dynamic')) | How the client came in. Only `dynamic` today; CIMD support would add a value (a CHECK change rebuilds the table in SQLite) |
 | `created_at` | TEXT | NOT NULL | ISO 8601 |
@@ -3394,3 +3394,4 @@ a restore means for connected apps.
 | 2026-12-06 | `subsidy_programs` (`maximum_amount`, `includes_no_category_items`) | #2395. Both columns exist in `schema.ts` but were missing from the table. | Wiki was outdated: rows added, with the category rule of ADR-039 §3. No schema change. |
 | 2026-12-19 | New OAuth section (`oauth_clients`, `oauth_authorization_requests`, `oauth_grants`, `oauth_tokens`, migration 0051) | ADR-043 design (decision, not drift). | Tables documented ahead of the implementation. |
 | 2026-12-20 | OAuth section (`oauth_grants.expires_at` removed, `oauth_tokens.expires_at` nullable, new partial index) | ADR-043 owner decisions (decision, not drift): grants and refresh tokens have no time limit. | Columns, CHECK, cleanup rules and migration updated before implementation. |
+| 2026-12-20 | `oauth_clients.grant_types` | PR #2427 architecture review: the column was described as stored metadata only, without saying it is enforced. | Column description now states the token-endpoint enforcement (ADR-043 §5). |

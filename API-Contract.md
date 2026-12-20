@@ -15563,6 +15563,11 @@ Refresh: `grant_type=refresh_token`, `refresh_token`, `client_id`, `scope` (opti
 The refresh token has no time limit (ADR-043 §15): it stays valid until it is used (rotation), its grant
 is revoked, or the user is deactivated. No `refresh_token_expires_in` is sent.
 
+**`grant_types` is enforced.** A client registered without `refresh_token` in `grant_types` gets no
+`refresh_token` in the code-exchange response, and a refresh request from it gets `400 unauthorized_client`
+(checked after the unknown-client check, before anything is consumed; not counted as a failed credential).
+The registration default keeps both grant types. An active grant of such a client stops working when its last access token expires (1 h) and stays in Connected apps until it is removed by Revoke or user deletion (or replaced by the next code exchange of the same client).
+
 | HTTP | `error` | When |
 | --- | --- | --- |
 | 400 | `invalid_request` | Missing or duplicate parameter, wrong content type, body larger than 16 KiB |
@@ -15570,6 +15575,7 @@ is revoked, or the user is deactivated. No `refresh_token_expires_in` is sent.
 | 400 | `invalid_grant` | Code or refresh token unknown, expired, used (a used one deletes the grant) or issued to another client (RFC 6749 §5.2); PKCE or `redirect_uri` mismatch; user deactivated |
 | 400 | `invalid_scope` | `scope` not a subset of the grant's |
 | 400 | `invalid_target` | `resource` not the grant's |
+| 400 | `unauthorized_client` | `grant_type=refresh_token` from a client registered without `refresh_token` in `grant_types` |
 | 400 | `unsupported_grant_type` | Any other `grant_type` |
 | 429 | `temporarily_unavailable` | Rate limit; `Retry-After` set |
 
@@ -15815,3 +15821,4 @@ in place.
 | 2026-12-20 | MCP and OAuth (Enablement, `POST /oauth/token`, Connected apps `OAuthGrant`) | ADR-043 owner decisions (decision, not drift): `MCP_ENABLED` defaults to on; grants and refresh tokens have no time limit. | `OAuthGrant.expiresAt` removed; enablement rule and refresh-token note updated before implementation. |
 | 2026-12-20 | MCP and OAuth (Enablement order, body limits, `POST /oauth/register` errors and name sanitising, consent decision scopes, `POST /oauth/token` errors and validation order, `POST /oauth/revoke`); Error Codes | #2421 implementation spec found the contract disagreeing with the story ACs: missing `redirect_uris` was filed under `invalid_redirect_uri`; a non-grantable `admin` was a `403 OAUTH_SCOPE_NOT_GRANTABLE`; another client's code or refresh token was `invalid_client`; the inactive-MCP order, revoke rate limit and body limits were unstated. | Wiki corrected to the confirmed defaults: `invalid_client_metadata` for a missing/non-array `redirect_uris`; non-grantable `admin` dropped silently and `OAUTH_SCOPE_NOT_GRANTABLE` removed; `invalid_grant` per RFC 6749 §5.2 (revoke keeps `invalid_client`, RFC 7009 §2.1); hardening rules added. ADR-043 amended to match. |
 | 2026-12-20 | MCP and OAuth (Enablement order, Body limits, `POST /oauth/register` defaults and errors, `POST /oauth/token` errors) | #2421 code review. The section said oversized OAuth bodies get `413`, did not say the inactive-MCP `404` carries `Cache-Control: no-store` and not the RFC 6749 shape, put the consent API's `404` before schema validation, and gave the registration defaults only in ADR-043. | Wiki corrected to the implemented behaviour: oversized bodies `400 invalid_request` (token, revoke) / `400 invalid_client_metadata` (register); inactive `404` uses the standard `NOT_FOUND` shape with `no-store`; consent API order auth → schema `400 VALIDATION_ERROR` → `404`; defaults listed (`grant_types` `["authorization_code","refresh_token"]`). |
+| 2026-12-20 | MCP and OAuth (`POST /oauth/token`: `grant_types` enforcement, `unauthorized_client`) | PR #2427 architecture review, finding 1: the contract stored a client's `grant_types` but never said it is enforced, so a client registered without `refresh_token` could still be issued and redeem refresh tokens. | Wiki and code aligned: no `refresh_token` in the code-exchange response for such a client, `400 unauthorized_client` on refresh (after the unknown-client check, before consumption, not a failed credential); lingering access-token-only grants described. ADR-043 §5/§6 and Schema updated. |

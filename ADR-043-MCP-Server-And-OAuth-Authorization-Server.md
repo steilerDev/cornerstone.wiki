@@ -125,7 +125,7 @@ registered routes.
 
 - **Accepted metadata:** `redirect_uris` (required, 1 to 10, each at most 2000 characters),
   `client_name` (optional), `grant_types` (default `["authorization_code","refresh_token"]`; must include
-  `authorization_code`; only those two), `response_types` (default/only `["code"]`),
+  `authorization_code`; only those two; **enforced**, see §5), `response_types` (default/only `["code"]`),
   `token_endpoint_auth_method` (default/only `none`), `application_type` (`native` default, or `web`).
   All other fields (`client_uri`, `logo_uri`, `software_id`, `scope`, `contacts`, …) are accepted and
   **ignored**, not stored, and not echoed. No `client_secret`, no `registration_access_token`, no RFC 7592
@@ -215,6 +215,10 @@ issued to another client → `invalid_grant` (RFC 6749 §5.2):
 | `refresh_token` | `refresh_token`, `client_id` | Token live and unused, of this client; `scope`, if given, a subset of the grant's (narrows the new access token only); `resource`, if given, equal |
 
 Success: `200 { "access_token", "token_type": "Bearer", "expires_in": 3600, "refresh_token", "scope" }`.
+**`grant_types` is enforced:** a client registered without `refresh_token` gets no refresh token at code
+exchange (`refresh_token` absent from the response) and `400 unauthorized_client` on a refresh request. That
+check runs after the unknown-client check and before anything is consumed, and it does not count as a
+failed credential. An active grant of such a client stops working when its last access token expires (1 h) and stays in Connected apps until it is removed by Revoke or user deletion (or replaced by the next code exchange of the same client).
 Exchanging a code activates the grant and **deletes the user's other grants for the same client** (a
 re-authorization replaces the old connection instead of piling up rows).
 
@@ -230,7 +234,7 @@ revocation would still need a lookup, and a signing key would need storage and r
 | Authorization request id | `csq_` + 64 hex | plain (`oauth_authorization_requests.id`), like session ids | 15 min |
 | Authorization code | `csac_` + 64 hex | SHA-256 hex | 2 min, single use |
 | Access token | `csat_` + 64 hex | SHA-256 hex | 1 h |
-| Refresh token | `csrt_` + 64 hex | SHA-256 hex | no time limit; single use (rotated) |
+| Refresh token | `csrt_` + 64 hex | SHA-256 hex | no time limit; single use (rotated); only for clients registered with the `refresh_token` grant type (§5) |
 | Grant | — | `oauth_grants` row | **indefinite**: until the user revokes it, the user is deactivated or deleted, or reuse detection deletes it |
 
 - All prefixes differ from `cst_` (personal API tokens), so the auth hook and secret scanners can tell
