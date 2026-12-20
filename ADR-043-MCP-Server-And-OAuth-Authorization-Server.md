@@ -3,7 +3,8 @@
 ## Status
 
 Accepted (owner decisions of 2026-12-20 recorded in §15). Implemented: OAuth server (#2421), consent page
-and Connected apps (#2422), tool registry (#2423); the `/mcp` endpoint (§10) ships with #2424.
+and Connected apps (#2422), tool registry (#2423), the `/mcp` endpoint (§10, #2424) and the server-side
+report PDF (§13, #2426).
 
 Extends [ADR-010](ADR-010-Authentication-Architecture) and amends [ADR-041](ADR-041-Personal-API-Tokens) (see §12).
 
@@ -587,6 +588,16 @@ A `tools/call` runs `app.inject({ method, url, query, payload, headers })` with
 
 ### 13. Server-side report PDF (#2426)
 
+**Shipped (#2426).** Server modules: `server/src/services/reportPaperlessUploadService.ts` (check order,
+guard, budget, upload, response mapping), `server/src/services/reportPdf/reportPdfEngine.ts` (Node engine,
+policies, lazy fonts), `reportPdf/reportLocales.ts` (report-language `ReportT`, its own i18next instance),
+`reportPdf/paperlessDocumentFetcher.ts` (filter-tag check + preview bytes, 25 MB / 15 s, `AbortError` on a
+preparation abort, `null` otherwise), `paperlessService.ts` (`fetchDocumentPreviewBytes` with
+`redirect: 'error'` and a byte counter, `assertPaperlessMetadataIds`, upload with tag/correspondent/
+document-type ids), and `server/scripts/copyReportLocales.mjs` (the `copy-report-locales` build step). The
+route is in `server/src/routes/sourceReports.ts`; it sets `Retry-After` from `ReportGenerationBusyError`.
+The 45 s budget starts at the one-at-a-time guard (step 4 of the contract's check order).
+
 - **One implementation, engine injected.** The report builders (data → `ReportContent` → pdfmake
   definition, column geometry, part plan, naming) **and** the two render orchestrations (single PDF with
   attachments; split into parts: estimate, plan, render, verify, shift) and the attachment acquisition move
@@ -740,3 +751,4 @@ A `tools/call` runs `app.inject({ method, url, query, payload, headers })` with
 | 2026-12-20 | §10 (Logging/audit) | #2424 as built: the error handler logs only `err` (plus the request id binding), so no error line carries a URL at all; the earlier amendment said error lines of dispatched requests log the route pattern. | Correction to the earlier §10 amendment of this date: error lines carry only `err` and the request id, never `request.url` or the body. The safety goal is unchanged. |
 | 2026-12-20 | §10 (Bridge, Batches) | PR #2430 review: the Bridge bullet said the web `Request` carries "method, headers without `cookie`"; the code (`mcpBridge.ts` `isForwardedHeader`, `toWebRequest`) forwards only `content-type`, `accept` and `mcp-*` and always uses `POST`. | Bridge bullet states the header allow-list (never `authorization`, `host`, `cookie` or the dispatch marker) and the fixed method; Batches names the SDK constant that enforces 100. |
 | 2026-12-20 | §11 (counts), §13, Consequences | #2426 implementation spec (decision, not drift). §13 was an outline: it called the document definition plain JSON (it carries header/footer functions), read fonts at startup, named only pdfmake and pdf-lib, stated no limits, no partial-upload rule and a 2-field response | §13 rewritten: shared subpath `@cornerstone/shared/reportPdf` with injected engine, fetcher and translator (orchestrations included); definition built in-process; required URL/local access policies; fonts resolved lazily; `i18next` 27.2.16 as a server dependency with the client locale files copied at build; pdfmake 0.3.16 / pdf-lib 1.17.1 / `@types/pdfmake` 0.3.6, single-version CI check, `unpdf` 3.1.0 root dev; parity test incl. font-byte equality; 202 response with `invoiceCount`, `skippedDocuments`, `warnings`; limits 25 MB / 75 MB / one at a time / 5-15-20 s / 45 s pre-upload budget; 502 with `uploadedTaskIds`/`failedPart`. Counts 238 routes = 208 tools + 30 exclusions |
+| 2026-12-20 | Status, §13 | #2426 shipped (as built). | Status line and a Shipped paragraph with the server modules; the 45 s budget is counted from the one-at-a-time guard, not from the request's arrival (the steps before it are auth, schema and a config check). |

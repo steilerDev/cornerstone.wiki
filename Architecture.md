@@ -220,8 +220,8 @@ registered through `withDisplayName` and changes that count in the same PR.
 
 Design: [ADR-043](ADR-043-MCP-Server-And-OAuth-Authorization-Server). **Status:** shipped are the OAuth
 server (#2421: metadata, registration, authorize, token, revoke, consent and Connected apps API), the tool
-registry (#2423), the consent page and Connected apps card (#2422) and the `/mcp` endpoint (#2424).
-Open: the server-side report PDF tool (ADR-043 §13). Contracts:
+registry (#2423), the consent page and Connected apps card (#2422), the `/mcp` endpoint (#2424) and the
+server-side bank report PDF (#2426, ADR-043 §13). Contracts:
 [API Contract › MCP and OAuth](API-Contract#mcp-and-oauth-adr-043); tables: [Schema › OAuth](Schema#oauth-adr-043).
 
 - **What:** a remote MCP server at `/mcp` (Streamable HTTP, stateless, JSON responses) inside the Fastify
@@ -284,6 +284,13 @@ Open: the server-side report PDF tool (ADR-043 §13). Contracts:
   parsed. The handler then runs the admin step-up check and the bridge. Every `/mcp` response carries
   `Cache-Control: no-store`. Sub-paths (`/mcp/…`) are no route and no SPA path: both not-found handlers
   (production and development) answer them with the JSON `404` `ROUTE_NOT_FOUND`, as for `/api/…`.
+- **Server-side bank report (#2426, ADR-043 §13):** `POST /api/source-reports/paperless-upload` renders
+  the wizard's report with the shared builders (`@cornerstone/shared/reportPdf`) and the Node engine
+  (`server/src/services/reportPdf/`), and files it in Paperless-ngx (a tool, never file bytes). The report
+  strings are the client's `budget` and `common` locale files: `npm run copy-report-locales -w server`
+  copies them to `server/dist/i18n/{lng}/{ns}.json` (part of `build` and `dev`, like `copy-migrations`);
+  under Jest they are read from `client/src/i18n/`. The translator instance is cached per process, so a
+  locale JSON change while `npm run dev` runs reaches server-built reports only after a dev restart.
 - **CORS:** only on the three metadata documents (`*`, GET). `/mcp` refuses a foreign `Origin` with 403.
 - **Audit and logging:** one log line per tool call (tool, client, grant, user, status, duration; never
   argument values or results; argument errors name argument names only). Fastify's own "incoming
@@ -3977,3 +3984,4 @@ in place.
 | 2026-12-20 | MCP server and OAuth (`/mcp` request pipeline, audit and logging) | PR #2430 review: the pipeline bullet listed six methods for the `405` route, but the code refuses every method in `fastify.supportedMethods` except `POST`; it did not say how `/mcp/…` sub-paths are answered; the logging bullet omitted the SDK diagnostics rule. | Bullet states the full method set (incl. WebDAV methods, `QUERY`, `TRACE`, `HEAD` via the GET route, refused in `onRequest` before body parsing), the JSON `404` `ROUTE_NOT_FOUND` for `/mcp/…` in both not-found handlers, and SDK diagnostics at `debug` with the error name only. Source: `server/src/mcp/mcpEndpoint.ts`, `server/src/app.ts`, `server/src/mcp/mcpBridge.ts`. |
 | 2026-12-20 | Fastify Database Plugin (test-only migrated template), Plugin Registration Order (Updated) (route plugin registration) | PR #2435 review (#2431): the Jest speed-up added a test-only migrated-template shortcut to the db plugin and registers every route plugin through `withDisplayName`, and neither was documented. | Documented who switches the template hook on, when it replays (existing file, production, `setMigratedTemplateForTesting(false)`, after `jest.resetModules()`), and the route rule (`withDisplayName(xRoutes)`, count pinned in `app.pluginNames.test.ts`). Source: `server/src/db/migrationTemplate.ts`, `server/src/plugins/db.ts`, `server/src/plugins/pluginDisplayName.ts`, `server/src/app.ts`. |
 | 2026-12-20 | Internationalization › Union-derived keys | #2426 PR A moved `REPORT_SKIP_REASONS` and the report key sets to `shared/src/lib/reportKeys.ts`; the paragraph still named it as the client-local example at `client/src/lib/reportContent/types.ts`. | Example is now `ATTENTION_KIND_WORDS` (`client/src/lib/attention/kinds.ts`); the shared report key sets and their registration by reference are named. |
+| 2026-12-20 | MCP server and OAuth (status, server-side bank report) | #2426 shipped; the section still listed the report PDF tool as open and did not say where the server reads its report strings. | Status updated; new bullet: route, shared builders and Node engine, the `copy-report-locales` build step, the Jest fallback and the dev-restart rule for locale changes. |

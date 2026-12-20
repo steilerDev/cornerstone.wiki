@@ -4637,7 +4637,7 @@ response never carries PDF bytes, base64 or a file URL; the agent finds the docu
 | `usageTexts` | object: key = invoice id (≤100 chars), value string ≤500; at most 1000 keys | the generated usage texts. Keys outside the selection are ignored |
 | `attachDocuments` | boolean | `true` |
 | `hiddenColumns` | unique array of `vendor`, `invoiceNumber`, `date`, `status`, `invoiceAmount`, `usage` (at most 6) | `[]`. `status` is ignored for `claim` and `proof-of-funds` |
-| `maxFileSizeMb` | number 1–1000; only with `attachDocuments: true` | none = one PDF. Bytes = `round(mb × 1,000,000)` |
+| `maxFileSizeMb` | number 1–1000; ignored when `attachDocuments` is `false` (one PDF) | none = one PDF. Bytes = `round(mb × 1,000,000)` |
 | `tags` | unique integer ≥ 1 [], at most 20 — Paperless tag ids | none. The filter tag (`PAPERLESS_FILTER_TAG`) is always added |
 | `correspondent` | integer ≥ 1 — Paperless correspondent id | none |
 | `documentType` | integer ≥ 1 — Paperless document type id | none |
@@ -4679,7 +4679,7 @@ AI texts are not generated here: call `POST /api/source-reports/generate-content
    `400 VALIDATION_ERROR` with `details: { field, id }`; Paperless unreachable → `502
    PAPERLESS_UNREACHABLE`; the filter tag must resolve → else `502 PAPERLESS_ERROR`.
 8. Build the content, fetch the attachments (filter-tag check, 15 s and 25 MB per document) and render
-   **every** part. Attachments over 75 MB in total → `413 PAYLOAD_TOO_LARGE`. Steps 1–8 over 45 s →
+   **every** part. Attachments over 75 MB in total → `413 PAYLOAD_TOO_LARGE`. Steps 4–8 over 45 s →
    `502 PAPERLESS_UNREACHABLE` with `details: { stage: "prepare" }`. A render error → `500 INTERNAL_ERROR`.
 9. Upload the parts in order (20 s each). A failed upload → `502` (below); the parts uploaded before it
    stay in Paperless.
@@ -15444,8 +15444,8 @@ in memory against loaded ids and never interpolated.
 ## MCP and OAuth (ADR-043)
 
 Design: [ADR-043](ADR-043-MCP-Server-And-OAuth-Authorization-Server). Tables: [Schema › OAuth](Schema#oauth-adr-043).
-Implemented: OAuth server (#2421), consent and Connected apps (#2422), tool registry (#2423); `POST /mcp`
-ships with #2424. Examples use `https://cornerstone.example.com` as `EXTERNAL_URL`.
+Implemented: OAuth server (#2421), consent and Connected apps (#2422), tool registry (#2423), `POST /mcp`
+(#2424). Examples use `https://cornerstone.example.com` as `EXTERNAL_URL`.
 
 **Enablement.** Everything in this section except the Connected apps list exists only when
 MCP is active: `MCP_ENABLED` is not `false` (default `true`) and `EXTERNAL_URL` is usable (ADR-043 §2).
@@ -15973,3 +15973,4 @@ in place.
 | 2026-12-20 | MCP and OAuth (`POST /mcp`, check 7) | #2424 as built: the `413` row named body `VALIDATION_ERROR`, but the error handler maps `FST_ERR_CTP_BODY_TOO_LARGE` to `PAYLOAD_TOO_LARGE` for every route. | Row corrected to `PAYLOAD_TOO_LARGE`; the code follows the app-wide mapping. |
 | 2026-12-20 | MCP and OAuth (`POST /mcp`, `tools/call` result) | PR #2430 review: the bad-arguments row named unknown names and `bad-path-param`, but `mcpToolCall.ts` also answers a missing path argument (`missing-path-param`). | Row lists the three `problem` values. ADR-043 §11 matches. |
 | 2026-12-20 | `POST /api/source-reports/paperless-upload` (new) | #2426 implementation spec (decision, not drift): ADR-043 §13 outlined the route with a 2-field response and no limits. | New section: request fields (incl. `coverLetter`, `usageTexts`, Paperless numeric ids), `202` response with `invoiceCount`, `skippedDocuments`, `warnings`, check order with nothing stored before the first upload, limits (25 MB per document, 75 MB total, one at a time, 5/15/20 s timeouts, 45 s pre-upload budget), partial-upload `502` details, no file bytes. |
+| 2026-12-20 | `POST /api/source-reports/paperless-upload` (`maxFileSizeMb`, check order step 8) | #2426 as built: `maxFileSizeMb` is ignored, not refused, without attachments (wizard parity: the size limit only splits attachments), and the 45 s budget starts at the one-at-a-time guard. The contract said "only with `attachDocuments: true`" and "Steps 1–8". | Row says "ignored when `attachDocuments` is `false`"; step 8 says "Steps 4–8". Status line names #2424 as shipped. |
