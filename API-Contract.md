@@ -15481,7 +15481,7 @@ per minute per client.
 | --- | --- |
 | Valid | `302` to `/connect?request=csq_…` (SPA consent page) |
 | Unknown `client_id` | `302` to `/connect?error=invalid_client` (never to the redirect URI) |
-| `redirect_uri` not registered (loopback: port ignored), or missing with several registered | `302` to `/connect?error=invalid_redirect_uri` |
+| `redirect_uri` not registered (loopback: port ignored), or missing with several registered; or missing with one registered URI that fails the registration classification (re-validated before use) | `302` to `/connect?error=invalid_redirect_uri`; no request is created |
 | `response_type` not `code` | `302` to `redirect_uri?error=unsupported_response_type&state=…&iss=…` |
 | PKCE missing or not `S256`, duplicate parameter | `302` to `redirect_uri?error=invalid_request&…` |
 | Unknown scope value | `302` to `redirect_uri?error=invalid_scope&…` |
@@ -15527,7 +15527,7 @@ interface OAuthAuthorizationRequestView {
 | 400 | `VALIDATION_ERROR` | `decision` missing or invalid; `scopes` without `project` or with an unknown value |
 | 401 | `UNAUTHORIZED` | No session |
 | 403 | `SESSION_REQUIRED` | Called with an API or OAuth token |
-| 404 | `OAUTH_REQUEST_NOT_FOUND` | Unknown, expired, already decided, or bound to another user |
+| 404 | `OAUTH_REQUEST_NOT_FOUND` | Unknown, expired, already decided, or bound to another user; or its stored redirect URI fails the registration classification (https, loopback http, allowed private scheme) — the request is then deleted, on the view and on the decision (`allow` and `deny`), with no `redirectUrl` and no grant |
 | 409 | `OAUTH_GRANT_LIMIT_REACHED` | `allow` while the user has 20 grants; `details: { "limit": 20 }` |
 | 404 | `NOT_FOUND` | MCP inactive (after the auth hook) |
 
@@ -15824,3 +15824,4 @@ in place.
 | 2026-12-20 | MCP and OAuth (`POST /oauth/token`: `grant_types` enforcement, `unauthorized_client`) | PR #2427 architecture review, finding 1: the contract stored a client's `grant_types` but never said it is enforced, so a client registered without `refresh_token` could still be issued and redeem refresh tokens. | Wiki and code aligned: no `refresh_token` in the code-exchange response for such a client, `400 unauthorized_client` on refresh (after the unknown-client check, before consumption, not a failed credential); lingering access-token-only grants described. ADR-043 §5/§6 and Schema updated. |
 | 2026-12-20 | MCP and OAuth (`POST /oauth/token`, access-token-only clients) | PR #2427 follow-up (decision, not drift): the previous row said such a client's dead grant stays until Revoke or user deletion. | Accepted cleanup rule: an activated grant with no live access token (`expires_at > now`) and no live refresh token (`used_at IS NULL`) is deleted hourly (ADR-043 §6). |
 | 2026-12-20 | Backup & Restore Endpoints (`POST /api/backups/upload` errors) | PR #2427 CI diagnosis: a database SQLite reports as corrupt could surface as `BACKUP_INVALID` depending on the step that hit it. | Contract now says such a file is `BACKUP_DAMAGED` at any step; forged schemas stay `BACKUP_INVALID`. ADR-042 §5 amended, together with the OAuth tables in step 8 and §6 (an uploaded backup loses all OAuth tokens, grants and pending requests). |
+| 2026-12-20 | MCP and OAuth (`GET /oauth/authorize` errors, consent API `404`) | PR #2427 follow-up (decision, not drift): stored redirect URIs were trusted as registered. | Re-validation before use added: `/oauth/authorize` without `redirect_uri`, the consent view and the decision classify the stored URI again (`invalid_redirect_uri` / `404 OAUTH_REQUEST_NOT_FOUND`, request deleted). Uploaded backups also delete `oauth_clients` (ADR-042 §5 step 8). |

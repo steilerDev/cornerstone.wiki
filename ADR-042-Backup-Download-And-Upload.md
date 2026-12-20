@@ -108,10 +108,12 @@ SQLite's own `hard_heap_limit` has no effect, because better-sqlite3 is built wi
 6. The complete schema equals a reference database with all migrations.
 7. Every `photos.id` is a lowercase UUID and every `photos.mime_type` is an allowed image type. The id becomes a directory name that is read and deleted, and the type is sent as `Content-Type`. The photo routes accept only UUIDs as well.
    At least one active admin (`role = 'admin'`, not deactivated) who can sign in exists: an OIDC admin (`auth_provider = 'oidc'` or an OIDC subject), whether or not OIDC is configured on this server, because the owner may set it up after moving; or a local admin whose password hash login would accept (`scrypt`, the parameter sets login accepts, 16-byte salt, 64-byte key; one check in `server/src/services/scryptHash.ts`, shared with login). Without such an admin the set-up page could be open after the restore, and the first visitor would become admin.
-8. Delete all sessions and API tokens, clear all DAV tokens, and delete all OAuth tokens, grants and pending
-   authorization requests (`oauth_tokens`, `oauth_grants`, `oauth_authorization_requests`; [ADR-043](ADR-043-MCP-Server-And-OAuth-Authorization-Server)). Then count
-   that none is left (the count covers `oauth_tokens` and `oauth_grants` too). `oauth_clients` rows stay: they
-   hold no secret.
+8. Delete all sessions and API tokens, clear all DAV tokens, and delete all OAuth data: `oauth_tokens`,
+   `oauth_grants`, `oauth_authorization_requests`, then `oauth_clients`
+   ([ADR-043](ADR-043-MCP-Server-And-OAuth-Authorization-Server)). Then count that none is left (the count
+   covers `oauth_tokens`, `oauth_grants` and `oauth_clients` too). Client rows are deleted although they hold
+   no secret, because a crafted row would skip every registration check (redirect URI rules, name
+   sanitising, the pending cap).
 9. Leave WAL mode, then close (ADR-037 §6).
 
 **A file SQLite cannot read is `damaged`, at any step.** When SQLite reports the file as corrupt
@@ -139,7 +141,7 @@ The app's own connection also sets `trusted_schema = OFF`.
 - **Sessions are no longer part of a backup.** The raw snapshot loses its sessions and is then copied with `VACUUM INTO` into a new file, which is archived. A downloaded file would otherwise contain usable session ids. `secure_delete` was measured and is not enough: session ids stayed readable in the file. Creating a backup briefly needs twice the database size on the data volume.
 - **Every restore deletes all sessions**, because local archives made before this change still contain them. Everyone signs in again after a restore.
 - A backup still contains password hashes, DAV tokens in plain text, API token hashes and OAuth token hashes. The UI and docs say that the file must be kept safe.
-- An uploaded file has been outside the server, so its tokens are not trusted (§5 step 8). Agents need new tokens, calendar apps must be connected again, and every MCP client must connect again (the upload loses all OAuth grants, tokens and pending authorization requests). Local backups keep their tokens (ADR-041 §6) and their OAuth grants (ADR-043 §6).
+- An uploaded file has been outside the server, so its tokens are not trusted (§5 step 8). Agents need new tokens, calendar apps must be connected again, and every MCP client must register and authorize again (the upload loses all OAuth clients, grants, tokens and pending authorization requests; for the sbx gateway: `sbx mcp auth rm <name>` and authorize again, or remove and re-add the server). Local backups keep their tokens (ADR-041 §6) and their OAuth clients and grants (ADR-043 §6).
 
 ### 7. What remains risky
 
@@ -173,3 +175,4 @@ The manifest gets an optional `appVersion`, from the `APP_VERSION` environment v
 ## Amendments
 
 - **2026-12-20 (PR #2427, ADR-043):** §5 step 8 and §6 extended to the OAuth tables: an uploaded backup loses all OAuth tokens, grants and pending authorization requests, and the count check covers `oauth_tokens` and `oauth_grants`; `oauth_clients` stay. §5 now says that a file SQLite reports as corrupt is `damaged` at any step, while a readable file with a wrong schema stays `invalid`. Found by the CI diagnosis of PR #2427.
+- **2026-12-20 (PR #2427 follow-up):** §5 step 8 now also deletes `oauth_clients` (last, after tokens, grants and authorization requests; covered by the count check), and §6 says every MCP client must register again after an uploaded backup. Reason: client rows are trusted only when they came through registration or a local restore.

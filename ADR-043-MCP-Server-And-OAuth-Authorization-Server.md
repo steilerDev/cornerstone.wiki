@@ -168,6 +168,10 @@ registered routes.
 1. Unknown `client_id`, or `redirect_uri` that does not match a registered one (or missing while more
    than one is registered) → **no redirect**: `302` to the SPA `/connect?error=invalid_client` or
    `?error=invalid_redirect_uri` (RFC 6749 §4.1.2.1).
+   **Stored redirect URIs are re-validated before use**, with the same classification as at registration
+   (§4: https, loopback http, or an allowed private scheme): a given `redirect_uri` is classified before it
+   is matched; without `redirect_uri` and with exactly one registered URI, that stored URI must pass the
+   classification, else `302 /connect?error=invalid_redirect_uri` and no request is created.
 2. Further errors redirect to the `redirect_uri` with `error`, `state` (when given) and `iss`:
    `response_type` not `code` → `unsupported_response_type`; `code_challenge` missing or
    `code_challenge_method` not `S256` → `invalid_request`; unknown scope value → `invalid_scope`;
@@ -193,6 +197,10 @@ registered routes.
     for anyone else it is `404`.
   - Both routes are **session-only** (not in the token policy, so an API token or an OAuth token gets
     `403 SESSION_REQUIRED`): an agent can never approve its own consent.
+- **Redirect re-check at consent:** `GET /api/oauth/authorization-requests/:id` and the decision
+  (`allow` and `deny`) classify the request's stored redirect URI again. If it fails, the request is
+  deleted and the answer is `404 OAUTH_REQUEST_NOT_FOUND`: the page never renders it, no `redirectUrl` is
+  returned and no grant is created.
 - **Consent is shown on every authorization.** There is no silent re-approval of a known client, because
   with open registration any client can claim any name.
 - **Allow** creates an `oauth_grants` row (not yet active) and an authorization code, deletes the request
@@ -293,8 +301,9 @@ revocation would still need a lookup, and a signing key would need storage and r
   ```
 - **Password change, OIDC changes:** no effect on grants (ADR-041 §6).
 - **Restore:** a local restore brings back the grants of the archive; an uploaded backup brings back none
-  ([ADR-042](ADR-042-Backup-Download-And-Upload) §6: tokens, grants and pending authorization requests are
-  deleted), so every client must connect again. After a local restore a client's newest refresh token is
+  ([ADR-042](ADR-042-Backup-Download-And-Upload) §6: tokens, grants, pending authorization requests and
+  clients are deleted), so every client must register and authorize again (sbx: `sbx mcp auth rm <name>`,
+  then authorize, or re-add the server). After a local restore a client's newest refresh token is
   usually unknown (it was rotated after the backup), so clients re-authorize, and grants revoked after the
   backup exist again — review Connected apps after a restore, as for API tokens.
 
@@ -507,6 +516,7 @@ A `tools/call` runs `app.inject({ method, url, query, payload, headers })` with
 | Redirect URI attacks (open redirect, code interception) | Exact match except the loopback port; invalid client or URI never redirects; PKCE S256 mandatory; `iss` in every response (mix-up) |
 | Code or refresh token theft and replay | Hashed storage; 2-min single-use codes bound to client, PKCE and redirect; refresh rotation with reuse → grant deleted. Refresh tokens and grants have no time limit: owner-accepted; Connected apps shows last use for review |
 | Crafted backup upload carrying a known refresh-token hash on an admin grant (the uploader knows the secret, so the grant would work after restore) | ADR-042 §5 step 8: an uploaded backup loses every OAuth token, grant and pending authorization request, and the count check refuses a file where any remains. Only local backups keep grants |
+| Crafted `oauth_clients` rows (e.g. a `javascript:` redirect URI or an unsanitised name, inserted by editing the database or an uploaded backup) | **Client rows are trusted only when they came through DCR or a local (trusted) restore.** Uploads delete all clients (ADR-042 §5 step 8). Defence in depth: stored redirect URIs are classified again at `/oauth/authorize`, on the consent view and on the decision (§5), so a bad row yields `invalid_redirect_uri` or `404`, never a navigation |
 | Access token replay against `/api/*` (audience) | §9 dispatch marker; `resource` checked at authorize and token time |
 | Confused deputy (tokens passed through to other services) | `/mcp` accepts only our own `csat_` tokens; the server never forwards a client token to Paperless or the LLM |
 | Scope escalation after a role change | Admin routes keep `requireRole`; demotion strips `admin` from grants (§6); `admin` offered only to admins |
