@@ -15352,7 +15352,8 @@ in memory against loaded ids and never interpolated.
 ## MCP and OAuth (ADR-043)
 
 Design: [ADR-043](ADR-043-MCP-Server-And-OAuth-Authorization-Server). Tables: [Schema › OAuth](Schema#oauth-adr-043).
-Accepted, not yet implemented. Examples use `https://cornerstone.example.com` as `EXTERNAL_URL`.
+Implemented: OAuth server (#2421), consent and Connected apps (#2422), tool registry (#2423); `POST /mcp`
+ships with #2424. Examples use `https://cornerstone.example.com` as `EXTERNAL_URL`.
 
 **Enablement.** Everything in this section except the Connected apps list exists only when
 MCP is active: `MCP_ENABLED` is not `false` (default `true`) and `EXTERNAL_URL` is usable (ADR-043 §2).
@@ -15590,21 +15591,45 @@ redeemed, so `invalid_grant` would not fit); `400 invalid_request` when `token` 
 
 ### `POST /mcp`
 
-MCP Streamable HTTP, stateless, JSON responses only (no SSE). `GET` and `DELETE` → `405` with
-`Allow: POST`. Protocol versions: 2026-07-28 and the 2025-era revisions the SDK serves (ADR-043 §10).
-Rate limit 300 requests per minute per client.
+MCP Streamable HTTP, stateless, JSON responses only (no SSE, no `Mcp-Session-Id`) in every protocol era.
+Protocol versions (served by the SDK, unfiltered): 2026-07-28, and statelessly with `initialize`
+2025-11-25, 2025-06-18, 2025-03-26, 2024-11-05 and 2024-10-07 (ADR-043 §10). Rate limit 300 requests per
+minute per client; a 2025-era JSON-RPC batch (up to 100 messages) is one request. Responses carry
+`Cache-Control: no-store`; no CORS headers. No response size cap (ADR-043 §10).
 
 Request headers: `Authorization: Bearer csat_…` (required), `Content-Type: application/json`, the
-headers the client's protocol revision requires (`MCP-Protocol-Version`, `Mcp-Method`, `Mcp-Name`).
+headers the client's protocol revision requires (`MCP-Protocol-Version`, `Mcp-Method`, `Mcp-Name`; on
+2025-era revisions `Accept: application/json, text/event-stream`).
 
-| HTTP | Header / body | When |
-| --- | --- | --- |
-| 401 | `WWW-Authenticate: Bearer resource_metadata="https://cornerstone.example.com/.well-known/oauth-protected-resource/mcp", scope="project"` (+ `error="invalid_token"` when a token was sent); body `UNAUTHORIZED` | No, unknown, expired or revoked token; a `cst_` personal token; user deactivated |
-| 403 | body `FORBIDDEN` | `Origin` header present and not `https://cornerstone.example.com` |
-| 403 | `WWW-Authenticate: Bearer error="insufficient_scope", scope="project admin", resource_metadata="…"`; body `OAUTH_INSUFFICIENT_SCOPE` | `tools/call` of an admin tool by an admin whose token lacks `admin` |
-| 415 | body `VALIDATION_ERROR` | Body not JSON |
-| 429 | body `RATE_LIMIT_EXCEEDED`, `Retry-After` | Rate limit, or too many failed tokens |
-| 200 / 202 / 400 | JSON-RPC | Everything else, answered by the SDK (`202` for notifications; `400` for header or version mismatches) |
+Checks run in this order; the first failing one answers. Checks 1–5 run before the body is read, so the
+body of an unauthenticated request is never parsed.
+
+| # | HTTP | Header / body | When |
+| --- | --- | --- | --- |
+| 1 | 404 | body `NOT_FOUND` | MCP inactive (ADR-043 §2) |
+| 2 | 403 | body `FORBIDDEN` | `Origin` header present and not `https://cornerstone.example.com` |
+| 3 | 405 | `Allow: POST`; body `{ "error": { "code": "VALIDATION_ERROR", "message": "Method not allowed; use POST" } }` | Any method other than `POST` |
+| 4 | 429 | body `RATE_LIMIT_EXCEEDED`, `Retry-After` | Route rate limit |
+| 5 | 401 | see below; body `UNAUTHORIZED` | No header, another scheme, a bare `Bearer`; unknown, expired or revoked token; a `cst_` personal token; user deactivated |
+| 5 | 429 | body `RATE_LIMIT_EXCEEDED`, `Retry-After` | Too many failed `Bearer <value>` attempts (ADR-041 failure limiter) |
+| 6 | 415 | body `VALIDATION_ERROR` | Content type not JSON |
+| 7 | 413 | body `VALIDATION_ERROR` | Body over 1 MiB |
+| 7 | 400 | body `VALIDATION_ERROR` | Malformed JSON |
+| 8 | 403 | `WWW-Authenticate: Bearer error="insufficient_scope", scope="project admin", resource_metadata="https://cornerstone.example.com/.well-known/oauth-protected-resource/mcp"`; body `OAUTH_INSUFFICIENT_SCOPE` | `tools/call` (any message of a batch) of an admin-scope tool by an **admin** whose token lacks `admin` |
+| 9 | 200 / 202 | JSON-RPC | Answered by the SDK (`202` for notifications) |
+| 9 | 400 | JSON-RPC `-32020` | Header/body mismatch or unsupported version (2026-07-28) |
+| 9 | 404 | JSON-RPC `-32601` | A method 2026-07-28 does not have (`initialize`, `ping`, `resources/list`, …) |
+| 9 | 406 | JSON-RPC error | 2025-era request whose `Accept` lacks `text/event-stream` |
+
+The two `401` challenges, exactly:
+
+- No credential, another scheme or a bare `Bearer`: `WWW-Authenticate: Bearer resource_metadata="https://cornerstone.example.com/.well-known/oauth-protected-resource/mcp", scope="project"`.
+  Not counted on the failure limiter.
+- `Bearer <non-empty value>` that fails (any value, including `cst_…`): `WWW-Authenticate: Bearer error="invalid_token", resource_metadata="https://cornerstone.example.com/.well-known/oauth-protected-resource/mcp", scope="project"`.
+  Counted on the failure limiter.
+
+`subscriptions/listen` is refused in-band (JSON-RPC `-32603`, `maxSubscriptions: 0`). Capabilities:
+`tools` only, without `listChanged`.
 
 **Tools.** One tool per `/api` route in the catalog (ADR-043 §11). `tools/list` returns only the tools the
 caller may call — the token holds the tool's scope (`admin` for the admin routes, else `project`) **and**
@@ -15621,8 +15646,8 @@ from path params (always required; strings when the route gives no schema for th
   case: a flattened body may have its own field named `body` (e.g. `POST /api/diary-entries`).
 - Body-level combinators (`anyOf`, `minProperties`, …) are not part of the tool schema; the route still
   enforces them and answers `400 VALIDATION_ERROR`.
-- Unknown top-level argument names are rejected with a tool error (`isError: true`) naming them; the
-  route is not called. (Routes themselves drop unknown body fields silently.) A path argument of `.` or
+- Unknown top-level argument names are rejected with a tool error (`isError: true`, shape below) naming
+  them; the route is not called. (Routes themselves drop unknown body fields silently.) A path argument of `.` or
   `..` is refused (`bad-path-param`): URL normalisation would route the call to a different endpoint.
 
 `annotations` always carry all four hints. Defaults by method (some tools override them):
@@ -15638,11 +15663,12 @@ from path params (always required; strings when the route gives no schema for th
 
 | Route outcome | Result |
 | --- | --- |
-| 2xx JSON | `content: [{ "type": "text", "text": "<body>" }]`, `structuredContent: <body>` |
-| 204 / empty | `content: [{ "type": "text", "text": "{\"status\":204}" }]`, `structuredContent: { "status": 204 }` |
+| 2xx JSON | `content: [{ "type": "text", "text": "<body>" }]`, `structuredContent: <body>`; on 2025-era requests `structuredContent` is omitted when the body is not an object (the text carries it) |
+| 2xx without a body (`204`) | `content: [{ "type": "text", "text": "{\"status\":<status>}" }]`, `structuredContent: { "status": <actual status> }` (204 for every current empty route) |
+| Bad arguments (unknown names, `bad-path-param`) | `isError: true`, `{ "status": 400, "error": { "code": "VALIDATION_ERROR", "message": "<phrase>: <names>", "details": { "problem", "arguments": [<names>] } } }`; the route is not called. Names only, never values |
 | 4xx / 5xx | `isError: true`, text and `structuredContent` `{ "status": number, "error": { "code", "message", "details"? } }` |
 | Non-JSON success | `isError: true`, `{ "status": number, "error": { "code": "NON_JSON_RESPONSE", "message": … } }` |
-| Unknown or hidden tool | JSON-RPC error `-32602` |
+| Unknown, excluded or hidden tool (by role or scope; visibility re-checked with the live role) | JSON-RPC error `-32602`. Only exception: an admin's call of an admin-scope tool without the `admin` scope gets the HTTP `403` step-up (check 8) |
 
 `NON_JSON_RESPONSE` appears only inside a tool result, never as an HTTP error code, so it is not an
 `ErrorCode` value.
@@ -15851,3 +15877,4 @@ in place.
 | 2026-12-20 | MCP and OAuth (`POST /mcp` › Tools) | #2423 implementation spec (decision, not drift): the section left the tool annotations, the `body` wrapper case, unknown arguments and the role filter unstated. | Added: default annotations table (all four hints always sent), `body` is the wrapper only for a non-flattened body, body-level combinators not in the tool schema, unknown arguments rejected, `tools/list` filters by scope and role, `title`/`description` shape (ADR-043 §11). |
 | 2026-12-20 | MCP and OAuth (`POST /mcp` › Tools) | #2423 dev-team-lead review: a path argument of `.` or `..` would be normalised by the URL into a different endpoint. | Added: such an argument is refused with `bad-path-param` (ADR-043 §11). |
 | 2026-12-20 | MCP and OAuth (consent page path) | #2422 added the route id `oauthConsent` (decision, not drift). | The sentence no longer calls `/connect` a server constant; the redirect is built with `routeUrl`. |
+| 2026-12-20 | MCP and OAuth (intro status, `POST /mcp`) | #2424 implementation spec and SDK 2.6.0 probe (decision, not drift): the section listed only `200`/`202`/`400` from the SDK, placed no 405/413/415/400 in an order, named no 405 body, gave one combined `401` challenge, listed only the 2025 revisions, said nothing on batches, empty 2xx bodies other than 204, non-object bodies on 2025-era, argument-error shape or response size, and listed a step-up row whose member case contradicted `-32602` | Numbered check order (auth before body parsing); 405 body `VALIDATION_ERROR` with `Allow: POST`; 406/404 `-32601`/400 `-32020`/413 rows; both `WWW-Authenticate` strings and which one counts on the failure limiter; revisions incl. 2024-11-05 and 2024-10-07; batches; `Cache-Control: no-store`, no CORS, no response cap; `structuredContent` and empty-body rules; argument-error shape; `-32602` for every invisible tool except the admin step-up (ADR-043 §9–§11) |

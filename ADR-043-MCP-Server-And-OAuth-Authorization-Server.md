@@ -2,7 +2,8 @@
 
 ## Status
 
-Accepted (owner decisions of 2026-12-20 recorded in §15; not yet implemented)
+Accepted (owner decisions of 2026-12-20 recorded in §15). Implemented: OAuth server (#2421), consent page
+and Connected apps (#2422), tool registry (#2423); the `/mcp` endpoint (§10) ships with #2424.
 
 Extends [ADR-010](ADR-010-Authentication-Architecture) and amends [ADR-041](ADR-041-Personal-API-Tokens) (see §12).
 
@@ -43,11 +44,24 @@ CORS; no `application/x-www-form-urlencoded` parser; `EXTERNAL_URL`/`TRUST_PROXY
 
 | Package | Version | Use |
 | --- | --- | --- |
-| `@modelcontextprotocol/server` | `2.6.0` (exact pin; take the latest 2.x at implementation) | MCP protocol: `createMcpHandler`, low-level `Server` |
+| `@modelcontextprotocol/server` | `2.6.0` (exact pin, `server` `dependencies`) | MCP protocol: `createMcpHandler`, `isLegacyRequest`, `WebStandardStreamableHTTPServerTransport`, low-level `Server`, `ProtocolError` |
+| `@modelcontextprotocol/client` | `2.6.0` (exact pin, **`e2e` `devDependencies`** only) | The E2E test's MCP client (both protocol eras), instead of hand-built JSON-RPC |
 
-It brings `@modelcontextprotocol/core` (same version), `zod` `^4.2.0` (4.6.7 today) and
-`@opentelemetry/api` `~1.9.0` — all pure JavaScript, all runtime (`server` `dependencies`), so
-`npm audit --omit=dev` must stay at 0 when it is added.
+The server package brings `@modelcontextprotocol/core` (same version), `zod` `^4.2.0` (4.6.7 today) and
+`@opentelemetry/api` `~1.9.0` — 4 packages, all pure JavaScript, no Express, Hono or native binary, ajv
+bundled in its dist; engines `node >=20`; ESM with types; Apache-2.0. All are runtime (`server`
+`dependencies`), so `npm audit --omit=dev` must stay at 0 (verified 0 on 2026-12-20, #2424). The client
+package (jose, cross-spawn, eventsource, pkce-challenge, …) is dev-only and never enters the image.
+
+**Bridge (verified by probe at #2424).** `createMcpHandler(factory, { legacy: 'stateless', responseMode:
+'json' })`, the configuration first designed here, answers 2025-era requests as **SSE**: `responseMode`
+applies only to the 2026-07-28 leg. The bridge is therefore wired by hand (§10): the handler with
+`legacy: 'reject'` for 2026-07-28 traffic, and for requests where `isLegacyRequest(request, parsedBody)`
+is true a per-request `WebStandardStreamableHTTPServerTransport({ sessionIdGenerator: undefined,
+enableJsonResponse: true })` connected to a fresh `Server` from the same factory. Both eras then answer
+`application/json` with no `Mcp-Session-Id`. The SDK's own scope-challenge helpers work only for
+`McpServer` (zod tools), not the low-level `Server`, and send the OAuth JSON error body, so the step-up
+check is our code (§10).
 
 **Not used:**
 
@@ -345,10 +359,10 @@ linking). The check sits in the auth hook, which sees `request.params` at `preVa
 
 ### 9. Auth integration and in-process dispatch
 
-**`/mcp` authentication** (own `preHandler`, not the `/api` hook): `Authorization: Bearer csat_…` only.
+**`/mcp` authentication** (own `onRequest` hook, before the body is read — §10; not the `/api` hook): `Authorization: Bearer csat_…` only.
 Missing, other scheme, `cst_` token, unknown, expired or revoked → `401` with
 `WWW-Authenticate: Bearer resource_metadata="<base>/.well-known/oauth-protected-resource/mcp", scope="project"`
-(plus `error="invalid_token"` when a token was sent). Failed `csat_` attempts count on the ADR-041 failure
+(plus `error="invalid_token"` only when the header is `Bearer <non-empty value>`, any value incl. `cst_…`; a missing header, a bare `Bearer` or another scheme gets the plain challenge). Only such `Bearer <value>` failures count on the ADR-041 failure
 limiter (`AUTH_RATE_LIMIT_*`, 429 + `Retry-After`). A valid token records `last_used_at` on the grant and the
 client (at most every 5 minutes).
 
@@ -374,32 +388,70 @@ A `tools/call` runs `app.inject({ method, url, query, payload, headers })` with
 
 ### 10. MCP endpoint
 
-- `POST /mcp` only. `GET` and `DELETE` → `405` with `Allow: POST` (2026-07-28 removed the GET stream;
-  2025-era stateless servers answer 405).
-- Order: **Origin check** (an `Origin` header other than `base` → `403`; the spec MUST, and it blocks
-  browser pages) → rate limit (**300 requests per minute** per client key) → auth (§9) → SDK.
-- Bridge: build a web `Request` (URL `base + "/mcp"`, method, headers without `cookie`) and call
-  `handler.fetch(request, { parsedBody: request.body, authInfo })` of
-  `createMcpHandler(factory, { legacy: 'stateless', responseMode: 'json' })`; copy status, headers and
-  body to the reply. Fastify parses the JSON (default 1 MiB limit); non-JSON → `415`.
-- **Protocol versions:** whatever the SDK serves: 2026-07-28 (per-request `_meta`, `server/discover`,
-  `MCP-Protocol-Version` and `Mcp-Method`/`Mcp-Name` header checks) and 2025-era clients
-  (2025-11-25, 2025-06-18, 2025-03-26) statelessly with `initialize`. No `Mcp-Session-Id`.
-- `responseMode: 'json'`: no SSE; tool calls are synchronous injects. Capabilities: `tools` without
-  `listChanged`; no resources, prompts, logging or sampling. `subscriptions/listen` is not offered
-  (`maxSubscriptions` set to the SDK minimum, verified at implementation).
-- **Scope step-up:** a `tools/call` of an admin tool by an admin whose token lacks `admin` gets HTTP
-  `403` with `WWW-Authenticate: Bearer error="insufficient_scope", scope="project admin",
-  resource_metadata="…"`, so the client can re-authorize. A member calling it gets a tool error
-  (`FORBIDDEN`).
+- `POST /mcp` only. Any other method → `405` with `Allow: POST` and body
+  `{ error: { code: "VALIDATION_ERROR", message: "Method not allowed; use POST" } }` (the error handler's
+  generic 4xx code; no new `ErrorCode`). 2026-07-28 removed the GET stream; 2025-era stateless servers
+  answer 405.
+- **Check order** (first failing check answers; #2424):
+  1. MCP inactive → `404` (§2).
+  2. `Origin` header present and not `base` → `403 FORBIDDEN` (the spec MUST; it blocks browser pages).
+  3. Method not `POST` → `405`.
+  4. Route rate limit (**300 requests per minute** per client key) → `429`.
+  5. Authentication (§9) → `401`, or `429` from the failure limiter.
+  6. Content type not JSON → `415`.
+  7. Body over 1 MiB → `413`; malformed JSON → `400`.
+  8. Scope step-up (below) → `403`.
+  9. The SDK.
+
+  Steps 1–5 run before Fastify reads the body (an `onRequest` hook, not a `preHandler`): **the body of an
+  unauthenticated request is never parsed.**
+- **Bridge:** build a web `Request` (URL `base + "/mcp"`, method, headers without `cookie`). If
+  `isLegacyRequest(request, parsedBody)`, connect a fresh `Server` from the factory to a per-request
+  `WebStandardStreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true })`
+  and let it handle the request; otherwise call `handler.fetch(request, { parsedBody, authInfo })` of
+  `createMcpHandler(factory, { legacy: 'reject', responseMode: 'json', maxSubscriptions: 0,
+  keepAliveMs: 0 })`. Copy status, headers and body to the reply. No SSE in either era, no
+  `Mcp-Session-Id` (§1).
+- **Protocol versions:** whatever the SDK serves, unfiltered: 2026-07-28 (per-request `_meta`,
+  `server/discover`, `MCP-Protocol-Version` and `Mcp-Method`/`Mcp-Name` header checks) and, statelessly
+  with `initialize`, 2025-11-25, 2025-06-18, 2025-03-26, 2024-11-05 and 2024-10-07.
+- **SDK answers besides `200`/`202`/`400`:** `406` on the 2025-era leg when `Accept` lacks
+  `text/event-stream` (spec-conformant for those revisions); `404` with JSON-RPC `-32601` for a method
+  2026-07-28 does not have (`initialize`, `ping`, `resources/list`, …); `400` with `-32020` for a header/body
+  mismatch. Accepted as is.
+- Capabilities: `tools` without `listChanged`; no resources, prompts, logging or sampling.
+  `subscriptions/listen` is refused in-band: `maxSubscriptions: 0` (verified as accepted by 2.6.0; the
+  SDK answers `-32603`), `keepAliveMs: 0`.
+- **Batches.** The 2025-era leg accepts JSON-RPC batches of up to 100 messages (the SDK limit); a batch is
+  one request on the route rate limit. **Accepted, with this reasoning:** the token holder has the same
+  reach as a `cst_` personal token, which has no general rate limit on `/api/*`; every dispatched call
+  still passes the `/api` auth hook, the route policy and the route's own limits keyed on the caller's
+  `remoteAddress` (§9); expensive work (file transfer, backups) is excluded from the catalog (§11). The
+  step-up pre-check scans every message of a batch.
+- **Scope step-up:** a `tools/call` of an admin-scope tool by an **admin** whose token lacks `admin` gets
+  HTTP `403` with `WWW-Authenticate: Bearer error="insufficient_scope", scope="project admin",
+  resource_metadata="…"` and body `OAUTH_INSUFFICIENT_SCOPE`, so the client can re-authorize. This is
+  our check before the SDK. **Every other tool the caller cannot see** — unknown, excluded, hidden by role
+  (a member calling an admin tool, or an admin demoted since `tools/list`), hidden by scope for a member —
+  gets JSON-RPC `-32602`; visibility is re-checked at call time with the live role. No `FORBIDDEN` tool
+  error is produced for a hidden tool.
 - **CORS:** none on `/mcp`, `/oauth/token`, `/oauth/register`, `/oauth/revoke` and `/oauth/authorize`. The
   three metadata documents send `Access-Control-Allow-Origin: *` (GET only, no credentials): they are
   public and contain no secrets. Browser-based MCP clients are therefore not supported (the Origin check
   would refuse them anyway); all target clients are native or server-side.
 - **Logging/audit:** one info line per `tools/call`: tool name, `clientId`, `grantId`, `userId`, HTTP status
-  of the inject, duration. Never the arguments or results. History records the **user** as actor, as for
-  API tokens and sessions; it does **not** record the client. Recording it would need a column on every
-  history-bearing table; the Connected apps list shows last use per client instead.
+  of the inject, duration. Never argument values or results; an argument error names **argument names**
+  only. Fastify's own "incoming request" / "request completed" lines are **off** for a dispatched inject
+  (one that carries the **matching** dispatch marker of §9), because its URL carries the arguments; any
+  error line for such a request logs the route pattern (`request.routeOptions.url`), never `request.url`
+  or the body. History records the **user** as actor, as for API tokens and sessions; it does **not**
+  record the client. Recording it would need a column on every history-bearing table; the Connected apps
+  list shows last use per client instead.
+- **No response size cap.** The bound is structural: routes that move file bytes are excluded
+  (`file-transfer`, §11; the parity test keeps every new route classified), and list routes are paged
+  (`pageSize` ≤ 100) or small by nature. A JSON response is held twice in memory (inject payload and tool
+  result), a few MB at most. A route that can return an unbounded JSON body needs paging or an exclusion,
+  not a cap here.
 
 ### 11. Tool registry
 
@@ -485,19 +537,25 @@ A `tools/call` runs `app.inject({ method, url, query, payload, headers })` with
   in a module `WeakMap` (`requiredRolesOf(fn)` in `plugins/auth.ts`; `null` = any role). Three
   `project`-scope tools are admin-role only (`GET /api/backups`, `GET /api/backups/scheduler-status`,
   `GET /api/settings/integrations`). The registry is `app.mcpTools` (`list()`, `get(name)`). The visible tools
-  are sorted by name, **50 per page**, opaque `nextCursor` (base64url of the offset and a hash of the visible
-  set; a stale or invalid cursor → JSON-RPC `-32602`). 2026-07-28 cache hints: `cacheScope: "private"`,
+  are sorted by name, **50 per page**, opaque `nextCursor` (base64url of JSON `{ o, h }`: the offset and the first 16 hex characters of the
+  SHA-256 of the visible tool names; a stale or invalid cursor → JSON-RPC `-32602`). 2026-07-28 cache hints: `cacheScope: "private"`,
   `ttlMs: 300000`.
 - **`tools/call` result:** dispatch per §9, then:
   - 2xx with a JSON body: `content: [{ type: "text", text: <body as JSON> }]`, `structuredContent:
-    <body>` (on 2025-era requests only when the body is an object). Undo tokens in bodies pass through.
-  - `204` or empty: `content: [{ type: "text", text: "{\"status\":204}" }]`, `structuredContent:
-    { status: 204 }`.
+    <body>`. On 2025-era requests `structuredContent` is **omitted** when the body is not an object (the SDK
+    would wrap it as `{ result: … }`); the text block carries it. On 2026-07-28 the value is sent as is.
+    Undo tokens in bodies pass through.
+  - Empty body (`204`, or any 2xx without a body): `content: [{ type: "text", text: "{\"status\":<status>}" }]`,
+    `structuredContent: { status: <actual status> }` (204 for every current empty route).
+  - Argument errors (unknown argument names, `bad-path-param`): `isError: true`, `{ status: 400, error:
+    { code: "VALIDATION_ERROR", message: "<phrase>: <names>", details: { problem, arguments: <names> } } }`;
+    the route is not called. `arguments` lists names, never values. (MCP: input errors are tool
+    execution errors, not protocol errors.)
   - 4xx/5xx: `isError: true`, text and `structuredContent` = `{ status, error: { code, message, details? } }`
     (the standard error shape), so the model can correct its input.
   - A non-JSON success body → `isError: true` with `{ status, error: { code: "NON_JSON_RESPONSE" } }`;
     it means the route belongs on the exclusion list.
-  - Unknown or hidden tool name → JSON-RPC `-32602`.
+  - Unknown or hidden tool name → JSON-RPC `-32602` (the admin step-up exception is in §10).
 - **Parity test** (`server/src/mcp/toolRegistry.test.ts`, builds the app): every collected non-HEAD `/api`
   route is in exactly one of catalog and exclusions; no catalog or exclusion key without a route; names
   unique and within the limit; every schema-less catalog entry has `input`; every `GET` tool is
@@ -619,3 +677,4 @@ A `tools/call` runs `app.inject({ method, url, query, payload, headers })` with
 | 2026-12-20 | Context, §8, §11, Consequences | #2423 implementation spec (decision, not drift): schema-less definition; body-level keywords dropped on flatten; per-parameter string default for path params; `requiredRoles` from `requireRole()`; static-catalog policy check with registry ⊆ policy; fail closed in every environment with problem codes; all four hints; `body` wrapper rule; unknown arguments rejected; summary rules; seams `splitToolArguments` / `isToolVisible`; counts 237 routes, 207 tools, 30 exclusions | §11 left these open or ambiguous; #2421 added 4 routes after the design count of 233 |
 | 2026-12-20 | §11 (argument split) | #2423 dev-team-lead review: a path argument of `.` or `..` would be normalised into a different endpoint | `splitToolArguments` refuses it with `bad-path-param` |
 | 2026-12-20 | §2 (Seam), §5 | #2422 added the route id `oauthConsent` (decision, not drift). | The seam is closed: the server builds `/connect?request=…` and `/connect?error=…` with `routeUrl('oauthConsent', …)`; bullet renamed "Consent URL". |
+| 2026-12-20 | Status, §1, §9, §10, §11 | #2424 implementation spec and probe of `@modelcontextprotocol/server` 2.6.0 (decision, not drift): the §10 bridge config answers 2025-era requests as SSE; the check order left 405/415/413/400 unplaced; the member case (`FORBIDDEN` tool error) is unreachable because hidden tools are `-32602`; 2024 revisions, batches, request logs of dispatched injects, empty 2xx bodies, non-object bodies on 2025-era and the response size were unstated | §1: client package (e2e dev), verified footprint, hand-wired bridge. §10: rewritten — 405 body, check order with auth before body parsing, bridge with `legacy: 'reject'` + per-request JSON transport, `maxSubscriptions: 0`/`keepAliveMs: 0`, revisions incl. 2024, extra SDK statuses, batches accepted with reasoning, `-32602` for every invisible tool except the admin step-up, request-log suppression for marker-matched injects, no response cap with reasoning. §9: `/mcp` auth is an `onRequest` hook; `error="invalid_token"` and the failure count only for `Bearer <non-empty value>`. §11: `structuredContent` rule, `{ status: <actual> }`, argument-error shape (names only), cursor format |
