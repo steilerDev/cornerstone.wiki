@@ -61,6 +61,31 @@ No server-side PDF dependency is added, and no new API endpoint is introduced �
 
 ### Module structure (`client/src/lib/reportPdf/`)
 
+**Since #2426 (PR A, ADR-043 §13) the builders and the orchestrations live in `shared/src/reportPdf/`**,
+published as the subpath `@cornerstone/shared/reportPdf`, so the server renders the same report. They
+import no renderer, no i18n library, no DOM and no `fetch`; the engine, the document fetcher, `reportT`
+and `reportFormatters` are injected.
+
+| Now in `shared/src/reportPdf/` | Was |
+| --- | --- |
+| `pageGeometry.ts`, `docDefinition.ts`, `overviewPdf.ts`, `coverLetterPdf.ts`, `continuationLetterPdf.ts`, `partPlan.ts`, `partNaming.ts` | same names in `client/src/lib/reportPdf/` |
+| `pdfLayout.ts` | `client/src/lib/reportPdf/shared.ts` (renamed) |
+| `renderReport.ts`, `renderReportParts.ts`, `attachments.ts` (engine and `fetchDocument` injected) | the bodies of `merge.ts`, `parts.ts`, `attachments.ts` |
+| `pipelineTypes.ts` (bytes as `Uint8Array`, `ReportPdfEngine`, `FetchReportDocument`) | the Blob-free part of `types.ts` |
+| `buildReportContent.ts`, `applyOverrides.ts`, `overrideKeys.ts`, `columns.ts`, `contentTypes.ts` | `client/src/lib/reportContent/` |
+| `lineExclusions.ts` | `client/src/lib/reportExclusions.ts` |
+| `reportFormatters.ts` (`ReportT`, `ReportFormatters`, `createReportFormatters`) | new; `ReportT` replaces `TFunction` |
+
+Also moved, to the main barrel: `shared/src/lib/reportKeys.ts` (`REPORT_SKIP_REASONS`, `REPORT_KEY_SETS`)
+and `shared/src/lib/formatting.ts` (`formatCurrency`, `formatDate`, `LOCALE_TAGS`; re-exported by
+`client/src/lib/formatters.ts`). **Stays in the client:** `loader.ts` (lazy pdfmake browser build + vfs
+fonts), `engine.ts` (the browser `ReportPdfEngine`), `documentFetcher.ts` (the preview-proxy fetch),
+`sinks.ts`, `types.ts` (the Blob types), the thin wrappers `merge.ts` / `parts.ts` / `attachments.ts` over
+the shared orchestrations, `index.ts`, and `client/src/lib/reportContent/applyAiContent.ts`. `merge.ts` no
+longer re-exports `PDF_STYLES` / `PDF_DEFAULT_STYLE` (import them from the subpath). The table below
+records the module roles as designed; read each name at its new home.
+
+
 | Module              | Role                                                                                                                                                                                                                                                                          |
 | ------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `loader.ts`         | Lazy `import()` of both packages, promise-cached; owns vfs/font wiring                                                                                                                                                                                                        |
@@ -213,7 +238,7 @@ Report-language rendering flows **exclusively** through the two injected artifac
 1. **`reportPdf/*` and `reportContent/*` never reach the i18n singleton or the ambient locale.** No module under either directory may import the `i18n` instance, call `i18n.t` / `useTranslation()`, or use raw `Intl.*` / `toLocaleString` / `toLocaleDateString`. Every locale-dependent value arrives as a parameter: `reportT` for text, `reportFormatters` for numbers, money, and dates.
 2. **Every key passed to `reportT` is bare** (`sourceReports.*`, resolved against the `budget` namespace fixed at `getFixedT` time), never namespace-prefixed. A single `t('common:…')` resolves against the _interface_ bundle and leaks the UI locale into the PDF.
 3. **`i18n.changeLanguage()` is never called to switch report language.** It mutates the app UI. `getFixedT` is the whole mechanism.
-4. **The bound locale is chosen once, at the page boundary.** `ReportWizardPage.tsx` is the only place that maps `reportLanguage` to `reportT` / `reportFormatters`. There is no second entry point, and no module downstream re-derives the locale.
+4. **The bound locale is chosen once, at the page boundary.** `ReportWizardPage.tsx` is the only place that maps `reportLanguage` to `reportT` / `reportFormatters`. There is no second entry point, and no module downstream re-derives the locale. (With #2426 PR B the server's report route becomes the second boundary; it binds both once per request from the request's `language`, ADR-043 §13.)
 5. **No module under `reportPdf/` accepts, imports, or references a `TFunction` at all** (#2001). `buildReportContent` is the single point at which a `TFunction` enters the pipeline; every module downstream of it receives already-resolved strings on `ReportContent`. This is the strongest of the five invariants and the only one a compiler can enforce: with no `TFunction` in scope, there is no wrong `t` available to pass.
 
 **Why this is a contract and not a style preference:** the preview and the export are the _same bytes_ by construction (see the Decision above), so a locale leak does not produce a wrong preview and a right export — it produces a document whose language is internally inconsistent, and which is inconsistent with the language the user selected. The failure is silent: a leaked string is still a valid string, just in the wrong language, and it renders without error. Nothing in the type system distinguishes `reportT` from the interface `t` — both are `TFunction` — so **wherever a `TFunction` is in scope at all**, the only defences are this contract, review, and per-locale real-render tests. Invariant 5 exists to shrink that surface to a single module: for `reportPdf/*` the contract is now compiler-enforced, and only `buildReportContent` still depends on the caller having picked `reportT`.
@@ -222,17 +247,27 @@ Grep guard for invariant 1:
 
 ```bash
 grep -rnE "useTranslation|/i18n/|Intl\.|toLocale" \
-  client/src/lib/reportPdf client/src/lib/reportContent \
-  --include='*.ts' | grep -v '\.test\.' | grep -v "i18n/unionKeys.js"
+  client/src/lib/reportPdf client/src/lib/reportContent shared/src/reportPdf \
+  --include='*.ts' | grep -v '\.test\.' | grep -v '/test/'
 ```
 
-The `unionKeys.js` exclusion is exact, not a loophole: `I18N_UNION_KEYS` (#2029) is a pure key-set module whose only import is `@cornerstone/shared`; `buildReportContent` uses it to build _keys_ that it then passes to `reportT`, so no i18n instance or ambient locale is reached. Any other `/i18n/` hit is a violation.
+Since #2426 `buildReportContent` builds its keys from `REPORT_KEY_SETS` in `shared/src/lib/reportKeys.ts`
+(`../lib/reportKeys.js`), a pure key-set module with no i18n import; its path does not match the pattern,
+so the former `i18n/unionKeys.js` exclusion is gone. Any `/i18n/` hit is a violation. (`Intl` lives in
+`shared/src/lib/formatting.ts`, outside the guarded directories, and reaches the builders only through the
+injected `reportFormatters`.)
 
 Grep guard for invariant 5:
 
 ```bash
-grep -rn "TFunction" client/src/lib/reportPdf --include='*.ts' | grep -v '\.test\.'
+grep -rnE "TFunction|ReportT\b" client/src/lib/reportPdf shared/src/reportPdf --include='*.ts' \
+  | grep -v '\.test\.' | grep -v '/test/' \
+  | grep -vE 'shared/src/reportPdf/(buildReportContent|reportFormatters|index)\.ts'
 ```
+
+Since #2426 the injected translator is `ReportT` (an overload interface in
+`shared/src/reportPdf/reportFormatters.ts`), not i18next's `TFunction`; `buildReportContent.ts` is still the
+only module that accepts it (the barrel re-exports the type).
 
 Both must return nothing. Note that the invariant-1 guard cannot see an invariant-5 violation: a `t: TFunction` **parameter** matches none of `useTranslation` / `/i18n/` / `Intl.` / `toLocale`, which is why a leak of this shape survived three separate fix rounds (#1938, #1993, #2001). Run both. (The `.test.` exclusion is deliberate and narrow: `realRender.test.ts` legitimately imports both the `en` and `de` `budget.json` bundles directly and builds a `reportT` per locale, because asserting per-locale layout requires it.)
 
@@ -468,3 +503,4 @@ Generation always yields at least one part.
 | 2026-10-01 | **Correction to the #2161 addendum (PR #2167 review), before merge.** The first version said the `parts.js` dynamic import mainly gave the page a type-only dependency and a test seam. It also described the overhead estimate as always the N=99 worst case, and implied `PDF_DEFAULT_STYLE` would merely be required to be shared. | Rewrote the lazy-load rationale: (1) it keeps `parts.js` and its module graph out of the existing page tests' partial mocks of `reportPdf/index.js`; (2) the pipeline code loads only when a size limit is set. Recorded the PR #2167 fixes: `PDF_DEFAULT_STYLE` moved to `pageGeometry.ts` and is shared by `merge.ts` and `parts.ts`; planning first tries a single part using the part-1 size without the notice and falls back to the N=99 estimate only if one part does not fit; the continuation letter's invoice list is always bulleted. |
 | 2026-10-01 | **The #2161 addendum did not cover `docDefinition.ts`** (PR #2167 round 2, finding 2). The fix commit added `client/src/lib/reportPdf/docDefinition.ts` (`buildReportDocDefinition`) as the single owner of the pdfmake document definition used by both `merge.ts` and `parts.ts`. The addendum still described the rule as "both import the values from `pageGeometry.ts` / `shared.ts`", listed `shared` and `pageGeometry` as `parts.ts` dependencies, and had no `merge.ts` or `docDefinition.ts` row. The lazy-load test-isolation reason named only the `reportPdf/index.js` mock. | Wiki was outdated; code is correct. Added `docDefinition.ts` to the module table and to the addendum's dependency table, with the reason it is not part of `pageGeometry.ts` (`shared.ts` → `pageGeometry.ts` would become a cycle). Added a `merge.ts` dependency row, corrected the `parts.ts` row, and restated the rule around `buildReportDocDefinition`. Aligned the lazy-load wording with the code comments: the page tests partially mock both `reportPdf/index.js` and `paperlessApi.js`, and loading on demand is a side effect. |
 | 2026-10-28 | Legend entry table and `marker` bullet. PR #2344 architect review (#2243, P4.11). Per the PO ruling, the en inline label `depositReducedInlineLabel` changed from "less deposit" to "less part‑payment" (U+2011 non-breaking hyphen, glossary `Progress payment` en `shortForm`, PDF only). The ADR still quoted the old word as the example marker. | Examples updated and the i18n keys named. No behaviour change: `marker` stays a label, and `id` stays the machine key. |
+| 2026-12-20 | Module structure, report-language contract (invariant 4, both grep guards) | #2426 PR A moved the builders, the orchestrations and the content layer to `shared/src/reportPdf/` (subpath `@cornerstone/shared/reportPdf`) and replaced `TFunction` with `ReportT`; the ADR named only `client/src/lib/reportPdf/` and `reportContent/`, and the guards did not cover the shared directory. | Added a moved/stays table above the historical module table; both guards now include `shared/src/reportPdf` (and skip `/test/` fixtures); invariant 1's `unionKeys.js` exclusion is replaced by the note on `lib/reportKeys.js`; invariant 5's guard matches `ReportT` and allows only `buildReportContent.ts`; invariant 4 names the server route of PR B as the second boundary. Both guards return nothing on the PR A tree. |

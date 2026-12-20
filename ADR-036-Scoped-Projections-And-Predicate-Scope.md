@@ -49,7 +49,7 @@ right. It is unanswerable, because the evidence it needs was removed before the 
 
 > **A scoped projection is the correct basis for a predicate of the same (or narrower) scope.**
 
-The live example is `hasOwnTaggedDeposit` in `client/src/lib/reportContent/buildReportContent.ts`:
+The live example is `hasOwnTaggedDeposit` in `shared/src/reportPdf/buildReportContent.ts`:
 
 ```ts
 const hasOwnTaggedDeposit = invoice.depositsVisibleToSource.some(
@@ -177,3 +177,9 @@ might ask. It was rejected because it contradicts §2 and would be ignored in pr
 - #2017: naming corollary (`budgetLinesForSource`, `depositsVisibleToSource`)
 - #2018: guard test pinning `hasOwnTaggedDeposit` to the deposit filter scope
 - [ADR-034: Client-Side Report PDF Generation](ADR-034-Client-Side-Report-PDF-Generation)
+
+## Deviation Log
+
+| Date | Section | Deviation | Resolution |
+| --- | --- | --- | --- |
+| 2026-12-20 | §2 (The converse) | #2426 PR A moved `buildReportContent.ts` from `client/src/lib/reportContent/` to `shared/src/reportPdf/` (subpath `@cornerstone/shared/reportPdf`); the example still named the client path. This log did not exist before this row. | Path updated. No rule change. |
