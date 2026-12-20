@@ -266,22 +266,26 @@ Open: the server-side report PDF tool (ADR-043 §13). Contracts:
   `requireRole()` records. No tool moves file bytes.
 - **`/mcp` request pipeline** (as built, #2424; order = API Contract › `POST /mcp`): an encapsulated
   plugin-level `onRequest` hook answers `404` while MCP is inactive and `403` for a foreign `Origin`; then
-  `GET`/`HEAD`/`DELETE`/`PUT`/`PATCH`/`OPTIONS` reach a route that answers `405` (`Allow: POST`); `POST`
+  every method in `fastify.supportedMethods` except `POST` (including `PROPFIND`, `PROPPATCH`, `REPORT`,
+  `QUERY`, `TRACE`, and `HEAD` through the automatic HEAD route of `GET`) reaches one route that answers
+  `405` (`Allow: POST`) in its own `onRequest`, before any body is parsed; `POST`
   runs the route's `onRequest` chain `[limitRoute, authenticate, requireJson]`. `limitRoute` is
   `fastify.rateLimit({ max: 300, timeWindow: '1 minute' })` placed first by hand: the plugin's own
   route-config hook would be appended **after** the route's `onRequest` hooks, i.e. after auth.
   Authentication sits in `onRequest`, not `preHandler`, because Fastify reads and parses the body (and
   raises `413` / invalid JSON) before `preHandler`; so the body of an unauthenticated request is never
   parsed. The handler then runs the admin step-up check and the bridge. Every `/mcp` response carries
-  `Cache-Control: no-store`.
+  `Cache-Control: no-store`. Sub-paths (`/mcp/…`) are no route and no SPA path: both not-found handlers
+  (production and development) answer them with the JSON `404` `ROUTE_NOT_FOUND`, as for `/api/…`.
 - **CORS:** only on the three metadata documents (`*`, GET). `/mcp` refuses a foreign `Origin` with 403.
 - **Audit and logging:** one log line per tool call (tool, client, grant, user, status, duration; never
   argument values or results; argument errors name argument names only). Fastify's own "incoming
-  request" / "request completed" lines are off for a dispatched tool-call inject — `disableRequestLogging`
-  is a function (`isMcpDispatchRequest`, `mcpLogging.ts`) that is true only when the dispatch header holds
+  request" / "request completed" lines are off for a dispatched tool-call inject — the `LogController`'s
+  `disableRequestLogging` function (`isMcpDispatchRequest`, `mcpLogging.ts`) that is true only when the dispatch header holds
   **this boot's marker**, so an outside request cannot switch off its own logs — because the inject's URL
   carries the arguments. Error lines carry only `err` and the request id, never `request.url` or the
-  body.
+  body. SDK diagnostics (`onerror`, SDK warnings) can quote request content, so they are logged at
+  `debug` with the error name only.
   History shows the user, not the client.
 
 ### Database
@@ -3954,3 +3958,4 @@ in place.
 | 2026-12-20 | MCP server and OAuth (status), Static Asset Serving (dev proxy) | PR #2429 review: the section still called ADR-043 "not yet implemented" after #2421 merged; the dev proxy line named only `/api/*`, so `/oauth/*`, the OAuth discovery documents and `/mcp` hit the SPA dev server. | Status line lists shipped (#2421, #2422) and open (#2423, #2424) parts; the dev proxy line lists the four path filters added in #2422. |
 | 2026-12-20 | Static Asset Serving (dev proxy) | PR #2429 round-2 review: the dev proxy line did not say which `EXTERNAL_URL` makes the OAuth flow work under `npm run dev` (round-1 finding 1 asked for it). | Added the dev settings `EXTERNAL_URL=http://localhost:5173` and `SECURE_COOKIES=false` with the reason. |
 | 2026-12-20 | MCP server and OAuth (status, dependency, layout, `/mcp` pipeline, audit and logging) | #2424 shipped the `/mcp` endpoint; the section still listed #2423 as in review and #2424 as open, named no endpoint modules, and did not state the hook order or the request-log rule. | Status updated; `server/src/mcp/` endpoint modules listed; pipeline recorded as built (plugin-level 404/Origin hook, 405 route, `onRequest` chain `[limitRoute, authenticate, requireJson]`, why the rate limit is placed by hand and why auth is in `onRequest`); logging rule (marker-matched request-log suppression, error lines without URL or body). |
+| 2026-12-20 | MCP server and OAuth (`/mcp` request pipeline, audit and logging) | PR #2430 review: the pipeline bullet listed six methods for the `405` route, but the code refuses every method in `fastify.supportedMethods` except `POST`; it did not say how `/mcp/…` sub-paths are answered; the logging bullet omitted the SDK diagnostics rule. | Bullet states the full method set (incl. WebDAV methods, `QUERY`, `TRACE`, `HEAD` via the GET route, refused in `onRequest` before body parsing), the JSON `404` `ROUTE_NOT_FOUND` for `/mcp/…` in both not-found handlers, and SDK diagnostics at `debug` with the error name only. Source: `server/src/mcp/mcpEndpoint.ts`, `server/src/app.ts`, `server/src/mcp/mcpBridge.ts`. |

@@ -405,7 +405,9 @@ A `tools/call` runs `app.inject({ method, url, query, payload, headers })` with
 
   Steps 1–5 run before Fastify reads the body (an `onRequest` hook, not a `preHandler`): **the body of an
   unauthenticated request is never parsed.**
-- **Bridge:** build a web `Request` (URL `base + "/mcp"`, method, headers without `cookie`). If
+- **Bridge:** build a web `Request`: URL `base + "/mcp"`, method always `POST`, body the parsed JSON, and
+  only the allow-listed headers `content-type`, `accept` and `mcp-*` (never `authorization`, `host`,
+  `cookie` or the dispatch marker; the SDK gets the caller through `authInfo`). If
   `isLegacyRequest(request, parsedBody)`, connect a fresh `Server` from the factory to a per-request
   `WebStandardStreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true })`
   and let it handle the request; otherwise call `handler.fetch(request, { parsedBody, authInfo })` of
@@ -422,7 +424,8 @@ A `tools/call` runs `app.inject({ method, url, query, payload, headers })` with
 - Capabilities: `tools` without `listChanged`; no resources, prompts, logging or sampling.
   `subscriptions/listen` is refused in-band: `maxSubscriptions: 0` (verified as accepted by 2.6.0; the
   SDK answers `-32603`), `keepAliveMs: 0`.
-- **Batches.** The 2025-era leg accepts JSON-RPC batches of up to 100 messages (the SDK limit); a batch is
+- **Batches.** The 2025-era leg accepts JSON-RPC batches of up to 100 messages (the SDK limit,
+  `MAX_BATCH_SIZE` in its legacy transport); a batch is
   one request on the route rate limit. **Accepted, with this reasoning:** the token holder has the same
   reach as a `cst_` personal token, which has no general rate limit on `/api/*`; every dispatched call
   still passes the `/api` auth hook, the route policy and the route's own limits keyed on the caller's
@@ -546,7 +549,7 @@ A `tools/call` runs `app.inject({ method, url, query, payload, headers })` with
     Undo tokens in bodies pass through.
   - Empty body (`204`, or any 2xx without a body): `content: [{ type: "text", text: "{\"status\":<status>}" }]`,
     `structuredContent: { status: <actual status> }` (204 for every current empty route).
-  - Argument errors (unknown argument names, `bad-path-param`): `isError: true`, `{ status: 400, error:
+  - Argument errors (`problem` `unknown-argument`, `missing-path-param` or `bad-path-param`): `isError: true`, `{ status: 400, error:
     { code: "VALIDATION_ERROR", message: "<phrase>: <names>", details: { problem, arguments: <names> } } }`;
     the route is not called. `arguments` lists names, never values. (MCP: input errors are tool
     execution errors, not protocol errors.)
@@ -678,3 +681,4 @@ A `tools/call` runs `app.inject({ method, url, query, payload, headers })` with
 | 2026-12-20 | §2 (Seam), §5 | #2422 added the route id `oauthConsent` (decision, not drift). | The seam is closed: the server builds `/connect?request=…` and `/connect?error=…` with `routeUrl('oauthConsent', …)`; bullet renamed "Consent URL". |
 | 2026-12-20 | Status, §1, §9, §10, §11 | #2424 implementation spec and probe of `@modelcontextprotocol/server` 2.6.0 (decision, not drift): the §10 bridge config answers 2025-era requests as SSE; the check order left 405/415/413/400 unplaced; the member case (`FORBIDDEN` tool error) is unreachable because hidden tools are `-32602`; 2024 revisions, batches, request logs of dispatched injects, empty 2xx bodies, non-object bodies on 2025-era and the response size were unstated | §1: client package (e2e dev), verified footprint, hand-wired bridge. §10: rewritten — 405 body, check order with auth before body parsing, bridge with `legacy: 'reject'` + per-request JSON transport, `maxSubscriptions: 0`/`keepAliveMs: 0`, revisions incl. 2024, extra SDK statuses, batches accepted with reasoning, `-32602` for every invisible tool except the admin step-up, request-log suppression for marker-matched injects, no response cap with reasoning. §9: `/mcp` auth is an `onRequest` hook; `error="invalid_token"` and the failure count only for `Bearer <non-empty value>`. §11: `structuredContent` rule, `{ status: <actual> }`, argument-error shape (names only), cursor format |
 | 2026-12-20 | §10 (Logging/audit) | #2424 as built: the error handler logs only `err` (plus the request id binding), so no error line carries a URL at all; the earlier amendment said error lines of dispatched requests log the route pattern. | Correction to the earlier §10 amendment of this date: error lines carry only `err` and the request id, never `request.url` or the body. The safety goal is unchanged. |
+| 2026-12-20 | §10 (Bridge, Batches) | PR #2430 review: the Bridge bullet said the web `Request` carries "method, headers without `cookie`"; the code (`mcpBridge.ts` `isForwardedHeader`, `toWebRequest`) forwards only `content-type`, `accept` and `mcp-*` and always uses `POST`. | Bridge bullet states the header allow-list (never `authorization`, `host`, `cookie` or the dispatch marker) and the fixed method; Batches names the SDK constant that enforces 100. |
