@@ -217,8 +217,10 @@ Design: [ADR-043](ADR-043-MCP-Server-And-OAuth-Authorization-Server) (not yet im
 - **What:** a remote MCP server at `/mcp` (Streamable HTTP, stateless, JSON responses) inside the Fastify
   process, and Cornerstone as its own OAuth 2.1 authorization server: RFC 9728 and RFC 8414 metadata,
   dynamic client registration for public clients, authorization code + PKCE S256, loopback redirects with
-  any port, refresh-token rotation, RFC 7009 revocation, `iss` in authorization responses. Opt-in:
-  `MCP_ENABLED=true` and a usable `EXTERNAL_URL` (the issuer; the resource is `<EXTERNAL_URL>/mcp`).
+  any port, refresh-token rotation, RFC 7009 revocation, `iss` in authorization responses. Active when
+  `MCP_ENABLED` is not `false` (default `true`) and `EXTERNAL_URL` is usable (the issuer; the resource is
+  `<EXTERNAL_URL>/mcp`). Without it MCP is inactive with one startup log line (`error` if
+  `MCP_ENABLED=true` was set explicitly); the app always starts.
 - **Dependency:** `@modelcontextprotocol/server` 2.x (`createMcpHandler`, low-level `Server`), bridged to
   Fastify by our own code (no Express, Hono or `@modelcontextprotocol/node`). The OAuth server is our own
   code; no OAuth library.
@@ -238,7 +240,8 @@ Design: [ADR-043](ADR-043-MCP-Server-And-OAuth-Authorization-Server) (not yet im
   by default. Never reachable: password, own account (also through `PATCH /api/users/:id` on oneself),
   API and DAV tokens, backup download and upload, the consent and grant routes.
 - **Tokens:** opaque, SHA-256 hashed (as ADR-041): `csac_` code (2 min), `csat_` access (1 h), `csrt_`
-  refresh (30 days, rotated, reuse deletes the grant); grants last at most 365 days. Validity, role and
+  refresh (no time limit, rotated, reuse deletes the grant); grants never expire — they end by Revoke,
+  user deactivation or deletion, or reuse detection (owner decision; 20 per user). Validity, role and
   deactivation are read live. Demoting an admin strips `admin` from their grants.
 - **Tools:** one per catalogued `/api` route, collected by an `onRoute` hook in `buildApp()`, named from
   method + path (`get_work_items_by_id`), input schema merged from params, query and body. A tool call is
@@ -3578,7 +3581,7 @@ All configuration is via environment variables:
 | `OIDC_CLIENT_SECRET`     | (none)       | OIDC client secret                                                                    |
 | `OIDC_JIT_PROVISIONING`  | `false`      | Opt-in: create a `member` account when an OIDC sign-in matches no account             |
 | `EXTERNAL_URL`           | (none)       | Public base URL (e.g., `https://cornerstone.example.com`); OIDC callback origin; OAuth issuer for MCP (ADR-043) |
-| `MCP_ENABLED`            | `false`      | Opt-in: serve `/mcp` and the OAuth endpoints; needs a usable `EXTERNAL_URL` (ADR-043 §2) |
+| `MCP_ENABLED`            | `true`       | Serve `/mcp` and the OAuth endpoints; active only with a usable `EXTERNAL_URL`, else inactive with a startup log line (ADR-043 §2). `false` turns it off |
 
 OIDC is enabled when `OIDC_ISSUER`, `OIDC_CLIENT_ID`, and `OIDC_CLIENT_SECRET` are all set — **three**
 variables, not four (`server/src/plugins/config.ts`, `oidcEnabled`). If any of the three is missing,
@@ -3906,3 +3909,4 @@ in place.
 | 2026-12-07 | Plugin Registration Order (both), Authentication hook, Dialog routes (`ApiTokenCreateProvider`, form button text, `SecretReveal`) | #2394. The registration order left out cookie, multipart, helmet and rate-limit. | Order corrected; `auth` now registers after `rate-limit`. Token status changed to implemented and the new client parts documented. |
 | 2026-12-07 | Backup & Restore (env table, restore, Download and upload) | #2405 (decision, not drift). | New conventions added; pending migrations run before the swap. |
 | 2026-12-19 | Authentication (new MCP server and OAuth subsection, sign-in flows line), Configuration (`MCP_ENABLED`, `EXTERNAL_URL`) | ADR-043 design (decision, not drift). | Documented ahead of the implementation. |
+| 2026-12-20 | MCP server and OAuth, Configuration (`MCP_ENABLED`) | ADR-043 owner decisions (decision, not drift): MCP on by default; grants and refresh tokens without time limit. | Enable rule, default and token lifetimes updated before implementation. |

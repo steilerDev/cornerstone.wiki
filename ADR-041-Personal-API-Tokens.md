@@ -6,7 +6,7 @@ Accepted (implemented: #2394)
 
 Extends [ADR-010](ADR-010-Authentication-Architecture), which knew only the session cookie.
 
-**Amended by [ADR-043](ADR-043-MCP-Server-And-OAuth-Authorization-Server)** (MCP server with OAuth, proposed): a `Bearer csat_…` value is an OAuth access token and is no longer ignored by rule 3 of §2; the §3 policy doubles as the OAuth `project` scope; CORS is sent on the OAuth metadata documents only (§6); "OAuth is out of scope" below is superseded. See ADR-043 §12.
+**Amended by [ADR-043](ADR-043-MCP-Server-And-OAuth-Authorization-Server)** (MCP server with OAuth): a `Bearer csat_…` value is an OAuth access token and is no longer ignored by rule 3 of §2; the §3 policy doubles as the OAuth `project` scope; CORS is sent on the OAuth metadata documents only (§6); "OAuth is out of scope" below is superseded. See ADR-043 §12.
 
 ## Context
 

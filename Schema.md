@@ -3174,7 +3174,8 @@ ALTER TABLE photos ADD COLUMN annotated_at TEXT;
 ## OAuth (ADR-043)
 
 Tables of the OAuth authorization server behind the MCP endpoint ([ADR-043](ADR-043-MCP-Server-And-OAuth-Authorization-Server)).
-Designed, not yet implemented. Migration `0051_oauth.sql`. Secrets follow ADR-041: only the hex SHA-256 of a
+Accepted, not yet implemented. Migration `0051_oauth.sql`. Grants and refresh tokens have **no time limit**
+(owner decision, ADR-043 §15). Secrets follow ADR-041: only the hex SHA-256 of a
 code or token is stored. Scope values are `project` and `admin`, stored as a space-separated string in
 canonical order (`project` or `project admin`).
 
@@ -3219,7 +3220,9 @@ when the user decides.
 
 ### `oauth_grants`
 
-One user's consent for one client: the unit shown in Connected apps and deleted by Revoke.
+One user's consent for one client: the unit shown in Connected apps and deleted by Revoke. No expiry column:
+a grant lives until Revoke, deletion of the user (cascade; deactivation only stops its tokens) or reuse detection.
+At most 20 per user (checked by the API).
 
 | Column | Type | Constraints | Description |
 | --- | --- | --- | --- |
@@ -3234,7 +3237,6 @@ One user's consent for one client: the unit shown in Connected apps and deleted 
 | `created_at` | TEXT | NOT NULL | ISO 8601, the consent |
 | `activated_at` | TEXT | nullable | ISO 8601, code exchanged. NULL = consented but not yet exchanged (deleted after 15 minutes) |
 | `last_used_at` | TEXT | nullable | ISO 8601, last token use at `/mcp` or the token endpoint (at most every 5 minutes) |
-| `expires_at` | TEXT | NOT NULL | Absolute end: `created_at` + 365 days |
 
 **Indexes:** `idx_oauth_grants_user_id` (`user_id`) for the Connected apps list, the 20-per-user limit and
 the demotion rewrite; `idx_oauth_grants_client_id` (`client_id`) for "delete this user's other grants of
@@ -3252,22 +3254,26 @@ Authorization codes, access tokens and refresh tokens of a grant.
 | `token_hash` | TEXT | NOT NULL UNIQUE | Hex SHA-256 of the whole secret |
 | `scope` | TEXT | NOT NULL | Scopes of this token; an access token may be narrower than the grant. Effective scope = this ∩ the grant's |
 | `created_at` | TEXT | NOT NULL | ISO 8601 |
-| `expires_at` | TEXT | NOT NULL | code + 2 min, access + 1 h, refresh + 30 days |
+| `expires_at` | TEXT | nullable; CHECK((kind = 'refresh') = (expires_at IS NULL)) | code + 2 min, access + 1 h; always NULL for refresh tokens (no time limit) |
 | `used_at` | TEXT | nullable | Codes and refresh tokens: when consumed. A second use deletes the grant (reuse detection). Always NULL for access tokens |
 
 **Indexes:** the UNIQUE constraint on `token_hash` serves every lookup; `idx_oauth_tokens_grant_id`
-(`grant_id`); `idx_oauth_tokens_expires_at` (`expires_at`) for cleanup.
+(`grant_id`); `idx_oauth_tokens_expires_at` (`expires_at`) for cleanup of codes and access tokens;
+`idx_oauth_tokens_used_at` (`used_at`, partial `WHERE kind = 'refresh' AND used_at IS NOT NULL`) for cleanup of superseded refresh tokens.
 
 **Design rationale:**
 
 - **One token table** instead of three: the three kinds share lookup, expiry, single use and cascade; the
   grant holds what the code exchange checks (PKCE challenge, redirect URI).
 - **Revoke deletes the grant**, so every token of it goes by cascade; there is no `revoked_at`.
-- **Used refresh tokens are kept** (until 30 days after creation) so a replay is recognised as reuse rather
+- **Used refresh tokens are kept** until 30 days after `used_at`, so a replay is recognised as reuse rather
   than as an unknown token.
-- **Validity is read live**: the access-token lookup joins `oauth_grants` (`activated_at IS NOT NULL`,
-  `expires_at > now`) and `users` (`deactivated_at IS NULL`). Deactivating a user keeps the rows, as for
-  `api_tokens`.
+- **Cleanup** (hourly) deletes expired requests, codes and access tokens (`expires_at < now`), refresh tokens
+  used more than 30 days ago, grants with `activated_at IS NULL` older than 15 minutes, and unused clients
+  (ADR-043 §6). Live refresh tokens and active grants are never deleted by time.
+- **Validity is read live**: the access-token lookup checks the token's `expires_at > now` and joins
+  `oauth_grants` (`activated_at IS NOT NULL`; grants have no expiry) and `users` (`deactivated_at IS NULL`).
+  Deactivating a user keeps the rows, as for `api_tokens`.
 - **`ON DELETE CASCADE` from `users` and `oauth_clients`**: deleting either removes everything below it.
 
 #### Migration File (0051 -- OAuth)
@@ -3313,8 +3319,7 @@ CREATE TABLE oauth_grants (
   code_challenge TEXT NOT NULL,
   created_at TEXT NOT NULL,
   activated_at TEXT,
-  last_used_at TEXT,
-  expires_at TEXT NOT NULL
+  last_used_at TEXT
 );
 
 CREATE INDEX idx_oauth_grants_user_id ON oauth_grants (user_id);
@@ -3327,12 +3332,14 @@ CREATE TABLE oauth_tokens (
   token_hash TEXT NOT NULL UNIQUE,
   scope TEXT NOT NULL,
   created_at TEXT NOT NULL,
-  expires_at TEXT NOT NULL,
-  used_at TEXT
+  expires_at TEXT,
+  used_at TEXT,
+  CHECK ((kind = 'refresh') = (expires_at IS NULL))
 );
 
 CREATE INDEX idx_oauth_tokens_grant_id ON oauth_tokens (grant_id);
 CREATE INDEX idx_oauth_tokens_expires_at ON oauth_tokens (expires_at);
+CREATE INDEX idx_oauth_tokens_used_at ON oauth_tokens (used_at) WHERE kind = 'refresh' AND used_at IS NOT NULL;
 
 -- Rollback:
 -- DROP TABLE IF EXISTS oauth_tokens;
@@ -3386,3 +3393,4 @@ a restore means for connected apps.
 | 2026-12-06 | `api_tokens` (new), Migration 0050 | #2394 design (decision, not drift). | Table and migration documented ahead of the implementation. |
 | 2026-12-06 | `subsidy_programs` (`maximum_amount`, `includes_no_category_items`) | #2395. Both columns exist in `schema.ts` but were missing from the table. | Wiki was outdated: rows added, with the category rule of ADR-039 §3. No schema change. |
 | 2026-12-19 | New OAuth section (`oauth_clients`, `oauth_authorization_requests`, `oauth_grants`, `oauth_tokens`, migration 0051) | ADR-043 design (decision, not drift). | Tables documented ahead of the implementation. |
+| 2026-12-20 | OAuth section (`oauth_grants.expires_at` removed, `oauth_tokens.expires_at` nullable, new partial index) | ADR-043 owner decisions (decision, not drift): grants and refresh tokens have no time limit. | Columns, CHECK, cleanup rules and migration updated before implementation. |

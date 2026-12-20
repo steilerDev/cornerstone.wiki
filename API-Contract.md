@@ -15353,10 +15353,11 @@ in memory against loaded ids and never interpolated.
 ## MCP and OAuth (ADR-043)
 
 Design: [ADR-043](ADR-043-MCP-Server-And-OAuth-Authorization-Server). Tables: [Schema › OAuth](Schema#oauth-adr-043).
-Not yet implemented. Examples use `https://cornerstone.example.com` as `EXTERNAL_URL`.
+Accepted, not yet implemented. Examples use `https://cornerstone.example.com` as `EXTERNAL_URL`.
 
 **Enablement.** Everything in this section except the Connected apps list exists only when
-`MCP_ENABLED=true` and `EXTERNAL_URL` is usable (ADR-043 §2); otherwise these paths answer `404`.
+MCP is active: `MCP_ENABLED` is not `false` (default `true`) and `EXTERNAL_URL` is usable (ADR-043 §2);
+otherwise these paths answer `404`.
 
 **Convention exception.** `/.well-known/*`, `/oauth/*` and `/mcp` are outside `/api/` and do not use the
 standard error shape: the OAuth endpoints answer RFC 6749 errors `{ "error": string, "error_description"?: string }`,
@@ -15532,6 +15533,9 @@ Refresh: `grant_type=refresh_token`, `refresh_token`, `client_id`, `scope` (opti
 }
 ```
 
+The refresh token has no time limit (ADR-043 §15): it stays valid until it is used (rotation), its grant
+is revoked, or the user is deactivated. No `refresh_token_expires_in` is sent.
+
 | HTTP | `error` | When |
 | --- | --- | --- |
 | 400 | `invalid_request` | Missing or duplicate parameter, wrong content type |
@@ -15597,13 +15601,12 @@ interface OAuthGrant {
   scopes: OAuthScope[];
   createdAt: string;
   lastUsedAt: string | null; // accurate to 5 minutes
-  expiresAt: string; // absolute end
 }
 ```
 
 | Method | Path | Request | Response |
 | --- | --- | --- | --- |
-| `GET` | `/api/users/me/oauth-grants` | — | `200` `{ "grants": OAuthGrant[], "limit": 20, "mcpUrl": string \| null }`, newest first, active grants only. `mcpUrl` = `https://cornerstone.example.com/mcp`, or `null` when MCP is disabled (the list still works so old grants can be revoked) |
+| `GET` | `/api/users/me/oauth-grants` | — | `200` `{ "grants": OAuthGrant[], "limit": 20, "mcpUrl": string \| null }`, newest first, active grants only (grants do not expire; they end by Revoke). `mcpUrl` = `https://cornerstone.example.com/mcp`, or `null` when MCP is disabled (the list still works so old grants can be revoked) |
 | `DELETE` | `/api/users/me/oauth-grants/:id` | — | `204`; deletes the grant and all its tokens at once, no Undo |
 
 | HTTP | Code | When |
@@ -15780,3 +15783,4 @@ in place.
 | 2026-12-07 | `POST /api/backups/:filename/restore` (Restore process) | #2405, PR #2406. A file that could not be written during extraction did not stop the restore, and pending migrations ran only after the swap. | Design change: both now reject the restore before the swap, and the existing data stays. Details: ADR-037 §4 and §6. |
 | 2026-12-07 | Backup & Restore Endpoints (`GET /api/backups`, download and upload (new), Configuration), Error Codes, API Token (Bearer) | #2405 (decision, not drift). | Download and upload contracts added. |
 | 2026-12-19 | New section MCP and OAuth; Error Codes (four `OAUTH_*` codes); API Token (Bearer); Route Protection | ADR-043 design (decision, not drift). | Contracts documented ahead of the implementation. |
+| 2026-12-20 | MCP and OAuth (Enablement, `POST /oauth/token`, Connected apps `OAuthGrant`) | ADR-043 owner decisions (decision, not drift): `MCP_ENABLED` defaults to on; grants and refresh tokens have no time limit. | `OAuthGrant.expiresAt` removed; enablement rule and refresh-token note updated before implementation. |

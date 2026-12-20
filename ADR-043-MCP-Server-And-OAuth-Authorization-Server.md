@@ -2,7 +2,7 @@
 
 ## Status
 
-Proposed (design for the "MCP server with OAuth" epic; not implemented)
+Accepted (owner decisions of 2026-12-20 recorded in §15; not yet implemented)
 
 Extends [ADR-010](ADR-010-Authentication-Architecture) and amends [ADR-041](ADR-041-Personal-API-Tokens) (see §12).
 
@@ -71,13 +71,28 @@ It brings `@modelcontextprotocol/core` (same version), `zod` `^4.2.0` (4.6.7 tod
 
 ### 2. Enablement, issuer and resource
 
-- New environment variable **`MCP_ENABLED`** (`true`/`false`, case-insensitive, default `false`; any other
-  value fails startup). MCP and the OAuth server are on only when `MCP_ENABLED=true` **and** `EXTERNAL_URL`
-  is usable. Otherwise every route of this ADR answers `404` (the Connected apps list still works, §8).
-- `EXTERNAL_URL` is usable when it parses, has no path other than `/`, no query or fragment, and is
+- New environment variable **`MCP_ENABLED`** (`true`/`false`, case-insensitive, **default `true`**; any
+  other value fails startup, like `OIDC_JIT_PROVISIONING`).
+- `EXTERNAL_URL` is **usable** when it parses, has no path other than `/`, no query or fragment, and is
   `https:` — or `http:` while `SECURE_COOKIES=false` (the operator's existing "no TLS" switch; startup logs
-  a warning). With `MCP_ENABLED=true` and an unusable `EXTERNAL_URL`, startup logs an error and MCP stays
-  off; the app itself starts.
+  a warning).
+- **Effective rule:** MCP and the OAuth server are **active** when `MCP_ENABLED` is not `false` **and**
+  `EXTERNAL_URL` is usable. The app always starts; MCP never stops it:
+
+  | `MCP_ENABLED` | `EXTERNAL_URL` | Result | Startup log (one line) |
+  | --- | --- | --- | --- |
+  | `false` | any | inactive | none |
+  | unset | unset | inactive | `info`: MCP inactive, set `EXTERNAL_URL` to enable it |
+  | unset | set, not usable | inactive | `warn`: MCP inactive, with the reason (path, scheme) |
+  | `true` (explicit) | unset or not usable | inactive | `error`: MCP was requested but is inactive, with the reason |
+  | unset or `true` | usable | active | `info`: MCP active at `<EXTERNAL_URL>/mcp` |
+
+  **Why an explicit `true` without `EXTERNAL_URL` is an error line, not a failed start:** MCP is an
+  optional feature; refusing to start would take the whole app (and the household's data) offline for a
+  configuration slip in an add-on. The error level makes it visible in logs and monitoring, and the
+  Connected apps card shows that MCP is inactive (`mcpUrl: null`).
+- Inactive means every route of this ADR answers `404`; the Connected apps list still works (§8), so old
+  grants can be revoked.
 - **Why `EXTERNAL_URL` is required.** The issuer and the resource identifier must be stable: tokens are
   bound to the resource (RFC 8707) and clients key their registration by issuer. The request-derived
   fallback used by OIDC depends on `TRUST_PROXY` and can yield the container's internal origin
@@ -202,8 +217,8 @@ revocation would still need a lookup, and a signing key would need storage and r
 | Authorization request id | `csq_` + 64 hex | plain (`oauth_authorization_requests.id`), like session ids | 15 min |
 | Authorization code | `csac_` + 64 hex | SHA-256 hex | 2 min, single use |
 | Access token | `csat_` + 64 hex | SHA-256 hex | 1 h |
-| Refresh token | `csrt_` + 64 hex | SHA-256 hex | 30 days, single use (rotated) |
-| Grant | — | `oauth_grants` row | idle: ends when its last refresh token expires (30 days without use); absolute: 365 days |
+| Refresh token | `csrt_` + 64 hex | SHA-256 hex | no time limit; single use (rotated) |
+| Grant | — | `oauth_grants` row | **indefinite**: until the user revokes it, the user is deactivated or deleted, or reuse detection deletes it |
 
 - All prefixes differ from `cst_` (personal API tokens), so the auth hook and secret scanners can tell
   them apart. 256-bit random secrets need no slow hash and no constant-time compare (ADR-041 §1 applies
@@ -213,6 +228,9 @@ revocation would still need a lookup, and a signing key would need storage and r
   as theft: the whole grant is deleted, `invalid_grant`. There is no grace window; a client that lost the
   response of a refresh must ask the user again. Simple, and acceptable for 1-5 users.
 - **Limits:** 20 grants per user (consent answers `409 OAUTH_GRANT_LIMIT_REACHED`); 50 pending clients (§4).
+  Because grants never expire by time, this limit is the only bound on how many live connections a user
+  accumulates; together with "a code exchange deletes the user's other grants of the same client" (§5) it
+  keeps the list short. Only Revoke frees a slot.
 - **Revoke** (Connected apps, or RFC 7009 with a refresh token) deletes the grant; its codes, access and
   refresh tokens go with it (`ON DELETE CASCADE`), so the next `/mcp` call gets `401`. RFC 7009 with an
   access token deletes only that token. The client row stays (other grants, cleanup).
@@ -222,9 +240,11 @@ revocation would still need a lookup, and a signing key would need storage and r
   still run `requireRole('admin')`. **Demoting an admin removes `admin` from all of that user's grants in
   the same transaction** (`userService.updateUserById`), so a later re-promotion does not silently revive
   the agent's admin access; it needs a new consent.
-- **Cleanup** runs in the existing hourly session cleanup: expired authorization requests; expired codes
-  and access tokens; used or expired refresh tokens older than 30 days; grants past `expires_at`, grants
-  with no live refresh token, and inactive grants older than 15 minutes; clients per §4.
+- **Cleanup** runs in the existing hourly session cleanup and deletes: expired authorization requests;
+  expired codes and access tokens; superseded (used) refresh tokens 30 days after their `used_at` (until
+  then a replay is recognised as reuse and deletes the grant; afterwards it is just an unknown token,
+  `invalid_grant`); grants never activated 15 minutes after consent; clients per §4 (pending 24 h,
+  without grants 90 days after last use). It never deletes an active grant or its live refresh token.
 - **Password change, OIDC changes:** no effect on grants (ADR-041 §6). **Restore** brings back the grants
   of the archive; a client's newest refresh token is then usually unknown, so clients re-authorize, and
   grants revoked after the backup work again — review Connected apps after a restore, as for API tokens.
@@ -417,14 +437,25 @@ A `tools/call` runs `app.inject({ method, url, query, payload, headers })` with
 3. MCP endpoint, tool registry, catalog, exclusions, parity test.
 4. Server-side report PDF (§13).
 
+### 15. Owner decisions (2026-12-20)
+
+| # | Question | Decision |
+| --- | --- | --- |
+| 1 | Client ID Metadata Documents | Left out; DCR only (§4) |
+| 2 | `MCP_ENABLED` default | **On** (`true`); active only with a usable `EXTERNAL_URL` (§2). **Accepted risk:** the open registration endpoint is reachable on every instance with `EXTERNAL_URL` set; the §4 hardening (rate limit, 50 pending cap, unused-client expiry) stays |
+| 3 | `EXTERNAL_URL` required | Yes (§2) |
+| 4 | Personal `cst_` tokens at `/mcp` | Not accepted (§9) |
+| 5 | Grant lifetime | **Indefinite**: no idle expiry and no maximum age. A grant ends only by Revoke, user deactivation or deletion, or reuse detection. Refresh tokens have no time limit (still rotated, single use, reuse deletes the grant); access tokens 1 h, codes 2 min. The 20-grants limit stays. **Accepted risk:** a leaked live refresh token works until revoked or until the real client refreshes |
+| — | Consent on every authorization; `admin` scope risks | Confirmed as designed (§5, §8, threat table) |
+
 ## Threats for security review
 
 | Threat | Design answer |
 | --- | --- |
-| Open DCR abuse (row flooding, resource use) | §4 rate limit, 50 pending cap, 24 h expiry, small accepted metadata, no stored URLs other than redirects |
+| Open DCR abuse (row flooding, resource use) | §4 rate limit, 50 pending cap, 24 h expiry, small accepted metadata, no stored URLs other than redirects. Endpoint open on every instance with `EXTERNAL_URL` (MCP on by default): owner-accepted |
 | Consent phishing via client names | §7: name marked unverified, redirect target shown, consent on every authorization, never auto-submits, sanitised names |
 | Redirect URI attacks (open redirect, code interception) | Exact match except the loopback port; invalid client or URI never redirects; PKCE S256 mandatory; `iss` in every response (mix-up) |
-| Code or refresh token theft and replay | Hashed storage; 2-min single-use codes bound to client, PKCE and redirect; refresh rotation with reuse → grant deleted |
+| Code or refresh token theft and replay | Hashed storage; 2-min single-use codes bound to client, PKCE and redirect; refresh rotation with reuse → grant deleted. Refresh tokens and grants have no time limit: owner-accepted; Connected apps shows last use for review |
 | Access token replay against `/api/*` (audience) | §9 dispatch marker; `resource` checked at authorize and token time |
 | Confused deputy (tokens passed through to other services) | `/mcp` accepts only our own `csat_` tokens; the server never forwards a client token to Paperless or the LLM |
 | Scope escalation after a role change | Admin routes keep `requireRole`; demotion strips `admin` from grants (§6); `admin` offered only to admins |
@@ -455,8 +486,12 @@ A `tools/call` runs `app.inject({ method, url, query, payload, headers })` with
 - About 207 tools today (206 token-allowed routes minus 7 file routes, plus 7 admin routes and
   `GET /api/config`); a new `/api` route fails the parity test until it has a catalog entry or an
   exclusion.
-- MCP is opt-in (`MCP_ENABLED`) and needs `EXTERNAL_URL`.
+- MCP is on by default and becomes active as soon as `EXTERNAL_URL` is set (§2), which exposes the open
+  registration endpoint on every such instance. Owner-accepted (§15).
 - A lost refresh response forces a new consent (no grace window).
+- A connected app keeps working until it is revoked; a stolen live refresh token stays usable until the
+  user revokes the grant or the legitimate client refreshes (which makes the thief's next use a reuse and
+  deletes the grant). Owner-accepted (§15).
 - An OAuth token cannot be used with `curl` against `/api/*`; scripts keep using personal API tokens.
 - New wiki surfaces: [API Contract › MCP and OAuth](API-Contract#mcp-and-oauth-adr-043),
   [Schema › OAuth](Schema#oauth-adr-043), [Architecture › MCP server and OAuth](Architecture#mcp-server-and-oauth).
