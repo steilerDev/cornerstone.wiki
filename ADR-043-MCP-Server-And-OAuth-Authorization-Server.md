@@ -459,7 +459,8 @@ A `tools/call` runs `app.inject({ method, url, query, payload, headers })` with
 - **Argument split:** `splitToolArguments(tool, args)` (pure, `toolSchema.ts`) maps arguments to path,
   query and payload via the input map; it fails with `not-an-object`, `unknown-argument` (all unknown
   top-level names, checked first), `missing-path-param` or `bad-path-param`. Nested objects are left to the
-  route. The caller (§10) turns a failure into a tool error.
+  route. A path argument of `.` or `..` is refused (`bad-path-param`): URL normalisation would route the
+  call to a different endpoint. The caller (§10) turns a failure into a tool error.
 - **Annotations:** all four hints are **always emitted** (MCP's own defaults for omitted hints are
   `destructiveHint: true`, `openWorldHint: true`). Defaults from the method:
 
@@ -616,3 +617,4 @@ A `tools/call` runs `app.inject({ method, url, query, payload, headers })` with
 | Date | Section | What changed | Why |
 | --- | --- | --- | --- |
 | 2026-12-20 | Context, §8, §11, Consequences | #2423 implementation spec (decision, not drift): schema-less definition; body-level keywords dropped on flatten; per-parameter string default for path params; `requiredRoles` from `requireRole()`; static-catalog policy check with registry ⊆ policy; fail closed in every environment with problem codes; all four hints; `body` wrapper rule; unknown arguments rejected; summary rules; seams `splitToolArguments` / `isToolVisible`; counts 237 routes, 207 tools, 30 exclusions | §11 left these open or ambiguous; #2421 added 4 routes after the design count of 233 |
+| 2026-12-20 | §11 (argument split) | #2423 dev-team-lead review: a path argument of `.` or `..` would be normalised into a different endpoint | `splitToolArguments` refuses it with `bad-path-param` |

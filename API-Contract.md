@@ -15622,7 +15622,8 @@ from path params (always required; strings when the route gives no schema for th
 - Body-level combinators (`anyOf`, `minProperties`, …) are not part of the tool schema; the route still
   enforces them and answers `400 VALIDATION_ERROR`.
 - Unknown top-level argument names are rejected with a tool error (`isError: true`) naming them; the
-  route is not called. (Routes themselves drop unknown body fields silently.)
+  route is not called. (Routes themselves drop unknown body fields silently.) A path argument of `.` or
+  `..` is refused (`bad-path-param`): URL normalisation would route the call to a different endpoint.
 
 `annotations` always carry all four hints. Defaults by method (some tools override them):
 
@@ -15848,3 +15849,4 @@ in place.
 | 2026-12-20 | MCP and OAuth (`GET /oauth/authorize` errors, consent API `404`) | PR #2427 follow-up (decision, not drift): stored redirect URIs were trusted as registered. | Re-validation before use added: `/oauth/authorize` without `redirect_uri`, the consent view and the decision classify the stored URI again (`invalid_redirect_uri` / `404 OAUTH_REQUEST_NOT_FOUND`, request deleted). Uploaded backups also delete `oauth_clients` (ADR-042 §5 step 8). |
 | 2026-12-20 | API Token (failed-attempt row), Environment Variables (Auth), Error Codes (`RATE_LIMIT_EXCEEDED`) | Drift found in the PR #2427 review: the rows named only failed API tokens, but the one failure counter also counts failed OAuth access tokens and failed `POST /oauth/token` grants. | Rows now name all three. |
 | 2026-12-20 | MCP and OAuth (`POST /mcp` › Tools) | #2423 implementation spec (decision, not drift): the section left the tool annotations, the `body` wrapper case, unknown arguments and the role filter unstated. | Added: default annotations table (all four hints always sent), `body` is the wrapper only for a non-flattened body, body-level combinators not in the tool schema, unknown arguments rejected, `tools/list` filters by scope and role, `title`/`description` shape (ADR-043 §11). |
+| 2026-12-20 | MCP and OAuth (`POST /mcp` › Tools) | #2423 dev-team-lead review: a path argument of `.` or `..` would be normalised by the URL into a different endpoint. | Added: such an argument is refused with `bad-path-param` (ADR-043 §11). |
