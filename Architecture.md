@@ -331,6 +331,13 @@ switches the hook on, so production always replays. A test that must exercise mi
 database calls `setMigratedTemplateForTesting(false)` first; after `jest.resetModules()` the module state is
 fresh, so the hook is off and the plugin replays.
 
+**Test-only better-sqlite3 rebind (#2431).** The better-sqlite3 native addon loads once per Jest worker
+process and binds `SqliteError` to the module registry of the first test file that opens a database, so in
+later files of the same worker a database error was not `instanceof Error`. `server/src/test/setupTests.ts`
+calls `rebindSqliteAddonForTestFile()` (`server/src/test/sqliteAddonRealm.ts`) before each test file, so the
+next `new Database()` binds that file's classes and database errors are `instanceof Error` in every test
+file, whatever the file order. Production code is unchanged.
+
 #### SQL functions
 
 `server/src/db/sqlFunctions.ts` (`registerSqlFunctions`) registers two deterministic application-defined
@@ -3985,3 +3992,4 @@ in place.
 | 2026-12-20 | Fastify Database Plugin (test-only migrated template), Plugin Registration Order (Updated) (route plugin registration) | PR #2435 review (#2431): the Jest speed-up added a test-only migrated-template shortcut to the db plugin and registers every route plugin through `withDisplayName`, and neither was documented. | Documented who switches the template hook on, when it replays (existing file, production, `setMigratedTemplateForTesting(false)`, after `jest.resetModules()`), and the route rule (`withDisplayName(xRoutes)`, count pinned in `app.pluginNames.test.ts`). Source: `server/src/db/migrationTemplate.ts`, `server/src/plugins/db.ts`, `server/src/plugins/pluginDisplayName.ts`, `server/src/app.ts`. |
 | 2026-12-20 | Internationalization › Union-derived keys | #2426 PR A moved `REPORT_SKIP_REASONS` and the report key sets to `shared/src/lib/reportKeys.ts`; the paragraph still named it as the client-local example at `client/src/lib/reportContent/types.ts`. | Example is now `ATTENTION_KIND_WORDS` (`client/src/lib/attention/kinds.ts`); the shared report key sets and their registration by reference are named. |
 | 2026-12-20 | MCP server and OAuth (status, server-side bank report) | #2426 shipped; the section still listed the report PDF tool as open and did not say where the server reads its report strings. | Status updated; new bullet: route, shared builders and Node engine, the `copy-report-locales` build step, the Jest fallback and the dev-restart rule for locale changes. |
+| 2026-12-20 | Fastify Database Plugin (test-only better-sqlite3 rebind) | PR #2435 (#2431): the better-sqlite3 addon bound `SqliteError` to the first test file of a Jest worker, so `instanceof Error` failed depending on file order; the per-file rebind added to fix it was undocumented. | Documented `rebindSqliteAddonForTestFile()` (`server/src/test/sqliteAddonRealm.ts`, called from `server/src/test/setupTests.ts`) and its guarantee. |
