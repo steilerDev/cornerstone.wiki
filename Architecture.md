@@ -211,7 +211,10 @@ The `auth` plugin registers after `db` (session and API token lookups), after `r
 
 ### MCP server and OAuth
 
-Design: [ADR-043](ADR-043-MCP-Server-And-OAuth-Authorization-Server) (not yet implemented). Contracts:
+Design: [ADR-043](ADR-043-MCP-Server-And-OAuth-Authorization-Server). **Status:** shipped are the OAuth
+server (#2421: metadata, registration, authorize, token, revoke, consent and Connected apps API) and the
+consent page and Connected apps card (#2422); open are the tool registry (#2423, in review) and the `/mcp`
+endpoint (#2424). Contracts:
 [API Contract › MCP and OAuth](API-Contract#mcp-and-oauth-adr-043); tables: [Schema › OAuth](Schema#oauth-adr-043).
 
 - **What:** a remote MCP server at `/mcp` (Streamable HTTP, stateless, JSON responses) inside the Fastify
@@ -3557,7 +3560,9 @@ client-side. A future view that wants trade colour must add an editor back with 
 
 - In production, Fastify serves the Webpack-built client from `client/dist/`
 - SPA fallback: any non-`/api/` route serves `index.html`
-- In development, Webpack dev server (port 5173) proxies `/api/*` to Fastify (port 3000)
+- In development, Webpack dev server (port 5173) proxies `/api/*`, `/oauth/*`, `/.well-known/oauth-*`
+  and `/mcp` to Fastify (port 3000) (`client/webpack.config.cjs`, `pathFilter`; the OAuth and MCP paths
+  since #2422). `/connect` is a client route and stays with the history fallback.
 
 ## Configuration
 
@@ -3920,3 +3925,4 @@ in place.
 | 2026-12-20 | Backend plugin order (`auth`), Configuration (`AUTH_RATE_LIMIT_MAX`, `AUTH_RATE_LIMIT_WINDOW`) | Drift found in the PR #2427 review: the rows named only failed API tokens, but the one failure counter also counts failed OAuth access tokens and failed `POST /oauth/token` grants. | Rows and plugin-order note now name all three. |
 | 2026-12-20 | MCP server and OAuth (Layout, Tools) | #2423 implementation spec (decision, not drift). | `server/src/mcp/` file list completed; policy checks the static catalog with registry ⊆ policy; fail closed in every environment; role filter for `tools/list` (ADR-043 §11). |
 | 2026-12-20 | Entity picker and related lists (`RelatedList` anatomy) | #2422 (decision, not drift): Connected apps shows the translated "Unnamed app" when a client has no name, but RelatedList marked every title as user text (`lang` + `.userText`), which the user-text rule forbids on translated strings. | New optional row flag `RelatedListRow.titleIsUserText` (default `true`); `false` renders the title without `useUserText`. CLAUDE.md RelatedList bullet updated. |
+| 2026-12-20 | MCP server and OAuth (status), Static Asset Serving (dev proxy) | PR #2429 review: the section still called ADR-043 "not yet implemented" after #2421 merged; the dev proxy line named only `/api/*`, so `/oauth/*`, the OAuth discovery documents and `/mcp` hit the SPA dev server. | Status line lists shipped (#2421, #2422) and open (#2423, #2424) parts; the dev proxy line lists the four path filters added in #2422. |
