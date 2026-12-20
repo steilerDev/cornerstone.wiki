@@ -291,9 +291,12 @@ revocation would still need a lookup, and a signing key would need storage and r
           OR (t.kind = 'refresh' AND t.used_at IS NULL))
     );
   ```
-- **Password change, OIDC changes:** no effect on grants (ADR-041 §6). **Restore** brings back the grants
-  of the archive; a client's newest refresh token is then usually unknown, so clients re-authorize, and
-  grants revoked after the backup work again — review Connected apps after a restore, as for API tokens.
+- **Password change, OIDC changes:** no effect on grants (ADR-041 §6).
+- **Restore:** a local restore brings back the grants of the archive; an uploaded backup brings back none
+  ([ADR-042](ADR-042-Backup-Download-And-Upload) §6: tokens, grants and pending authorization requests are
+  deleted), so every client must connect again. After a local restore a client's newest refresh token is
+  usually unknown (it was rotated after the backup), so clients re-authorize, and grants revoked after the
+  backup exist again — review Connected apps after a restore, as for API tokens.
 
 ### 7. Consent page content (unverified client names)
 
@@ -503,6 +506,7 @@ A `tools/call` runs `app.inject({ method, url, query, payload, headers })` with
 | Consent phishing via client names | §7: name marked unverified, redirect target shown, consent on every authorization, never auto-submits, sanitised names |
 | Redirect URI attacks (open redirect, code interception) | Exact match except the loopback port; invalid client or URI never redirects; PKCE S256 mandatory; `iss` in every response (mix-up) |
 | Code or refresh token theft and replay | Hashed storage; 2-min single-use codes bound to client, PKCE and redirect; refresh rotation with reuse → grant deleted. Refresh tokens and grants have no time limit: owner-accepted; Connected apps shows last use for review |
+| Crafted backup upload carrying a known refresh-token hash on an admin grant (the uploader knows the secret, so the grant would work after restore) | ADR-042 §5 step 8: an uploaded backup loses every OAuth token, grant and pending authorization request, and the count check refuses a file where any remains. Only local backups keep grants |
 | Access token replay against `/api/*` (audience) | §9 dispatch marker; `resource` checked at authorize and token time |
 | Confused deputy (tokens passed through to other services) | `/mcp` accepts only our own `csat_` tokens; the server never forwards a client token to Paperless or the LLM |
 | Scope escalation after a role change | Admin routes keep `requireRole`; demotion strips `admin` from grants (§6); `admin` offered only to admins |
